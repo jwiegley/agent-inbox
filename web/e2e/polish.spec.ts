@@ -8,6 +8,8 @@
 //   its field and let go over the scrim.
 // - Audit 2, row 7: a control that cannot be pressed names a line that says
 //   why, drawn beside it, and that line's coming and going move nothing.
+// - Audit 1, rows 10 and 12, as John ruled it (J114): the rows under a row
+//   he dealt with slide up into its place; the row itself goes at once.
 // - Audit 2, row 13, as John ruled it (J115): Return in the one-line field of
 //   the Reply's sheet and of the letter sheet sends, as Send does.
 // - Audit 1, row 15: an item opened in the one pane takes the focus on its
@@ -25,16 +27,17 @@
 // The run has one fleet, which the projects use one after another: each test
 // that needs a question asks for it first (`openForm`), and ends with
 // nothing written, or with its own write settled.
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { SLIDE_MS } from "../src/ui/look/slide";
 import { fixture } from "../test/support/node";
 import { expect, pairIn, test } from "./fixtures";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { openForm } from "./support/fleet";
+import { answerMenuInThePane, openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, longStream, member, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
+  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
   standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -48,6 +51,10 @@ const STILL_PX = 0.5;
 const SENT_BY_RETURN = "Sent by Return", CONDITION = "only on staging";
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
+// How long hera has to say a question just asked a second time: its row's words change within seconds of the asking, and a row is measured only once they stand.
+const SECOND_WORD_MS = 12_000;
+// How long the frames of a list are read for after a row left it: past the slide and the list's settle time.
+const SLID_MS = 700;
 // How much of a stopped clock is let pass for the session's passing line to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const GONE_MS = 4_000;
 
@@ -521,4 +528,147 @@ test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) =
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
   await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
   expect(answers(), "one answer was sent").toEqual([["A", CONDITION, "screen"]]);
+});
+
+// One frame of a list as a row leaves it: the page's time; whether the row that leaves is in the page; where the
+// row under it begins, null while that row is not drawn; whether an animation runs on that row; and whether a
+// press on that row where it is drawn reaches it.
+interface SlidFrame { t: number; there: boolean; top: number | null; moving: boolean; takes: boolean }
+
+// In the page: from the next animation frame on, each frame's reading of the row of `gone` and of the row of
+// `under`, kept under `window[name]` until it is taken (support/placed.ts says why a frame's callback reads what
+// that frame shows).
+function watchRows(p: { name: string; gone: string; under: string }): void {
+  const frames: { t: number; there: boolean; top: number | null; moving: boolean; takes: boolean }[] = [];
+  Reflect.set(window, p.name, frames);
+  const row = (id: string): Element | null => [...document.querySelectorAll('[data-testid="row"]')].find((one) => one.getAttribute("data-item") === id) ?? null;
+  const read = (): void => {
+    if (Reflect.get(window, p.name) !== frames) return;
+    const under = row(p.under), box = under?.getBoundingClientRect() ?? null;
+    // Whether a press on the row as it is drawn, a little under its top edge, reaches it.
+    const takes = under !== null && box !== null && under.contains(document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(12, box.height / 2)));
+    frames.push({ t: performance.now(), there: row(p.gone) !== null, top: box === null ? null : box.top, moving: under !== null && under.getAnimations().length > 0, takes });
+    requestAnimationFrame(read);
+  };
+  requestAnimationFrame(read);
+}
+
+// The frames of the list of `page` while `leave` takes the row of `gone` out of it, read until SLID_MS after the
+// row has gone, with what stood before: where the row of `under` began, how tall the row of `gone` was, and where
+// the list's scroller stood.
+async function framesAs(page: Page, gone: string, under: string, leave: () => Promise<void>): Promise<{ frames: SlidFrame[]; top: number; height: number; scrolled: number[] }> {
+  const scrolled = (): Promise<number> => page.getByTestId("stream").evaluate((list) => list.closest(".scroll")?.scrollTop ?? -1);
+  const was = await rowOf(page, under).boundingBox(), left = await rowOf(page, gone).boundingBox(), before = await scrolled();
+  if (was === null || left === null) throw new Error("the row that leaves or the row under it is not drawn");
+  const name = "__slid" + String(Date.now());
+  await page.evaluate(watchRows, { name, gone, under });
+  await leave();
+  await expect(rowOf(page, gone)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await page.waitForTimeout(SLID_MS);
+  const frames = await page.evaluate((key): SlidFrame[] => {
+    const kept: unknown = Reflect.get(window, key);
+    Reflect.set(window, key, null);
+    return Array.isArray(kept) ? kept.map((one: SlidFrame) => ({ t: one.t, there: one.there, top: one.top, moving: one.moving, takes: one.takes })) : [];
+  }, name);
+  return { frames, top: was.y, height: left.height, scrolled: [before, await scrolled()] };
+}
+
+// What every leaving has in common, slid or not: the row that left is in no frame after the first that is without
+// it; nothing under it moved while it stood; the row under it ends exactly where the row's going leaves it, a
+// row's height higher, with no animation left on it, and takes a press there; and the scroller stood still. The
+// frames from the first without the row are given back, each by how far the row under it still stood from its end.
+function afterItLeft(read: { frames: SlidFrame[]; top: number; height: number; scrolled: number[] }, what: string): { t: number; left: number; moving: boolean; takes: boolean }[] {
+  const { frames, top, height } = read, end = top - height;
+  const first = frames.findIndex((frame) => !frame.there);
+  expect(first, what + ": a frame without the row that left").toBeGreaterThan(-1);
+  expect(frames.slice(first).filter((frame) => frame.there), what + ": the frames that show the row again after it left").toEqual([]);
+  for (const frame of frames.slice(0, first)) expect(Math.abs((frame.top ?? Number.NaN) - top), what + ": the row under it, while it stood, at " + String(frame.top)).toBeLessThanOrEqual(STILL_PX);
+  const last = frames.at(-1);
+  expect(Math.abs((last?.top ?? Number.NaN) - end), what + ": where the row under it ends, " + String(last?.top) + ", against a row's height over where it stood, " + String(end)).toBeLessThanOrEqual(STILL_PX);
+  expect(last?.moving, what + ": no animation is left on the row under it").toBe(false);
+  expect(last?.takes, what + ": a press on the row under it, at its end, reaches it").toBe(true);
+  expect(read.scrolled[1], what + ": the scroller stands where it stood").toBe(read.scrolled[0]);
+  const since = frames[first]?.t ?? 0;
+  return frames.slice(first).map((frame) => ({ t: frame.t - since, left: (frame.top ?? Number.NaN) - end, moving: frame.moving, takes: frame.takes }));
+}
+
+// John's J114 (2026-12-02; the polish wave's audit 1, rows 10 and 12; src/ui/look/slide.ts), on dev-menu's question,
+// answered from its row, with the hold at five seconds: by its first option's button, a click and on a phone a tap.
+//
+// His own answer: the row is in no frame after the press's; the row under it is drawn from where it stood to a
+// row's height higher, through places between, never back down, and stands at its end, with no animation left on
+// it, before the list's settle time is over, so that what the stillness judges of a press is as before. On its
+// way it takes no pointer: a press where it is drawn reaches nothing of it, so that the second press of a double
+// click cannot open it by the part of it that passes under the pointer; at its end a press reaches it. The answer
+// is undone, and the row stands where it stood.
+//
+// The same answer for a reader who asked for less motion: the row under it is in two places only, where it stood
+// and where it ends, and no animation is made. Undone again.
+//
+// And the question answered at its terminal, which is none of his presses on this page: the row goes, and the
+// row under it is in those two places only.
+test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, info) => {
+  test.setTimeout(240_000);
+  const phone = info.project.name.endsWith("-phone");
+  openForm("dev-menu");
+  openForm("dev-permission");
+  const seen = watch(profile.context);
+  await openStream(page, HOLD_S);
+  const menu = question(page, "dev-menu"), undo = page.getByTestId("strip-undo");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  const gone = (await menu.getAttribute("data-item")) ?? "";
+  // The row under dev-menu's, whichever it is.
+  const under = async (): Promise<string> => {
+    const ids = await listedIds(page), next = ids[ids.indexOf(gone) + 1];
+    if (next === undefined) throw new Error("no row stands under dev-menu's: " + JSON.stringify(ids));
+    return next;
+  };
+  // dev-menu's row answered by its first option, once it and the row under it have stood their settle time.
+  const answered = async (): Promise<void> => {
+    const option = answersOf(menu).first();
+    await expect(option).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    if (phone) return option.tap();
+    // A mouse that has moved over the row since the row came to its place: the list's stillness takes no press of one that has not (stillness.ts's pointer).
+    await menu.hover();
+    await option.click();
+  };
+  // The answer taken back, and the row where it stood, taking a press again.
+  const undone = async (): Promise<void> => {
+    await undo.click();
+    await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await expect(answersOf(menu).first()).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS);
+  };
+  await menu.scrollIntoViewIfNeeded();
+  await waitedOut(page, LIST_SETTLE_MS);
+
+  // His own answer: the rows under it slide.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const slid = afterItLeft(await framesAs(page, gone, await under(), answered), "his answer");
+  const between = slid.filter((frame) => frame.left > 1 && frame.left < (slid[0]?.left ?? 0) - 1);
+  expect(between.length, "the frames that show the row under it between where it stood and where it ends, of " + JSON.stringify(slid.slice(0, 8))).toBeGreaterThan(0);
+  for (const [at, frame] of slid.entries()) expect(frame.left, "the row under it never goes back down, at frame " + String(at)).toBeLessThanOrEqual((slid[at - 1]?.left ?? frame.left) + STILL_PX);
+  expect(slid.filter((frame) => frame.t > LIST_SETTLE_MS && (frame.moving || frame.left > STILL_PX)), "the frames past the list's settle time in which the row under it still moves").toEqual([]);
+  // On its way the row takes no pointer: a press where it is drawn reaches nothing of it, in every frame of the slide.
+  expect(slid.filter((frame) => frame.moving).length, "the frames in which the row under it slides").toBeGreaterThan(0);
+  expect(slid.filter((frame) => frame.moving && frame.takes), "the frames of the slide in which a press reaches the row under it").toEqual([]);
+  expect(SLIDE_MS).toBeLessThan(LIST_SETTLE_MS);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await undone();
+
+  // The same, for a reader who asked for less motion: one step, as before.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const stepped = afterItLeft(await framesAs(page, gone, await under(), answered), "his answer, with less motion asked for");
+  expect(stepped.filter((frame) => frame.moving || frame.left > STILL_PX), "the frames in which the row under it is anywhere but at its end").toEqual([]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+  await undone();
+
+  // Answered at its terminal, by no press of his on this page: the row goes, and nothing slides.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const taken = afterItLeft(await framesAs(page, gone, await under(), answerMenuInThePane), "an answer at the terminal");
+  expect(taken.filter((frame) => frame.moving || frame.left > STILL_PX), "the frames in which the row under it is anywhere but at its end").toEqual([]);
+  expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
 });
