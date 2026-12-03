@@ -176,7 +176,7 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
       location.reload();
     },
     // The page's look at hera's build list while it is hidden and as it is shown again (9.3; core/net/served.ts).
-    served: () => servedBundle((input, init) => window.fetch(input, init), location.origin),
+    served: (signal) => servedBundle((input, init) => window.fetch(input, init), location.origin, signal),
     // A pointer that rests on the page as it is shown is one John may press with (core/app/unseen.ts).
     pointerRests: () => pointerRests(window, document),
     // What the root says the page shows, and whether any field of the page holds text, which the document itself says.
@@ -247,6 +247,10 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // for an update (9.3; core/app/unseen.ts).
   watchEveryInput(document, () => app.touched());
   window.addEventListener("pagehide", () => app.session.get()?.purge());
+  // And a page that is unloaded looks at hera's build list no more, and
+  // gives up the look it began: the unload would cut it, and WebKit writes
+  // a request so cut as an error of the page (9.3; `leaving` of the app).
+  window.addEventListener("pagehide", () => app.leaving());
   document.addEventListener("freeze", () => app.session.get()?.purge());
   window.setInterval(() => {
     if (document.visibilityState === "visible") app.session.get()?.tick(now());

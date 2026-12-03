@@ -28,6 +28,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HIDE_LOOK_MS } from "../../../src/core/app/inboxApp";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
 import { POLL_MS } from "../../../src/core/app/pairingFlow";
 import type { ScreenNow } from "../../../src/core/app/session";
@@ -380,15 +381,15 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       const app = await started({ reload: () => { reloads += 1; }, served, pointerRests: () => true });
       expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
       app.setVisible(false);
-      await settle();
-      expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 1, { bundle: SERVED, at: T0 }]);
+      await b.clock.advance(HIDE_LOOK_MS);
+      expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 1, { bundle: SERVED, at: T0 + HIDE_LOOK_MS }]);
       // Another tab of the browser hears the same bundle afterwards: the record says a tab has reloaded for it, hidden or shown.
       let others = 0;
       const other = open({ db: await openDb(b.factory), reload: () => { others += 1; }, served, pointerRests: () => true });
       await other.start(true);
       await settle();
       other.setVisible(false);
-      await settle();
+      await b.clock.advance(HIDE_LOOK_MS);
       expect([other.update.state.get(), others]).toEqual(["ready", 0]);
     });
 
@@ -401,15 +402,15 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       const elsewhere = await started({ reload: () => { reloads += 1; }, served, pointerRests: () => true, screen: () => ({ route: "history", overRoot: false, sheetOpen: false }) });
       expect([elsewhere.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
       elsewhere.setVisible(false);
-      await settle();
-      expect([reloads, await marked(b.db, "reloaded")]).toEqual([1, { bundle: SERVED, at: T0 }]);
+      await b.clock.advance(HIDE_LOOK_MS);
+      expect([reloads, await marked(b.db, "reloaded")]).toEqual([1, { bundle: SERVED, at: T0 + HIDE_LOOK_MS }]);
 
       // A field of that root that holds text, its search, keeps the tab, hidden as it is: the screen says so, and the session takes its word.
       b = await setUp(); reloads = 0;
       b.f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: serving(SERVED) }));
       const searching = await started({ reload: () => { reloads += 1; }, served, screen: () => ({ route: "history", overRoot: false, sheetOpen: false, typing: true }) });
       searching.setVisible(false);
-      await settle();
+      await b.clock.advance(HIDE_LOOK_MS);
       expect([searching.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
 
       // The stream's root in front, and a Reply's text in a sheet of the session's: the session says what the screen cannot.
@@ -420,7 +421,7 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       b.streams[0]!.push(healthFrame(serving(SERVED)));
       await settle();
       app.setVisible(false);
-      await settle();
+      await b.clock.advance(HIDE_LOOK_MS);
       expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
     });
 

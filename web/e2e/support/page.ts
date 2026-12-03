@@ -74,6 +74,20 @@ export async function setVisibility(page: Page, state: "hidden" | "visible"): Pr
   }, { name: VISIBILITY, value: state });
 }
 
+// How long after it was hidden a page has made its first look at hera's build list and has its answer: the look
+// is begun 250 ms after the hiding (`HIDE_LOOK_MS` of src/core/app/inboxApp.ts), and hera's loopback answers in a few.
+const HIDE_LOOK_OVER_MS = 750;
+
+// The page is put away, as a phone lies in a pocket: told that it is hidden, awaited until its line says so, its
+// stream ended, and until the look that it makes at hera's build list as it is hidden is over. What a test does
+// to hera after this, another bundle served among it, the page hears of at its next look, 20 s on, or when it is
+// shown again, and not by the look of its hiding, which would be a matter of the machine's pace.
+export async function putAway(page: Page): Promise<void> {
+  await setVisibility(page, "hidden");
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+  await page.waitForTimeout(HIDE_LOOK_OVER_MS);
+}
+
 // The page is told that it is shown again with John at it: in the same turn
 // as the showing, a pointer moves over it. A page that is shown again with
 // no input of his may reload by itself for an update in the moment after

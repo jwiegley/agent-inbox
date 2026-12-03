@@ -31,9 +31,10 @@
 // How a page hears of the other bundle. A page that is live hears it by
 // itself, in the `health` frame that hera sends when its stream next wakes,
 // 15 s at the latest (C2.4), and a page that syncs hears it in that sync. A
-// page that is hidden has no stream, and looks at hera's build list every
-// 20 s (`HIDDEN_LOOK_MS` of src/core/app/inboxApp.ts); shown again, it
-// looks at once, and syncs. So that no test's page hears while the test is
+// page that is hidden has no stream, and looks at hera's build list a
+// moment after it was hidden and every 20 s from then (`HIDE_LOOK_MS` and
+// `HIDDEN_LOOK_MS` of src/core/app/inboxApp.ts); shown again, it looks at
+// once, and syncs. So that no test's page hears while the test is
 // still on its way to it, the bundle is replaced while the page is put
 // away, as a phone lies in a pocket while the build session rebuilds:
 // hidden, its stream ended. Shown again, it hears then (`servedWhileAway`),
@@ -77,7 +78,7 @@ import { readEnv } from "./support/env";
 import { declare, openForm, scan, typedIn, typedOnce } from "./support/fleet";
 import { webRoot } from "./support/gateway";
 import {
-  ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, shownAtHisHand, waitedOut, WRITE_WAIT_MS,
+  ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, putAway, rowOf, setVisibility, shownAtHisHand, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
 import { addressPerMinute } from "./support/restart";
@@ -165,8 +166,11 @@ const REFUSED_LINE = "Failed to load resource: net::ERR_CONNECTION_REFUSED";
 // a page that was shown again may still reload by itself (`SHOWN_GRACE_MS` of src/core/app/unseen.ts).
 const HIDDEN_LOOK_MS = 20_000;
 const SHOWN_GRACE_MS = 1_000;
-// The height of a window in which the stream's list is taller than its pane, and how far a test scrolls that list down, in px.
-const LOW_WINDOW = 320;
+// The heights of a window that a test tries, tallest first, until the stream's list is taller than its pane by
+// LIST_DOWN_LEAST; and how far the test then scrolls that list down at the most, in px. The fleet's questions
+// are few, dev-menu's among them, and how many the Inbox lists is the gateway's to say.
+const LOW_WINDOWS: readonly number[] = [320, 260, 220, 190, 160];
+const LIST_DOWN_LEAST = 24;
 const LIST_DOWN = 60;
 // What a test types into the field of a new quick reply, in Settings, and leaves there.
 const HALF_A_REPLY = "Go ahead, and";
@@ -201,14 +205,13 @@ async function ownPage(fresh: BrowserContext): Promise<Page> {
   return page;
 }
 
-// The bundle of `dir` served while `page` is put away, and the page shown again with John at it: hidden, the page
-// ends its stream, and its one look at hera's build list as it is hidden finds the bundle it is; shown, it looks
-// again and syncs, and hears the bundle now served. It is shown under his pointer (`shownAtHisHand`), so that it
+// The bundle of `dir` served while `page` is put away (`putAway`), and the page shown again with John at it: hidden,
+// the page ends its stream, and its look at hera's build list as it is hidden, which is over before the bundle is
+// served, finds the bundle it is; shown, it looks again and syncs, and hears the bundle now served. It is shown under his pointer (`shownAtHisHand`), so that it
 // reloads for nothing by itself in the moment after the showing, whatever its route: what the page does with what
 // it heard, and so what the caller awaits, is the test's.
 async function servedWhileAway(page: Page, dir: string): Promise<void> {
-  await setVisibility(page, "hidden");
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+  await putAway(page);
   await serveBundle(dir);
   await shownAtHisHand(page);
 }
@@ -485,21 +488,27 @@ async function updateInItsPlace(page: Page): Promise<void> {
 test("aHiddenTabOnTheStreamsRootReloadsByItself", async ({ fresh }) => {
   test.setTimeout(UPDATE_TEST_MS);
   const env = readEnv(), second = secondBundle();
+  // dev-menu's question stands, so that the Inbox lists a row at the least.
+  openForm(MENU);
   const page = await ownPage(fresh);
   await endingOnTheFirst(page, [], async () => {
     await onTheRootWithNothingToLose(page);
-    // The window made low, so that the list is taller than its pane, and the list scrolled down by a row or two.
-    await page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: LOW_WINDOW });
-    const scroller = page.locator('[data-testid="list"] > .scroll');
-    const room = await scroller.evaluate((list) => list.scrollHeight - list.clientHeight);
-    expect(room, "how far the list can be scrolled in the low window, in px").toBeGreaterThanOrEqual(LIST_DOWN);
-    await scroller.evaluate((list, down) => { list.scrollTop = down; }, LIST_DOWN);
-    expect(await scroller.evaluate((list) => list.scrollTop)).toBe(LIST_DOWN);
+    // The window made low, until the list is taller than its pane, and the list scrolled down by what it then allows, LIST_DOWN at the most.
+    const scroller = page.locator('[data-testid="list"] > .scroll'), width = page.viewportSize()?.width ?? 390;
+    let room = 0;
+    for (const height of LOW_WINDOWS) {
+      await page.setViewportSize({ width, height });
+      room = await scroller.evaluate((list) => list.scrollHeight - list.clientHeight);
+      if (room >= LIST_DOWN_LEAST) break;
+    }
+    expect(room, "how far the list can be scrolled in the lowest window, in px").toBeGreaterThanOrEqual(LIST_DOWN_LEAST);
+    const down = Math.min(room, LIST_DOWN);
+    await scroller.evaluate((list, to) => { list.scrollTop = to; }, down);
+    expect(await scroller.evaluate((list) => list.scrollTop)).toBe(down);
 
     // Put away, and left there: with no click and no showing the page hears of the second bundle by its own look
     // at hera's build list, 20 s after it was hidden at the latest, and is the second bundle's page.
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     await expect.poll(() => bundleOf(page).catch(() => null), { message: "the bundle of the hidden page, loaded again by itself", timeout: HIDDEN_LOOK_MS + RELOAD_WAIT_MS })
       .toBe(second.bundle);
@@ -509,7 +518,7 @@ test("aHiddenTabOnTheStreamsRootReloadsByItself", async ({ fresh }) => {
     await onTheSecondAlone(page, second);
     await expect(page.getByTestId("freshness-update")).toHaveCount(0);
     // The list stands where it stood: its rows are as many, and the page put it back as they were drawn.
-    await expect.poll(() => scroller.evaluate((list) => list.scrollTop), { message: "how far the list is scrolled on the page that was loaded" }).toBe(LIST_DOWN);
+    await expect.poll(() => scroller.evaluate((list) => list.scrollTop), { message: "how far the list is scrolled on the page that was loaded" }).toBe(down);
     // And it recorded the bundle it reloaded for, by which it does so once (9.3).
     expect(await kept(page, MARKS, RELOADED)).toEqual({ bundle: second.bundle, at: expect.any(Number) });
   });
@@ -570,8 +579,7 @@ test("aTabShownAgainReloadsBeforeHeCanHaveAPointerOnIt", async ({ fresh }) => {
     await page.mouse.move(-10, -10);
     expect(await page.evaluate(() => document.querySelector(":hover") === null), "nothing of the page is under a pointer").toBe(true);
 
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     await setVisibility(page, "visible").catch(() => undefined);
     await loadedInto(page, second.bundle);
@@ -590,8 +598,7 @@ test("aTabShownAgainUnderHisPointerStaysAndReloadsOnceItIsPutAway", async ({ fre
   const page = await ownPage(fresh);
   await endingOnTheFirst(page, [], async () => {
     await onTheRootWithNothingToLose(page);
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     await shownAtHisHand(page);
     await live(page);
@@ -601,7 +608,7 @@ test("aTabShownAgainUnderHisPointerStaysAndReloadsOnceItIsPutAway", async ({ fre
     await updateInItsPlace(page);
     expect(await kept(page, MARKS, RELOADED), "the record of a reload, the page having made none").toBeUndefined();
 
-    // Put away again: the tab's own moment, at once, with no look to wait for.
+    // Put away again: its look as it is hidden, a moment after, is the tab's own moment.
     await setVisibility(page, "hidden").catch(() => undefined);
     await loadedInto(page, second.bundle);
     expect(await sameWindow(page), "the page was loaded again").toBe(false);
@@ -678,8 +685,7 @@ test("aTabOnAnItemsPageReloadsByItselfAndShowsThatItem", async ({ fresh }) => {
     await page.mouse.move(-10, -10);
     expect(await page.evaluate(() => document.querySelector(":hover") === null), "nothing of the page is under a pointer").toBe(true);
 
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     await setVisibility(page, "visible").catch(() => undefined);
     await loadedInto(page, second.bundle);
@@ -707,8 +713,7 @@ test("aFieldThatHoldsTextKeepsATabFromReloadingByItself", async ({ fresh, guard,
     await page.mouse.move(-10, -10);
     expect(await page.evaluate(() => document.querySelector(":hover") === null), "nothing of the page is under a pointer").toBe(true);
 
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     await setVisibility(page, "visible");
     await live(page);
@@ -739,8 +744,7 @@ test("aNewBundleIsWhatTheNextNavigationLoads", async ({ fresh }) => {
     // The page is put away, and has heard nothing yet: no sync and no frame names the second bundle to it, its
     // look at hera's build list as it was hidden found the first, and its next comes 20 s after that one, by when
     // the navigation below has been made.
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     expect(await bundleOf(page)).toBe(env.bundle);
     expect(await workerState(page)).toMatchObject({ controlled: true, waiting: false });

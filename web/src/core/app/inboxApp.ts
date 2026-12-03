@@ -153,8 +153,9 @@ export interface AppEnv {
   // read (net/served.ts): the page's look for an update while it is hidden
   // and as it is shown again. It never rejects. A page that is handed none
   // makes no such look, and hears of a bundle by its syncs and its stream
-  // alone.
-  served?: (() => Promise<string | null>) | null;
+  // alone. `signal`, where the app hands one, gives the look up, as the app
+  // does when the page is unloaded under it.
+  served?: ((signal?: AbortSignal) => Promise<string | null>) | null;
   // Whether a pointer rests on the page now, as far as the browser can tell
   // (app/unseen.ts); a page that is handed none is taken to have none.
   pointerRests?: (() => boolean) | null;
@@ -210,6 +211,14 @@ const PAIRING_UNDER_WAY: readonly PairingStep["name"][] = ["ready", "posting", "
 // follows no stream while the page is hidden (7.4), and a tab that is put
 // away is to be the build hera serves when John comes back to it.
 export const HIDDEN_LOOK_MS = 20_000;
+
+// How long after a page was told that it is hidden its first look begins.
+// A browser tells a page that it unloads that it is hidden, in the turn of
+// its `pagehide`, before or after it; and a request begun in the unload is
+// what WebKit writes as an error of the page (`leaving`, below). A page
+// that is unloaded is gone before this time has passed, and one that is
+// only put away, as a phone's is, looks a moment later for it.
+export const HIDE_LOOK_MS = 250;
 
 // What each cell of the alarms reads while no pairing is in force: none, and always this one list.
 const NO_ALARMS: DeviceAlarm[] = [];
@@ -355,7 +364,7 @@ export class InboxApp {
   readonly #storage: AppEnv["storage"];
   readonly #pushPort: PushPort | null;
   readonly #badge: AppEnv["badge"];
-  readonly #served: (() => Promise<string | null>) | null;
+  readonly #served: ((signal?: AbortSignal) => Promise<string | null>) | null;
   readonly #fn: Functions;
   readonly #keys: KeyStore;
   #inForce: InForce | null = null;
@@ -365,6 +374,10 @@ export class InboxApp {
   readonly #unseen: Unseen;
   // The timer of a hidden page's next look at hera's build list; null while none is set.
   #lookTimer: unknown = null;
+  // What gives up the looks on their way, each at the page's leaving.
+  readonly #looks = new Set<AbortController>();
+  // The page is being unloaded, as it was last told (`leaving`): it looks at nothing more.
+  #leaving = false;
   // The last change of what is in force, settled or on its way: the next one begins after it.
   #changes: Promise<void> = Promise.resolve();
   // True from a pairing's beforeCommit until its commit has been made or
@@ -393,7 +406,7 @@ export class InboxApp {
     this.#pushPort = env.pushPort;
     this.#badge = env.badge;
     const served = env.served ?? null;
-    this.#served = served === null ? null : () => served();
+    this.#served = served === null ? null : (signal) => served(signal);
     this.#fn = detached(env);
     const rests = env.pointerRests ?? null;
     this.#unseen = new Unseen(this.#fn.now, rests === null ? undefined : () => rests());
@@ -491,6 +504,8 @@ export class InboxApp {
     const was = this.#visible;
     this.#visible = visible;
     this.#unseen.setVisible(visible);
+    // A page that is shown was not unloaded, whatever it was told on its way to the background.
+    if (visible) this.#leaving = false;
     // The session first, so that a change the engine reports as it starts finds the page visible.
     this.#inForce?.session.setVisible(visible);
     this.#inForce?.engine.setVisible(visible);
@@ -508,37 +523,62 @@ export class InboxApp {
   }
 
   // What the watch of updates is owed at the page's start and at a change
-  // of its visibility (9.3): a look at hera's build list, at once. Hidden, the page looks
-  // again from then on, every HIDDEN_LOOK_MS, and each look that hera
-  // answers is the tab's own moment, the first among them, for an update it
-  // had already heard of. Shown, those looks end, and the one made now
-  // stands beside the sync that the engine begins, so that a page a browser
+  // of its visibility (9.3): a look at hera's build list. Shown, at once,
+  // beside the sync that the engine begins, so that a page a browser
   // suspended while it was hidden hears of a new bundle in the moment it
-  // may still reload in.
+  // may still reload in; and any looks of a hidden page end. Hidden, after
+  // HIDE_LOOK_MS, and again from then on, every HIDDEN_LOOK_MS: each look
+  // that hera answers is the tab's own moment, the first among them, for an
+  // update it had already heard of. A page that is leaving looks at nothing.
   #updatesAt(visible: boolean): void {
     if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
     this.#lookTimer = null;
-    void this.#look();
-    if (!visible) this.#lookLater();
+    if (this.#leaving) return;
+    if (visible) void this.#look();
+    else this.#lookLater(HIDE_LOOK_MS);
   }
 
-  // A hidden page's next look, HIDDEN_LOOK_MS from now, and the one after it while the page is still hidden then.
-  #lookLater(): void {
+  // The page's `pagehide`: it is being unloaded, for a reload, a navigation
+  // or its window's end. A browser tells such a page that it is hidden on
+  // its way out, and a look begun then would be cut by the unload, which
+  // WebKit writes as an error of the page (`Fetch API cannot load ... due
+  // to access control checks`): from here on the page looks at nothing, the
+  // look that its hiding owed is not begun, whichever of the two it was
+  // told first, and the looks on their way are given up. A page that is shown after all,
+  // one that a browser kept and brought back, or one whose browser tells
+  // `pagehide` of a page it only puts away, was not unloaded, and looks
+  // again from that showing (setVisible).
+  leaving(): void {
+    this.#leaving = true;
+    if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
+    this.#lookTimer = null;
+    for (const look of [...this.#looks]) look.abort();
+    this.#looks.clear();
+  }
+
+  // A hidden page's next look, `ms` from now, and the one HIDDEN_LOOK_MS after it while the page is still hidden then.
+  #lookLater(ms: number = HIDDEN_LOOK_MS): void {
     if (this.#served === null) return;
     this.#lookTimer = this.#fn.setTimeout(() => {
       this.#lookTimer = null;
       void this.#look().then(() => {
-        if (!this.#visible && this.#lookTimer === null) this.#lookLater();
+        if (!this.#visible && !this.#leaving && this.#lookTimer === null) this.#lookLater();
       });
-    }, HIDDEN_LOOK_MS);
+    }, ms);
   }
 
   // One look at hera's build list: the watch of updates hears the bundle it
-  // names, and a list that could not be read changes nothing. It never
-  // rejects.
+  // names, and a list that could not be read changes nothing. A page that
+  // is leaving begins none. It never rejects.
   async #look(): Promise<void> {
     const served = this.#served;
-    if (served !== null) await this.#heard(await served().catch(() => null));
+    if (served === null || this.#leaving) return;
+    const look = new AbortController();
+    this.#looks.add(look);
+    const bundle = await served(look.signal).catch(() => null);
+    this.#looks.delete(look);
+    // A look that was given up heard nothing, whatever it came to.
+    if (!look.signal.aborted) await this.#heard(bundle);
   }
 
   // Resolves once hera answers a look at its build list, and REACH_MS after
