@@ -1833,7 +1833,7 @@ export class InboxSession {
   // When this page last had a write of its own out to each item, by the flow's marks.
   readonly #wroteAt = new Map<string, number>();
   // The reviews this page did not step to, as it first saw each open: under which digest, and when.
-  readonly #reviewSeen = new Map<string, { digest: string; at: number }>();
+  readonly #reviewSeen = new Map<string, { served: Item; at: number }>();
   // How long this page waits before it submits a review it did not step to: a share of the spread of its own.
   readonly #othersWaitMs = OTHERS_WAIT_MS + Math.floor(Math.random() * OTHERS_SPREAD_MS);
 
@@ -1891,8 +1891,8 @@ export class InboxSession {
       }
       if (!this.#wroteAt.has(id)) {
         const seen = this.#reviewSeen.get(id);
-        const first = seen !== undefined && seen.digest === item.display_digest ? seen.at : now;
-        if (first === now) this.#reviewSeen.set(id, { digest: item.display_digest, at: now });
+        const first = seen !== undefined && sameServedDigest(seen.served, item) ? seen.at : now;
+        if (first === now) this.#reviewSeen.set(id, { served: item, at: now });
         const left = first + this.#othersWaitMs - now;
         if (left > 0) {
           this.#setTimeout(() => this.#autoSubmit(), left);
