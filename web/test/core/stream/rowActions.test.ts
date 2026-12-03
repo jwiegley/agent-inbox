@@ -239,23 +239,44 @@ describe("RowContractTests.swift", () => {
     expect(actions(poll({ options: [...some, option("6", "Six")] })).options).toEqual([shown("1", "One"), shown("3", "Three"), shown("4", "Four"), shown("5", "Five"), MORE]);
   });
 
-  // J82: a button answers only where a swipe would, under the very guards
-  // (mayAct, and an answerable question). A row that may not be answered by
-  // a swipe shows no option, and says why as it always did: by its `!`, its
-  // `needs the pane` mark, its `Positron item` title, its `queued` mark, its
-  // dimming, or the unreachable host's group it stands in.
-  it("theOptionButtonsAreWithheldByEveryGuardOfASwipesAnswer", () => {
+  // J82, and John's word of 2026-12-03 (a push approval's row listed its two options in plain words and gave no
+  // button for either; J123: a row never shows what he cannot act on): a button answers where a swipe would, under
+  // the very guards (mayAct, and an answerable question), and on a risky or protected item too, where a swipe and a
+  // key still answer nothing. Its button is the deliberate tap that the item's own screen takes, and says `danger`,
+  // by which it is drawn in the danger's outline. A row that no button may answer shows no option, and says why as
+  // it always did: by its `needs the pane` mark, its `Positron item` title, its `queued` mark, its dimming, or the
+  // unreachable host's group it stands in.
+  it("theOptionButtonsAreWithheldByEveryGuardOfASwipesAnswerButItsRisk", () => {
     const loadedPositron = atRisk(POSITRON, "routine", { withheld: false, ask: "Push?", options: [option("1", "Push"), option("2", "Hold")] });
     expect(actions(loadedPositron).options).toEqual([answer("1", "Push", "Push"), answer("2", "Hold", "Hold")]);
+    // The risky and the protected: each enabled option is a button that says `danger`, in the producer's order, the recommended one as it is
+    // marked; the swipe's edge has Open alone, with the full swipe on and off; and the row's buttons are those.
+    const danger = (key: string, label: string, recommended = false): RowAction => ({ type: "answer", key, title: label, label, recommended, danger: true });
+    const ofItsOptions = (of: Item): RowAction[] => of.options!.filter((one) => one.enabled).map((one) => danger(one.key, one.label ?? one.key, one.recommended));
+    const guarded: [string, Item, RowAction[]][] = [
+      ["risky", item(YESNO), [danger("1", "Yes"), danger("2", "No")]],
+      ["protected", atRisk("c17-poll", "protected"), ofItsOptions(poll())],
+      ["a protected Positron item, its text fetched", item(POSITRON, { withheld: false, ask: "Push?", options: [option("1", "Push")] }), [danger("1", "Push")]],
+    ];
+    expect(ofItsOptions(poll()).map((action) => (action.type === "answer" ? action.title : action.type))).toEqual(["File (2) only", "Both files \u2014 one migration", "Neither: leave caf\u00E9 as is"]);
+    for (const [name, one, buttons] of guarded) {
+      expect(one.risk.level, name).not.toBe("routine");
+      for (const fullSwipe of [true, false]) {
+        const a = rowActions(one, NO_MARKS, fullSwipe, false);
+        expect([a.options, a.leading, a.leadingFullSwipe, a.listed], name).toEqual([buttons, [OPEN], false, null]);
+        expect(rowButtons(a).options, name).toEqual(buttons);
+      }
+      // No key answers it from the list, a digit or Return.
+      expect(rowKeyAnswer(one, NO_MARKS, false, { type: "choose", index: 0 }), name).toBeNull();
+      // Under the guards of the device its buttons go as a routine item's do: its answer on its way, and its host out of reach.
+      for (const a of [rowActions(one, sending(one.id), true, false), rowActions(one, queued(one.id), true, false), rowActions(one, NO_MARKS, true, true)]) expect(a.options, name).toEqual([]);
+    }
     const withheld: [string, Item, LocalState, boolean][] = [
-      ["risky", item(YESNO), NO_MARKS, false],
-      ["protected", atRisk("c17-poll", "protected"), NO_MARKS, false],
       ["a level of risk this build does not know", atRisk("c17-poll", "critical"), NO_MARKS, false],
       ["answer at the terminal", marked("c17-poll", { needs_pane: "Needs the pane for now" }), NO_MARKS, false],
       ["a value this build does not know", poll({ source: "voice" }), NO_MARKS, false],
       ["a Positron item whose text is not fetched", atRisk(POSITRON, "routine"), NO_MARKS, false],
       ["the withheld form", withheldForm(poll()), NO_MARKS, false],
-      ["a protected Positron item, its text fetched", item(POSITRON, { withheld: false, ask: "Push?", options: [option("1", "Push")] }), NO_MARKS, false],
       ["on an unreachable host", poll(), NO_MARKS, true],
       ["its answer sending", poll(), sending(POLL_ID), false],
       ["its answer queued", poll(), queued(POLL_ID), false],
@@ -274,7 +295,7 @@ describe("RowContractTests.swift", () => {
         expect(rowButtons(a).options, name).toEqual([]);
       }
     }
-    // A button is there exactly where the swipe's edge has an answer, and a key answers (rowKeyAnswer).
+    // On every other row a button is there exactly where the swipe's edge has an answer, and a key answers (rowKeyAnswer).
     for (const one of [poll(), yesno(), loadedPositron, item(STEWARD), ...withheld.map(([, of]) => of)]) {
       const a = actions(one);
       expect([a.options.some((action) => action.type === "answer"), rowKeyAnswer(one, NO_MARKS, false, { type: "choose", index: 0 }) !== null], one.id)
@@ -324,8 +345,9 @@ describe("RowContractTests.swift", () => {
     // Where the options carry no reason of their own, the item's mark is the line.
     expect(actions(marked("c17-poll", { needs_pane: "Needs the pane for now" }, { options: [off("1", "A", null), off("2", null, null)] })).listed)
       .toEqual({ labels: ["A", "2"], more: false, reason: "Needs the pane for now" });
-    // A risky row answers nothing from the list: its options are listed, enabled as they are, and nothing needs saying but its `!`.
-    expect(actions(item(YESNO)).listed).toEqual({ labels: item(YESNO).options!.map((one) => one.label ?? one.key), more: false, reason: null });
+    // A risky row has a button for each of its options since 2026-12-03, and lists none; one whose answer is on its way lists them, as any row does.
+    expect([actions(item(YESNO)).listed, actions(item(YESNO), queued(item(YESNO).id)).listed])
+      .toEqual([null, { labels: item(YESNO).options!.map((one) => one.label ?? one.key), more: false, reason: null }]);
     // Mixed: the enabled as buttons, the disabled listed after them with their reason; four places in all, then More options, once.
     const mixed = actions(poll({ options: [option("1", "One"), off("2", "Two"), option("3", "Three"), off("4", "Four"), off("5", "Five")] }));
     expect([mixed.options.map((action) => (action.type === "answer" ? action.key : action.type)), mixed.listed]).toEqual([["1", "3"], { labels: ["Two", "Four"], more: true, reason: served }]);
