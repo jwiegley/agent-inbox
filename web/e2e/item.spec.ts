@@ -1256,3 +1256,68 @@ test("aNewItemsDepthStartsAtItsOwn", async ({ fresh, guard, browserName }) => {
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
   await takeSelectReports(guard, browserName, 1);
 });
+
+// How long the page lets an item's screen stand beside an Inbox that lists nothing before it clears the pane (INBOX_ZERO_CLEAR_MS of src/ui/App.tsx).
+const ZERO_CLEAR_MS = 1_500;
+
+// John, 2026-12-03: "When I respond to everything in the inbox and its cleared out, there should be nothing showing in the pane on the right.
+// Instead, I keep seeing the last thing displayed there with no way to make it go away." Beside the list, an item's screen that still stands
+// once the Inbox has emptied under it gives way to the stream's own route, whose pane is empty (58b301de). As first served the page did that for
+// every item's route at an empty Inbox, so that with nothing waiting a row of the Read list, a chat from the Fleet or an item by its link was
+// taken from him 1.5 s after he opened it. A screen opened while the Inbox is already empty stands.
+//
+// The Inbox is emptied for this profile alone, and hera's items are left as they are: from `hidden.on` every item hera serves it is one a
+// conductor says, which is no row of the Inbox (J125), the ones the page already holds served again so.
+test("aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item");
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+  const hidden = { on: false }, known = new Map<string, Record<string, unknown>>();
+  const theirs = (item: Record<string, unknown>): Record<string, unknown> => ({ ...item, asker: { ...objectOf(item["asker"]), conductor: "director" } });
+  const json = (route: Route, status: number, body: unknown): Promise<void> => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await fresh.route("**/v1/sync*", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const sync = objectOf(await response.json()), next = Number(sync["next"]);
+    const events = (Array.isArray(sync["events"]) ? sync["events"] as unknown[] : []).map((one) => objectOf(one));
+    for (const event of events) if (event["type"] === "item") known.set(String(objectOf(event["data"])["id"]), objectOf(event["data"]));
+    if (!hidden.on) return json(route, response.status(), sync);
+    const brought = new Set(events.filter((event) => event["type"] === "item").map((event) => String(objectOf(event["data"])["id"])));
+    const own = events.map((event) => (event["type"] === "item" ? { ...event, data: theirs(objectOf(event["data"])) } : event));
+    const again = [...known.values()].filter((item) => !brought.has(String(item["id"])))
+      .map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...theirs(item), rev: Number(item["rev"]) + 1, seq: next + 1 + place, context: null } }));
+    return json(route, response.status(), { ...sync, events: [...own, ...again] });
+  });
+  await fresh.route("**/v1/items/*", async (route) => {
+    if (route.request().method() !== "GET" || !hidden.on) return route.continue();
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const read = objectOf(await response.json());
+    return json(route, response.status(), read["item"] === undefined || read["item"] === null ? read : { ...read, item: theirs(objectOf(read["item"])) });
+  });
+  const { page } = await pairIn(fresh, uniqueName("zero"));
+  await openStream(page);
+  const item = page.getByTestId("item"), shown = page.locator('[data-testid="item"][data-item]');
+  const id = await openItem(page, "dev-menu");
+  const path = new URL(page.url()).pathname;
+  expect(path, "the item's own path").toMatch(ITEM_PATH);
+  await page.waitForTimeout(HAND_MS);
+
+  // The Inbox empties under the screen, by no press on the item: the pane is cleared, and the path is the stream's.
+  // The page asks hera anew when it comes back to the front.
+  hidden.on = true;
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  // The Inbox counts no row, and says its word alone (J133); the rows that stood are rows of what was, until a fresh open (J117).
+  await expect(page.getByTestId("stream-title")).toHaveText("Inbox", { timeout: ROW_WAIT_MS });
+  await expect(page.locator('[data-testid="row"][data-was="' + id + '"]'), "the row of what was").toHaveCount(1);
+  await expect(page).toHaveURL(STREAM_URL);
+  await expect(shown, "no item is shown beside the list").toHaveCount(0);
+
+  // The same item by its link, opened while the Inbox lists nothing: it stands, well past the time the clearing takes.
+  await page.goto(path);
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(3 * ZERO_CLEAR_MS);
+  expect(new URL(page.url()).pathname, "the path, three clearing times on").toBe(path);
+  await expect(item).toHaveAttribute("data-item", id);
+});
