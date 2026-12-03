@@ -794,10 +794,12 @@ describe("base.css", () => {
     // every state of a button, which has two, stands over them: under a pointer, pressed, armed and disabled an option is drawn as a button is.
     expectDecls(base, ":where(.panel-options) .btn", { "padding": "var(--s-3)", "border-color": "transparent", "border-radius": "0", "background-color": "transparent",
       "box-shadow": "inset 0 -1px 0 var(--line)" });
-    // The recommended option is not drawn as chosen: the soft fill across its line, under the page's ink, and its rule as every option's; the
-    // accent's whole fill is for an answer he has made. Under a pointer and pressed down it keeps the soft fill, over the buttons' own rules of
-    // those states, which would set the accent's fill under ink.
-    expectDecls(base, ":where(.panel-options) .btn--primary", { "background-color": "var(--accent-soft)", "color": "var(--text-strong)" });
+    // The recommended option is not drawn as chosen: no fill of its own, the page's ink, and its rule as every option's; it is told by its key's box
+    // and its star (item.css). The accent's whole fill is for an answer he has made, and a soft fill with no edge is no boundary of a control (the
+    // gallery's measure in the browser: 1.18:1). Under a pointer and pressed down it is drawn as any option, over the buttons' own rules of those
+    // states, which would set the accent's fill under ink. The sheet of every option has the same rules.
+    expectDecls(base, ":where(.panel-options) .btn--primary", { "background-color": "transparent", "color": "var(--text-strong)" });
+    expectDecls(base, ":where(.item-sheet-options) .btn--primary", { "background-color": "transparent", "color": "var(--text-strong)" });
     expect(decl(base, ":where(.panel-options) .btn--primary", "box-shadow")).toBeNull();
     expectDecls(base, ".panel-options .btn--primary:hover", { "background-color": "var(--accent-soft)" }, "(hover: hover)");
     expectDecls(base, ".panel-options .btn--primary:active:where(:not(:disabled))", { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" },

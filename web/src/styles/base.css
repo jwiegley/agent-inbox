@@ -1929,14 +1929,17 @@ time {
 }
 
 /* The recommended option is told by its star and by its key, whose box is
-   the accent's fill (item.css), and has the soft fill across its line and
-   no more: the accent's whole fill is for an answer he has made, and a line
-   that had it read as chosen already. Its words are the page's ink. Under a
-   pointer and pressed down it keeps the soft fill, where the recommended
-   act elsewhere keeps the accent's: these two rules stand over the
-   buttons' own of those states, which would set the accent under ink. */
+   the accent's fill (item.css), and its line is as every option's: the
+   accent's whole fill is for an answer he has made, and a line that had it
+   read as chosen already; and a soft fill alone, with no edge, is a
+   control's fill that the ground does not tell from itself (1.18:1, where
+   a control's edge is held to 3). Its words are the page's ink. Under a
+   pointer and pressed down it is drawn as any option is, where the
+   recommended act elsewhere keeps the accent's fill: these two rules stand
+   over the buttons' own of those states, which would set the accent under
+   ink. */
 :where(.panel-options) .btn--primary {
-  background-color: var(--accent-soft);
+  background-color: transparent;
   color: var(--text-strong);
 }
 
@@ -1979,7 +1982,7 @@ time {
 }
 
 :where(.item-sheet-options) .btn--primary {
-  background-color: var(--accent-soft);
+  background-color: transparent;
   color: var(--text-strong);
 }
 
