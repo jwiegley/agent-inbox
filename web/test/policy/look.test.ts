@@ -277,6 +277,33 @@ describe("the theme at the page's start (the look's addendum, 2.2)", () => {
   });
 });
 
+describe("the page's own face at the page's start (the Agenda look's plan, stage 1)", () => {
+  // Read from the text of main.tsx, as the theme's order is: the face is
+  // asked for before the database is opened, so that its wait runs beside
+  // the waits that are there already; and the root is marked, or not, after
+  // the theme and before the app is mounted, so that the first drawing has
+  // its face and no later one changes it. One ask and one wait: nothing of
+  // the page asks again, or marks the root later.
+  it("theFacesAreAskedForFirstAndWaitedOnBeforeTheMount", () => {
+    const main = readText("src/main.tsx");
+    const asked = main.indexOf("const faces = facesInTime(browserFaces(document), { setTimeout: setTimer, clearTimeout: clearTimer });");
+    const opened = main.indexOf("openDb(");
+    const themed = main.indexOf("await theme.start();");
+    const waited = main.indexOf("if (await faces) markBundled(document.documentElement);");
+    const mounted = main.indexOf("render(<App ");
+    expect(asked).toBeGreaterThan(-1);
+    expect(opened).toBeGreaterThan(asked);
+    expect(waited).toBeGreaterThan(themed);
+    expect(mounted).toBeGreaterThan(waited);
+    // Nothing stands between the wait and the mount but the line that says why.
+    expect(main.slice(waited, mounted).split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("//"))).toHaveLength(1);
+    for (const word of ["facesInTime(", "await faces", "markBundled("]) expect(main.split(word).length - 1, word).toBe(1);
+    // The mark is written by the page's start alone: no other file under src names the function or the attribute.
+    const others = listFiles("src").map((f) => "src/" + f).filter((f) => !["src/main.tsx", "src/fonts.ts", "src/styles/fonts.css"].includes(f));
+    for (const file of others) for (const word of ["markBundled", "data-faces"]) expect(readText(file).includes(word), file + " " + word).toBe(false);
+  });
+});
+
 describe("a page restored from the back-forward cache (the look's addendum, 12.1 row 3)", () => {
   // Read from the text of main.tsx: a `pageshow` whose `persisted` is true
   // tells the app it was hidden and then what the page is now, so that the

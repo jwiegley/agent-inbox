@@ -61,7 +61,12 @@ the three files together; `test/fonts.test.ts` holds the font and the licence to
 - The page asks for it as it starts and waits at most 300 ms before its first drawing (`src/fonts.ts`).
   A face that came in time is used for the whole of that page load; one that did not is not used on that
   load at all, and the page is whole in the fallback face that `fonts.css` matches to it. Text never
-  changes its face while it is on screen.
+  changes its face while it is on screen. `e2e/fonts.spec.ts` holds both cases in a browser.
+- The face is `font-display: optional`, and Firefox and WebKit hold that word to a wait of their own:
+  a face that has not come 100 ms after it was asked for is given up for that page, whatever the page
+  itself would still wait (seen in Playwright's builds of both, 2026-12-02). From the worker's cache or
+  the browser's the file comes well inside that; on a first visit it may not, and that load is the
+  fallback's.
 
 ## The fallback's numbers
 

@@ -1,7 +1,9 @@
 // The page's start, in the one order that holds (the design, 5.2, 6.1 and
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
 // the database; the theme John chose, on the root before anything of the app
-// is drawn (the look's addendum, 2.2); the holder of what the page shows now,
+// is drawn (the look's addendum, 2.2); the page's own face, asked for before
+// all of these and waited on, for a moment at most, just before the mount
+// (fonts.ts); the holder of what the page shows now,
 // which the app asks and the root fills (9.3); what keeps the worker's
 // registration, made further down, for the app's watch of updates; the app
 // over the browser's own network, clock and storage, its service worker,
@@ -29,6 +31,7 @@ import { openDb } from "./core/store/db";
 import { keepNavHidden, navHiddenKept } from "./core/store/navChoice";
 import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
+import { browserFaces, facesInTime, markBundled } from "./fonts";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
 import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, registerWorker, watchInput } from "./ports";
@@ -97,6 +100,10 @@ function clearTimer(id: unknown): void {
 // `policy` the one policy, which alone makes the worker's URL.
 async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<void> {
   const root = document.getElementById("app") ?? document.body;
+  // The page's own face is asked for now, so that its wait runs beside the
+  // database's and the theme's and is over, as a rule, before they are
+  // (fonts.ts): from here the face has FACES_WAIT_MS to come.
+  const faces = facesInTime(browserFaces(document), { setTimeout: setTimer, clearTimeout: clearTimer });
   let db: IDBDatabase;
   try {
     db = await openDb();
@@ -171,6 +178,8 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
 
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
+  // The face this load is drawn in is settled here, once: the root is marked only when the bundled face came in time, and a late one is used by nothing.
+  if (await faces) markBundled(document.documentElement);
   render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
   // A page restored from the back-forward cache was frozen with its stream,
