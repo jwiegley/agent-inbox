@@ -1399,6 +1399,47 @@ time {
   background-color: var(--scrim);
 }
 
+/* A sheet, its scrim and a menu fade in (J114, John's ruling of 2026-12-02:
+   "Sheets and menus fade in instead of flashing on"): each comes over --t-1
+   from nothing to its full strength, where the sheet and its scrim over the
+   whole page landed in one frame. It answers the press that opened it, and
+   is the coming alone: nothing slides or grows, and what goes, goes at
+   once. It is opted into, for a reader who has not asked for less motion.
+   An element has nothing to start a transition from in the frame it is
+   first drawn in, so the starting style gives each its nothing; and that
+   style is an element's first drawing's alone, so a sheet or a menu that is
+   drawn again while it stands, the same element, does not fade again. An
+   engine that knows no starting style draws them at once, as before; so
+   does this one for a reader who asked for less motion, where nothing names
+   a transition for the starting style to begin. */
+@media (prefers-reduced-motion: no-preference) {
+  .menu {
+    transition: opacity var(--t-1) var(--ease);
+  }
+
+  .sheet {
+    transition: opacity var(--t-1) var(--ease);
+  }
+
+  .sheet::backdrop {
+    transition: opacity var(--t-1) var(--ease);
+  }
+}
+
+@starting-style {
+  .menu {
+    opacity: 0;
+  }
+
+  .sheet {
+    opacity: 0;
+  }
+
+  .sheet::backdrop {
+    opacity: 0;
+  }
+}
+
 /* Its head: the title, and at its end the button that closes it. */
 .sheet-head {
   display: flex;
