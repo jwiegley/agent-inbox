@@ -165,7 +165,7 @@ import { armedKey, optionFor } from "../app/keyMap";
 import type { Armed, KeyAction } from "../app/keyMap";
 import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
-import { endOfStream, openAgain, tryingAgain } from "../lines";
+import { openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { REST_MS } from "../stream/stillness";
 import { cameBack, submitOnly } from "../stream/submits";
@@ -286,14 +286,6 @@ export function sheetStands(open: { kind: "reply" | "no-then-chat" | "condition"
     case "drop": return view.shown !== null;
     default: return true;
   }
-}
-
-// Whether the line a pass ended on leaves anything to review (S5.7): every
-// line but a clear stream's, which alone does not begin `End of stream`
-// (endLine of stream/pass.ts). The screen then offers Review, the way back to
-// the stream.
-export function leavesSomethingToReview(endLine: string | null): boolean {
-  return endLine !== null && endLine.startsWith(endOfStream);
 }
 
 // The header's first line in the parts a screen draws apart (S6.2): what

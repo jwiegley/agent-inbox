@@ -532,8 +532,11 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await page.waitForTimeout(ARMED_FOR_MS);
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   // Away and back, nothing is armed.
+  // The filter leaves the pass this one row: J ends it, and the pane shows no item and says no line of the end (J126, John's word of 2026-12-03: "If the
+  // inbox is empty, there should be no content on the right"; it read `End of stream \u00B7 1 skipped` there until then). K comes back from the end.
   await page.keyboard.press("j");
-  await expect(page.getByTestId("end-line")).toHaveText(/^End of stream \u00B7 1 skipped/);
+  await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
+  await expect(page.getByTestId("end-line")).toHaveCount(0);
   await page.keyboard.press("k");
   await expect(item).toHaveAttribute("data-item", id);
   await page.waitForTimeout(HAND_MS);

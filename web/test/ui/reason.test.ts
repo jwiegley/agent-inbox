@@ -18,6 +18,7 @@ import { describedBy, Reason, ReasonRoom } from "../../src/ui/look/Reason";
 import { PaneScreenDrawn } from "../../src/ui/side/PaneScreen";
 import { FilterForm } from "../../src/ui/stream/FilterSheet";
 import { fixture, readText } from "../support/node";
+import { h } from "preact";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -69,25 +70,28 @@ describe("why a control cannot be pressed", () => {
     expect(all(bar({ menu: itemMenu(item("c17-poll")) }), (el) => el.props["data-testid"] === "menu-reason")).toEqual([]);
   });
 
-  it("theDownChevronAndMoreNameTheLineThePassEndedOnWhileNoItemIsShown", () => {
+  // At a pass's end the down chevron and More cannot be pressed. They named the line the pass ended on as their reason while the
+  // pane drew that line; since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right") it
+  // draws none, and for some hours the two stood there disabled, saying no reason, over an empty pane. Beside the list the bar now
+  // holds what an empty detail's holds, the inspector's button alone: nothing he cannot press is drawn, so nothing owes a reason.
+  it("theBarOfAPassThatEndedBesideTheListHoldsTheInspectorsButtonAloneAndNothingThatCannotBePressed", () => {
     const bar = (over: Partial<Parameters<typeof ItemBar>[0]> = {}): Node[] => expand(ItemBar({ position: null, onBack: nothing, onPane: null, onPrevious: nothing,
       onNext: null, menu: [], menuOpen: false, onMenu: nothing, busy: false, onAct: nothing, ...over }));
-    const ended = bar({ idleReason: "item-end-line" });
-    expect(["item-next", "item-menu"].map((id) => [byTestId(ended, id).props.disabled, byTestId(ended, id).props["aria-describedby"]])).toEqual([[true, "item-end-line"], [true, "item-end-line"]]);
-    // The up chevron can be pressed, and names nothing; and with an item on screen neither of the two does.
-    expect(byTestId(ended, "item-prev").props["aria-describedby"]).toBeUndefined();
-    const shown = bar({ idleReason: "item-end-line", onNext: nothing, menu: itemMenu(item("c17-poll")), position: "3 of 44" });
-    expect(["item-next", "item-menu"].map((id) => byTestId(shown, id).props["aria-describedby"])).toEqual([undefined, undefined]);
-    // A screen that draws no such line gives none, and the controls name none.
-    expect(["item-next", "item-menu"].map((id) => byTestId(bar(), id).props["aria-describedby"])).toEqual([undefined, undefined]);
-    // The screen gives the id of the line it draws where the pass ended, and only while it draws it. Since J126 (John's word of
-    // 2026-12-03: "If the inbox is empty, there should be no content on the right") it draws none, by the one constant the line and
-    // the reason both read: so the bar is handed no line to name, where it was handed the id of a line that was no longer there.
+    const toggle = h("button", { "data-testid": "inspector-toggle" });
+    const [ended] = bar({ ended: true, inspector: toggle, position: "3 of 44" }) as [El];
+    expect([ended.tag, ended.props.class, (ended.children as El[]).map((part) => [part.tag, part.props.class])]).toEqual(["header", "bar", [["div", "bar-actions"]]]);
+    expect(all([ended], (el) => typeof el.props["data-testid"] === "string").map((el) => el.props["data-testid"])).toEqual(["inspector-toggle"]);
+    // A pass that goes on, and one that ended in one pane, where the bar's Back is the way out: the whole bar, its two controls disabled with no item and naming nothing.
+    const whole = bar({ inspector: toggle });
+    expect(["item-back", "item-prev", "item-next", "item-menu"].map((id) => [byTestId(whole, id).props.disabled, byTestId(whole, id).props["aria-describedby"]]))
+      .toEqual([[undefined, undefined], [undefined, undefined], [true, undefined], [true, undefined]]);
+    // The screen says the pass has ended beside the list by the line the model holds for it, which it draws no more, and by no other mark.
     const screen = readText("src/ui/item/ItemScreen.tsx");
-    expect(screen).toContain("const NOTHING_AT_THE_END: boolean = false;");
-    expect(screen).toContain("idleReason={NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}");
-    expect(screen).toContain('<p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>');
-    expect(screen).toContain("{NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves && (");
+    expect(screen).toContain("const ended = screen === null && (view?.endLine ?? null) !== null && !leaves && props.single !== true;");
+    expect(screen).toContain("        ended={ended}\n");
+    expect(screen).not.toMatch(/end-line|end-review|item-end|END_LINE_ID|NOTHING_AT_THE_END|leavesSomethingToReview|idleReason/);
+    expect(readText("src/ui/item/ItemBar.tsx")).toContain('if (props.ended === true) return <header class="bar"><div class="bar-actions">{props.inspector}</div></header>;');
+    expect(readText("src/styles/item.css")).not.toContain("item-end");
   });
 
   it("aPartOfTheFilterWithNothingToChooseSaysSoOnItsNamesLine", () => {

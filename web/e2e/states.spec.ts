@@ -834,7 +834,7 @@ test("aQuestionMarkedReadLeavesAndThePassEndsOnNoLine", async ({ page, guard, br
     // The screen goes on from the question at his Mark read (J104): the down chevron skips each question that is left, to the end of the pass.
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the question marked read").toHaveCount(0);
     await expect(item, "another question is shown").toHaveAttribute("data-item", /./);
-    for (let skips = 0; skips < 40 && (await end.count()) === 0; skips += 1) {
+    for (let skips = 0; skips < 40 && (await page.getByTestId("item-next").count()) > 0; skips += 1) {
       const shown = (await item.count()) === 0 ? null : await item.getAttribute("data-item");
       if (shown === null) break;
       await page.getByTestId("item-next").click();

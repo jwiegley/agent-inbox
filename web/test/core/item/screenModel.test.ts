@@ -21,7 +21,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import { ItemCopies } from "../../../src/core/item/copies";
-import { ItemScreenModel, leavesSomethingToReview, sheetStands } from "../../../src/core/item/screenModel";
+import { ItemScreenModel, sheetStands } from "../../../src/core/item/screenModel";
 import { ConditionSheet, TextSheet } from "../../../src/core/item/sheets";
 import { ItemOver } from "../../../src/core/item/over";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -752,7 +752,6 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().position, m.view.get().ahead]).toEqual([PERMISSION, "2 of 3", NOTICE]);
     m.skip(); m.skip();
     expect([m.view.get().id, m.view.get().screen, m.view.get().endLine]).toEqual([null, null, "End of stream \u00B7 3 skipped"]);
-    expect(leavesSomethingToReview(m.view.get().endLine)).toBe(true);
     // The up chevron comes back from the end, to the order's last.
     m.previous();
     expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
