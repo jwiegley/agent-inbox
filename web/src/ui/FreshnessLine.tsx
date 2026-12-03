@@ -17,13 +17,18 @@
 // open, and the line is the plain element it was. Either says, for the
 // sheet and a test, how many of the device's alarms stand and whether an
 // update is ready, which its segments say in words.
+//
+// In the bar of an item's page and of a chat's, in one column (J116, John's
+// ruling of 2026-12-02: "the freshness state moves into the top bar as a dot
+// and a word"), the same control draws its dot and the line's first word,
+// and is named by the whole line.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { routePath } from "../core/app/routes";
 import { updateIsReady } from "../core/health/controls";
-import { connectionSegment, freshnessParts, freshnessSegments } from "../core/stream/freshness";
+import { connectionSegment, freshnessName, freshnessParts, freshnessSegments, freshnessWord } from "../core/stream/freshness";
 import type { Segment } from "../core/stream/freshness";
 import { signalOf } from "./cells";
 
@@ -46,6 +51,10 @@ export interface FreshnessProps {
   // anchor that opens Health; not given, as on a pairing screen, it opens
   // nothing.
   onOpen?: (event: MouseEvent) => void;
+  // The line as a bar's end holds it (J116), on a phone's item page, where no
+  // room is kept for the line under the bar: the dot and the first segment's
+  // word, and the whole line as the control's name.
+  bar?: boolean;
 }
 
 // What the line draws: the dot, which says nothing to a reader of the page,
@@ -55,8 +64,23 @@ export interface FreshnessProps {
 // the line opens Health its element is itself the anchor, with no element
 // about it: the sheets select the line as a pane's own child. It calls no
 // hook, so that it is drawn the same wherever it is called.
-export function Freshness({ state, line, rest, alarms, update, onOpen }: FreshnessProps): VNode {
-  const parts = (
+export function Freshness({ state, line, rest, alarms, update, onOpen, bar }: FreshnessProps): VNode {
+  // In a bar's end: the same control, the anchor that opens Health, under the
+  // same name, which is the whole line as its segments read one after
+  // another; and of it the dot and one word are drawn, the dot alone where
+  // the line begins with no one word (freshnessWord). The dot is drawn in
+  // every state there, so that the control is never empty. The line's other
+  // segments stand whole on the list's page and on Health. Only a line that
+  // opens Health is drawn so: one that opens nothing is no control, and has
+  // no name but its words.
+  const inBar = bar === true && onOpen !== undefined;
+  const word = freshnessWord(line), name = freshnessName(line, rest ?? []);
+  const parts = inBar ? (
+    <>
+      <span class="freshness-dot" aria-hidden="true" />
+      {word !== null && <span class="freshness-seg">{word}</span>}
+    </>
+  ) : (
     <>
       {state !== "unpaired" && <span class="freshness-dot" aria-hidden="true" />}
       <span class="freshness-seg">{line}</span>
@@ -67,7 +91,8 @@ export function Freshness({ state, line, rest, alarms, update, onOpen }: Freshne
   );
   if (onOpen === undefined) return <div class="freshness" data-testid="freshness" data-state={state} data-alarms={alarms} data-update={update}>{parts}</div>;
   return (
-    <a class="freshness" data-testid="freshness" data-state={state} data-alarms={alarms} data-update={update} href={routePath({ name: "health" })} onClick={onOpen}>
+    <a class={inBar ? "freshness freshness--bar" : "freshness"} data-testid="freshness" data-state={state} data-alarms={alarms} data-update={update} href={routePath({ name: "health" })}
+      aria-label={inBar ? name : undefined} onClick={onOpen}>
       {parts}
     </a>
   );
@@ -81,9 +106,11 @@ export interface FreshnessLineProps {
   timeZone: string;
   // A click on the line, where the line opens Health: on a paired page. Not given on a pairing screen.
   onOpen?: (event: MouseEvent) => void;
+  // The line as a bar's end holds it: its dot and one word (Freshness, `bar`).
+  bar?: boolean;
 }
 
-export function FreshnessLine({ app, now, timeZone, onOpen }: FreshnessLineProps) {
+export function FreshnessLine({ app, now, timeZone, onOpen, bar }: FreshnessLineProps) {
   const at = useSignal(now());
   useEffect(() => {
     const tick = window.setInterval(() => {
@@ -102,6 +129,6 @@ export function FreshnessLine({ app, now, timeZone, onOpen }: FreshnessLineProps
   // The first segment is the connection's, whatever it reads; the others follow it, each after its joint.
   return (
     <Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)}
-      alarms={alarms} update={update} onOpen={onOpen} />
+      alarms={alarms} update={update} onOpen={onOpen} bar={bar} />
   );
 }

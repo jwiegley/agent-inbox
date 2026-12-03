@@ -12,6 +12,7 @@
 // they draw is read from their text. How they are laid out is the sheet's,
 // and test/policy/sheets.test.ts's.
 import { h } from "preact";
+import type { ComponentChildren } from "preact";
 import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
@@ -298,6 +299,7 @@ describe("the frame (3.2)", () => {
       }
     }
     // A whole pane is handed the band with what is pinned: an item's screen, a side screen and the review draw it, and their own sheets put it at their foot.
+    // In one column an item's screen is handed no room for the freshness line among them (J116; anItemsPageInOneColumnIsHandedTheLinesRoomApart, below).
     const screen = (pinned: unknown): unknown => h("div", { "data-testid": "whole" }, pinned as never);
     for (const [route, more] of [[{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }], [{ name: "stream" }, { side: screen }],
       [{ name: "health" }, { review: screen }]] as const) {
@@ -305,7 +307,8 @@ describe("the frame (3.2)", () => {
         const panes = drawn(layout, route, more);
         const detail = byTestId(panes, "detail");
         expect(parts(detail), layout + " " + route.name).toEqual(["whole"]);
-        expect(parts(byTestId([detail], "whole")), layout + " " + route.name).toEqual(layout === "one" ? ["freshness-room", "laid-over", "foot-band"] : ["foot-band"]);
+        expect(parts(byTestId([detail], "whole")), layout + " " + route.name)
+          .toEqual(layout !== "one" ? ["foot-band"] : route.name === "item" ? ["laid-over", "foot-band"] : ["freshness-room", "laid-over", "foot-band"]);
         expect(bands(panes).map(holds), layout + " " + route.name).toEqual([["stream-line", "strip"]]);
         expect([all(panes, (el) => el.props["data-testid"] === "strip").length, all(panes, (el) => el.props["data-testid"] === "stream-line").length], layout + " " + route.name).toEqual([1, 1]);
       }
@@ -324,13 +327,24 @@ describe("the frame (3.2)", () => {
   // pane's scroller. The notice stood in that part until J95, and is the
   // foot band's. The list's pane has the two lines as its own parts, which
   // the sheet lays out itself, and from 700 a detail is handed neither.
+  //
+  // An item's screen is handed the room apart, as a second thing (J116,
+  // John's ruling of 2026-12-02: "On an item page the tab bar is not drawn
+  // ... and the freshness state moves into the top bar as a dot and a
+  // word"): its own page and a chat's draw no room, and it puts the room
+  // before what is pinned only around a side screen that stands over the
+  // item, which is what the screen of this test does with it
+  // (anItemsPageInOneColumnIsHandedTheLinesRoomApart, below, holds the page
+  // that draws none).
   it("inADetailsOnePaneTheFreshnessLineHasARoomAndAFailedPairingsLineIsLaidOverTheScroller", () => {
     const strip = h("div", { "class": "strip", "data-testid": "strip" });
     const drawn = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, ...more })) as El[];
     const named = (nodes: El[], name: string): El[] => all(nodes, (el) => el.props.class === name);
     const screen = (pinned: unknown): unknown => h("div", { "data-testid": "whole" }, pinned as never);
+    // The item's screen under a side screen: the room, then what is pinned (ItemScreen.tsx, `covering`).
+    const covered = (pinned: unknown, room: unknown): unknown => h("div", { "data-testid": "whole" }, room as never, pinned as never);
     const failed = h(PairFailed, { line: FAILED });
-    const details = [[{ name: "settings" }, {}], [{ name: "health" }, {}], [{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }],
+    const details = [[{ name: "settings" }, {}], [{ name: "health" }, {}], [{ name: "item", tag: "0123456789abcdef" }, { item: covered }], [{ name: "fleet" }, { side: screen }],
       [{ name: "stream" }, { side: screen }], [{ name: "health" }, { review: screen }]] as const;
     for (const [route, more] of details) {
       const about = route.name + " " + Object.keys(more).join("");
@@ -366,6 +380,40 @@ describe("the frame (3.2)", () => {
       expect([named(one, "freshness-room"), named(one, "laid-over")], route.name).toEqual([[], []]);
       expect(one.map(parts), route.name).toEqual([["bar", "freshness", "quote failed", "scroll", "foot-band"]]);
     }
+  });
+
+  // J116: in one column an item's screen is handed, as what it pins under
+  // its bar, the part laid over the scroller and the foot band, and no room
+  // for the freshness line; and the room apart, the one part with the class
+  // and the line the app handed, which a screen that draws its own page
+  // leaves undrawn. Beside a list it is handed the band alone and no room:
+  // the list has the line.
+  it("anItemsPageInOneColumnIsHandedTheLinesRoomApart", () => {
+    const strip = h("div", { "class": "strip", "data-testid": "strip" });
+    const route: Route = { name: "item", tag: "0123456789abcdef" };
+    const handed: ComponentChildren[][] = [];
+    const screen = (...given: ComponentChildren[]): ComponentChildren => {
+      handed.push(given);
+      return h("div", { "data-testid": "whole" }, given[0]);
+    };
+    const one = expand(Frame({ notices, layout: "one", route, freshness: line, strip, item: screen })) as El[];
+    expect(one.map(parts)).toEqual([["whole"]]);
+    expect(parts(byTestId(one, "whole"))).toEqual(["laid-over", "foot-band"]);
+    expect([all(one, (el) => el.props.class === "freshness-room"), all(one, (el) => el.props["data-testid"] === "freshness")]).toEqual([[], []]);
+    expect(handed).toHaveLength(1);
+    const [room] = expand(handed[0]![1] as never) as [El];
+    expect([room.tag, room.props, (room.children as El[]).map((child) => child.props["data-testid"])]).toEqual(["div", { class: "freshness-room" }, ["freshness"]]);
+    for (const layout of ["two", "three"] as const) {
+      handed.length = 0;
+      const wide = expand(Frame({ notices, layout, route, freshness: line, strip, item: screen })) as El[];
+      expect(parts(byTestId(wide, "whole")), layout).toEqual(["foot-band"]);
+      expect(handed.map((given) => given.length), layout).toEqual([1]);
+    }
+    // The frame's own source: the item's page alone is handed so, in one column, and every other whole pane the room with what is pinned.
+    const frame = readText("src/ui/Frame.tsx");
+    expect(frame).toContain('if (route.name === "item" && typeof item === "function") return wholePane((under) => item(under, room), <>{laidOver}{band}</>);');
+    expect(frame).toContain("if (whole !== null) return wholePane(whole, <>{overADetail}{band}</>);");
+    expect(frame.match(/item\(under, room\)/g)).toHaveLength(1);
   });
 
   it("theListsBarHoldsTheRootsHeadingAndTheOthersAreEmpty", () => {
@@ -617,6 +665,50 @@ describe("the freshness line (4.10)", () => {
     expect([unpaired.props["data-state"], textOf(unpaired)]).toEqual(["unpaired", "This browser is not paired."]);
     expect((unpaired.children as El[]).map((child) => child.props.class)).toEqual(["freshness-seg"]);
     expect(all([unpaired], (el) => el.props.class === "freshness-dot")).toEqual([]);
+  });
+
+  // J116 (John's ruling of 2026-12-02: on a phone's item page "the freshness
+  // state moves into the top bar as a dot and a word"). In a bar the line is
+  // the control it was, the anchor to Health with the line's test id and
+  // what it says of its state, and of the line it draws the dot and the
+  // first segment's word; its name is the whole line, as its segments read
+  // one after another on the list's page. A line that begins with no one
+  // word, a fault's, has the dot alone, and a dot in every state, so that
+  // the control is never empty. A line that opens nothing is no control,
+  // and is drawn whole whatever is asked.
+  it("inABarTheLineIsItsDotAndOneWordUnderTheWholeLineAsItsName", () => {
+    const segments: Segment[] = [{ kind: "connection", text: "Live \u00B7 synced 4 s ago" }, { kind: "alarms", text: "1 alarm" }, { kind: "toCheck", text: "1 to check" }];
+    const [first, ...rest] = freshnessParts(segments);
+    const clicks: unknown[] = [];
+    const onOpen = (event: unknown): void => void clicks.push(event);
+    const [live] = expand(Freshness({ state: "live", line: first!.text, rest, alarms: 1, update: "current", onOpen, bar: true })) as [El];
+    expect([live.tag, live.props.class, live.props["data-testid"], live.props["data-state"], live.props.href, live.props["data-alarms"], live.props["data-update"]])
+      .toEqual(["a", "freshness freshness--bar", "freshness", "live", "/health", 1, "current"]);
+    expect((live.children as El[]).map((child) => [child.tag, child.props.class, child.props["aria-hidden"], textOf(child)])).toEqual([
+      ["span", "freshness-dot", "true", ""], ["span", "freshness-seg", undefined, "Live"]]);
+    expect(live.props["aria-label"]).toBe("Live \u00B7 synced 4 s ago \u00B7 1 alarm \u00B7 1 to check");
+    expect(live.props["aria-label"]).toBe(freshnessText(segments));
+    const event = { button: 0 };
+    (live.props.onClick as (event: unknown) => void)(event);
+    expect(clicks).toEqual([event]);
+    // The same line on the list's page is named by its own words, the same ones, and has no name beside them.
+    const [whole] = expand(Freshness({ state: "live", line: first!.text, rest, onOpen })) as [El];
+    expect([whole.props.class, textOf(whole), whole.props["aria-label"]]).toEqual(["freshness", freshnessText(segments), undefined]);
+    // Offline, with the time of the last sync or alone: the word.
+    for (const line of ["Offline \u00B7 last synced 14:02", "Offline"]) {
+      const [off] = expand(Freshness({ state: "offline", line, onOpen, bar: true })) as [El];
+      expect([off.props["data-state"], (off.children as El[]).map((child) => [child.props.class, textOf(child)]), off.props["aria-label"]], line)
+        .toEqual(["offline", [["freshness-dot", ""], ["freshness-seg", "Offline"]], line]);
+    }
+    // A line that is a sentence, the clock's, a fault's and hera's refusal, and an unpaired browser's: the dot alone, and the sentence as the name.
+    for (const [state, line] of [["backoff", "This device's clock differs from hera's by more than a minute."], ["unpaired", "This browser is not paired."]] as const) {
+      const [fault] = expand(Freshness({ state, line, onOpen, bar: true })) as [El];
+      expect([fault.tag, fault.props.class, (fault.children as El[]).map((child) => child.props.class), fault.props["aria-label"]], state)
+        .toEqual(["a", "freshness freshness--bar", ["freshness-dot"], line]);
+    }
+    // With no hand to open Health it is the line it was, whole.
+    const [plain] = expand(Freshness({ state: "live", line: first!.text, rest, bar: true })) as [El];
+    expect([plain.tag, plain.props.class, textOf(plain), "aria-label" in plain.props]).toEqual(["div", "freshness", freshnessText(segments), false]);
   });
 
   // The line that ticks draws through the one above, with the words core/
@@ -891,11 +983,37 @@ describe("the app's root (3.2, 4.15)", () => {
 
   // The freshness line is the frame's on a paired page, and the pairing
   // screen's otherwise, which places it at its top: once, wherever it is.
+  // And once more as the bar of an item's page holds it in one column, its
+  // dot and one word (J116), which the item's screen is handed for its bar
+  // and a chat's: there the frame hands that screen no room for the line.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
     expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
-    expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
+    expect(shell).toContain('const single = layout.value === "one";');
+    expect(shell).toContain("const status = framed && single && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={openHealth} bar />;");
+    expect(shell.match(/<FreshnessLine /g)).toHaveLength(2);
+    expect(shell.match(/status=\{status\}/g)).toHaveLength(1);
+    expect(shell).toContain("pinned={pinned} room={room} status={status} keys={itemKeys}");
+  });
+
+  // J116 (John's ruling of 2026-12-02: "On an item page the tab bar is not
+  // drawn (Back returns to the list, where it is)"). The root says that an
+  // item's page is in front, `data-pushed`, in one column, on the item's
+  // route, while the item's screen is drawn there, which has Back in its bar
+  // and a chat's the same, and no side screen stands over it: a side screen
+  // is the one every route draws, with the navigation under it. The sheet
+  // draws no navigation under a root that says so (sheets.test.ts).
+  it("theRootSaysThatAnItemsPageIsInFrontInOneColumn", () => {
+    expect(shell).toContain('const pushed = single && shown === "item" && item !== false && top === null;');
+    expect(shell).toContain("const top = sideScreenOf(entry.value);");
+    expect(shell.match(/data-pushed=/g)).toHaveLength(1);
+    expect(shell).toContain('data-pushed={pushed ? "true" : undefined}>');
+    // The item's screen is drawn only on a paired page with a session, and is the one thing the frame draws on that route in one column.
+    expect(shell).toContain("const item = framed && session !== null && beganTag !== null && ((pinned: ComponentChildren, room?: ComponentChildren) => (");
+    // Each screen it stands for has Back in its bar, always: the item's and the chat's.
+    expect(readText("src/ui/item/ItemBar.tsx")).toContain('<Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="item-back" onClick={props.onBack} />');
+    expect(readText("src/ui/chat/ChatBar.tsx")).toContain('<Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="chat-back" onClick={onBack} />');
   });
 
   // The pairing screen is the root's own child and its own scroller (.pair):

@@ -196,6 +196,25 @@ time {
   display: none;
 }
 
+/* Nor on an item's page in one column (J116, the owner's ruling of
+   2026-12-02: "On an item page the tab bar is not drawn (Back returns to the
+   list, where it is)"), which the root says of the item's own screen and of
+   a chat's, in front, and of no other. The foot band is then the page's last
+   part and takes the bottom inset that the navigation took (--inset-band,
+   below); under an open keyboard, which covers the home indicator, none. So
+   the inset is added once there too. The root says so in one column alone. */
+.app[data-pushed="true"] > .nav {
+  display: none;
+}
+
+.app[data-pushed="true"] {
+  --inset-band: env(safe-area-inset-bottom);
+}
+
+:root[data-keyboard="open"] .app[data-pushed="true"] {
+  --inset-band: 0px;
+}
+
 /* The brand: the mark, and beside it the name. Where it is drawn it is as tall as a bar. */
 .nav-brand {
   display: none;
@@ -641,6 +660,42 @@ time {
 /* The alarms' segment. */
 .freshness-seg[data-kind="alarm"] {
   color: var(--danger);
+}
+
+/* The line in a bar's end (J116, the owner's ruling of 2026-12-02: on an
+   item's page "the freshness state moves into the top bar as a dot and a
+   word"): in one column, in the bar of an item's page and of a chat's, the
+   line's dot over its first word, as an entry of the navigation has its
+   icon over its label, and the control that opens Health still, under the
+   whole line as its name. It is a control's least size each way and no
+   wider, whatever it says, `Live` or `Offline` or, with its dot alone, a
+   line that begins with no one word: so the bar's other parts keep their
+   places when the line changes, and the item's place in the stream keeps
+   the room that is left it. Beside the dot the word would need more than
+   that width, and the bar of a phone 390 wide has no more to give: at a
+   control's width, and with the actions' closer gap below, it leaves a
+   place of two digits each side, `12 of 12`, its room from a width of 383
+   (measured in WebKit; e2e/pushed.spec.ts holds it at 390). */
+.freshness--bar {
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s-2);
+  width: 2.75rem;
+  padding: 0;
+  font-size: var(--fs-1);
+}
+
+.freshness--bar > .freshness-seg {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The actions of the bar that holds it stand closer by a step, which is the
+   room the item's place needs beside five controls at a phone's width. */
+.app[data-pushed="true"] .bar-actions {
+  gap: var(--s-1);
 }
 
 /* The cover (4.15): one opaque element over everything, with the mark at its
@@ -1610,13 +1665,16 @@ time {
    comes for a moment and goes again is drawn, on every screen. It is the
    last part of the pane that has it, under the scroller and under whatever
    a screen pins at its own foot, an item's panel, a chat's composer, a
-   detail's buttons; under 700 the navigation stands under it. Its room is
+   detail's buttons; under 700 the navigation stands under it, but under an
+   item's page (J116). Its room is
    one height always, with a line or without, the undo strip at its tallest:
    its padding, a control's least height, the space under it and the bar of
    the hold. So nothing above it moves when a line comes, steps or goes, no
    line is ever laid over a place where a control of a screen can stand, and
    the band itself is where it was on the screen before, whatever the screen
-   holds. The notice line and the undo strip stand in its one cell. The
+   holds; but under an item's page in one column, which has no navigation
+   under it (J116), it stands at the page's foot, lower than on a root's
+   page by the navigation's height, and of the same height. The notice line and the undo strip stand in its one cell. The
    notice lies over a strip that offers no Undo, for the notice's own time;
    while a strip offers its Undo the notice waits, and is shown once the
    Undo has gone (core/notice.ts), so the Undo is never covered. A

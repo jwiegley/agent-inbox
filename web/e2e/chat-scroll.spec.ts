@@ -1078,11 +1078,13 @@ test("theUndoStripMovesNoSendAgainOfTheList", async ({ fresh }, info) => {
 // pane, over the chat, and each took a row of the chat's grid there: the notice's coming took its height from the
 // list, whose every message, with Undo and Send again under John's own, then stood elsewhere under the finger, and
 // so did a freshness line whose words wrapped. Task 17 laid the notice over the top of the list; since J95 it
-// stands in the foot band, under the chat's bottom, and the freshness line keeps a row of one height, over which a line that wraps lies. The stage is dev-menu's
+// stands in the foot band, under the chat's bottom, and the freshness line kept a row of one height, over which a
+// line that wrapped lay; since J116 a chat's page has no such row, and the line is its dot and one word in the bar's
+// end, a control of one size. The stage is dev-menu's
 // chat, long and at its end, with the session's question pinned over the composer: Chat about this on that
 // question, which in the session's own chat opens nothing, is refused by the test in hera's own form, whose line
 // the page shows as its passing notice for 2 s; and the page's syncs are given a health that says the scanner
-// silent and the notifications down, by which the freshness line gains two segments and wraps. The list's box and
+// silent and the notifications down, by which the freshness line gains two segments, in its name. The list's box and
 // its last message's are read before, while and after each line stands.
 test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
   test.skip(!isPhone(info), "the phone projects: one pane, in which the lines stand over the chat");
@@ -1121,19 +1123,24 @@ test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
     expect(seen.responses("POST", "/v1/items/" + menu + "/chat").map((answer) => answer.status), "the one Chat, which the test refused").toEqual([CHAT_REFUSED.status]);
     await expect(list).toHaveAttribute("data-at-end", "true");
 
-    // The freshness line: two segments more, and its words wrap. The page does not hear its stream throughout,
+    // The freshness line: two segments more. On a chat's page the line is its dot and one word in the bar's end
+    // (J116, John's ruling of 2026-12-02), a control of one size whatever the line says: the segments are said in
+    // its name and drawn nowhere, and its box is the one it had. The page does not hear its stream throughout,
     // which the chat's bottom says of itself in each of the three readings.
     const line = await unheardFreshness(page);
     try {
-      const short = await standsAtRest(page, watched);
+      const drawn = page.getByTestId("freshness");
+      await expect(drawn).toHaveText("Offline");
+      const short = await standsAtRest(page, watched), shortBox = await drawn.boundingBox();
       await line.longer();
-      await expect(page.getByTestId("freshness")).toContainText(SCANNER_SILENT);
+      await expect(drawn).toHaveAttribute("aria-label", new RegExp(SCANNER_SILENT));
+      await expect(drawn, "the bar draws the line's first word and no more").toHaveText("Offline");
       const long = await standsAtRest(page, watched);
-      expect(long.freshnessHeight, "the line's words wrap: it is drawn taller than its one line, of " + JSON.stringify([short, long])).toBeGreaterThan(short.freshnessHeight);
+      expect([long.freshnessHeight, await drawn.boundingBox()], "the line's control stands as it stood with two segments more, of " + JSON.stringify([short, long])).toEqual([short.freshnessHeight, shortBox]);
       expect(movedSince(short, long), "what moved as the freshness line grew, from " + JSON.stringify(short)).toEqual([]);
       await line.shorter();
       const again = await standsAtRest(page, watched);
-      expect(again.freshnessHeight, "the line is one line again").toBe(short.freshnessHeight);
+      expect([again.freshnessHeight, await drawn.boundingBox()], "and with the two gone").toEqual([short.freshnessHeight, shortBox]);
       expect(movedSince(short, again), "what moved as the freshness line shrank, from " + JSON.stringify(short)).toEqual([]);
     } finally {
       await line.end();
@@ -1163,12 +1170,15 @@ test("theChatIsLaidOutAtTheThreeWidths", async ({ fresh }, info) => {
     return size;
   };
   if (isPhone(info)) {
-    // One column: the chat is the window's whole above the bottom navigation, which the look draws across the foot
-    // of every screen of this layout (the look-and-feel addendum, 3.1), and the stream is not drawn.
+    // One column: the chat is the window's whole, and the stream is not drawn. The bottom navigation, which the look
+    // draws across the foot of every root's screen of this layout (the look-and-feel addendum, 3.1), is not drawn
+    // under a chat's page nor under an item's (J116, John's ruling of 2026-12-02: "On an item page the tab bar is not
+    // drawn (Back returns to the list, where it is)"); the chat's own Back stands in its bar.
     const size = await laidOut("one");
-    const nav = await box(page.getByTestId("nav"));
-    expect(nav.y + nav.height, "the navigation's foot is the window's").toBe(size.height);
-    expect(await box(chat)).toEqual({ x: 0, y: 0, width: size.width, height: nav.y });
+    await expect(app).toHaveAttribute("data-pushed", "true");
+    await expect(page.getByTestId("nav")).toBeHidden();
+    await expect(page.getByTestId("chat-back")).toBeVisible();
+    expect(await box(chat)).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
     await expect(page.getByTestId("stream")).toHaveCount(0);
     await expect(page.getByTestId("list")).toHaveCount(0);
     await expect(page.getByTestId("sidebar")).toHaveCount(0);

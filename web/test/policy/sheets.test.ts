@@ -1041,6 +1041,44 @@ describe("base.css", () => {
     expect(order.indexOf('.app[data-nav="hidden"] > .nav@' + TWO)).toBeGreaterThan(order.indexOf(':root[data-keyboard="open"] .nav@' + TWO));
   });
 
+  // An item's page in one column (J116, John's ruling of 2026-12-02: "On an
+  // item page the tab bar is not drawn (Back returns to the list, where it
+  // is) and the freshness state moves into the top bar as a dot and a
+  // word"). Under a root that says an item's page is in front the
+  // navigation is not drawn; the foot band, the page's last part then, takes
+  // the bottom inset the navigation took, and none under an open keyboard,
+  // as the navigation's going leaves it on every other page; and the band's
+  // own rule is what it was, its height with it (J95). The root says so in
+  // one column alone (look.test.ts), so no rule here stands under a
+  // condition. The line in the bar is the line's own element with one class
+  // more: its dot over its word, a control's least size each way and no
+  // wider whatever it says, so that the bar's other parts keep their places
+  // when the line changes; and the bar's actions stand a step closer there,
+  // which is the room the item's place in the stream needs beside them at a
+  // phone's width (e2e/pushed.spec.ts measures it).
+  it("anItemsPageInOneColumnHasNoNavigationUnderItAndItsBarHoldsTheLinesDotAndWord", () => {
+    const all = rules(base);
+    expect(all.filter((rule) => rule.selector.includes("data-pushed")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      ['.app[data-pushed="true"] > .nav', null, { "display": "none" }],
+      ['.app[data-pushed="true"]', null, { "--inset-band": "env(safe-area-inset-bottom)" }],
+      [':root[data-keyboard="open"] .app[data-pushed="true"]', null, { "--inset-band": "0px" }],
+      ['.app[data-pushed="true"] .bar-actions', null, { "gap": "var(--s-1)" }],
+    ]);
+    expectDecls(base, ".foot-band", { "box-sizing": "content-box", "height": "calc(3 * var(--s-3) + 2.75rem + 0.25rem)", "padding-bottom": "var(--inset-band)" });
+    expect(decl(base, ".app", "--inset-band")).toBe("0px");
+    expect(all.filter((rule) => rule.selector.includes("freshness--bar")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".freshness--bar", null, { "flex-direction": "column", "justify-content": "center", "gap": "var(--s-2)", "width": "2.75rem", "padding": "0", "font-size": "var(--fs-1)" }],
+      [".freshness--bar > .freshness-seg", null, { "max-width": "100%", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" }],
+    ]);
+    // It is the line's element still: a control's least height, the dot's own rules and the state's colours are the line's, and its own rule stands after the line's, whose weight it has.
+    expect([decl(base, ".freshness", "min-height"), decl(base, ".freshness", "flex"), decl(base, ".freshness--bar", "width")]).toEqual(["2.75rem", "none", "2.75rem"]);
+    const order = all.map((rule) => rule.selector);
+    expect(order.indexOf(".freshness--bar")).toBeGreaterThan(order.indexOf(".freshness"));
+    expect(order.indexOf(".freshness--bar")).toBeGreaterThan(order.indexOf('.freshness[data-state="unpaired"]'));
+    // The actions' own gap, which the rule above narrows by a step.
+    expect(decl(base, ".bar-actions", "gap")).toBe("var(--s-2)");
+  });
+
   // The inspector's pane (S11; the fleet plan's ruling E31). Its column is
   // one rule of the base's, under the base's own 1,100 condition and on the
   // root's attribute: that rule changes the grid's columns and nothing else,
@@ -1508,9 +1546,10 @@ describe("base.css", () => {
 
   it("theBottomInsetIsAddedOnce", () => {
     const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
-    // The pairing screen has no navigation under it, so it adds the inset itself.
-    for (const user of users) expect([".nav", ".app (min-width: 43.75em)", ".sheet", ".pair"], user).toContain(user);
-    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 43.75em)", ".pair"]));
+    // The pairing screen has no navigation under it, so it adds the inset itself. Nor has an item's page in one column (J116), whose root hands the inset to
+    // the foot band, the page's last part there, in the navigation's place (anItemsPageInOneColumnHasNoNavigationUnderItAndItsBarHoldsTheLinesDotAndWord).
+    for (const user of users) expect([".nav", ".app (min-width: 43.75em)", '.app[data-pushed="true"]', ".sheet", ".pair"], user).toContain(user);
+    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 43.75em)", '.app[data-pushed="true"]', ".pair"]));
     // It is the root's own scroller, and stands in none that would add the inset again.
     expect(decl(base, ".pair", "padding-bottom")).toBe("env(safe-area-inset-bottom)");
     expect(readText("src/ui/App.tsx")).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");

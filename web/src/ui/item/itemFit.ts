@@ -7,7 +7,11 @@
 // question; and the panel at the height its content takes,
 // which is its scroll height while it is pinned, and, while it stands in
 // what scrolls, its box with the pinned panel's foot padding, which the
-// page's has not. Nothing is measured, and the panel is pinned, where the
+// page's has not. The foot band's room is the undo strip's at its tallest
+// and, under it, the bottom inset the band takes where it is the page's
+// last part, from 700 and on an item's page in one column (J116), read of
+// the band's own padding: a phone's home indicator takes that much of the
+// pane from the item. Nothing is measured, and the panel is pinned, where the
 // screen has no panel, and where the context stands behind or in front of
 // its button (S6.2): there the pane is the panel's or the context's alone.
 import { STRIP_ROOM_REM, flowsAsOnePage } from "../../core/item/layout";
@@ -32,7 +36,9 @@ export function flowsNow(root: HTMLElement, scroller: HTMLElement, flowing: bool
   const question = first === null ? content : first.getBoundingClientRect().bottom - top;
   const above = [":scope > .bar", ":scope > .freshness-room"].reduce((sum, part) => sum + (root.querySelector<HTMLElement>(part)?.offsetHeight ?? 0), 0);
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return flowsAsOnePage({ pane: root.clientHeight, above, stripRoom: STRIP_ROOM_REM * rem, content, question,
+  const band = root.querySelector<HTMLElement>(":scope > .foot-band");
+  const inset = band === null ? 0 : parseFloat(getComputedStyle(band).paddingBottom);
+  return flowsAsOnePage({ pane: root.clientHeight, above, stripRoom: STRIP_ROOM_REM * rem + (Number.isFinite(inset) ? inset : 0), content, question,
     panel: inPage ? panel.offsetHeight + padding : panel.scrollHeight + 1 }, flowing);
 }
 

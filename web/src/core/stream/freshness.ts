@@ -147,6 +147,30 @@ export function freshnessText(segments: readonly Segment[]): string {
   return segments.map((segment) => segment.text).join(JOINT);
 }
 
+// The word a bar shows of the line where it has no room for the line (J116,
+// John's ruling of 2026-12-02: on a phone's item page "the freshness state
+// moves into the top bar as a dot and a word"): what `line`, the first
+// segment's text, says before its first joint, where that is one word,
+// `Live` of `Live \u00B7 synced 4 s ago`, and `Offline` of `Offline \u00B7 last
+// synced 14:02` and of `Offline` alone. Null for a line that begins with no
+// one word, a sentence, as the clock's line, a fault's and hera's refusal
+// are: no word of such a line says it, and the bar then shows its dot alone,
+// under the whole line as its name. The word is cut from the line and
+// composed of nothing.
+export function freshnessWord(line: string): string | null {
+  const at = line.indexOf(JOINT);
+  const first = at === -1 ? line : line.slice(0, at);
+  return first === "" || /\s/.test(first) ? null : first;
+}
+
+// The name of the control that shows the word: the line whole, `line` and
+// then each later part as freshnessParts gives it, its joint before it, read
+// one after another. It is what the line's own elements say on the list's
+// page, where the line is the control's content and so its name.
+export function freshnessName(line: string, rest: readonly Segment[]): string {
+  return rest.reduce((whole, part) => whole + part.text, line);
+}
+
 // The line as its elements draw it (the look-and-feel addendum, 4.10), one
 // part for each segment and of its kind: the first segment's text as it
 // stands, and each later one's after the joint that stands before it, so
