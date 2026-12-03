@@ -12,8 +12,8 @@ import type { Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
-import { watchRows } from "./support/still";
+import { goOffline, goOnline, LIST_SETTLE_MS, open, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { watchPanel, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
 // A routine poll of the test's own.
@@ -135,10 +135,22 @@ test("aRowHeraTakesStandsAsItWasAndGoesAtHisNextAnswer", async ({ fresh }) => {
   await expect(rowOf(page, id)).toHaveCount(0);
   // His own answer on the poll: it goes at once (J100), and the row of what was with it.
   const poll = rowOf(page, asked);
+  const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
+  const said = (await chat.getByTestId("row-line").textContent()) ?? "";
   await poll.hover();
   await rowButton(poll, "answer:A").click();
   await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
   await expect(was, "the row of what was goes at his own press").toHaveCount(0);
+  // And what his answer brings a moment later moves no row: the session's chat says what he answered, in a line of
+  // other words and often of another length, and its row keeps the box it had (src/ui/look/keptBox.ts). Until
+  // 2026-12-03 the row grew by a line, four seconds after his press, and every row under it would have moved.
+  await waitedOut(page, LIST_SETTLE_MS);
+  const after = await watchRows(page);
+  await expect(chat.getByTestId("row-line"), "the chat's row reads the session's later word").not.toHaveText(said, { timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(2_000);
+  const later = await after();
+  expect(later.moved, "what moved of any row after his answer").toEqual([]);
+  await expect(chat, "the chat's row says that it keeps its box").toHaveAttribute("data-held", "true");
 });
 
 // A question that changes where it stands: the first step of dev-menu's form answered at its terminal, so that the
@@ -222,4 +234,123 @@ test("aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves", async ({ f
   expect(seen.changed.filter((line) => !line.includes("the row of " + id + ": its ")), "what changed of any row but the Positron row").toEqual([]);
   expect(seen.changed.length, "the Positron row read otherwise while its text was away").toBeGreaterThan(0);
   expect(seen.last, "the rows at the end, as they stood").toEqual(seen.stood);
+});
+
+// A row of what was that goes from above what he sees moves nothing he sees (src/ui/look/above.ts). A row of what
+// was leaves at his next own act on the list, with the row he dealt with. Where it stood above what the scroller
+// shows, every row on his screen came up by its height in WebKit, which does not anchor its scrolling: the rows over
+// the one he pressed with those under it. Here the test's poll, the newest question and so the list's first row, is
+// asked anew, so that its row is of what was and its new row is at the list's end; the list is scrolled to that
+// row, where the row of what was stands above what is shown; and he answers the new row. The rows he sees over it stand
+// where they stood in every frame. It is a phone's case: a window that shows the list from its top has nothing to
+// hold, and is skipped.
+test("aRowOfWhatWasThatGoesFromAboveWhatHeSeesMovesNoRowHeSees", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const first = "ask:" + declare("dev-prose", ["--ask", "Is the first of the still rule's two polls the one that stands?", ...KEEP_OR_NOT]);
+  scan();
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheList(page);
+  await expect(rowOf(page, first)).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The poll may have come while the list was shown, at its end: his Refresh sorts it into the questions, the newest of them and so the first.
+  await refreshList(page);
+  await expect(rowOf(page, first)).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The session asks its poll anew: hera takes the first, whose row stands as it was, and the second comes at the end.
+  const second = "ask:" + declare("dev-prose", ["--ask", "Is the second of the still rule's two polls the one he answers?", ...KEEP_OR_NOT]);
+  scan();
+  const was = page.locator('[data-testid="row"][data-was="' + first + '"]');
+  await expect(was, "the row of what was").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+  const poll = rowOf(page, second);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await poll.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  // The row of what was stands above what the scroller shows.
+  const above = await was.evaluate((row) => row.getBoundingClientRect().bottom <= (row.closest(".scroll")?.getBoundingClientRect().top ?? 0) + 0.5);
+  test.skip(!above, "the row of what was does not stand above what this window shows of the list");
+  // No engine anchors the list's scrolling by itself (stream.css): what holds the rows is the page's own.
+  expect(await was.evaluate((row) => { const scroller = row.closest(".scroll"); return scroller === null ? "" : getComputedStyle(scroller).getPropertyValue("overflow-anchor"); }),
+    "the anchoring of the list's scroller, where the engine knows any").toMatch(/^(?:none)?$/);
+  const end = await watchRows(page);
+  await poll.hover();
+  await rowButton(poll, "answer:A").click();
+  await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect(was, "the row of what was goes at his own press").toHaveCount(0);
+  await page.waitForTimeout(AFTER_MS);
+  const seen = await end();
+  expect(seen.frames, "the frames read").toBeGreaterThan(10);
+  // The two that left are not drawn. No row that stood over his has another box in any frame; a row under his, where
+  // one stands there, closes up as after any answer, and by no more than his row's height.
+  const left = [first, second], his = seen.tops[second] ?? 0;
+  const over = seen.stood.filter((id) => !left.includes(id) && (seen.tops[id] ?? 0) < his);
+  expect(over.length, "the rows that stood over his").toBeGreaterThan(1);
+  expect(seen.moved.filter((line) => over.some((id) => line.includes("the row of " + id + ":"))), "what moved of the rows he sees over the one he pressed").toEqual([]);
+  expect(seen.moved.filter((line) => line.includes("the order of the rows")), "the order of the rows that stand").toEqual([]);
+  expect(seen.last, "the rows that stand, in their order").toEqual(seen.stood.filter((id) => !left.includes(id)));
+});
+
+// The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
+// relabelled or taken from under him. Until 2026-12-03 an item whose question was answered at its terminal while he
+// read it lost its options in one drawing, and the panel was laid out anew around the line that took their place:
+// the first control of the bar stood 107 px lower. Here the first step of dev-menu's form is answered at its
+// terminal while its page is open, so that hera reads the question again and it then asks its second step under the
+// same id. Every control of the panel stands where it stood in every frame, with the words it had, disabled; what
+// the bar says now is laid over the screen's head and reaches no control; and his own press there, Show new version,
+// brings the second step.
+test("anItemsOptionsStandAsTheyWereWhenItsQuestionChangesAndTheNewOnesComeAtHisPress", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  await answerMenuInThePane();
+  menuOf("form");
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    await atTheList(page);
+    await open(page, question(page, "dev-menu"));
+    const options = page.getByTestId("panel").getByTestId("option");
+    await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
+    const first = await options.allTextContents();
+    const end = await watchPanel(page);
+    paneKeys("dev-menu", ["Enter"]);
+    scan();
+    const changed = page.getByTestId("item-was").getByTestId("bar-changed");
+    await expect(changed, "the bar says that the question changed").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+    await page.waitForTimeout(AFTER_MS);
+    const seen = await end();
+    expect(seen.frames, "the frames read").toBeGreaterThan(10);
+    expect(seen.stood.length, "the controls that stood").toBeGreaterThan(1);
+    expect([seen.changed, seen.covered], "what changed of a control that stood, and where the line reached one").toEqual([[], []]);
+    // Each control stands as it was and takes no press.
+    expect(await page.getByTestId("panel").locator("button").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the panel").not.toContain(false);
+    expect(await options.allTextContents(), "the options, as they read").toEqual(first);
+    // His own press takes the new version: the second step's options, his to answer.
+    await changed.click();
+    await expect(page.getByTestId("item-was")).toHaveCount(0);
+    await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
+    expect(await options.allTextContents(), "the second step's options").not.toEqual(first);
+  } finally {
+    settleMenu();
+  }
+});
+
+// And an item answered at its terminal while he reads it: its options stand as they were, disabled, and the line it
+// closed on with its Next is over the screen's head.
+test("anItemsOptionsStandAsTheyWereWhenHeraTakesItAndItsLineIsOverTheScreensHead", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheList(page);
+  await open(page, question(page, "dev-menu"));
+  const options = page.getByTestId("panel").getByTestId("option");
+  await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
+  const first = await options.allTextContents();
+  const end = await watchPanel(page);
+  await answerMenuInThePane();
+  const next = page.getByTestId("item-was").getByTestId("bar-next");
+  await expect(next, "the line the item closed on has its Next").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+  await page.waitForTimeout(AFTER_MS);
+  const seen = await end();
+  expect(seen.frames, "the frames read").toBeGreaterThan(10);
+  expect([seen.changed, seen.covered], "what changed of a control that stood, and where the line reached one").toEqual([[], []]);
+  expect(await page.getByTestId("panel").locator("button").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the panel").not.toContain(false);
+  expect(await options.allTextContents(), "the options, as they read").toEqual(first);
+  expect(seen.said, "what is laid over the head").not.toBeNull();
 });

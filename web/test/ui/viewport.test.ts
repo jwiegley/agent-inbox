@@ -82,6 +82,9 @@ function rootStandIn(): Root {
       setProperty: (name: string, value: string): void => {
         props[name] = value;
       },
+      removeProperty: (name: string): void => {
+        delete props[name];
+      },
     }),
     setAttribute: (name: string, value: string): void => {
       attrs[name] = value;
@@ -263,14 +266,16 @@ describe("the phone keyboard rule", () => {
     expect(readText("src/main.tsx").match(/setHeld/g)).toBeNull();
   });
 
-  // The height a row keeps while its text is away (look/keptBox.ts): written on the row it is handed, to a hundredth of a pixel, since
-  // a row's height is seldom a whole number of them and a row held a part of one short would move every row under it.
+  // The height a row keeps while its text is away or it reads otherwise than it stood (look/keptBox.ts): written on the row it is handed, to a
+  // hundredth of a pixel, since a row's height is seldom a whole number of them and a row held a part of one short would move every row under it.
+  // A row that keeps none has the property taken from it: the sheet's rule for a held row makes the height its greatest too, and a height of
+  // nothing written there would cut the row to nothing.
   it("aKeptRowsHeightIsWrittenOnTheRowItIsHandedToAHundredthOfAPixel", () => {
     const row = root;
     setKept(154.296875, row); expect(row.props["--kept"]).toBe("154.3px");
     setKept(183, row); expect(row.props["--kept"]).toBe("183px");
     setKept(0, row);
-    expect([row.props, row.attrs]).toEqual([{ "--kept": "0px" }, {}]);
+    expect([row.props, row.attrs]).toEqual([{}, {}]);
     expect(readText("src/ui/viewport.ts")).toContain("export function setKept(px: number, row: HTMLElement): void {");
   });
 

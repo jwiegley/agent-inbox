@@ -354,6 +354,20 @@
   min-height: max(4rem, var(--kept, 0px));
 }
 
+/* A row that reads otherwise than when it came to stand, one that offers no
+   answer (stable.ts's `held`), keeps the box it had: the height the script
+   says is its least and its greatest, and what its new words would take
+   beyond that is not drawn, so that no row under it moves by a line as its
+   line grows or shrinks. A row the script says nothing of is as it is. The
+   stream lets go of it at John's next own act on the list. A row whose own
+   menu is open is not held: the menu hangs past the row's box, and opening
+   it is his press on that row. */
+.stream .row[data-held="true"]:not(:has(> .menu)) {
+  min-height: var(--kept, 4rem);
+  max-height: var(--kept, none);
+  overflow: hidden;
+}
+
 /* What became of the item of a row that stands as it was (Row.tsx's WasRow):
    one line where the row's age stands, at the end of its first line, laid
    over the row and taking no room, so that the row is the box it was. It
@@ -367,6 +381,23 @@
   color: var(--text-strong);
   font-size: var(--fs-1);
   white-space: nowrap;
+}
+
+/* The list's scroller is held by the page, and by nothing else. An engine
+   that anchors a scroller's scrolling moves it by itself at a layout, to
+   keep what it takes for the first thing shown where it was; where the
+   rows stand between pixels it then stood a pixel off, and corrected that
+   at the next layout, and so on: read in Playwright's WebKit, the scroller
+   went from 287 to 288 and back at each step of the undo strip's bar, ten
+   times a second, and every row with it, with nothing written by the page
+   (John's word of 2026-12-03: what he sees does not change under him).
+   What the anchoring was for, the page does itself, and alike in every
+   engine: what comes goes to the list's end, a row that reads otherwise
+   keeps its box (keptBox.ts), the list keeps its extent as his row leaves
+   (extent.ts), and the rows of what was that leave from above what is
+   shown are scrolled back for (above.ts). */
+.scroll:has(> .stream) {
+  overflow-anchor: none;
 }
 
 /* The room the list holds at its foot (src/ui/look/extent.ts): the last

@@ -31,11 +31,13 @@
 //   write of this device has (`leaves`), and only a block that came to
 //   stand higher is drawn from where it stood;
 // - where the list's scroller stands elsewhere after the drawing than before
-//   it: in a scrolled list whose top row went, where a browser that anchors
-//   its scrolling (Chromium, Firefox) scrolls back by that height to hold
-//   what is seen in place. The blocks did not then move by what was
-//   measured. At the list's end the scroller stands, since the list keeps
-//   its extent there (extent.ts), and the rows slide as anywhere else;
+//   it, as a scroller is brought back by a browser that anchors its
+//   scrolling, or by a list that got shorter than where it stood. The
+//   blocks did not then move by what was measured. The Inbox's list has
+//   neither: no engine anchors its scroller (stream.css), it keeps its
+//   extent at its end (extent.ts), and where rows of what was went from
+//   above what is shown the screen says where the scroller then stands
+//   (above.ts); so its rows slide wherever the row left;
 // - for a reader who asked for less motion, which is asked of the browser
 //   before anything is measured or animated;
 // - a block the scroller shows nothing of, before or after;

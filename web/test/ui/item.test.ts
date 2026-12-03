@@ -574,7 +574,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
     expect(text).not.toMatch(/busy\.value \|\|/);
-    expect(text.match(/busy=\{holds\}/g)).toHaveLength(3);
+    expect(text.match(/busy=\{holds\}/g)).toHaveLength(4);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
 
@@ -794,7 +794,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const before = screenOf(poll);
     const reason = { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" };
     const after = screenOf({ ...poll, stream: null, reason });
-    const kept = { bar: before.bar, armedKey: null, offlineLine: null };
+    const kept = { bar: before.bar, armedKey: null, offlineLine: null, seen: false };
     const panel = (keptBar: typeof kept | null): Node[] => expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
       actions, headed: true, kept: keptBar }));
     // Without it, the item's own bar: its line, and nothing kept.
@@ -820,7 +820,49 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       [".panel-kept", { "position": "relative" }],
       [".panel-kept-bar", { "visibility": "hidden" }],
       [".panel-kept-line", { "position": "absolute", "inset": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }],
+      ['.panel-kept[data-seen="true"] > .panel-kept-bar', { "visibility": "visible" }],
     ]);
+  });
+
+  // John's word of 2026-12-03, from his phone: "If I see an option presented to me on the screen, what I see should
+  // never ever change until I've answered or moved on." An item whose bar offered options on its screen and offers
+  // none now by no press of his there, answered at its terminal, read again, changed: the bar he saw is kept in its
+  // place and drawn (`kept.seen`), every control of it disabled where it stood with the words it had and out of
+  // reach, and the panel draws nothing over it. What the item's bar is now is the screen's to draw, over its own
+  // head, in a part of no height (`item-was`), so that no option moves and none is under it.
+  it("theBarHeSawIsKeptSeenAndInertWhenTheItemOffersItNoLongerByNoPressOfHis", () => {
+    const made = recorder(), done = made.done, actions = { ...made.actions, next: null };
+    const poll = item("c17-poll");
+    const before = screenOf(poll);
+    const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
+    const held = expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true,
+      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: true } }));
+    const wrapper = byTestId(held, "panel-kept"), parts = wrapper.children as El[];
+    expect([wrapper.props["data-seen"], parts.filter((part) => typeof part === "object" && part !== null).map((part) => [part.props.class, part.props["aria-hidden"], part.props.inert])])
+      .toEqual(["true", [["panel-kept-bar", "true", true]]]);
+    // Option for option the bar he saw, with its words, each disabled; and the item's own line is no part of the panel.
+    const own = withId(expand(Panel({ screen: before, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true })), "option");
+    const keptOptions = withId(held, "option");
+    expect(keptOptions.map((el) => [el.props["data-key"], textOf(el), el.props.disabled])).toEqual(own.map((el) => [el.props["data-key"], textOf(el), true]));
+    expect(ids(held).filter((id) => id === "bar-line" || id === "bar-next" || id === "bar-changed")).toEqual([]);
+    for (const el of keptOptions) press(el);
+    expect(done).toEqual([]);
+    // A bar kept under his own act says nothing of it, and is not shown.
+    const his = byTestId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true,
+      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false } })), "panel-kept");
+    expect(his.props["data-seen"]).toBeUndefined();
+    // The screen draws what the bar is now over its head, only for such a bar, with its own hands: Next and Show new version are his to press there.
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain('{screen !== null && kept !== null && kept.seen && (\n        <div key="was" class="item-was" data-testid="item-was">\n          <AnswerBar bar={screen.bar} itemId={screen.item.id} '
+      + "offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds} actions={actions} />");
+    expect(text.indexOf('class="item-was"')).toBeLessThan(text.indexOf("{props.pinned}\n      <div key={shownId"));
+    // The sheet: the part has no height, and its bar is laid over what is under it and takes no room.
+    const sheet = rules(readText("src/styles/item.css")).filter((rule) => /\.item-was/.test(rule.selector)).map((rule) => [rule.selector, rule.decls]);
+    expect(sheet.slice(0, 2)).toEqual([
+      ['.item[data-context-behind="true"] > .item-was', { "grid-area": "2 / 1", "align-self": "start" }],
+      [".item-was", { "position": "relative", "flex": "none", "height": "0", "z-index": "var(--z-bar)" }],
+    ]);
+    expect([sheet[2]?.[0], (sheet[2]?.[1] as Record<string, string>)["position"], (sheet[2]?.[1] as Record<string, string>)["top"]]).toEqual([".item-was > .item-bar", "absolute", "0"]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the
@@ -1116,8 +1158,8 @@ describe("the frame's place for the item (3.2)", () => {
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
       '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
-      '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band',
-      '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
+      '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band', '.item[data-context-behind="true"] > .item-was',
+      '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] > .panel .item-bar > :not(.item-escapes)']);
     for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
   });

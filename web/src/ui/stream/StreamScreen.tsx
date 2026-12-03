@@ -97,6 +97,8 @@ import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
 import { forget, keepBoxes } from "../look/keptBox";
 import { menuKeys } from "../look/menuKeys";
+import { beforeGoing, holdWhatHeSees } from "../look/above";
+import type { Stood } from "../look/above";
 import { afterDrawing, beforeHisRowLeaves, letGoAsItScrolls } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
 import type { Before } from "../look/slide";
@@ -680,6 +682,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // And the list is not made shorter than what is shown of it by such a row's leaving (look/extent.ts): the room at its foot is made to hold the list's
   // length here, in the drawing, after the list is measured and before the page changes; and what the scroller needs of it is settled once the drawing
   // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
+  // And the rows of what was that leave with it from above what he sees move nothing he sees (look/above.ts): they are measured here, before the page
+  // changes, and the scroller is scrolled back by their heights once the drawing is in the page, before the list's extent is settled and the rows close up.
+  const above = useRef<Stood | null>(null);
+  above.current = beforeGoing(list.current, (id) => local.sending.has(id) || local.queued.has(id));
   const keeping = useRef(false);
   keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
   // A Positron row keeps its box while its text is away (look/keptBox.ts): held before the list's own extent is
@@ -687,6 +693,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const boxes = useRef(new Map<string, number>());
   useLayoutEffect(() => forget(boxes.current), [layout]);
   useLayoutEffect(() => keepBoxes(list.current, boxes.current));
+  useLayoutEffect(() => holdWhatHeSees(list.current, above.current, closing.current));
   useLayoutEffect(() => afterDrawing(list.current, keeping.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
   useEffect(() => letGoAsItScrolls(() => list.current), []);

@@ -385,6 +385,53 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([slotOf(after, plain.id).row.line === plain.row.line, slotOf(after, plain.id).nth], "the row reads other words, in its next shape").toEqual([false, 2]);
   });
 
+  // Such a row keeps the box it stood in (John's word of 2026-12-03: what he sees does not change under him; read in webkit-phone, a chat's row
+  // grew by a line four seconds after his answer to its session's poll, and every row under it would have moved by that line). The row says
+  // `held` while it reads otherwise than in the shape it was first drawn whole in, by which the screen holds it to the height it had; it is
+  // held no more where it reads in that shape again, at his own press on a row, when the list moves anyway, and at a fresh open.
+  it("aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilHisOwnPress", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const plain = all(before).flatMap((slot) => (slot.type === "item" && !slot.item.positron && slot.row.line !== null && slot.actions.listed === null && slot.actions.options.length === 0 ? [slot] : []))[0];
+    if (plain === undefined) throw new Error("the fixture has no row with a line and without an answer");
+    const said = plain.item.ask ?? "";
+    expect(all(before).filter((slot) => slot.type === "item" && slot.held), "no row is held as the list is first drawn").toEqual([]);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (said more)" }));
+    expect(slotOf(bench.take(), plain.id).held, "in other words than it stood in").toBe(true);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (and more)" }));
+    expect(slotOf(bench.take(), plain.id).held, "in others still").toBe(true);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said }));
+    expect(slotOf(bench.take(), plain.id).held, "in the words it stood in").toBe(false);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (said more)" }));
+    expect(slotOf(bench.take(), plain.id).held).toBe(true);
+    // His own press on another row: that row goes, the list closes up, and every row takes the box of what it reads now.
+    bench.local = marks({ sending: [poll], lines: [[poll, "Sending 1"]] });
+    const pressed = bench.take();
+    expect([slotOf(pressed, plain.id).held, slotOf(pressed, plain.id).row.line === plain.row.line]).toEqual([false, false]);
+    // And it is held again by what it reads from then on.
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said }));
+    expect(slotOf(bench.take(), plain.id).held).toBe(true);
+    // A fresh open: every row is drawn anew, in its own box.
+    bench.list.reopen();
+    expect(all(bench.take()).filter((slot) => slot.type === "item" && slot.held)).toEqual([]);
+  });
+
+  // A row that offered no answer and comes to offer one is a new row as much as one that offers others: its buttons would not fit the box it
+  // had, and they are new under his finger. The row that stood stands as it was, and the item's row is at the end.
+  it("aRowThatComesToOfferAnswersStandsAsItWasAndItsNewRowIsAtTheEnd", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const asked = slotOf(before, poll);
+    const plain = all(before).flatMap((slot) => (slot.type === "item" && !slot.item.positron && slot.row.line !== null && slot.actions.listed === null && slot.actions.options.length === 0 ? [slot] : []))[0];
+    if (plain === undefined) throw new Error("the fixture has no row with a line and without an answer");
+    const at = keys(before).indexOf(plain.id);
+    // Its item is a poll's now, with the poll's options.
+    bench.alter(plain.id, (item) => ({ ...asked.item, id: item.id, rev: item.rev + 1, since: item.since, asker: item.asker }));
+    const after = bench.take();
+    expect(slotOf(after, plain.id).actions.options.length, "the item's row offers answers now").toBeGreaterThan(0);
+    expect([was(after), after.appended.map((slot) => slot.key), slotOf(after, plain.id).held]).toEqual([[[plain.id, "changed", at]], [plain.id], false]);
+  });
+
   it("aChangeThatLeavesTheRowsBoxAsItIsUpdatesItsWordsInPlace", () => {
     const bench = new Bench();
     const before = bench.take();

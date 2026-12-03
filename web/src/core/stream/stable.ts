@@ -114,6 +114,10 @@ export interface ItemSlot {
   // And, for a row of what was, what became of its item:
   // `gone`, hera took it; `changed`, it reads or offers otherwise now, and its new form stands at the list's end.
   whole: boolean; stale: Stale | null;
+  // Whether the row reads otherwise than when it came to stand, in another shape, and so keeps the box it had: one
+  // that offers no answer, a chat's or a notice's, reads its item's new words where it stands, and the screen holds
+  // it to the height it had (ui/look/keptBox.ts) until John's next own act on the list, so that no row under it moves.
+  held: boolean;
 }
 
 // What became of the item of a row that is drawn as it was: `gone` and `changed` (above); and `reading`, hera reads
@@ -203,6 +207,9 @@ export class StableStream {
   #staled = 0;
   // The keys of the rows the last taking drew at the list's own level, each of an item.
   #stood: ReadonlySet<string> = new Set<string>();
+  // The shape each row took its box in, by its item's id: the one it was first drawn whole in since the list was
+  // last opened anew or John last acted on it. A row drawn in another is `held` to that box.
+  readonly #boxes = new Map<string, string>();
 
   // The next taking is a fresh open: the list is sorted anew, and every row
   // kept as it was drawn is let go of. It is the screen's to ask only where
@@ -213,6 +220,7 @@ export class StableStream {
     this.#askedAt = null;
     this.#stale.clear();
     this.#stood = new Set<string>();
+    this.#boxes.clear();
     this.purged();
     for (const counted of this.#shapes.values()) counted.shape = null;
   }
@@ -271,6 +279,7 @@ export class StableStream {
     const standing = new Set(this.#items().map((slot) => slot.id));
     for (const id of [...this.#last.keys()]) if (!standing.has(id)) this.#last.delete(id);
     for (const id of [...this.#shapes.keys()]) if (!standing.has(id)) this.#shapes.delete(id);
+    for (const id of [...this.#boxes.keys()]) if (!standing.has(id)) this.#boxes.delete(id);
     return this.#drawn;
   }
 
@@ -352,7 +361,12 @@ export class StableStream {
     const shape = shapeOf(row, actions), counted = this.#shapes.get(item.id);
     const nth = counted === undefined ? 1 : counted.shape === null || counted.shape === shape ? counted.nth : counted.nth + 1;
     this.#shapes.set(item.id, { nth, shape });
-    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole: !from.withheld && input.ready(item), stale: null };
+    const whole = !from.withheld && input.ready(item);
+    // The box is of the shape the row was first drawn whole in; in any other the row is held to it.
+    const box = whole ? this.#boxes.get(item.id) : undefined;
+    if (whole && box === undefined) this.#boxes.set(item.id, shape);
+    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole, stale: null,
+      held: box !== undefined && box !== shape };
     this.#last.set(item.id, slot);
     return slot;
   }
@@ -402,6 +416,8 @@ export class StableStream {
       for (const one of placed.sections) one.keys = one.keys.filter((key) => !this.#stale.has(key));
       placed.appended = placed.appended.filter((key) => !this.#stale.has(key));
       this.#stale.clear();
+      // And every row takes the box of what it reads now: the list moves at his press, and at no other time.
+      this.#boxes.clear();
     }
     // Each place: kept for a row that is drawn, for a row of what was, and for a row that may come back as it was. A
     // row that stood and whose item hera took stands on as it was; so does one that offers answers and now reads or
@@ -445,18 +461,24 @@ export class StableStream {
     this.#staled += 1;
     const key = STALE + String(this.#staled) + ":" + last.id;
     this.#stale.set(key, { ...last, key, stale });
+    // The item's own row, where it has one again, is another row, at the list's end: it takes its own box.
+    this.#boxes.delete(last.id);
     return key;
   }
 
-  // Whether the row `last`, drawn whole and offering answers, would be drawn of `item` in another shape now: with
-  // another title or other words, other options, or its marks' line come or gone. A row whose text is on its way,
-  // before or now, is the same row meanwhile, and one that offers no answer reads its new words where it stands.
+  // Whether the row `last`, drawn whole, would be drawn of `item` in another shape now, with another title or other
+  // words, other options, or its marks' line come or gone, and offers answers, as it stood or as it would be drawn:
+  // a row that comes to offer answers is a new row as much as one that offers others. A row whose text is on its
+  // way, before or now, is the same row meanwhile; and one that offers no answer, before and now, reads its new
+  // words where it stands, in the box it had (`held`).
   #asksOtherwise(last: ItemSlot, item: Item, input: StableInput): boolean {
-    if (!last.whole || !input.ready(item) || !offersAnswers(last.actions)) return false;
+    if (!last.whole || !input.ready(item)) return false;
     const from = input.shown(item);
     // A Positron item whose text is away is drawn of its first line alone: the same row, without its text.
     if (from.withheld) return false;
-    return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), rowActions(from, input.local, input.fullSwipe, last.grouped)) !== last.shape;
+    const actions = rowActions(from, input.local, input.fullSwipe, last.grouped);
+    if (!offersAnswers(last.actions) && !offersAnswers(actions)) return false;
+    return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), actions) !== last.shape;
   }
 }
 
