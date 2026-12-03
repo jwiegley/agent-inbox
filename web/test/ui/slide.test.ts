@@ -69,6 +69,10 @@ describe("the rows of a list closing up", () => {
     const sources = listFiles("src").filter((file) => file.endsWith(".ts") || file.endsWith(".tsx")).map((file) => "src/" + file);
     expect(sources.filter((file) => /\.animate\(/.test(readText(file)))).toEqual(["src/ui/look/slide.ts"]);
     expect(slide.match(/\.animate\(/g)).toHaveLength(1);
+    // A slide ends at a drawing after which the list holds another number of blocks, as his Undo inside the slide's time puts the row back: what was
+    // left of it would draw the rows under that row off their places (e2e/stable.spec.ts's foot-band case, run alone, presses Undo inside it).
+    expect(slide).toContain("if (ran === undefined || list.querySelectorAll(BLOCKS).length === ran.blocks) return;");
+    expect(slide.match(/slide\.cancel\(\)/g)).toHaveLength(2);
     // A block takes no pointer while it slides, by the slide's own two frames, which end with it.
     expect(slide.match(/pointerEvents: "none"/g)).toHaveLength(2);
   });

@@ -2,7 +2,7 @@
 // 10.1 and its principles 10 and 11): a colour lives in tokens.css alone; a
 // size of type, a radius, a weight, a line height and a tracking are the
 // tokens' and the scale's; lengths are rem and nothing is fetched (W2-28's two
-// rules); script writes style in one file, for three properties; and no file
+// rules); script writes style in one file, for four properties; and no file
 // under src imports from outside src. Each scan is tried on planted text
 // first, then run on the project. Last, the order of the page's start: the
 // stored theme is on the root before the mount (2.2); and a page restored
@@ -198,11 +198,13 @@ describe("the scans of the look, on planted text", () => {
     expect(declared(sheet, ".col--list { container: list / inline-size; }")).toEqual([[1, "container"]]);
   });
 
-  it("styleIsWrittenFromScriptInOneFileOnOneElementForThreeProperties", () => {
+  it("styleIsWrittenFromScriptInOneFileForFourProperties", () => {
     for (const line of ["el.style.height = h;", 'el.style["height"] = h;', 'row.style.setProperty("--swipe", x);'])
       expect(scanStyleWrite("src/ui/stream/SwipeRow.tsx", line), line).toEqual([expect.objectContaining({ rule: "style-write" })]);
     expect(scanStyleWrite("src/ui/viewport.ts", 'root.style.setProperty("--vvh", px);')).toEqual([]);
     expect(scanStyleWrite("src/ui/viewport.ts", 'root.style.setProperty("--swipe", px);')).toEqual([]);
+    expect(scanStyleWrite("src/ui/viewport.ts", 'room.style.setProperty("--held", px);')).toEqual([]);
+    expect(scanStyleWrite("src/ui/look/extent.ts", 'room.style.setProperty("--held", px);')).toEqual([expect.objectContaining({ rule: "style-write" })]);
     expect(scanStyleWrite("src/ui/viewport.ts", 'root.style.setProperty("--kb", px);')).toEqual([expect.objectContaining({ rule: "style-property" })]);
     expect(scanStyleWrite("src/ui/viewport.ts", "root.style.setProperty(name, px);")).toEqual([expect.objectContaining({ rule: "style-property" })]);
     for (const line of ['document.createElement("style")', "document.createElement('style')", "<style>{css}</style>", "document.adoptedStyleSheets = [s];",
@@ -211,9 +213,10 @@ describe("the scans of the look, on planted text", () => {
     expect(scanStyleWrite("src/ui/a.tsx", 'const lifestyle = stylesheet.length; <p class="style-guide" />')).toEqual([]);
   });
 
-  it("theOneFileAndItsThreePropertiesAreTheAddendums", () => {
+  // Three are the addendum's (3.3 and 14); the fourth is the room held at the foot of the Inbox's list (src/ui/look/extent.ts, 2026-12-03).
+  it("theOneFileAndItsFourProperties", () => {
     expect(STYLE_WRITE_FILE).toBe("src/ui/viewport.ts");
-    expect(STYLE_PROPERTIES).toEqual(["--vvh", "--vvt", "--swipe"]);
+    expect(STYLE_PROPERTIES).toEqual(["--vvh", "--vvt", "--swipe", "--held"]);
   });
 
   it("aStyleWriteIsFoundHoweverItIsSpelt", () => {

@@ -31,11 +31,11 @@
 //   write of this device has (`leaves`), and only a block that came to
 //   stand higher is drawn from where it stood;
 // - where the list's scroller stands elsewhere after the drawing than before
-//   it: at the list's end, where the scroller comes back by the row's
-//   height, and in a scrolled list whose top row went, where a browser that
-//   anchors its scrolling (Chromium, Firefox) scrolls back by that height to
-//   hold what is seen in place. The blocks did not then move by what was
-//   measured;
+//   it: in a scrolled list whose top row went, where a browser that anchors
+//   its scrolling (Chromium, Firefox) scrolls back by that height to hold
+//   what is seen in place. The blocks did not then move by what was
+//   measured. At the list's end the scroller stands, since the list keeps
+//   its extent there (extent.ts), and the rows slide as anywhere else;
 // - for a reader who asked for less motion, which is asked of the browser
 //   before anything is measured or animated;
 // - a block the scroller shows nothing of, before or after;
@@ -95,8 +95,9 @@ function still(): boolean {
 // Where the blocks of a list stood before a drawing, and where its scroller stood.
 export interface Before { tops: Map<Element, number>; scrolled: number }
 
-// The slides that run, by their list, so that a row which leaves while the list still closes up begins from what is seen.
-const running = new WeakMap<Element, Animation[]>();
+// The slides that run, by their list, with how many blocks the list held as they began: so that a row which leaves while the list still closes up
+// begins from what is seen, and a block that comes into the list or goes from it meanwhile ends them.
+const running = new WeakMap<Element, { slides: Animation[]; blocks: number }>();
 
 // Called in the drawing of the list `list`, while the page still holds it as
 // it was last drawn: where its blocks stand now, if this drawing takes out a
@@ -117,11 +118,27 @@ export function beforeLeaving(list: Element | null, leaves: (id: string) => bool
 // each block that came to stand higher is drawn from where it stood to where
 // it stands, and takes no pointer on its way. Nothing where `before` is
 // null, or the scroller stands elsewhere than it did.
+//
+// A drawing that takes out no row of his, `before` null, can still come
+// while the list closes up: his Undo inside the slide's time puts the row
+// back, and a row can come or be taken by the gateway. The blocks that
+// slide are then laid out elsewhere than the slide was measured for, and
+// what is left of it would draw them off their places: under a row that
+// came back, lower than they stand, and coming up. So a slide ends at a
+// drawing after which the list holds another number of blocks than it held
+// as the slide began, and each block is drawn where it stands.
 export function closeUp(list: Element | null, before: Before | null): void {
   const scroller = list?.closest(".scroll") ?? null;
-  if (list === null || scroller === null || before === null) return;
+  if (list === null || scroller === null) return;
+  const ran = running.get(list);
+  if (before === null) {
+    if (ran === undefined || list.querySelectorAll(BLOCKS).length === ran.blocks) return;
+    for (const slide of ran.slides) slide.cancel();
+    running.delete(list);
+    return;
+  }
   // A slide that still runs ends here: what was measured before the drawing was measured with it, and the new slide begins there.
-  for (const slide of running.get(list) ?? []) slide.cancel();
+  for (const slide of ran?.slides ?? []) slide.cancel();
   running.delete(list);
   if (scroller.scrollTop !== before.scrolled) return;
   const blocks = [...list.querySelectorAll<HTMLElement>(BLOCKS)], place = new Map<Element, number>(blocks.map((block, at) => [block, at]));
@@ -136,5 +153,11 @@ export function closeUp(list: Element | null, before: Before | null): void {
     if (from > 0 && typeof block.animate === "function")
       slides.push(block.animate([{ transform: "translateY(" + String(from) + "px)", pointerEvents: "none" }, { transform: "translateY(0)", pointerEvents: "none" }], { duration: SLIDE_MS, easing: SLIDE_EASE }));
   });
-  if (slides.length > 0) running.set(list, slides);
+  if (slides.length === 0) return;
+  const runs = { slides, blocks: blocks.length };
+  running.set(list, runs);
+  // Once the slides are over nothing of them is kept, so that no later drawing counts the list's blocks for them. A slide that was ended has no end to wait for.
+  void Promise.all(slides.map((slide) => slide.finished)).then(() => {
+    if (running.get(list) === runs) running.delete(list);
+  }, () => undefined);
 }

@@ -2,7 +2,7 @@
 // counts as a text field, what one measurement gives, what the watch writes on
 // the root and when it measures again, and the offset of a swiped row.
 import { beforeEach, describe, expect, it } from "vitest";
-import { isTextField, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setSwipe, watchViewport } from "../../src/ui/viewport";
+import { isTextField, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setHeld, setSwipe, watchViewport } from "../../src/ui/viewport";
 import type { ViewportEnv } from "../../src/ui/viewport";
 import { TestClock } from "../support/clock";
 import { readText } from "../support/node";
@@ -250,6 +250,17 @@ describe("the phone keyboard rule", () => {
     expect(text).toContain("export function setSwipe(px: number, row: HTMLElement): void {");
     expect(text).not.toContain("document.documentElement");
     expect(readText("src/main.tsx").match(/setSwipe/g)).toBeNull();
+  });
+
+  // The room held at the foot of the Inbox's list (look/extent.ts): its height is written on the room it is handed, in whole pixels, and on nothing else.
+  it("theHeldRoomsHeightIsWrittenOnTheRoomItIsHandedInWholePixels", () => {
+    const room = root;
+    setHeld(178, room); expect(room.props["--held"]).toBe("178px");
+    setHeld(127.4, room); expect(room.props["--held"]).toBe("127px");
+    setHeld(0, room);
+    expect([room.props, room.attrs]).toEqual([{ "--held": "0px" }, {}]);
+    expect(readText("src/ui/viewport.ts")).toContain("export function setHeld(px: number, room: HTMLElement): void {");
+    expect(readText("src/main.tsx").match(/setHeld/g)).toBeNull();
   });
 
   it("whatCountsAsATextField", () => {

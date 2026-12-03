@@ -1,0 +1,118 @@
+// The Inbox's list is never made shorter than what is shown of it by a row
+// John himself dealt with (his rule that nothing he did not touch moves; the
+// browser pass of 2026-12-02 on stable.spec's foot-band case).
+//
+// A scroller cannot stand further down than its content reaches. A list
+// scrolled to its end, or near it, whose row leaves at his press is then
+// shorter than where it stands, and the browser brings the scroller back by
+// what is missing: every row over the one that left came down by that much,
+// at once, though he touched none of them; the rows under it came up by
+// less than the row's height, with no slide, since the slide draws only in a
+// scroller that stood still (slide.ts); and an Undo put the row back into a
+// list that stood elsewhere than before his press.
+//
+// So the list keeps its extent. In the drawing that takes out a row a write
+// of this device has, the room at the list's foot (`.stream-held`, the last
+// part of the list's screen; stream.css) is made as tall as all that the
+// scroller held, before the page changes, so that nothing the page then
+// does can bring the scroller back; and once the drawing is in the page,
+// before the browser paints it, the room is made what the scroller needs
+// to stand where it now stands, and no more: nothing where the content
+// alone still reaches the foot of what is shown. The scroller is written
+// nowhere here. It stands where the browser leaves it in a list that is
+// long enough, which in a list scrolled past rows that left is where a
+// browser that anchors its scrolling puts it.
+//
+// The room is let go as it is no longer needed, and never grows but at such
+// a press: at each drawing and at each scroll of the list it is made no
+// more than the scroller needs where it stands. As he scrolls up, the room
+// ends at the foot of what is shown, so that what is let go was not seen; a
+// row that comes, or comes back at his Undo, takes the room's place, and
+// with an Undo every row stands exactly where it stood. A row the gateway
+// takes, a filter, Refresh and a list opened anew hold nothing: the list is
+// then as short as its rows, as before.
+//
+// Nothing is drawn in the room. Its height is one custom property, which
+// the one module that may write a style writes on the room itself
+// (viewport.ts's setHeld), so that it reaches no row.
+import { setHeld } from "../viewport";
+
+// Kept over what the scroller needs, in CSS pixels: a scroller's own measures are whole pixels where its content's are not, and a room short by a part of
+// one would bring the scroller back by that part.
+export const SLACK_PX = 1;
+
+// Where a scroller stands: how far it is scrolled, how much of its content it shows, and how tall its content is without the room held at its foot.
+export interface Stands { scrolled: number; shown: number; content: number }
+
+// The room the scroller needs at its content's foot to stand where it stands: nothing where the content alone reaches the foot of what is shown, and else
+// what is missing, in whole pixels, with SLACK_PX over.
+export function roomFor(at: Stands): number {
+  const short = at.scrolled + at.shown - at.content;
+  return short > 0 ? Math.ceil(short) + SLACK_PX : 0;
+}
+
+// The room held after a drawing or a scroll that found `held`: where the drawing took out a row of his, `his`, what the scroller needs; otherwise no more
+// than was held, and no more than it needs.
+export function heldAfter(held: number, at: Stands, his: boolean): number {
+  const room = roomFor(at);
+  return his ? room : Math.min(held, room);
+}
+
+// What each room holds, in pixels; none for a room that holds nothing yet.
+const held = new WeakMap<Element, number>();
+
+// The room of the list `list` and the scroller the list stands in; null where the list has neither, as under its idle cover.
+function partsOf(list: Element | null): { room: HTMLElement; scroller: Element } | null {
+  const room = list?.querySelector<HTMLElement>(":scope > .stream-held") ?? null, scroller = list?.closest(".scroll") ?? null;
+  return room === null || scroller === null ? null : { room, scroller };
+}
+
+function hold(room: HTMLElement, px: number): void {
+  if ((held.get(room) ?? 0) === px) return;
+  held.set(room, px);
+  setHeld(px, room);
+}
+
+// Called in the drawing of the list `list`, while the page still holds it as
+// it was last drawn: where this drawing takes out a row of an item `leaves`
+// names, one a write of this device has, from a list that is scrolled, the
+// room is made as tall as all the scroller holds, and true is given back;
+// false otherwise, with nothing written. A list at its top cannot be brought
+// back, and holds nothing.
+//
+// The scroller is read again once the room is tall, which has the browser
+// lay the list out with it while the row is still there. WebKit brings a
+// scroller back as it lays out a list that got shorter, before it has come
+// to a part further down that got taller in the same layout: with the room
+// made tall and the row taken out in one layout, its scroller stood at the
+// top (the browser pass of 2026-12-03, webkit-phone). So the two are two
+// layouts, and the answer is made of that reading, so that no build drops it.
+export function beforeHisRowLeaves(list: Element | null, leaves: (id: string) => boolean): boolean {
+  const parts = partsOf(list);
+  if (list === null || parts === null) return false;
+  if (![...list.querySelectorAll("li[data-item]")].some((row) => leaves(row.getAttribute("data-item") ?? ""))) return false;
+  if (!(parts.scroller.scrollTop > 0)) return false;
+  hold(parts.room, parts.scroller.scrollHeight);
+  return parts.scroller.scrollHeight > 0;
+}
+
+// Called once a drawing is in the page, before the browser paints it, and at
+// each scroll of the list: the room is made what heldAfter gives of where
+// the scroller stands. Nothing is read of a list that holds nothing.
+export function afterDrawing(list: Element | null, his: boolean): void {
+  const parts = partsOf(list);
+  if (parts === null) return;
+  const was = held.get(parts.room) ?? 0;
+  if (was === 0) return;
+  const { scroller } = parts;
+  hold(parts.room, heldAfter(was, { scrolled: scroller.scrollTop, shown: scroller.clientHeight, content: scroller.scrollHeight - was }, his));
+}
+
+// The room of the list that `list` gives is let go as its scroller is scrolled, from now until the function given back is called.
+export function letGoAsItScrolls(list: () => Element | null): () => void {
+  const scroller = list()?.closest(".scroll") ?? null;
+  if (scroller === null) return () => undefined;
+  const scrolled = (): void => afterDrawing(list(), false);
+  scroller.addEventListener("scroll", scrolled, { passive: true });
+  return () => scroller.removeEventListener("scroll", scrolled);
+}

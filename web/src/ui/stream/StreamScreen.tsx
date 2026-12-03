@@ -95,6 +95,7 @@ import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { menuKeys } from "../look/menuKeys";
+import { afterDrawing, beforeHisRowLeaves, letGoAsItScrolls } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
 import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
@@ -683,7 +684,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // of an item a write of this device has, which this drawing takes out; and the rows under it are drawn from where they stood once the drawing is in the page.
   const closing = useRef<Before | null>(null);
   closing.current = beforeLeaving(list.current, (id) => local.sending.has(id) || local.queued.has(id));
+  // And the list is not made shorter than what is shown of it by such a row's leaving (look/extent.ts): the room at its foot is made to hold the list's
+  // length here, in the drawing, after the list is measured and before the page changes; and what the scroller needs of it is settled once the drawing
+  // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
+  const keeping = useRef(false);
+  keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
+  useLayoutEffect(() => afterDrawing(list.current, keeping.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
+  useEffect(() => letGoAsItScrolls(() => list.current), []);
   const rowCopies = signalOf(session.rowCopies).value;
   const fullSwipe = signalOf(session.fullSwipe).value;
   // What the list draws in this drawing (J91): at a fresh open the model's
@@ -890,6 +898,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       </ul>
       {screen.gathering && <p class="empty" data-testid="stream-gathering">{L.gatheringList}</p>}
       {screen.clear !== null && <EndLine line={screen.clear} />}
+      {/* The room the list holds at its foot, of no height until a row he dealt with leaves a scrolled list (look/extent.ts). It has a key: a
+          `div` without one takes the place of any other such among its siblings, and the room made anew would hold nothing. */}
+      <div key="held" class="stream-held" />
       {reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}
     </div>
   );

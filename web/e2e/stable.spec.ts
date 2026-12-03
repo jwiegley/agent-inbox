@@ -761,6 +761,10 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
     await expect(page.getByTestId("strip"), "the strip is the band's, and stands nowhere else").toHaveCount(1);
     await expect(notice).toHaveText("");
     await expect(strip).toBeEmpty();
+    // The answer that is pressed below is brought into view before anything is held: a press on a button out of view
+    // scrolls the list to it first, and the list then stands where it was scrolled to, through the answer and its Undo
+    // (src/ui/look/extent.ts), which is elsewhere than it was held.
+    await rowButton(menu, "answer:1").scrollIntoViewIfNeeded();
     await waitedOut(page, LIST_SETTLE_MS);
     let stood = await everyBox(page);
     expect(Object.keys(stood).filter((name) => name.startsWith("band ")), "the band is among what is held").toEqual(["band 0"]);
@@ -786,8 +790,9 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
       expect(moved(onItem, await everyBox(page)), "every box of the item's screen once the notice has gone").toEqual([]);
       await backToTheStream(page);
       await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+      await rowButton(menu, "answer:1").scrollIntoViewIfNeeded();
       await waitedOut(page, LIST_SETTLE_MS);
-      // The list is drawn anew at the return, and is held from here as it now stands; the band is where it was.
+      // The list is drawn anew at the return, and is held from here as it now stands, the answer in view; the band is where it was.
       const back = await everyBox(page);
       expect(back["band 0"], "the band, back on the list").toEqual(stood["band 0"]);
       stood = back;

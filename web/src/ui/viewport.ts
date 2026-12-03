@@ -1,10 +1,11 @@
-// The phone keyboard rule (the look-and-feel addendum, 3.3), and the offset of
-// a swiped row (its section 14). This is the one file under src that writes a
-// style from script, and it writes three custom properties and nothing else:
-// on the document's root, --vvh and --vvt, the height and the top of what the
-// keyboard leaves of the page; and on the row being swiped, --swipe. The
-// sheets read them with their own fallbacks, so a browser where nothing is
-// written keeps a whole page.
+// The phone keyboard rule (the look-and-feel addendum, 3.3), the offset of a
+// swiped row (its section 14), and the room held at the foot of the Inbox's
+// list. This is the one file under src that writes a style from script, and
+// it writes four custom properties and nothing else: on the document's root,
+// --vvh and --vvt, the height and the top of what the keyboard leaves of the
+// page; on the row being swiped, --swipe; and on the room at the list's
+// foot, --held. The sheets read them with their own fallbacks, so a browser
+// where nothing is written keeps a whole page.
 //
 // While a text field has focus the root ends at the visual viewport's bottom,
 // which is the keyboard's top, and the root says whether a keyboard is open by
@@ -160,4 +161,13 @@ export function watchViewport(root: HTMLElement, env: ViewportEnv = browserEnv()
 // reaches the row alone. Nothing is kept here.
 export function setSwipe(px: number, row: HTMLElement): void {
   row.style.setProperty("--swipe", pixels(px));
+}
+
+// The height of the room held at the foot of the Inbox's list, in pixels
+// (look/extent.ts says when the list holds any). It is written on the room
+// itself, `.stream-held`, whose height the sheet makes of it: so it reaches
+// that one empty part, and no row of the list is styled again for it.
+// Nothing is kept here.
+export function setHeld(px: number, room: HTMLElement): void {
+  room.style.setProperty("--held", pixels(px));
 }

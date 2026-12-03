@@ -1310,18 +1310,20 @@ test("aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime", async ({ f
   await typedOnce("dev-positron", typed.positron, KEPT);
 });
 
-// A row can come under a pointer at rest while its place in the list is what it was: where the list is longer than
-// its scroller and scrolled to its end, the last row's answer takes that row out, the browser brings the scroller
-// back by the row's height, and the row above stands where the answered one stood, its answer under the pointer.
-// The closing end-to-end pass of W2 found a press of its own there answering that other question. The coordinator's
-// ruling Q8b holds it: whenever a row leaves the list, every row that stays waits as one that has just come to its
-// place. Since John's word of 2026-12-02 the row that his own answer brought under the pointer takes his next click from its settle time's end, the
-// pointer where it rests (src/core/stream/stillness.ts): the settle time is what keeps a second press off it.
+// No row comes under a pointer at rest when the list's last row leaves at his press. Where the list is longer than
+// its scroller and scrolled to its end, the last row's answer takes that row out; a browser then brings a scroller
+// back by what its content lacks, and until 2026-12-03 the row above came down so, to stand where the answered one
+// stood, its answer under the pointer. The closing end-to-end pass of W2 found a press of its own there answering
+// that other question, and the coordinator's ruling Q8b held it by the wait: whenever a row leaves the list, every
+// row that stays waits as one that has just come to its place. Now the list keeps its extent when a row he dealt
+// with leaves it (src/ui/look/extent.ts): the scroller stands, the row above stands where it stood, and where the
+// pressed answer stood there is the room at the list's foot and no row. The wait is as it was, and is read here on
+// the row above at its own place.
 // Since J82 a section's newest row stands first and the questions are the list's first section: so the list is
 // filtered to the polls of the fleet's own group, dev-menu's and one the test declares, which are then its only
 // rows and its last, the one right above the other, whichever came first; and each row's answers are its option
 // buttons, under its lines.
-test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fresh, guard, browserName }, info) => {
+test("noRowSlidesUnderAPointerAsTheListsLastRowLeavesAtHisPress", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -1362,8 +1364,8 @@ test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fres
   const scrolledBy = await toTheListsEnd(page);
   const leaves = await lower.boundingBox(), above = await upperAnswer.boundingBox(), pressed = await lowerAnswer.boundingBox();
   if (leaves === null || above === null || pressed === null) throw new Error("the two rows are not drawn");
-  expect(scrolledBy, "the scroller comes back by the whole height of the row that leaves").toBeGreaterThanOrEqual(leaves.height);
-  // The point of the second row's answer at which the first row's answer will stand once the second has left.
+  expect(scrolledBy, "a scroller with nothing held would come back by the whole height of the row that leaves").toBeGreaterThanOrEqual(leaves.height);
+  // The point of the second row's answer at which the first row's answer would stand, had the scroller come back by that height.
   const from = Math.max(pressed.y, above.y + leaves.height), to = Math.min(pressed.y + pressed.height, above.y + leaves.height + above.height);
   expect(to - from, "the two answers stand at the same place, one after the other").toBeGreaterThan(8);
   const left = Math.max(pressed.x, above.x), right = Math.min(pressed.x + pressed.width, above.x + above.width);
@@ -1384,16 +1386,31 @@ test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fres
   await pressAtRest(page);
   await expect(lower).toHaveCount(0);
   await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer")]);
-  // The first row slid down under the pointer, its answer where the pressed one stood: it waits, and a press where
-  // the pointer rests answers nothing inside the list's settle time.
-  expect(await buttonAt(upper, point), "the answer of the row that slid down, where the pressed one stood").toEqual({ action: "answer:" + key(upperId), ...WAITING });
+  // The scroller stands where it stood, and the first row with it: its answer is where it was, and where the pressed
+  // one stood, under the pointer at rest, there is no button of its and no row, but the room the list holds at its foot.
+  expect(await scrollerOf(page).evaluate((one) => one.scrollTop), "the scroller, after the last row left").toBe(scrolledBy);
+  const stays = await upperAnswer.boundingBox();
+  expect([Math.abs((stays?.x ?? Number.NaN) - above.x) <= 0.5, Math.abs((stays?.y ?? Number.NaN) - above.y) <= 0.5], "the first row's answer stands where it stood: " + JSON.stringify([above, stays])).toEqual([true, true]);
+  expect(await buttonAt(upper, point), "the first row's button where the pressed answer stood").toBeNull();
+  expect(await page.evaluate(({ x, y }) => {
+    const at = document.elementFromPoint(x, y);
+    return { row: at?.closest('[data-testid="row"]')?.getAttribute("data-item") ?? null, room: at?.classList.contains("stream-held") ?? false };
+  }, point), "what stands where the pressed answer stood").toEqual({ row: null, room: true });
+  // The row that stayed waits as one that has just come to its place (Q8b), at its own place; and a press where the
+  // pointer rests answers nothing, inside that wait and after it.
+  const own = await middleOf(upperAnswer);
+  expect(await buttonAt(upper, own), "the answer of the row that stayed, inside its wait").toEqual({ action: "answer:" + key(upperId), ...WAITING });
   await pressAtRest(page);
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(itemWrites(seen), "the row that slid under a pointer at rest was not answered inside its wait").toEqual([write(lowerId, "answer")]);
+  expect(itemWrites(seen), "a press where the answered row stood answered nothing").toEqual([write(lowerId, "answer")]);
   await expect(upper).toBeVisible();
   await letPass(page, LIST_SETTLE_MS);
-  expect(await buttonAt(upper, point), "the row waits no more").toEqual({ action: "answer:" + key(upperId), ...LIVE });
-  // The wait over, it is the row John's own answer brought there: his press answers it where the pointer rests.
+  expect(await buttonAt(upper, own), "the row waits no more").toEqual({ action: "answer:" + key(upperId), ...LIVE });
+  await pressAtRest(page);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a press where the answered row stood answered nothing, the wait over").toEqual([write(lowerId, "answer")]);
+  // His pointer brought to the row that stayed, and pressed there: that answers it.
+  await page.mouse.move(own.x, own.y);
   await pressAtRest(page);
   await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer"), write(upperId, "answer")]);
   expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key(lowerId), path: "screen" })]);

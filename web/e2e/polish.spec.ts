@@ -28,6 +28,7 @@
 // that needs a question asks for it first (`openForm`), and ends with
 // nothing written, or with its own write settled.
 import type { Locator, Page } from "@playwright/test";
+import { SLACK_PX } from "../src/ui/look/extent";
 import { SLIDE_MS } from "../src/ui/look/slide";
 import { fixture } from "../test/support/node";
 import { expect, pairIn, test } from "./fixtures";
@@ -703,6 +704,192 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
   const taken = afterItLeft(await framesAs(page, gone, await under(), answerMenuInThePane), "an answer at the terminal");
   expect(taken.filter((frame) => frame.moving || frame.left > STILL_PX), "the frames in which the row under it is anywhere but at its end").toEqual([]);
   expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
+});
+
+// How much longer than its scroller the list is made for the case below, in CSS pixels: less than any row's height, so that the list fits its scroller
+// once a row has left it; and how far that case scrolls the list up by hand.
+const OVER_PX = 48, UP_PX = 40;
+
+// The list of `page` as the case below reads it: where its scroller stands, how long it is and how much of it is shown, how tall its content is by
+// itself, which a scroller that shows all of it does not say, how tall the room held at the list's foot is and whether anything is drawn in it, where
+// each row is drawn in the window, by its item, and the list's tools with them, and where the foot band is.
+interface ListRead { scrolled: number; height: number; shown: number; content: number; room: number; drawn: string[]; tops: Record<string, number>; band: number | null }
+
+function readList(page: Page): Promise<ListRead> {
+  return page.getByTestId("stream").evaluate((list): ListRead => {
+    const scroller = list.closest(".scroll"), room = list.querySelector(":scope > .stream-held");
+    if (scroller === null || !(room instanceof HTMLElement)) throw new Error("the list has no scroller, or no room at its foot");
+    const box = room.getBoundingClientRect(), style = getComputedStyle(room), drawn: string[] = [];
+    if (room.childNodes.length > 0) drawn.push("holds " + String(room.childNodes.length) + " nodes");
+    if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.backgroundImage !== "none") drawn.push("a ground " + style.backgroundColor + " " + style.backgroundImage);
+    if (style.borderTopWidth !== "0px" || style.borderBottomWidth !== "0px" || style.outlineStyle !== "none" || style.boxShadow !== "none") drawn.push("an edge");
+    if (Math.abs(box.bottom - (list.getBoundingClientRect().bottom)) > 0.5) drawn.push("something under it in the list's screen");
+    const tops: Record<string, number> = {};
+    for (const row of list.querySelectorAll('[data-testid="row"]')) tops[row.getAttribute("data-item") ?? ""] = row.getBoundingClientRect().top;
+    // The list's tools stand over every row, and scroll with the rows: they are read as a row is, under a name no item has.
+    tops["the tools"] = list.querySelector(":scope > .stream-tools")?.getBoundingClientRect().top ?? Number.NaN;
+    return {
+      scrolled: scroller.scrollTop, height: scroller.scrollHeight, shown: scroller.clientHeight,
+      content: list.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + scroller.scrollTop + Number.parseFloat(getComputedStyle(scroller).paddingBottom),
+      room: box.height, drawn, tops,
+      band: document.querySelector('[data-testid="foot-band"]')?.getBoundingClientRect().top ?? null,
+    };
+  });
+}
+
+// The rows of `now` that are drawn elsewhere than in `before`, each by more than STILL_PX off `by` pixels lower: none where every row stands where it stood.
+function offPlace(before: ListRead, now: ListRead, by = 0): string[] {
+  return Object.entries(now.tops).filter(([id, top]) => Math.abs(top - ((before.tops[id] ?? Number.NaN) + by)) > STILL_PX)
+    .map(([id, top]) => id + " at " + String(top) + ", stood at " + String(before.tops[id]));
+}
+
+// The list keeps its extent when a row he dealt with leaves it (src/ui/look/extent.ts; the browser pass of 2026-12-02 on stable.spec's foot-band case,
+// where a list scrolled to its end was brought back by its browser at his answer: the rows over the answered one came down, nothing slid, and his Undo
+// put the row back into a list that stood elsewhere). On dev-menu's question answered from its row, with the hold at five seconds, two joined polls
+// above it, in a window made so short that the list is OVER_PX longer than its scroller, and scrolled to its end.
+//
+// His answer: the scroller stands where it stood, and was scrolled by nothing meanwhile; nothing over the answered row moves, the list's tools and each
+// row before it; the row under it slides up a row's height, as in a list at rest (J114), and ends there; the list is as long as it was, by the room at
+// its foot, in which nothing is drawn; and the foot band is where it was. His Undo: every row stands where it stood before the answer, and the room is
+// let go.
+//
+// Answered again, and the list scrolled up by hand: every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list
+// ends at the foot of what is shown, so that it scrolls no further down than it stands. At its top the list fits its scroller. Undone again.
+//
+// And the question answered at its terminal, with the list at its end: nothing is held for a row the gateway takes, and the scroller is brought back, as before.
+test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack", async ({ fresh }, info) => {
+  test.setTimeout(240_000);
+  const phone = info.project.name.endsWith("-phone");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("extent"));
+  const whole = page.viewportSize();
+  if (whole === null) throw new Error("the page has no viewport of its own to change");
+  // Two polls stand above the fleet's questions, so that dev-menu's row is not the first of what is seen: where the top row of a scrolled list goes, a
+  // browser that anchors its scrolling (Chromium, Firefox) scrolls the list back to hold what is seen in place, here as in a list of any length (slide.ts).
+  const end = await longStream(page, 0, POLLS_ABOVE);
+  try {
+    openForm("dev-menu");
+    openForm("dev-permission");
+    await openStream(page, HOLD_S);
+    const menu = question(page, "dev-menu"), undo = page.getByTestId("strip-undo"), scroller = page.getByTestId("stream").locator("xpath=..");
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await refreshList(page);
+    const gone = (await menu.getAttribute("data-item")) ?? "";
+    // What stands over dev-menu's row: the list's tools, and each row before it, the two polls among them.
+    const ids = await listedIds(page), under = ids[ids.indexOf(gone) + 1], over = ["the tools", ...ids.slice(0, ids.indexOf(gone))];
+    if (under === undefined || over.length <= POLLS_ABOVE) throw new Error("no row stands under dev-menu's, or the polls do not stand over it: " + JSON.stringify(ids));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // The window made so short that the list is OVER_PX longer than its scroller; and the list scrolled to its end, dev-menu's answer in view.
+    const fit = await readList(page);
+    await page.setViewportSize({ width: whole.width, height: Math.round(whole.height - (fit.shown - fit.content) - OVER_PX) });
+    // The frame is drawn again for the window's new height, and the list with it, at its top: the list is scrolled once that has had its time.
+    await waitedOut(page, LIST_SETTLE_MS);
+    const toTheEnd = async (): Promise<void> => {
+      await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+      await waitedOut(page, LIST_SETTLE_MS);
+    };
+    await toTheEnd();
+    const stood = await readList(page);
+    expect([Math.abs(stood.scrolled - OVER_PX) <= 1, stood.height - stood.shown, stood.room], "the list at its end, " + String(stood.scrolled) + ", OVER_PX longer than its scroller, with nothing held")
+      .toEqual([true, stood.scrolled, 0]);
+    await expect(answersOf(menu).first()).toBeInViewport({ ratio: 1 });
+    const tall = (await rowOf(page, gone).boundingBox())?.height ?? Number.NaN;
+    expect(tall, "dev-menu's row is taller than the list is longer than its scroller").toBeGreaterThan(OVER_PX);
+
+    const answered = async (): Promise<void> => {
+      const option = answersOf(menu).first();
+      await expect(option).toBeEnabled({ timeout: WRITE_WAIT_MS });
+      if (phone) return option.tap();
+      await menu.hover();
+      await option.click();
+    };
+    const undone = async (): Promise<void> => {
+      await undo.click();
+      await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
+      await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+      await expect(answersOf(menu).first()).toBeEnabled({ timeout: WRITE_WAIT_MS });
+      await waitedOut(page, LIST_SETTLE_MS);
+    };
+    // How often the list's scroller was scrolled since this was asked the last time.
+    const scrolls = (): Promise<number> => scroller.evaluate((one) => {
+      const count = Number(one.getAttribute("data-test-scrolls") ?? "-1");
+      if (count < 0) one.addEventListener("scroll", () => one.setAttribute("data-test-scrolls", String(Number(one.getAttribute("data-test-scrolls") ?? "0") + 1)));
+      one.setAttribute("data-test-scrolls", "0");
+      return Math.max(0, count);
+    });
+    await scrolls();
+
+    // His answer: the scroller stands, the row under the answered one slides up a row's height, and no row over it moves.
+    const slid = afterItLeft(await framesAs(page, gone, under, answered), "his answer at the list's end");
+    expect(slid.filter((frame) => frame.moving).length, "the frames in which the row under it slides").toBeGreaterThan(0);
+    expect(slid.filter((frame) => frame.left > 1 && frame.left < (slid[0]?.left ?? 0) - 1).length, "the frames that show the row under it between where it stood and where it ends").toBeGreaterThan(0);
+    const held = await readList(page);
+    expect(await scrolls(), "the times the list was scrolled by his answer").toBe(0);
+    expect(held.scrolled, "the scroller stands where it stood").toBe(stood.scrolled);
+    expect(offPlace(stood, held).filter((line) => over.some((id) => line.startsWith(id + " "))), "what stands over the answered row and moved, of " + JSON.stringify(over)).toEqual([]);
+    expect(Math.abs((held.tops[under] ?? Number.NaN) - ((stood.tops[under] ?? Number.NaN) - tall)), "how far the row under it ends from a row's height over where it stood").toBeLessThanOrEqual(STILL_PX);
+    // The list is as long as what is shown of it, by the room at its foot, a row's height less what the list still had under its scroller; nothing is drawn in the room.
+    expect(held.room, "the room held at the list's foot").toBeGreaterThanOrEqual(tall - 1);
+    expect(held.room, "the room held at the list's foot").toBeLessThanOrEqual(tall + SLACK_PX + 1);
+    expect(held.height - (held.scrolled + held.shown), "how much longer the list is than what is shown of it").toBeGreaterThanOrEqual(0);
+    expect(held.height - (held.scrolled + held.shown), "how much longer the list is than what is shown of it").toBeLessThanOrEqual(SLACK_PX + 1);
+    expect(held.drawn, "what is drawn in the room").toEqual([]);
+    expect(held.band, "the foot band").toBe(stood.band);
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+
+    // His Undo: every row where it stood before the answer, the scroller too, and the room let go.
+    await undone();
+    const back = await readList(page);
+    expect(offPlace(stood, back), "the rows that stand elsewhere after his Undo than before his answer").toEqual([]);
+    expect(Object.keys(back.tops).sort(), "the rows after his Undo").toEqual(Object.keys(stood.tops).sort());
+    expect([back.scrolled, back.height, back.room, back.band], "the scroller, the list's length, the room and the band after his Undo").toEqual([stood.scrolled, stood.height, 0, stood.band]);
+
+    // Answered again, and scrolled up by hand: each row is drawn lower by what was scrolled and by no more, and the room is shorter by as much.
+    await answered();
+    await expect(rowOf(page, gone)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await page.waitForTimeout(SLID_MS);
+    const again = await readList(page);
+    expect([again.scrolled, Math.abs(again.room - held.room) <= 1], "the scroller and the room at his second answer").toEqual([stood.scrolled, true]);
+    await scroller.evaluate((one, up) => { one.scrollBy(0, -up); }, UP_PX);
+    await expect.poll(async () => (await readList(page)).room, { message: "the room once the list is scrolled up" }).toBeLessThan(again.room);
+    const up = await readList(page);
+    expect(up.scrolled, "the scroller, scrolled up by hand").toBe(stood.scrolled - UP_PX);
+    expect(offPlace(again, up, UP_PX), "the rows that are not drawn lower by exactly what was scrolled").toEqual([]);
+    expect(Math.abs(again.room - up.room - UP_PX), "how far the room is from being shorter by what was scrolled").toBeLessThanOrEqual(1);
+    expect(up.height - (up.scrolled + up.shown), "how much longer the list is than what is shown of it, scrolled up").toBeGreaterThanOrEqual(0);
+    expect(up.height - (up.scrolled + up.shown), "how much longer the list is than what is shown of it, scrolled up").toBeLessThanOrEqual(SLACK_PX + 1);
+    expect([up.drawn, up.band], "what is drawn in the room, and the band").toEqual([[], stood.band]);
+    // Scrolled down as far as it goes: no further than it stood, but for the slack; the room grows by no scroll.
+    await scroller.evaluate((one) => { one.scrollBy(0, 400); });
+    await waitedOut(page, 0);
+    const down = await readList(page);
+    expect(down.scrolled - up.scrolled, "how far the list scrolls down again").toBeLessThanOrEqual(SLACK_PX + 1);
+    expect(down.room, "the room after a scroll down").toBeLessThanOrEqual(up.room);
+    // At its top the list fits its scroller: nothing is left to scroll.
+    await scroller.evaluate((one) => { one.scrollTop = 0; });
+    await expect.poll(async () => { const at = await readList(page); return at.height - at.shown; }, { message: "what the list has under its scroller, at its top" }).toBeLessThanOrEqual(SLACK_PX + 1);
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+    await undone();
+    const top = await readList(page);
+    expect(offPlace(stood, top, stood.scrolled), "the rows that stand elsewhere in the list after his second Undo than before his first answer").toEqual([]);
+    expect([top.scrolled, top.height, top.room], "the scroller, the list's length and the room after his second Undo").toEqual([0, stood.height, 0]);
+
+    // Answered at its terminal, with the list at its end: nothing is held for it, and the scroller is brought back as before.
+    await toTheEnd();
+    expect((await readList(page)).scrolled, "the list at its end again").toBe(stood.scrolled);
+    await answerMenuInThePane();
+    await expect(rowOf(page, gone)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+    await waitedOut(page, LIST_SETTLE_MS);
+    const taken = await readList(page);
+    expect([taken.room, taken.scrolled, taken.height - taken.shown], "the room, the scroller and what the list has under it once the gateway took the row").toEqual([0, 0, 0]);
+    expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
+  } finally {
+    await page.setViewportSize(whole);
+    await end();
+  }
 });
 
 // J114 where the list is scrolled and a section's head is kept at its scroller's top (the stream's sections are one

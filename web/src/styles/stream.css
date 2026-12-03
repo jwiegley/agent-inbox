@@ -346,6 +346,15 @@
   bottom: calc(100% - var(--s-4));
 }
 
+/* The room the list holds at its foot (src/ui/look/extent.ts): the last
+   part of the list's screen, as tall as the script says and of no height
+   until it says so. A list scrolled to its end whose row leaves at his
+   press keeps its length by it, so that the scroller stands where it stood
+   and no row over the one that left moves. Nothing is drawn in it. */
+.stream-held {
+  height: var(--held, 0px);
+}
+
 /* The review of the answers not sent: each answer under its title, with its
    two acts side by side under it. */
 .stream-review-list {
