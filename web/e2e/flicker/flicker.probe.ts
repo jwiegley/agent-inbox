@@ -295,7 +295,9 @@ test("updatesThatArriveWithNothingPressed", async ({ fresh }, info) => {
     await window(page, info, "nothing pressed, a long list", { act: () => undefined, ms: UPDATE_MS });
     await window(page, info, "a notice arrives, nothing pressed", { act: () => raiseNotice("the flicker probe's own reason"), ms: UPDATE_MS });
     await window(page, info, "the notice ends, nothing pressed", { act: () => { noNotice(); scan(); }, ms: UPDATE_MS });
-    await window(page, info, "a session says more, nothing pressed", { act: () => { later("dev-prose", "One more line, from the flicker probe.", { unposted: true }); scan(); }, ms: UPDATE_MS });
+    // What it says ends with a question, so that its chat stays in the stream (J82): a line that asks nothing takes the
+    // chat's row out of the list, and the test after this one, which opens a chat from its row, then finds none.
+    await window(page, info, "a session says more, nothing pressed", { act: () => { later("dev-prose", "One more line, from the flicker probe?", { unposted: true }); scan(); }, ms: UPDATE_MS });
     await window(page, info, "a question arrives in a long list, nothing pressed", { act: () => openForm("dev-menu"), ms: UPDATE_MS });
   } finally {
     noNotice();
