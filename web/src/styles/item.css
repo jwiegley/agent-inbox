@@ -507,6 +507,24 @@
   margin-top: var(--s-4);
 }
 
+/* The room of the offline line, over the options (AnswerBar.tsx,
+   OfflineRoom): one cell that holds the two lines it may say, unseen, and
+   over them the one it says now. It is as tall as the taller of the two
+   whether hera is heard or not, so that her going and coming moves no
+   option. */
+.item-bar-offline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.item-bar-offline > * {
+  grid-area: 1 / 1;
+}
+
+.item-bar-offline > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
 /* The row under the options: More, Reply, Chat, Next and the rest, each with
    its reason under it, wrapping where the panel is narrow. */
 .item-escapes {

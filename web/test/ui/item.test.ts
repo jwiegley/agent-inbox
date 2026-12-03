@@ -554,6 +554,20 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // Offline, the line stands over the options.
     const offline = barOf(screenOf(item("c17-poll"), { offline: true }), actions);
     expect([textOf(byTestId(offline, "bar-offline")), ids(offline).indexOf("bar-offline") < ids(offline).indexOf("bar-options")]).toEqual(["Offline: sends within 10 min of reconnecting", true]);
+    // Its room is there whether hera is heard or not (the hard rule of 2026-12-03: on a phone whose network drops and returns the line came and
+    // went in room of its own, and every option stood a line lower meanwhile): one part over the options that holds the two lines it may say,
+    // unseen, and the line it says now with them; and the sheet lays all three in one cell, so that the part is as tall as the taller.
+    const heard = barOf(screenOf(item("c17-poll")), actions);
+    const room = (drawn: Node[]): unknown[] => (byTestId(drawn, "bar-offline-room").children as El[]).filter((part) => typeof part === "object" && part !== null)
+      .map((part) => [part.props["aria-hidden"], part.props["data-testid"], textOf(part)]);
+    const unseen = [["true", undefined, "Offline: sends within 10 min of reconnecting"], ["true", undefined, "Offline: answer it when hera is reachable."]];
+    expect([room(heard), room(offline)]).toEqual([unseen, [...unseen, [undefined, "bar-offline", "Offline: sends within 10 min of reconnecting"]]]);
+    expect(ids(heard).indexOf("bar-offline-room") < ids(heard).indexOf("bar-options")).toBe(true);
+    expect(rules(readText("src/styles/item.css")).filter((rule) => rule.selector.startsWith(".item-bar-offline")).map((rule) => [rule.selector, rule.decls])).toEqual([
+      [".item-bar-offline", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)" }],
+      [".item-bar-offline > *", { "grid-area": "1 / 1" }],
+      ['.item-bar-offline > [aria-hidden="true"]', { "visibility": "hidden" }],
+    ]);
   });
 
   // The screens' review, U8 (ruling Q16): the wait is in the model's view from

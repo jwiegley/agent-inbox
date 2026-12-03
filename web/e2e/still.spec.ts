@@ -372,3 +372,39 @@ test("anItemsOptionsStandAsTheyWereWhenHeraTakesItAndItsLineIsOverTheScreensHead
   expect(await options.allTextContents(), "the options, as they read").toEqual(first);
   expect(seen.said, "what is laid over the head").not.toBeNull();
 });
+
+// The item's page with nothing pressed, a pointer at rest on its first option: the page is put away and shown, and
+// hera is lost and found again, as on a phone whose network drops and returns. The control under the pointer is the
+// same element with the same words where it stood in every frame, and no control of the panel moves. Until
+// 2026-12-03 the line that says what an answer does while hera cannot be reached came over the options and went
+// again, in room of its own: every option stood a line lower while hera was lost.
+test("anItemsOptionsStandWhileThePageIsPutAwayAndWhileHeraIsLostAndFound", async ({ fresh, guard }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheList(page);
+  await open(page, question(page, "dev-menu"));
+  const options = page.getByTestId("panel").getByTestId("option");
+  await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
+  const box = await options.first().boundingBox();
+  if (box === null) throw new Error("the first option has no box");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(1_000);
+  const endPoint = await watchPoint(page, x, y), endPanel = await watchPanel(page);
+  await setVisibility(page, "hidden");
+  await page.waitForTimeout(2_000);
+  await setVisibility(page, "visible");
+  await page.waitForTimeout(AFTER_MS);
+  await goOffline(page);
+  await page.waitForTimeout(3_000);
+  await goOnline(page);
+  await page.waitForTimeout(AFTER_MS);
+  takeCutLines(guard);
+  const point = await endPoint(), panel = await endPanel();
+  expect(point.frames, "the frames read").toBeGreaterThan(100);
+  expect(point.stood, "what stood under the pointer").toContain("option 1");
+  expect([point.changed, point.replaced], "what changed under the pointer, and the frames in which another element stood there").toEqual([[], []]);
+  expect(panel.changed, "what changed of any control of the panel").toEqual([]);
+});
+
