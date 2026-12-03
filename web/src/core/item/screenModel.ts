@@ -1249,12 +1249,14 @@ export class ItemScreenModel {
     const shown = this.view.get().shown;
     if (shown === null) return Promise.resolve(null);
     this.#armed = null;
-    // John's word of 2026-12-03 (J126): "The item in the right should only ever correspond to an item in the inbox,
-    // which should only ever be in the inbox if it hasn't been processed yet." Until then a form's question stayed
-    // on screen once he had answered its step, under the line of his answer and a Next, over an empty list. Now it
-    // goes on at the press like every other answer; its next step is an item of the Inbox when hera serves it.
-    const id = shown.item.id;
-    return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path, false);
+    // A form's step stays on screen once he has answered it, and the model takes its next step where hera serves it
+    // (`#stepping`): John's choice of 2026-12-03 12:2x PST ("Stay on the box"), after J126 had sent the screen on at
+    // every step and a form of three steps took three visits to the list's end. The Inbox counts its own rows (J126),
+    // so the badge is not held by the step in flight; the last step, the review's submit, goes on like any answer.
+    const id = shown.item.id, form = shown.item.form;
+    const step = form !== null && !form.review;
+    if (step) this.#stepping = id;
+    return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path, step);
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera
