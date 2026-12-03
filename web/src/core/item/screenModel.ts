@@ -1270,8 +1270,9 @@ export class ItemScreenModel {
   // clock stops at the press.
   //
   // Without `stays`, an answer, a Mark read, a Not a question and a Drop:
-  // the item leaves the screen at the press, the pass passes over it, and
-  // the next item shows at once (S6.5). The time log closes it with
+  // the item leaves the screen at the press, where the flow took the press
+  // (below), the pass passes over it, and the next item shows at once
+  // (S6.5). The time log closes it with
   // `outcome` once the flow has answered, or as left where hera refused.
   // hera's refusal, and an end the device cannot tell, let the walk take the
   // item again as the stream gives it, and bring the screen back to nothing:
@@ -1291,17 +1292,27 @@ export class ItemScreenModel {
     if (stays) {
       this.#answered = id;
       this.#stood = id;
-    } else {
+    }
+    // The flow marks the item as its call begins: the drawing made here reads that mark already, and the bar of an item that stays offers no second answer.
+    const making = write();
+    // The screen goes on at the press where the flow took the item, a write
+    // of it on its way or entering the outbox. A press that the flow refuses
+    // at the tap makes no write, a risky answer while hera is not reachable
+    // among them: the item is in the list still, and the screen stays on it
+    // under the strip's line, the answer his to give again.
+    const marks = this.#session.flow.marks.get(), taken = marks.sending.has(id) || marks.queued.has(id);
+    if (!stays && taken) {
       this.#pager.leave(id);
       this.#left.add(id);
       if (this.#pager.current === id) this.#onward(this.#walk());
     }
-    // The flow marks the item as its call begins: the drawing made here reads that mark already, and the bar of an item that stays offers no second answer.
-    const making = write();
     this.refresh();
     const result = await making;
     this.#writing.delete(id);
-    const refused = result.type === "refused", stayed = !this.#closed && this.#pager.current === id;
+    const refused = result.type === "refused";
+    // A write that the flow took only after the press: the screen goes on now, where the item is the one shown still.
+    if (!stays && !taken && !refused && result.type !== "uncertain") this.#passOn(id);
+    const stayed = !this.#closed && this.#pager.current === id;
     if ((refused || result.type === "uncertain") && this.#left.delete(id)) this.#pager.settled(id);
     if (!refused || !stayed) await this.#session.timing.closed(id, outcome, key, path, refused).catch(() => undefined);
     if (refused) {
