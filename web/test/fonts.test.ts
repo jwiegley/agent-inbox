@@ -129,16 +129,20 @@ describe("the faces' sheet (styles/fonts.css)", () => {
     ]);
   });
 
-  // Stage 1 opens the path and applies nothing: until the look's tokens name
-  // `--face-ui` (the plan's stage 4, which changes this test), no other sheet
-  // knows the family or the token, and the page is drawn as it was.
-  it("noOtherSheetNamesTheFamilyOrTheTokenYet", () => {
+  // The face reaches the page by one door (the plan's stage 4): the tokens
+  // say that the inbox's own face is `--face-ui`, once, and every other
+  // sheet says `--font-ui` or `--font-read`. No sheet but the faces' names
+  // the family, so no rule can ask for the bundled face on a load where it
+  // came late; and no sheet but the faces' declares one.
+  it("theTokensTakeTheFaceByItsTokenAndNoOtherSheetNamesTheFamily", () => {
     const others = listFiles("src/styles").filter((file) => file.endsWith(".css") && file !== "fonts.css");
     expect(others).toContain("tokens.css");
     expect(others).toContain("base.css");
+    const tokens = rules(readText("src/styles/tokens.css")).filter((rule) => rule.media === null && rule.selector === ":root").map((rule) => rule.decls);
+    expect(tokens.map((decls) => [decls["--font-ui"], decls["--font-read"]])).toEqual([["var(--face-ui)", "var(--font-ui)"]]);
     for (const file of others) {
       const text = readText("src/styles/" + file);
-      expect(text, file).not.toContain("--face-ui");
+      expect(text.split("--face-ui").length - 1, file).toBe(file === "tokens.css" ? 2 : 0);          // the declaration, and the comment over it
       expect(text, file).not.toContain(record().family);
       expect(text, file).not.toContain("@font-face");
     }

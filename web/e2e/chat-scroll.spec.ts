@@ -766,7 +766,9 @@ test("aChatSeenWholeOpensAtItsEndAndKeepsItsEndInSight", async ({ fresh }, info)
     // The stage: the list at its end, and the end of what it draws within its box.
     const end = await box(page.getByTestId("chat-end")), frame = await box(list);
     expect(end.y, "the list's end, within the list").toBeGreaterThanOrEqual(frame.y);
-    expect(end.y + end.height, "the list's end, within the list").toBeLessThanOrEqual(frame.y + frame.height + STILL_PX);
+    // The list's offset at its end is a whole number of pixels and the list's own foot is not, where the bottom under it holds a field of
+    // one line (41.2 CSS pixels with a fine pointer, where 44 was a control's least): half a pixel for that, besides STILL_PX for the boxes.
+    expect(end.y + end.height, "the list's end, within the list").toBeLessThanOrEqual(frame.y + frame.height + 2 * STILL_PX);
 
     // A message joins: the list is brought to its end again, and the message is in sight.
     const joined = await joins(stage, second, "More at the end, " + info.project.name + ".");
@@ -864,7 +866,10 @@ test("thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane", async ({ f
       await last.scrollIntoViewIfNeeded();
       const option = await box(last), region = await box(pins);
       const top = Math.max(option.y, region.y), foot = Math.min(option.y + option.height, region.y + region.height);
-      expect(foot - top, state + ": how much of the last option shows in the region").toBeGreaterThanOrEqual(Math.min(option.height, region.height) - STILL_PX);
+      // The region's offset is a whole number of pixels and neither box's edge is (a line of the look's type is 21.75 CSS pixels), so at the
+      // offset nearest its own the option can stand up to half a pixel short of the region's edge, besides the half that STILL_PX allows
+      // the boxes' own rounding (seen in WebKit: 0.69 of a pixel).
+      expect(foot - top, state + ": how much of the last option shows in the region").toBeGreaterThanOrEqual(Math.min(option.height, region.height) - 2 * STILL_PX);
       expect(foot, state + ": what shows of the last option, within the pane").toBeLessThanOrEqual(pane.y + pane.height + STILL_PX);
       const hit = await last.evaluate((element, at) => element.contains(document.elementFromPoint(at.x, at.y)), { x: option.x + option.width / 2, y: (top + foot) / 2 });
       expect(hit, state + ": a press at the middle of what shows lands on the last option").toBe(true);

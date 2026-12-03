@@ -46,7 +46,7 @@ import { unregistered } from "./support/bundle";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
-  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, ring, SCREENS, screensFor, setTheme, shoot,
+  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, ring, SCREENS, screensFor, setTheme, shoot,
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
 import type { Screen } from "./support/look";
@@ -89,8 +89,8 @@ const ROW_MS = 30_000;
 
 const THEMES = ["light", "dark"] as const;
 // The page's background in each theme, as an engine computes it, and the two values the index gives the theme-color metas.
-const BACKGROUND = { light: "rgb(245, 241, 232)", dark: "rgb(10, 11, 14)" } as const;
-const SYSTEM_METAS = ["#f5f1e8", "#0a0b0e"];
+const BACKGROUND = { light: "rgb(245, 245, 242)", dark: "rgb(21, 23, 26)" } as const;
+const SYSTEM_METAS = ["#f5f5f2", "#15171a"];
 
 // What the Inbox entry's badge counts, read out after its digits (C11.12).
 const BADGE_UNIT = "blocking or time-sensitive";
@@ -412,13 +412,15 @@ test("theOneNavigationIsLaidOutThreeWaysAndNeverMoved", async ({ page }) => {
 
     // From 1,100: the head of the sidebar, with the pane sidebar under it, each entry one line, and the brand's name.
     await widened(page, 1200, "three");
+    const least = await leastTarget(page);
     const head = await page.evaluate(laidOut, noted);
-    expect([head.nav.left, head.nav.top, head.nav.width]).toEqual([0, 0, 220]);
+    expect([head.nav.left, head.nav.top, head.nav.width]).toEqual([0, 0, 160]);
     expect(head.sidebar).not.toBeNull();
-    expect([head.sidebar?.left, head.sidebar?.top, head.sidebar?.width, head.sidebar?.bottom]).toEqual([0, head.nav.bottom, 220, head.window[1]]);
+    expect([head.sidebar?.left, head.sidebar?.top, head.sidebar?.width, head.sidebar?.bottom]).toEqual([0, head.nav.bottom, 160, head.window[1]]);
     expect(head.entries).toHaveLength(5);
     for (const entry of head.entries) {
-      expect(entry.box.height).toBe(44);
+      // An entry there is a control's least height, which follows the pointer (--control-min).
+      expect(entry.box.height).toBe(least);
       // The icon, and after it the label, the two on one line.
       expect(entry.label.left).toBeGreaterThanOrEqual(entry.icon.right);
       expect(entry.label.top).toBeLessThan(entry.icon.bottom);
