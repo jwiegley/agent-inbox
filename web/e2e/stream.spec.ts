@@ -3593,6 +3593,12 @@ test("aRowsMenuWithNoRoomUnderItHangsAboveItsRow", async ({ fresh }, info) => {
         // Past one button's width (SWIPE_BUTTON_PX of src/core/stream/swipe.ts), so that the lift leaves the buttons showing.
         const lift = await swipe(row, box.x + box.width - 40, -96);
         await lift();
+        // The buttons a swipe leaves come in from beyond the row's end, over a moment. A tap asked for while More
+        // still stands outside the window has Playwright bring it into view by itself, and that scrolls the list:
+        // seen in chromium-phone on 2026-12-03, the list 125 px down before any menu stood, with nothing of the
+        // page's holding the focus (More at x 400 to 430 of a window 390 wide as the swipe lifted). So the tap
+        // waits until More stands whole in the window.
+        await expect(row.getByTestId("swipe-more")).toBeInViewport({ ratio: 1 });
         await row.getByTestId("swipe-more").tap();
       } else {
         await row.hover();
