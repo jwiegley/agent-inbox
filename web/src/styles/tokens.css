@@ -34,6 +34,11 @@
   --accent-soft: light-dark(#e1efe9, #1c3a30);
   --on-accent: light-dark(#ffffff, #0f221b);
 
+  /* The ground of the selected row of a list: in light the sheet's own, the
+     ground of the detail that shows the row; in dark, where the sheet is one
+     small step from the page, the accent's soft fill. */
+  --row-selected: light-dark(#ffffff, #1c3a30);
+
   /* The states. A tint of one is mixed in place, with color-mix, and is no token. What is well is the accent's green. */
   --attention: light-dark(#8a4a00, #f2b25c);
   --danger: light-dark(#ae251d, #ff8a80);
@@ -75,18 +80,23 @@
   --lh-read: 1.55;
 
   /* Density (stages 2 and 4): the least side of a control, under a pointer
-     that is fine (a coarse one's is below); a list row's least
+     that is fine (a coarse one's is below), and of a bar, which is that
+     control with a little room about it; a list row's least
      height and its inset, up and down and to the sides; the kind's column
      and the age's of a stream row, each one width on every row, so that no
-     word or number re-widths a row; and the foot band's height,
+     word or number re-widths a row: the kind's is the unopened dot, the
+     longest kind's word (six letters of the mono face at the size of a tag,
+     each 0.6 of that size and a little) and the mark of a risky item, with
+     the two spaces between them; and the foot band's height,
      which is one in every density (J95) and is the undo strip at its
      tallest, its padding thrice, a control of 2.75rem and the hold's bar
      (core/item/layout.ts counts with the same number). */
   --control-min: 1.75rem;
+  --bar-min: 2.25rem;
   --row-min: 3rem;
   --row-pad-block: var(--s-3);
   --row-pad-inline: var(--s-5);
-  --col-kind: 5rem;
+  --col-kind: calc(0.5rem + 2 * var(--s-2) + 4.3 * var(--fs-meta));
   --col-age: 2.5rem;
   --band-h: 4.125rem;
 
@@ -139,10 +149,11 @@
   --t-wait: 400ms;
 }
 
-/* Under a finger a control is 2.75rem each way at the least, 44 CSS pixels. */
+/* Under a finger a control is 2.75rem each way at the least, 44 CSS pixels, and a bar the 3rem it was. */
 @media (pointer: coarse) {
   :root {
     --control-min: 2.75rem;
+    --bar-min: 3rem;
   }
 }
 

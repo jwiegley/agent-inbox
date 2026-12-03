@@ -281,15 +281,26 @@ describe("base.css", () => {
     expectDecls(base, ".scroll", { "scrollbar-gutter": "stable" });
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     expectDecls(base, ".bar", {
-      "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--ground)",
+      "flex": "none", "display": "flex", "align-items": "center", "min-height": "var(--bar-min)", "background-color": "var(--ground)",
       "border-bottom": "1px solid var(--line)", "padding-top": "env(safe-area-inset-top)",
       "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))", "z-index": "var(--z-bar)",
     });
+    // A bar is a control with a little room about it (--bar-min, by the pointer), the brand's row with it; a pushed screen's title and a root's
+    // name are a row's size, in the weight of a name (the Agenda look's stage 5: the head of a list is thin).
+    expectDecls(base, ".nav-brand", { "min-height": "var(--bar-min)" });
+    expect(rules(base).filter((one) => one.decls["min-height"] === "3rem" || one.decls["height"] === "3rem").map((one) => one.selector)).toEqual([]);
     expectDecls(base, ".bar-title", {
-      "font-size": "var(--fs-title)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+      "font-size": "var(--fs-ui)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
     });
-    expectDecls(base, ".root-title", { "flex": "1", "min-width": "0" });
-    expectDecls(base, ".root-title .display", { "font-size": "var(--fs-display)" });
+    expectDecls(base, ".root-title", { "flex": "1", "min-width": "0", "font-size": "var(--fs-ui)" });
+    expectDecls(base, ".root-title .display", { "font-size": "var(--fs-ui)", "font-weight": "600" });
+    // The control that folds the navigation away, at the list's head, is a plain icon while the navigation shows: its rule has the pressed rule's
+    // weight, by `:where`, and stands after it; under a pointer it takes any button's fill.
+    const FOLD = ':where(.col--list > .bar > .bar-actions) > .btn[aria-pressed="true"]';
+    expectDecls(base, FOLD, { "background-color": "transparent", "box-shadow": "none" });
+    expectDecls(base, FOLD + ":hover", { "background-color": "var(--accent-soft)" }, "(hover: hover)");
+    const order = rules(base).map((one) => one.selector);
+    expect(order.indexOf(FOLD)).toBeGreaterThan(order.indexOf('.btn[aria-pressed="true"]'));
     // Agenda has no glow: no rule of the sheet draws a shadow behind text.
     expect(rules(base).filter((one) => "text-shadow" in one.decls).map((one) => one.selector)).toEqual([]);
     expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-ui)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
@@ -415,7 +426,7 @@ describe("base.css", () => {
       [".btn" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       [".btn--primary" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent)" }],
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
-      [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--surface)", "box-shadow": "inset 3px 0 0 var(--accent)" }],
+      [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--row-selected)", "box-shadow": "inset 3px 0 0 var(--accent)" }],
       [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
       [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
     ]);
@@ -1012,7 +1023,7 @@ describe("base.css", () => {
     // measure the item's own fit counts (core/item/layout.ts).
     expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
       .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "var(--control-min)", "0.25rem"]);
-    expect(decl(readText("src/styles/item.css"), '.item:not([data-context-behind="true"]) > .panel', "max-height")).toBe("calc(100% - 3rem - var(--control-min) - var(--band-h))");
+    expect(decl(readText("src/styles/item.css"), '.item:not([data-context-behind="true"]) > .panel', "max-height")).toBe("calc(100% - var(--bar-min) - var(--control-min) - var(--band-h))");
     // The band is each grid's last row, a track of its own height, under the screen's own foot: the chat's bottom, a side screen's panel, the item's panel.
     expect(decl(chat, ".chat", "grid-template-rows")).toBe("auto auto minmax(4.5rem, 1fr) minmax(0, auto) auto");
     expect(decl(readText("src/styles/side.css"), ".side", "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto auto");
@@ -1248,9 +1259,10 @@ describe("base.css", () => {
     // The bar of a blocking row is drawn inside its edge and takes no room (J91): a row whose run changes where it stands keeps its box.
     expectDecls(base, '.row[data-run="blocking"]', { "box-shadow": "inset 3px 0 0 var(--attention)" });
     expect(decl(base, '.row[data-run="blocking"]', "border-inline-start")).toBeNull();
-    // The selected row (Agenda): the surface, the ground of the detail that shows it, and the accent's bar at its start; a row pressed down is
-    // drawn the same (the press rules, above), so that a press and the selection it makes are one picture.
-    expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--surface)", "box-shadow": "inset 3px 0 0 var(--accent)" });
+    // The selected row (Agenda): its own ground, which in light is the surface, the ground of the detail that shows it, and in dark the accent's
+    // soft fill, since the surface there is one small step from the page (stage 5); and the accent's bar at its start. A row pressed down is drawn
+    // the same (the press rules, above), so that a press and the selection it makes are one picture.
+    expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--row-selected)", "box-shadow": "inset 3px 0 0 var(--accent)" });
     expectDecls(base, '.row[data-dimmed="true"] *', { "color": "var(--text-muted)" });
     // No row is drawn closed (J100): a row John has dealt with is gone, and the sheet has no rule for one that stays greyed.
     expect(rules(base).filter((one) => one.selector.includes("aria-disabled") || one.selector.includes("row-closed")).map((one) => one.selector)).toEqual([]);
