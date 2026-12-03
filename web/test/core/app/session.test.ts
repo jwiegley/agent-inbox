@@ -612,7 +612,8 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(b.session.stored(POLL)?.id).toBe(POLL);
     await b.session.changed(page([sample(STQ)]));
     expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([1, [STQ, POLL], true]);   // the newest first (J82)
-    expect(b.session.stream.view.get().title).toBe("Inbox 11 \u00B7 2 on clio");
+    // The title counts the two the Inbox lists (J126, John's word of 2026-12-03), where it read the gateway's counts, eleven and two on clio.
+    expect(b.session.stream.view.get().title).toBe("Inbox 2");
 
     // A cache a sync has confirmed is shown at the start, with what it held.
     const kept = await bench({ snapshot: { cursor: 1001, items: [sample(POLL)], counts: COUNTS, health: HEALTH, roster: [], syncedAt: T0 - 60_000 } });
@@ -2555,7 +2556,8 @@ describe("one session for a pairing: Settings' rules, and a change told to the o
 describe("InboxAppTests.swift", () => {
   it("foregroundSyncsAndLinksFindTheirItems", async () => {
     const b = await following();
-    expect(b.session.stream.view.get().title).toBe("Inbox 11 \u00B7 2 on clio");
+    // The eleven the Inbox lists (J126): the gateway's own word for the unreachable hosts is in the title no more, and clio's two stand in their groups.
+    expect(b.session.stream.view.get().title).toBe("Inbox 11");
     expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
     b.f.on("GET", ITEMS, { status: 404, json: refusal("unknown_tag", "No item for that link.") });
     expect(await b.session.resolveTag("ffffffffffffffff")).toEqual({ type: "noItem" });
@@ -3284,7 +3286,8 @@ describe("InboxAppContractTests.swift", () => {
     await b.session.chatOpenedOn(POLL);
     // The steward's question as it left the stream: answered A, which led to the decision D-3 (the sample history-decision's answer and reason).
     const decided = item("history-decision");
-    const left = sample(STQ, { stream: null, state: "answered", seq: 1013, rev: 2, reason: decided.reason, answer: decided.answer });
+    // The History names its steward, as hera serves it: the test's row of it in the stream does not (`listable`).
+    const left = sample(STQ, { stream: null, state: "answered", seq: 1013, rev: 2, reason: decided.reason, answer: decided.answer, asker: item("steward-ready").asker });
     b.f.on("POST", "/v1/decisions/ingest-steward/D-3/undo", accepted(H3, "undo-decision", STQ));
     expect((await b.session.history.undoDecision(left)).type).toBe("held");
     await b.clock.advance(601_000);

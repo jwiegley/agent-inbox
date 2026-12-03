@@ -176,7 +176,16 @@ test("onAPhoneAnItemsPageHasNoTabBarAndNothingMovesWhileItStands", async ({ page
   expect([band.x, band.width, band.height], "the band is as wide and as high as on the list").toEqual([list["the foot band"]!.x, list["the foot band"]!.width, list["the foot band"]!.height]);
   expect(band.y - list["the foot band"]!.y, "and stands lower by the navigation's height").toBeCloseTo(list["the navigation"]!.height, 0);
   expect(band.y + band.height, "at the page's foot").toBeCloseTo(high, 0);
-  expect(await page.locator(".item > .item-scroll").evaluate((scroller) => scroller.getBoundingClientRect().top), "the item's scroller begins under the bar").toBeCloseTo(bar.y + bar.height, 0);
+  // Right under the bar stands the title with its metadata, under it the panel with the answers, and under the panel what scrolls (J124, John's word of
+  // 2026-12-03: "Title, Metadata, Buttons, Description"; the scroller began under the bar until then).
+  const under = await page.getByTestId("item").evaluate((root) => {
+    const box = (part: string): DOMRect | undefined => root.querySelector(":scope > " + part)?.getBoundingClientRect();
+    const top = box(".item-top"), panel = box(".panel"), scroller = box(".item-scroll");
+    return { titleTop: top?.top ?? -1, titleFoot: top?.bottom ?? -1, panelTop: panel?.top ?? -2, panelFoot: panel?.bottom ?? -2, scrollerTop: scroller?.top ?? -3 };
+  });
+  expect(under.titleTop, "the item's title begins under the bar").toBeCloseTo(bar.y + bar.height, 0);
+  expect(under.panelTop, "its panel begins under the title").toBeCloseTo(under.titleFoot, 0);
+  expect(under.scrollerTop, "and its scroller begins under the panel").toBeCloseTo(under.panelFoot, 0);
 
   // Nothing moves while he reads: the line counts its seconds on, in its name, and every part stands.
   const named = await status.getAttribute("aria-label");

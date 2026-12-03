@@ -41,21 +41,28 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { gate } from "../../support/session";
+import { gate, listable } from "../../support/session";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
 
-// A decoded sample, with the keys of `overrides` in place of its own.
+// A decoded sample, with the keys of `overrides` in place of its own. The sample is taken as a row of the Inbox
+// (support/session.ts's `listable`): the cases' notice is notice-stall, which a conductor says, and their stewards'
+// questions are a steward's, and the Inbox lists neither as it is served (J125, John's words of 2026-12-03). The
+// cases here hold the screen's pass over three kinds of item, a notice among them, and a steward's letter and Drop,
+// and no rule of what is listed: so their notice is the same one as a session says it, and a steward's question
+// keeps its `source` and its escapes, by which its screen knows it, on a row hera does not serve.
 function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+  return { ...listable(decodeItem(parseJson(fixture(name)))), ...overrides };
 }
 
-// The sample `name` as `GET /v1/items/<id>` serves it whole, with `context`, and the keys of `over` in place of its own.
+// The sample `name` as `GET /v1/items/<id>` serves it whole, with `context`, and the keys of `over` in place of its own: its asker no conductor and no steward, as `item` has it.
 function whole(name: string, context: string, over: Record<string, unknown> = {}): Scripted {
-  return { status: 200, json: { item: { ...(JSON.parse(fixture(name)) as Record<string, unknown>), context, ...over } } };
+  const read = JSON.parse(fixture(name)) as Record<string, unknown>;
+  const asker = { ...(read["asker"] as Record<string, unknown>), conductor: null, steward: null };
+  return { status: 200, json: { item: { ...read, asker, context, ...over } } };
 }
 
 // The three items of the cases, and the Positron poll.
@@ -259,7 +266,14 @@ describe("the item screen's model: the plan's own cases", () => {
   // under the hold as any answer, and the item stays on screen: once hera
   // has it open again at its next step, the model takes that version by
   // itself, so that John stands on the next question with its options, and
-  // neither on another item nor under `Changed, show new version`.
+  // neither on another item nor under `Changed, show new version`. For an
+  // hour of 2026-12-03 the screen went on at every step instead (J126), and
+  // a form of three steps took three visits to the list's end; his choice of
+  // 12:2x PST the same day, "Stay on the box" (J129), put the step back on
+  // its screen, and these are the cases as they stood before. What that day
+  // added is held after them: a review whose one button submits is the
+  // session's to submit, and a step whose next one does not come ends the
+  // pass.
   describe("a form's steps", () => {
     const FIRST = { step: 1, steps: 3, review: false }, SECOND = { step: 2, steps: 3, review: false }, REVIEW = { step: 3, steps: 3, review: true };
     const SECOND_ASK = "Which records should the evaluation keep?", REVIEW_ASK = "Submit these answers?";
@@ -515,6 +529,54 @@ describe("the item screen's model: the plan's own cases", () => {
       expect([m.view.get().id, m.view.get().closedOut]).toEqual([null, true]);
       m.close(); await settle();
     });
+
+    // What 2026-12-03 added to a step that stays. John: "I never want to see an Inbox entry whose only button is "Submit answers"" (3aa75d6e):
+    // a review with that one option is no row, and the session submits it. And: "I keep seeing the last thing displayed there with no way to
+    // make it go away" (58b301de): the step he answered waited for a next step that was never drawn. So the step's screen ends its pass once the
+    // session has the review, and goes on to no other item by itself, seconds after his press.
+    it("aStepWhoseNextOneIsTheReviewTheSessionSubmitsEndsThePassAndGoesOnToNoOtherItem", async () => {
+      const SUBMIT = [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }];
+      const m = await onTheForm(SECOND, SECOND_ASK);
+      // The page is shown: of his devices the one he is at submits the review.
+      session.setVisible(true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      expect([m.view.get().id, posts().length]).toEqual([POLL, 1]);
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }), stepsDigest = sentBody().display_digest;
+      await clock.advance(3000);
+      await settled(m, step(REVIEW, REVIEW_ASK, { answer: chosen, options: SUBMIT }), "THE ANSWERS");
+      m.refresh(); await settle();
+      // The review is no row, the session has answered it by its one key under the review's own digest, and the pane is clear with two items still listed.
+      expect([session.stream.orderedIds, posts().length, sentBody().choice, sentBody().display_digest === stepsDigest]).toEqual([[PERMISSION, NOTICE], 2, "1", false]);
+      expect([m.view.get().id, m.view.get().screen, m.view.get().kept, m.view.get().closedOut]).toEqual([null, null, null, true]);
+      // And it stays clear: no later drawing takes the next item by itself, as the same drawing did when this was first served.
+      await clock.advance(SETTLE_MS);
+      m.refresh(); await settle();
+      expect([m.view.get().id, session.stream.orderedIds]).toEqual([null, [PERMISSION, NOTICE]]);
+      m.close(); await settle();
+    });
+
+    // And a step whose next one does not come at all, hera serving one within 4 to 9 s where there is one, stands 15 s and no longer.
+    it("aStepWhoseNextOneDoesNotComeEndsThePassAndGoesOnToNoOtherItem", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      await clock.advance(14_000);
+      m.refresh(); await settle();
+      expect([m.view.get().id, session.stream.orderedIds.includes(POLL)]).toEqual([POLL, false]);
+      await clock.advance(1_000);
+      m.refresh(); await settle();
+      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, session.stream.orderedIds]).toEqual([null, null, true, [PERMISSION, NOTICE]]);
+      await clock.advance(SETTLE_MS);
+      m.refresh(); await settle();
+      expect(m.view.get().id).toBeNull();
+      // His own move takes the pane again, and from there the pass goes as any does.
+      m.previous();
+      expect([m.view.get().id, m.view.get().closedOut]).toEqual([NOTICE, false]);
+      m.previous();
+      expect(m.view.get().id).toBe(PERMISSION);
+      m.close(); await settle();
+    });
   });
 
   // J104: hera's refusal of an answer he went on from brings the screen back to nothing. The strip says why, the item is in the
@@ -678,7 +740,7 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
   });
 
-  // W7's Task 15 (M7; Review Focus 3): `Stream clear` is never read off a
+  // W7's Task 15 (M7; Review Focus 3): `Nothing waiting` is never read off a
   // cache that was just emptied. The item screen stands at the end of a pass
   // when a resync replaces the cache under the engine with nothing: hera is
   // heard, the order is empty, and no sync has ended on what the stream shows
@@ -698,7 +760,7 @@ describe("the item screen's model: the plan's own cases", () => {
     await session.changed(change({ counts: decodeCounts(parseJson(JSON.stringify({ unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} }))),
       serverTime: formatWireTime(T0 + 4_000) }));
     m.refresh();
-    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Stream clear \u00B7 synced 22:20:09"]);
+    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Nothing waiting \u00B7 synced 22:20:09"]);
     m.close();
   });
 

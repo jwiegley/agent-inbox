@@ -25,12 +25,15 @@ import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
+import { listable } from "../../support/session";
 
 const LA = "America/Los_Angeles";
 
+// The sample is taken as a row of the Inbox (support/session.ts's `listable`): three of stream-basic's samples are no
+// rows as they are served, since J123 and J125 (John's words of 2026-12-03), and the cases here hold another rule.
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+  return { ...listable(decodeItem(parseJson(fixture(name)))), ...overrides };
 }
 
 // The samples' ids and tags.
@@ -57,8 +60,9 @@ describe("the stream's screen", () => {
     model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: { blocking: 0, rest: 1 } });
     const p = { ...PLAIN, view: model.view.get(), list };
     const screen = streamScreen(p);
-    // J82 and J91: the sections that have a row, in the page's order, each under the gateway's own number; the questions newest first (J94), headed by the review's one row.
-    expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 11 \u00B7 2 on clio", [["questions", "QUESTIONS 7"], ["notices", "NOTICES 2"]]]);
+    // J82 and J91: the sections that have a row, in the page's order, each under the number of its own items, an unreachable host's among them, and the
+    // title under the number of them all (J126, John's word of 2026-12-03; the gateway's counts until then); the questions newest first (J94), headed by the review's one row.
+    expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 5", [["questions", "QUESTIONS 3"], ["notices", "NOTICES 2"]]]);
     expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent", "qna:9f3c0d1e2a4b", "qna:2b3b5c56de32", "unreachable-questions-clio"]);
     expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false, rows: [] });
     expect(screen.sections[0]!.rows[0]).toEqual({ type: "review", key: "not-sent", line: "Not sent (1) \u00B7 Review" });
@@ -101,13 +105,13 @@ describe("the stream's screen", () => {
     const model = new StreamModel(() => T0), list = new StableStream();
     const p = { ...PLAIN, view: model.view.get(), list, synced: false };
     expect(streamScreen(p).clear).toBeNull();
-    expect(streamScreen({ ...p, synced: true }).clear).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(streamScreen({ ...p, synced: true }).clear).toBe("Nothing waiting \u00B7 synced 14:20:05");
     expect(streamScreen({ ...p, synced: true }).sections).toEqual([]);
     // A sync that ended at no time the page knows says nothing.
     expect(streamScreen({ ...p, synced: true, lastSyncedMs: null }).clear).toBeNull();
     // The same once an update has brought no item.
     model.update([], counts, null, NO_MARKS);
-    expect(streamScreen({ ...p, view: model.view.get(), synced: true }).clear).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(streamScreen({ ...p, view: model.view.get(), synced: true }).clear).toBe("Nothing waiting \u00B7 synced 14:20:05");
   });
 
   // Nothing is left only when nothing is: a list that has drawn nothing yet, and a filter that hides every row, are not a clear stream.
@@ -209,7 +213,7 @@ describe("the stream's screen", () => {
     // A fresh open, as his Refresh makes: no row of what was is kept, and the stream is clear.
     list.reopen();
     const fresh = streamScreen({ ...p, view: model.view.get() });
-    expect([fresh.sections, fresh.clear]).toEqual([[], "Stream clear \u00B7 synced 14:20:05"]);
+    expect([fresh.sections, fresh.clear]).toEqual([[], "Nothing waiting \u00B7 synced 14:20:05"]);
   });
 
   // A row that offers answers and whose item asks otherwise, and one whose question hera reads again: each is a row of what was, with its line.
@@ -254,7 +258,7 @@ describe("the stream's screen", () => {
     model.update([item("notice-stall"), item("c17-poll")], counts, null, NO_MARKS);
     const after = streamScreen({ ...PLAIN, view: model.view.get(), list });
     expect(after.sections.map((one) => [one.section, one.header, one.rows.map((row) => row.key)])).toEqual([
-      ["notices", "NOTICES 2", first.sections[0]!.rows.map((row) => row.key)], ["new", "NEW", [POLL]]]);
+      ["notices", "NOTICES 1", first.sections[0]!.rows.map((row) => row.key)], ["new", "NEW", [POLL]]]);   // the head counts its own section's items (J126)
     // Drawn anew, it stands in its section.
     list.reopen();
     expect(streamScreen({ ...PLAIN, view: model.view.get(), list }).sections.map((one) => one.section)).toEqual(["questions", "notices"]);

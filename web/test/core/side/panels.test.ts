@@ -54,7 +54,7 @@ import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { H, H2, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
+import { H, H2, SERVED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
   sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
@@ -956,7 +956,8 @@ describe("a detail's open items as panels: the reads of an item (the fix wave of
   const CHANGED: Scripted = { status: 409, json: { error: { code: "item_changed", reason: "Item changed: look again.", args: {}, retry_after_s: null } } };
 
   it("aDetailsPersonalPanelsAskHeraForNothing", async () => {
-    const b = await synced(STREAM);
+    // The sample as hera serves it: its permission dialog is marked `needs_pane`, which the Inbox lists no more (J123) and a detail's panel still draws, under that bar.
+    const b = await synced(SERVED);
     for (const id of FIVE) b.f.on("GET", wholeOf(id), { fail: true });
     b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
     const panels = panelsOver(b);
