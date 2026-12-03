@@ -13,7 +13,7 @@ import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, LIST_SETTLE_MS, open, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
-import { watchPanel, watchRows } from "./support/still";
+import { watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
 // A routine poll of the test's own.
@@ -234,6 +234,77 @@ test("aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves", async ({ f
   expect(seen.changed.filter((line) => !line.includes("the row of " + id + ": its ")), "what changed of any row but the Positron row").toEqual([]);
   expect(seen.changed.length, "the Positron row read otherwise while its text was away").toBeGreaterThan(0);
   expect(seen.last, "the rows at the end, as they stood").toEqual(seen.stood);
+});
+
+// The rule as John gave it, a hard stop (2026-12-03, after a row was put before the one his cursor was on: "Don't EVER
+// insert new items above existing items. ALWAYS place them at the end of the list. If there is a button under my
+// cursor, there should never, ever, be any way in which the content under that cursor can change without me
+// explicitly changing it"). A pointer rests on the first answer of the list's last row, so that every other row is
+// over it, and the day does to the page what it does with nothing pressed: the page is put away and shown; a
+// question comes while it is away; hera is lost and found; hera takes a row over the pointer; a question comes, and
+// changes. At every animation frame the control under the pointer is the same element, of the same row, with the
+// same words, where it stood (support/still.ts, `watchPoint`); and then his own press there answers that row.
+test("whatStandsUnderARestingPointerIsChangedByNoHandButHis", async ({ fresh, guard }) => {
+  test.setTimeout(360_000);
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheList(page);
+  try {
+    // The test's poll comes at the list's end, and stands there once hera has said it twice.
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Does the answer under the pointer stay the answer under the pointer?", ...KEEP_OR_NOT]);
+    scan();
+    const poll = rowOf(page, asked), answer = rowButton(poll, "answer:A");
+    await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+    await poll.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const box = await answer.boundingBox();
+    if (box === null) throw new Error("the poll's first answer has no box");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const end = await watchPoint(page, x, y);
+    // Put away and shown again, with nothing new.
+    await setVisibility(page, "hidden");
+    await page.waitForTimeout(2_000);
+    await setVisibility(page, "visible");
+    await page.waitForTimeout(AFTER_MS);
+    // A question comes while the page is put away.
+    await setVisibility(page, "hidden");
+    declare("dev-positron", ["--ask", "Did this question come while the pointer's page was put away?", ...KEEP_OR_NOT]);
+    scan();
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await setVisibility(page, "visible");
+    await page.waitForTimeout(AFTER_MS);
+    // hera is lost and found again.
+    await goOffline(page);
+    await page.waitForTimeout(2_000);
+    await goOnline(page);
+    await page.waitForTimeout(AFTER_MS);
+    takeCutLines(guard);
+    // hera takes a row over the pointer: dev-menu's question is answered at its terminal.
+    const menu = (await question(page, "dev-menu").getAttribute("data-item")) ?? "";
+    await answerMenuInThePane();
+    await expect(page.locator('[data-testid="row"][data-was="' + menu + '"]'), "the row of what was, over the pointer").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+    await page.waitForTimeout(AFTER_MS);
+    // A question comes, and changes: dev-menu's form, whose first step is answered at its terminal.
+    menuOf("form");
+    await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
+    paneKeys("dev-menu", ["Enter"]);
+    scan();
+    await page.waitForTimeout(SECOND_WORD_MS);
+    const seen = await end();
+    expect(seen.frames, "the frames read").toBeGreaterThan(100);
+    expect(seen.stood, "what stood under the pointer").toContain("row " + asked + " | row-action answer:A | ");
+    expect([seen.changed, seen.replaced, seen.takes], "what changed under the pointer, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
+    // His own press there answers the row that stood there, and no other.
+    await page.mouse.click(x, y);
+    await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  } finally {
+    settleMenu();
+  }
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,

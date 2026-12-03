@@ -181,3 +181,82 @@ export async function watchPanel(page: Page): Promise<() => Promise<WatchedPanel
     return { frames: frames.length, stood: first.controls.map((one) => one[0] + ": " + one[4]), changed: [...new Set(changed)], covered, said: frames.at(-1)?.was?.[2] ?? null };
   };
 }
+
+// The rule as John gave it (2026-12-03, a hard stop: "If there is a button under my cursor, there should never, ever,
+// be any way in which the content under that cursor can change without me explicitly changing it"): a watch on one
+// point of the window, where a pointer rests. At every animation frame, what stands there: the control, by its test
+// id and its act; the row or the screen it is of, by its item; its words; where its box is; whether it takes a press;
+// and whether it is the element that stood there in the frame before. A frame in which the page is under the cover
+// of a page that is put away is not read: nothing is shown him then.
+type UnderRead = [of: string, control: string, words: string, top: number, left: number, takes: boolean, same: boolean];
+interface UnderFrame { t: number; under: UnderRead | null }
+
+const KEPT_UNDER = "__stillUnder";
+
+function beginUnder(at: { name: string; x: number; y: number }): void {
+  const frames: UnderFrame[] = [];
+  Reflect.set(window, at.name, frames);
+  const since = performance.now();
+  let last: Element | null = null;
+  const read = (): void => {
+    if (Reflect.get(window, at.name) !== frames) return;
+    const hit = document.elementFromPoint(at.x, at.y);
+    // A page that is put away is under its cover and shows him nothing: such a frame is not read.
+    if (hit?.closest('[data-testid="cover"]') != null) {
+      requestAnimationFrame(read);
+      return;
+    }
+    const control = hit?.closest("button, a, input, select, textarea, summary") ?? hit ?? null;
+    if (control === null) frames.push({ t: Math.round(performance.now() - since), under: null });
+    else {
+      const row = control.closest('[data-testid="row"]'), screen = control.closest('[data-testid="item"], [data-testid="chat"], dialog');
+      const of = row !== null ? "row " + (row.getAttribute("data-item") ?? "was " + (row.getAttribute("data-was") ?? ""))
+        : screen !== null ? (screen.getAttribute("data-testid") ?? screen.tagName.toLowerCase()) + " " + (screen.getAttribute("data-item") ?? "") : "page";
+      const box = control.getBoundingClientRect();
+      frames.push({ t: Math.round(performance.now() - since), under: [of, (control.getAttribute("data-testid") ?? control.tagName.toLowerCase()) + " " + (control.getAttribute("data-action") ?? control.getAttribute("data-key") ?? ""),
+        (control.textContent ?? "").trim(), Math.round(box.top * 10) / 10, Math.round(box.left * 10) / 10, !(control instanceof HTMLButtonElement && control.disabled), control === last || last === null] });
+    }
+    last = control;
+    requestAnimationFrame(read);
+  };
+  requestAnimationFrame(read);
+}
+
+function takenUnder(name: string): UnderFrame[] {
+  const kept: unknown = Reflect.get(window, name);
+  Reflect.set(window, name, null);
+  return Array.isArray(kept) ? kept.map((one: UnderFrame) => ({ t: one.t, under: one.under === null ? null : [...one.under] as UnderRead })) : [];
+}
+
+// What a watch of one point saw: `frames`, how many were read; `stood`, what stood there in the first, in a line;
+// `changed`, each change of what stands there, in a line: another row's or another screen's, another control,
+// other words, or a box elsewhere; `replaced`, the frames in which the element there is another than in the frame
+// before, though it may read the same; and `takes`, whether what stands there at the end takes a press. A control
+// that only waits, or that stands disabled in a row of what was, reads the same and stands where it stood: that is
+// no change, and `takes` says it.
+export interface WatchedPoint { frames: number; stood: string; changed: string[]; replaced: number[]; takes: boolean }
+
+// The watch begins on the point (`x`, `y`) of the window of `page`; the function given back ends it and says what it saw.
+export async function watchPoint(page: Page, x: number, y: number): Promise<() => Promise<WatchedPoint>> {
+  await page.evaluate(beginUnder, { name: KEPT_UNDER, x, y });
+  await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+  return async (): Promise<WatchedPoint> => {
+    const frames = await page.evaluate(takenUnder, KEPT_UNDER);
+    const first = frames[0];
+    if (first === undefined) throw new Error("the watch read no frame");
+    const said = (under: UnderRead | null): string => (under === null ? "nothing" : under[0] + " | " + under[1] + " | " + under[2]);
+    const changed: string[] = [], replaced: number[] = [];
+    let was = first.under;
+    for (const frame of frames) {
+      const now = frame.under;
+      const what: string[] = [];
+      if (said(was) !== said(now)) what.push("[" + said(was) + "] -> [" + said(now) + "]");
+      else if (was !== null && now !== null && (Math.abs(was[3] - now[3]) > 0.5 || Math.abs(was[4] - now[4]) > 0.5)) what.push("its box " + String(was[3]) + "," + String(was[4]) + " -> " + String(now[3]) + "," + String(now[4]));
+      if (what.length > 0) changed.push(String(frame.t) + " ms: " + what.join("; "));
+      if (now !== null && !now[6]) replaced.push(frame.t);
+      was = now;
+    }
+    return { frames: frames.length, stood: said(first.under), changed, replaced, takes: frames.at(-1)?.under?.[5] ?? false };
+  };
+}
+

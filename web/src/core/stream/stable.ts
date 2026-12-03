@@ -200,6 +200,46 @@ function markOf(text: string): string {
   return (one >>> 0).toString(16).padStart(8, "0") + (two >>> 0).toString(16).padStart(8, "0");
 }
 
+// The rule that stands over every other rule of the list (John, 2026-12-03, a hard stop: "Don't EVER insert new items
+// above existing items. ALWAYS place them at the end of the list. If there is a button under my cursor, there should
+// never, ever, be any way in which the content under that cursor can change without me explicitly changing it"), as
+// one function of two drawings, which every taking but a fresh open ends on, so that no step before it can get round
+// it: `after`, the list as a taking made it, against `before`, the list as it was last drawn.
+//
+// A row of `after` stood where `before` drew a row under its key; and a row of what was that `before` did not draw
+// stood where `before` drew its item's own row, whose place it takes, that item's own row in `after` being then a
+// new one. What is given back draws every row that stood where it stood: in the part of the list it was in, a
+// section or what came since, and in the order it had there among the rows that stood. Every other row of `after`
+// is drawn after all of them, at the end of what came since, in the order `after` had them. A row of `before` that
+// `after` has no more is not drawn: whether a row may leave is not this rule's to say (stable.ts, `#follow`), only
+// that nothing comes before a row that stood, and that no two rows that stood change places. `refused` counts the
+// rows `after` had elsewhere than that: none, where the steps that made `after` are right.
+export function upheld(before: StableRows, after: StableRows): { rows: StableRows; refused: number } {
+  if (before.gathering || after.gathering) return { rows: after, refused: 0 };
+  const flat = (rows: StableRows): Slot[] => [...rows.sections.flatMap((one) => one.slots), ...rows.appended];
+  const drawn = new Set(flat(before).map((slot) => slot.key));
+  const made = flat(after);
+  // The row of `after` that stands at each place of `before`, by that place's key: a new row of what was first, then a row under the key itself.
+  const stands = new Map<string, Slot>();
+  for (const slot of made) if (slot.type === "item" && slot.stale !== null && !drawn.has(slot.key) && drawn.has(slot.id) && !stands.has(slot.id)) stands.set(slot.id, slot);
+  const taken = new Set<Slot>(stands.values());
+  for (const slot of made) {
+    if (taken.has(slot) || !drawn.has(slot.key) || stands.has(slot.key)) continue;
+    stands.set(slot.key, slot);
+    taken.add(slot);
+  }
+  const stood = (slots: readonly Slot[]): Slot[] => slots.flatMap((slot) => stands.get(slot.key) ?? []);
+  const rows: StableRows = {
+    gathering: false,
+    sections: before.sections.map((one) => ({ section: one.section, slots: stood(one.slots) })).filter((one) => one.slots.length > 0),
+    appended: [...stood(before.appended), ...made.filter((slot) => !taken.has(slot))],
+  };
+  const keys = (of: StableRows): string => JSON.stringify([of.sections.map((one) => [one.section, one.slots.map((slot) => slot.key)]), of.appended.map((slot) => slot.key)]);
+  if (keys(rows) === keys(after)) return { rows: after, refused: 0 };
+  const where = new Map(made.map((slot, at) => [slot, at]));
+  return { rows, refused: flat(rows).filter((slot, at) => where.get(slot) !== at).length };
+}
+
 // The order the list keeps: each section's row keys as placed at the fresh open, and the keys of what came since.
 interface Placed { sections: { section: Section; keys: string[] }[]; appended: string[] }
 
@@ -229,6 +269,12 @@ export class StableStream {
   #stood: ReadonlySet<string> = new Set<string>();
   // What the last taking read a row's words by: the device's marks, the clock, the zone and the full-swipe rule. A row of what was is made anew of it at a purge.
   #read: Pick<StableInput, "local" | "nowMs" | "timeZone" | "fullSwipe"> | null = null;
+  // The keys of the rows a write of this device took, each for as long as it may come back (mayReturn): only such a row leaves the list (J100). A row
+  // that a write from elsewhere holds, his own from another device among them, is a row hera took, and stands as it was.
+  readonly #mine = new Set<string>();
+  // How many rows the last taking had to put at the list's end because they stood before a row that was drawn before them (`upheld`): none, where
+  // the steps before it are right.
+  #refused = 0;
   // The shape each row took its box in, by its item's id: the one it was first drawn whole in since the list was
   // last opened anew. A row drawn in another is `held` to that box.
   readonly #boxes = new Map<string, string>();
@@ -243,6 +289,7 @@ export class StableStream {
     this.#stale.clear();
     this.#stood = new Set<string>();
     this.#boxes.clear();
+    this.#mine.clear();
     this.purged();
     for (const counted of this.#shapes.values()) counted.shape = null;
   }
@@ -261,6 +308,11 @@ export class StableStream {
     for (const [key, slot] of this.#stale) if (slot.item.positron && read !== null) this.#stale.set(key, withheldSlot(slot, read));
   }
 
+  // How many rows the last taking found before a row that was drawn before them, and put at the end (`upheld`).
+  get refused(): number {
+    return this.#refused;
+  }
+
   // Whether the list has an order: false from a reopen until a taking has drawn it.
   get drawn(): boolean {
     return this.#placed !== null;
@@ -273,6 +325,7 @@ export class StableStream {
   take(input: StableInput): StableRows {
     const now = current(input);
     this.#read = { local: input.local, nowMs: input.nowMs, timeZone: input.timeZone, fullSwipe: input.fullSwipe };
+    const fresh = this.#placed === null;
     if (this.#placed === null) {
       this.#askedAt ??= input.nowMs;
       const waited = !(input.nowMs - this.#askedAt < GATHER_MS) || input.nowMs < this.#askedAt;
@@ -296,7 +349,11 @@ export class StableStream {
       return [read ?? this.#slotOf(key, row, input)];
     });
     const sections = placed.sections.map(({ section, keys }) => ({ section, slots: draw(keys) })).filter((one) => one.slots.length > 0);
-    this.#drawn = { gathering: false, sections, appended: draw(placed.appended) };
+    const made: StableRows = { gathering: false, sections, appended: draw(placed.appended) };
+    // The rule itself, last, over whatever the steps above made (`upheld`): against the list as it was last drawn, where there is one.
+    const held = fresh ? { rows: made, refused: 0 } : upheld(this.#drawn, made);
+    this.#refused = held.refused;
+    this.#drawn = held.rows;
     this.#places = [...placed.sections.flatMap((one) => one.keys), ...placed.appended].flatMap((key) => {
       if (this.#stale.has(key)) return [];
       const row = now.rows.get(key);
@@ -448,11 +505,18 @@ export class StableStream {
     // offers otherwise, and its item's new form is put at the end.
     const anew: string[] = [];
     const grouped = new Set([...now.rows.values()].flatMap((row) => (row.type === "unreachable" ? row.items.map((item) => item.id) : [])));
+    // The rows his own write took: one that this device's marks name as it goes, for as long as it may come back.
+    for (const key of every()) {
+      if (now.rows.has(key) || !mayReturn(key, input)) this.#mine.delete(key);
+      else if (input.local.sending.has(key) || input.local.queued.has(key)) this.#mine.add(key);
+    }
     const follow = (keys: readonly string[]): string[] => keys.flatMap((key) => {
       if (this.#stale.has(key)) return [key];
       const row = now.rows.get(key), last = this.#stood.has(key) ? this.#last.get(key) : undefined;
-      // An item that an unreachable host's group holds now is at the list's end with that group: its row asks otherwise.
-      if (row === undefined) return mayReturn(key, input) ? [key] : last === undefined ? [] : [this.#was(last, grouped.has(key) ? "changed" : "gone")];
+      // A row that is away: his own write has it, and its place is kept for the item's screen to go on by; or hera took it, by an answer at its
+      // terminal or by a write from elsewhere that she holds, and it stands as it was. An item that an unreachable host's group holds now is at
+      // the list's end with that group: its row asks otherwise.
+      if (row === undefined) return this.#mine.has(key) ? [key] : last === undefined ? [] : [this.#was(last, grouped.has(key) ? "changed" : "gone")];
       if (row.type !== "item" || last === undefined || row.item.marks.rereading || !this.#asksOtherwise(last, row.item, input)) return [key];
       anew.push(key);
       return [this.#was(last, "changed")];
