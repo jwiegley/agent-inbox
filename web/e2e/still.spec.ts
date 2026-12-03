@@ -10,9 +10,9 @@
 // in any frame, and what came stands after every row that stood.
 import type { Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
-import { answerMenuInThePane, declare, openForm, scan } from "./support/fleet";
+import { answerMenuInThePane, declare, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, openStream, question, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut } from "./support/page";
+import { goOffline, goOnline, LIST_SETTLE_MS, openStream, question, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
@@ -103,5 +103,71 @@ test("heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd", async ({ f
     takeCutLines(guard);
   } finally {
     await answerMenuInThePane();
+  }
+});
+
+// A row hera takes, dev-menu's question answered at its terminal, with rows under it. Until 2026-12-03 the row went
+// at once and every row under it came up by its height. It stands now, as it was drawn, a row of what was: inert,
+// with a line saying that it waits no longer; and it goes at his next own answer on the list, with the row he
+// answered, the rows under them closing up at his press.
+test("aRowHeraTakesStandsAsItWasAndGoesAtHisNextAnswer", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  // A poll of the test's own, which comes at the list's end: there are rows under dev-menu's, and one of them is his to answer.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the row that hera took where it stands?", ...KEEP_OR_NOT]);
+  scan();
+  await atTheList(page);
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menu = question(page, "dev-menu"), id = (await menu.getAttribute("data-item")) ?? "";
+  const end = await watchRows(page);
+  await answerMenuInThePane();
+  const was = page.locator('[data-testid="row"][data-was="' + id + '"]');
+  await expect(was, "the row of what was").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+  await page.waitForTimeout(AFTER_MS);
+  const seen = await end();
+  still(seen, "a row hera took");
+  // The row says what became of its item. Another row may say the same in a run that asked more of the fleet before
+  // this case, as an older poll of the same session that this case's own superseded: it stands as it was too.
+  expect([seen.came, seen.stale[id]], "nothing came, and the row says what became of its item").toEqual([[], "gone: No longer waiting"]);
+  // Nothing of it can be pressed: its own control and each option's button are disabled, and it is no item's row.
+  expect(await was.locator("button, input").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the row of what was").not.toContain(false);
+  await expect(rowOf(page, id)).toHaveCount(0);
+  // His own answer on the poll: it goes at once (J100), and the row of what was with it.
+  const poll = rowOf(page, asked);
+  await poll.hover();
+  await rowButton(poll, "answer:A").click();
+  await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect(was, "the row of what was goes at his own press").toHaveCount(0);
+});
+
+// A question that changes where it stands: the first step of dev-menu's form answered at its terminal, so that the
+// item asks its second question under the same id. Until 2026-12-03 the row read the new question where it stood, its
+// answers relabelled under his finger. It stands now as it was, inert, saying that it changed; and the item's row,
+// with the new words and the new answers, is at the end.
+test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  await answerMenuInThePane();
+  menuOf("form");
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    await atTheList(page);
+    const menu = question(page, "dev-menu"), id = (await menu.getAttribute("data-item")) ?? "";
+    const first = (await menu.getByTestId("row-line").textContent()) ?? "";
+    const end = await watchRows(page);
+    paneKeys("dev-menu", ["Enter"]);
+    scan();
+    const was = page.locator('[data-testid="row"][data-was="' + id + '"]');
+    await expect(was, "the row of what was").toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(AFTER_MS);
+    const seen = await end();
+    still(seen, "a question that changed");
+    expect([seen.came, seen.stale], "the item's row came, and the row that stood says what became of its item").toEqual([[id + " (anew)"], { [id]: "changed: Changed: see the end" }]);
+    await expect(was.getByTestId("row-line"), "the row of what was reads what it read").toHaveText(first);
+    const anew = rowOf(page, id);
+    await expect(anew.getByTestId("row-line"), "the item's row reads the second step's words").not.toHaveText(first);
+    expect(await sectionOf(anew), "the part of the list the item's row stands in").toBe("new");
+  } finally {
+    settleMenu();
   }
 });

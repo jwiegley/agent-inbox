@@ -198,6 +198,80 @@ function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy
   );
 }
 
+// A row of what was (core/stream/stable.ts; John's word of 2026-12-03: what he sees does not change under him): the
+// row as it was last drawn, part for part in the same boxes, and inert. Its own control and each option's button
+// are disabled where they stood, with the words they had; the buttons at a row's end, its menu and its swipe are
+// not drawn, which take no room; and the line that says what became of its item stands where a row's age stands,
+// over it, and takes none either (stream.css, .row-stale). It carries no `data-item`: its item's new row, where
+// there is one, is the one the list's own readers of a row find by it.
+export interface WasRowProps {
+  row: Extract<ScreenRow, { type: "was" }>;
+  // The item's kind as hera sent it, and the wire time the row's age is counted from, as the row had them.
+  kind: string | null;
+  since: string | null;
+  timeZone: string;
+  // Whether the list's rows are being picked: a row then has a checkbox before it, and this one a disabled one in its place.
+  picking: boolean;
+}
+
+export function WasRow({ row, kind, since, timeZone, picking }: WasRowProps): VNode {
+  const shown = row.row, own = rowButtons(row.actions), listed = row.actions.listed, lineId = "row-was-" + row.key;
+  return (
+    <li class="row" data-testid="row" data-stale={row.stale} data-was={row.itemId} data-kind={kind ?? undefined} data-run={row.run} data-dimmed="true" data-picking={flag(picking)}>
+      {picking && (
+        <label class="stream-pick">
+          <input type="checkbox" class="check" aria-label={shown.accessibilityLabel} disabled />
+        </label>
+      )}
+      <button type="button" class="btn btn--row" data-testid="row-open" aria-label={shown.accessibilityLabel} aria-describedby={lineId} disabled>
+        <span class="btn-label stream-row">
+          <span class="stream-row-kind">
+            <span class="stream-row-dot">{shown.unopened && <span class="row-dot" data-testid="row-dot" aria-hidden="true" />}</span>
+            <span class="tag tag--kind" data-testid="row-kind">{shown.kindLabel}</span>
+            {shown.bang && <span class="row-mark" data-tone="danger" data-testid="row-bang" aria-hidden="true">!</span>}
+          </span>
+          <span class="stream-row-head">
+            <span class="row-name" data-testid="row-title">{shown.title}</span>
+            <span class="row-host" data-testid="row-host">{rowHost(shown.host)}</span>
+            <span class="row-age">
+              {since === null
+                ? <span data-testid="row-age">{shown.age}</span>
+                : <Time at={since} text={shown.age} timeZone={timeZone} testid="row-age" />}
+            </span>
+          </span>
+          {shown.line !== null && <span class="row-line" data-testid="row-line">{shown.line}</span>}
+          {(shown.marks.length > 0 || shown.dimmed !== null) && (
+            <span class="stream-row-marks">
+              {shown.marks.map((mark) => <Mark key={mark.kind} mark={mark} />)}
+              {shown.dimmed !== null && <span class="row-mark" data-testid="row-dim">{shown.dimmed}</span>}
+            </span>
+          )}
+        </span>
+      </button>
+      <span class="row-stale" id={lineId} data-testid="row-stale">{row.line}</span>
+      {own.options.length > 0 && (
+        <div class="row-options" data-testid="row-options">
+          {own.options.map((action) => (
+            <Button key={actionCode(action)} variants={action.type === "answer" && (action.recommended || action.submit === true) ? ["primary"] : []} name={rowActionName(action)}
+              testid="row-action" data={{ action: actionCode(action) }} disabled>
+              {action.type === "answer" ? action.title : rowActionName(action)}
+            </Button>
+          ))}
+        </div>
+      )}
+      {listed !== null && (
+        <div class="row-listed" data-testid="row-listed">
+          <ul class="row-listed-options">
+            {listed.labels.map((label, place) => <li key={place} data-testid="row-listed-option">{label}</li>)}
+            {listed.more && <li data-testid="row-listed-more">{moreOptions}</li>}
+          </ul>
+          {listed.reason !== null && <p class="option-reason" data-testid="row-listed-reason">{listed.reason}</p>}
+        </div>
+      )}
+    </li>
+  );
+}
+
 export function Row(props: RowProps): VNode {
   const { row } = props;
   const shown = row.row;

@@ -1375,7 +1375,7 @@
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row whose mark lifts is held by aRowThisDevicesWriteTookIsGoneAtThePressAndStandsWhereItStoodOnceTheWriteIsUndoneOrRefused of test/core/stream/stable.test.ts."
     },
     "whileHoldingAChangedItemShowsItsNewVersionInItsOwnRow": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A changed item is held by aRowWhoseItemChangedReadsTheNewWordsWhereItStands of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A changed item is held by aRowThatOffersAnswersAndWhoseItemAsksOtherwiseStandsAsItWasAndTheNewRowIsAtTheEnd of test/core/stream/stable.test.ts."
     },
     "theNewestHeldUpdateIsTheOneShown": {
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Nothing is held, so the newest update is the one shown by every test of the model."
@@ -1397,15 +1397,13 @@
       ]
     },
     "aRowWhoseItemLeavesWhileAFingerIsDownStaysWhereItWasReadingItsReason": {
-      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept reading its reason, finger down or not, which `aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace` of `test/core/stream/stable.test.ts` holds; what became of an item is read on its own page and in the history."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept reading its reason, finger down or not, which `aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith` of `test/core/stream/stable.test.ts` holds; what became of an item is read on its own page and in the history."
     },
     "aRowKeptWithNoStoredItemReadsTheItemAsLastDrawn": {
-      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept, so none reads an item as it was last drawn; `aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace` of `test/core/stream/stable.test.ts` holds that a row goes whether or not the store holds its item."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept, so none reads an item as it was last drawn; `aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith` of `test/core/stream/stable.test.ts` holds that a row goes whether or not the store holds its item."
     },
     "aRowWhoseItemLeavesWithNoFingerDownGoesAtOnceAndTheRowsBelowMoveUpUnchanged": {
-      "as": [
-        "test/core/stream/stable.test.ts#aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace"
-      ]
+      "none": "John's word of 2026-12-03 (what he sees does not change under him): in the web client a row that stood and whose item hera took does not go, and the rows below it do not move up. It stands as it was last drawn, a row of what was, until his own next press on the list (src/core/stream/stable.ts), which aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith of test/core/stream/stable.test.ts holds."
     },
     "aRowInsideAnUnreachableHostsGroupLeavesAtOnce": {
       "as": [
@@ -1430,9 +1428,7 @@
       "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. Each screen that draws the stream has a list of its own, which takes the model's rows as they stand and reads no shared record of departures; so two screens cannot take a departure from one another."
     },
     "aChangedItemIsDrawnAnewFingerDownOrNot": {
-      "as": [
-        "test/core/stream/stable.test.ts#aRowWhoseItemChangedReadsTheNewWordsWhereItStands"
-      ]
+      "none": "John's word of 2026-12-03 (what he sees does not change under him): in the web client a row that offers answers and whose item asks otherwise is not drawn anew where it stands. It stands as it was, a row of what was, and the item's row is at the list's end (src/core/stream/stable.ts), which aRowThatOffersAnswersAndWhoseItemAsksOtherwiseStandsAsItWasAndTheNewRowIsAtTheEnd of test/core/stream/stable.test.ts holds; a row that offers no answer reads its new words where it stands (aRowThatOffersNoAnswerReadsItsNewWordsWhereItStands)."
     },
     "aRowThatMovesIsDrawnAnewOnlyWhileAFingerIsDown": {
       "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. A row that moves up as one above it leaves is the same row under the same key, its item's id, and is never drawn anew for the move; what keeps a press off it is the list's stillness, whose tests move rows by a fixture (`test/support/movingList.ts`)."

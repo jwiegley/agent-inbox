@@ -13,7 +13,7 @@
 // and the stream's screen makes a row's answer on that item and on no other
 // (7.6 item 4), whatever the session holds by the press.
 import type { Layout } from "../app/layout";
-import { hm, hms, inbox, newRows, notSentReview, rowState, streamClear, unreachableSince } from "../lines";
+import { changedInThePane, hm, hms, inbox, newRows, notSentReview, rowChanged, rowGone, rowState, streamClear, unreachableSince } from "../lines";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -23,7 +23,7 @@ import { rowId } from "./model";
 import type { StreamView } from "./model";
 import type { RowPresentation } from "./row";
 import type { RowActions } from "./rowActions";
-import type { ItemSlot, Slot, StableStream } from "./stable";
+import type { ItemSlot, Slot, StableStream, Stale } from "./stable";
 
 // A row as the screen draws it. `key` is its identity in the list (drawn.ts).
 //
@@ -39,11 +39,16 @@ import type { ItemSlot, Slot, StableStream } from "./stable";
 // - review: the outbox's answers too old to go by themselves, for as long as
 //   there are any.
 //
-// No row is kept for an item John has dealt with, or that closed by another
-// hand (J100): the list draws what is outstanding and nothing else.
+// No row is kept for an item John has dealt with (J100). A row that stood and
+// whose item hera took, or that offers answers and whose item reads or
+// offers otherwise now, stands on as a row of what was (`was`; stable.ts):
+// drawn as it was last drawn, of the `row` and the `actions` it had, inert,
+// with `line` saying what became of its item. It holds a place and is no
+// item's: no write, no key and no selection is of it.
 export type ItemRow = { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run;
   actions: RowActions };
-export type ScreenRow = ItemRow | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ItemRow[] } | { type: "review"; key: string; line: string };
+export type WasRow = { type: "was"; key: string; itemId: string; stale: Stale; line: string; row: RowPresentation; item: Item; run: Run; actions: RowActions };
+export type ScreenRow = ItemRow | WasRow | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ItemRow[] } | { type: "review"; key: string; line: string };
 
 // The screen. The sections that had a row at the list's fresh open, in the
 // page's order (J82): the questions, the chats, the notices, each with its
@@ -192,7 +197,9 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
     positron: slot.item.positron, item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions });
   const screenRow = (slot: Slot): ScreenRow => {
     switch (slot.type) {
-      case "item": return itemRow(slot);
+      case "item":
+        return slot.stale === null ? itemRow(slot)
+          : { type: "was", key: slot.key, itemId: slot.id, stale: slot.stale, line: slot.stale === "gone" ? rowGone : slot.stale === "changed" ? rowChanged : changedInThePane, row: slot.row, item: slot.item, run: slot.run, actions: slot.actions };
       case "group": {
         const since = slot.since === null ? null : parseWireTime(slot.since);
         const open = p.openGroups.has(slot.key);

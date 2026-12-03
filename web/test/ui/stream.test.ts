@@ -45,7 +45,7 @@ import { FilterForm } from "../../src/ui/stream/FilterSheet";
 import { Group } from "../../src/ui/stream/Group";
 import { ReviewRow } from "../../src/ui/stream/ReviewRow";
 import { ReviewList } from "../../src/ui/stream/ReviewSheet";
-import { Row, rowControls } from "../../src/ui/stream/Row";
+import { Row, rowControls, WasRow } from "../../src/ui/stream/Row";
 import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
 import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
 import { NO_SWIPE, SwipeHolder } from "../../src/ui/stream/SwipeRow";
@@ -182,6 +182,41 @@ describe("a row of the stream (S5.2)", () => {
     expect(text).toContain("data-item={row.itemId}");
     expect(readText("src/styles/base.css")).not.toMatch(/row-closed|\.row\[aria-disabled/);
     expect(readText("src/core/stream/screen.ts")).not.toMatch(/type: "closed"/);
+  });
+
+  // John's word of 2026-12-03: what he sees does not change under him. A row of what was (stream/stable.ts) is the row as it was last
+  // drawn, part for part, and inert: its own control and each option's button disabled where they stood, with the words they had; no
+  // button at its end, no menu and no swipe; and the line that says what became of its item, which the row's control is described by.
+  it("aRowOfWhatWasIsTheRowItWasInertWithItsLine", () => {
+    const of = item("c17-poll");
+    const live = presented(of, NO_MARKS);
+    const sent = (): Promise<{ type: "held" }> => Promise.resolve({ type: "held" });
+    const controls = rowControls(live, { writes: new RowWrites({ answer: sent, swipeAnswer: sent, write: sent }, () => T0), menuId: null, picked: null }, { onAct: () => undefined, onMenu: () => undefined, onPick: () => undefined });
+    const [before] = expand(Row({ ...PLAIN, row: live, controls })) as [El];
+    const was: Extract<ScreenRow, { type: "was" }> = { type: "was", key: "was:1:" + of.id, itemId: of.id, stale: "gone", line: L.rowGone, row: live.row, item: of, run: live.run, actions: live.actions };
+    const [li] = expand(WasRow({ row: was, kind: "poll", since: PLAIN.since, timeZone: LA, picking: false })) as [El];
+    // The same parts with the same words: the title, the line, the kind, and each option's button by its label.
+    const words = (el: El): unknown[] => ["row-kind", "row-title", "row-host", "row-age", "row-line"].map((id) => textOf(byTestId([el], id)));
+    const options = (el: El): unknown[] => all(byTestId([el], "row-options").children, (one) => one.props["data-testid"] === "row-action").map((one) => [one.props["data-action"], textOf(one)]);
+    expect(words(li)).toEqual(words(before));
+    expect(options(li).length).toBeGreaterThan(0);
+    expect(options(li)).toEqual(options(before));
+    // Every control of it is disabled, and it is no item's row to the list's readers: it says whose it was, and what became of it.
+    const controlsOf = all([li], (el) => el.tag === "button" || el.tag === "input");
+    expect(controlsOf.map((el) => el.props.disabled)).toEqual(controlsOf.map(() => true));
+    expect([li.props.class, li.props["data-testid"], li.props["data-item"], li.props["data-was"], li.props["data-stale"], li.props["data-dimmed"]]).toEqual(["row", "row", undefined, of.id, "gone", "true"]);
+    const line = byTestId([li], "row-stale"), open = byTestId([li], "row-open");
+    expect([textOf(line), line.props.class, open.props["aria-describedby"] === line.props.id]).toEqual(["No longer waiting", "row-stale", true]);
+    // Nothing at its end, no menu, no swipe, and no handler of a press on the row.
+    expect(all([li], (el) => ["row-more", "swipe-action", "row-menu"].includes(String(el.props["data-testid"])) || el.props.class === "row-actions")).toEqual([]);
+    expect(Object.keys(li.props).filter((name) => name.startsWith("on"))).toEqual([]);
+    // While the rows are picked it has a disabled checkbox where a row has its own, so that it is laid out as the rows are.
+    const [picking] = expand(WasRow({ row: { ...was, stale: "changed", line: L.rowChanged }, kind: "poll", since: PLAIN.since, timeZone: LA, picking: true })) as [El];
+    expect([picking.props["data-picking"], all([picking], (el) => el.tag === "input").map((el) => [el.props.type, el.props.class, el.props.disabled]), textOf(byTestId([picking], "row-stale"))])
+      .toEqual(["true", [["checkbox", "check", true]], "Changed: see the end"]);
+    // The line takes no room in the row: it is laid over the place the row's age stands in.
+    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector === ".row > .row-stale").map((rule) => [rule.decls["position"], rule.decls["top"], rule.decls["inset-inline-end"], rule.decls["white-space"]]))
+      .toEqual([["absolute", "var(--s-4)", "var(--s-5)", "nowrap"]]);
   });
 
   it("theRowKeepsNothingAndWritesNoWordOfItsOwn", () => {
@@ -1641,7 +1676,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The screen derives no item of its own and makes no version: it keeps none (the screens' review, U4, U5 and U16), and asks the
     // session's store for the snapshot of an item that left, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);
-    expect(text.match(/session\.stored\(/g)).toHaveLength(3);
+    expect(text.match(/session\.stored\(/g)).toHaveLength(4);
     expect(text).toContain("stored: (id) => session.stored(id),");
     expect(text).toContain("const tag = session.stored(itemId)?.tag;");
     expect(text).toContain("const stored = session.stored(row.itemId);");

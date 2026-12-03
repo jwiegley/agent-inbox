@@ -64,6 +64,26 @@
 // end, as an arrival is. The purge of a page that is put away takes the
 // rows' text (`purged`) and nothing else: each row stands at its place, a
 // Positron row of its first line alone, and its text comes into it there.
+//
+// Nor does a row that is painted go, or read another question, by anything
+// but his own press (the same word of his; the coordinator's default of
+// that day). A row whose item hera took, answered at its terminal or on
+// another device, superseded or withdrawn, stands where it stood as it was
+// last drawn, and so does a row that offers answers and whose item now
+// reads or offers otherwise: each is `stale`, a row of what was, which the
+// screen draws inert, its options where they were, with a line saying what
+// became of it. The item's new form is put at the end, as an arrival is. A
+// row whose question hera reads again (the item's mark) is drawn as it was
+// meanwhile, inert, and is the row it was once hera has read, where it then
+// asks the same; where it asks otherwise it is a row of what was. A
+// stale row is no row of the model's: no key moves through it, and the
+// item's screen does not go on through it. It leaves at his next own
+// action on the list, when the rows under it close up as they do after an
+// answer: in the taking that takes out a row he has just dealt with, and
+// at any fresh open. A row that offers no answer, a chat's or a notice's,
+// reads its item's new words where it stands, as before: nothing of it is
+// pressed for an answer, and a chat that says more would else leave a row
+// of what it said at every line.
 import type { Item } from "../wire/item";
 import { runOf, SECTIONS } from "./local";
 import type { LocalState, Run, Section } from "./local";
@@ -90,7 +110,18 @@ export const READY_WAIT_MS = 3_000;
 // drawn of, and `shape` what its box is made by (shapeOf).
 export interface ItemSlot {
   type: "item"; key: string; id: string; nth: number; item: Item; grouped: boolean; run: Run; row: RowPresentation; actions: RowActions; shape: string;
+  // Whether the row is drawn of an item whose text is in hand; and, for a row of what was, what became of its item:
+  // `gone`, hera took it; `changed`, it reads or offers otherwise now, and its new form stands at the list's end.
+  whole: boolean; stale: Stale | null;
 }
+
+// What became of the item of a row that is drawn as it was: `gone` and `changed` (above); and `reading`, hera reads
+// its question again where it was asked (the item's mark), which is a row of the item still, at its place under its
+// id, drawn as it was until hera has read: then it is the row it was, or it asks otherwise.
+export type Stale = "gone" | "changed" | "reading";
+
+// The key of a row of what was: no item's id, since an item whose row changed has its new row under its id.
+const STALE = "was:";
 
 // An unreachable host's group, with its items' rows.
 export interface GroupSlot { type: "group"; key: string; section: Section; host: string; since: string | null; items: ItemSlot[] }
@@ -166,6 +197,11 @@ export class StableStream {
   readonly #shapes = new Map<string, { nth: number; shape: string | null }>();
   // The list's order by its items, as the last taking that drew had it (`places`).
   #places: readonly string[] = [];
+  // The rows of what was, by their keys, each as it was last drawn; and how many have been made, by which each key is its own.
+  readonly #stale = new Map<string, ItemSlot>();
+  #staled = 0;
+  // The keys of the rows the last taking drew at the list's own level, each of an item.
+  #stood: ReadonlySet<string> = new Set<string>();
 
   // The next taking is a fresh open: the list is sorted anew, and every row
   // kept as it was drawn is let go of. It is the screen's to ask only where
@@ -174,6 +210,8 @@ export class StableStream {
     this.#placed = null;
     this.#drawn = NOTHING;
     this.#askedAt = null;
+    this.#stale.clear();
+    this.#stood = new Set<string>();
     this.purged();
     for (const counted of this.#shapes.values()) counted.shape = null;
   }
@@ -187,6 +225,8 @@ export class StableStream {
   purged(): void {
     this.#firstSeen.clear();
     this.#last.clear();
+    // A row of what was is kept, since it stands; of a Positron item it is kept of its first line alone (C1.6).
+    for (const [key, slot] of this.#stale) if (slot.item.positron) this.#stale.set(key, withheldSlot(slot));
   }
 
   // Whether the list has an order: false from a reopen until a taking has drawn it.
@@ -210,15 +250,22 @@ export class StableStream {
     } else this.#follow(this.#placed, now, input);
     const placed = this.#placed;
     const draw = (keys: readonly string[]): Slot[] => keys.flatMap((key) => {
+      const was = this.#stale.get(key);
+      if (was !== undefined) return [was];
       const row = now.rows.get(key);
-      return row === undefined ? [] : [this.#slotOf(key, row, input)];
+      if (row === undefined) return [];
+      // A row whose question hera reads again is drawn as it was, meanwhile.
+      const read = row.type === "item" ? this.#readAgain(key, row.item, input) : null;
+      return [read ?? this.#slotOf(key, row, input)];
     });
     const sections = placed.sections.map(({ section, keys }) => ({ section, slots: draw(keys) })).filter((one) => one.slots.length > 0);
     this.#drawn = { gathering: false, sections, appended: draw(placed.appended) };
     this.#places = [...placed.sections.flatMap((one) => one.keys), ...placed.appended].flatMap((key) => {
+      if (this.#stale.has(key)) return [];
       const row = now.rows.get(key);
       return row === undefined ? [key] : row.type === "item" ? [row.item.id] : row.type === "unreachable" ? row.items.map((item) => item.id) : [];
     });
+    this.#stood = new Set(this.#all().flatMap((slot) => (slot.type === "item" && (slot.stale === null || slot.stale === "reading") ? [slot.key] : [])));
     // A row that is drawn no more is kept in no form.
     const standing = new Set(this.#items().map((slot) => slot.id));
     for (const id of [...this.#last.keys()]) if (!standing.has(id)) this.#last.delete(id);
@@ -263,8 +310,9 @@ export class StableStream {
   keyedIds(openGroups: ReadonlySet<string>): string[] {
     const ids: string[] = [];
     for (const slot of this.#all()) {
-      if (slot.type === "item") ids.push(slot.id);
-      else if (slot.type === "group" && openGroups.has(slot.key)) for (const inner of slot.items) ids.push(inner.id);
+      if (slot.type === "item") {
+        if (slot.stale === null) ids.push(slot.id);
+      } else if (slot.type === "group" && openGroups.has(slot.key)) for (const inner of slot.items) ids.push(inner.id);
     }
     return ids;
   }
@@ -286,9 +334,9 @@ export class StableStream {
     return [...this.#drawn.sections.flatMap((one) => one.slots), ...this.#drawn.appended];
   }
 
-  // Every item's row, those inside a group among them, in the order drawn.
+  // Every item's row, those inside a group among them, in the order drawn; no row of what was, which is no item's.
   #items(): ItemSlot[] {
-    return this.#all().flatMap((slot) => (slot.type === "item" ? [slot] : slot.type === "group" ? slot.items : []));
+    return this.#all().flatMap((slot) => (slot.type === "item" ? (slot.stale === null || slot.stale === "reading" ? [slot] : []) : slot.type === "group" ? slot.items : []));
   }
 
   // The row of `item` as this drawing draws it: of the copy shown of it; or,
@@ -303,7 +351,7 @@ export class StableStream {
     const shape = shapeOf(row, actions), counted = this.#shapes.get(item.id);
     const nth = counted === undefined ? 1 : counted.shape === null || counted.shape === shape ? counted.nth : counted.nth + 1;
     this.#shapes.set(item.id, { nth, shape });
-    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape };
+    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole: input.ready(item), stale: null };
     this.#last.set(item.id, slot);
     return slot;
   }
@@ -346,11 +394,31 @@ export class StableStream {
 
   // What became of each place, and what there is to put at the end.
   #follow(placed: Placed, now: Current, input: StableInput): void {
-    // A place is kept for a row that is drawn, and for one that may come back as it was; any other is forgotten.
-    const kept = (key: string): boolean => now.rows.has(key) || mayReturn(key, input);
-    for (const one of placed.sections) one.keys = one.keys.filter(kept);
-    placed.appended = placed.appended.filter(kept);
-    const has = new Set([...placed.sections.flatMap((one) => one.keys), ...placed.appended]);
+    const every = (): string[] => [...placed.sections.flatMap((one) => one.keys), ...placed.appended];
+    // A row that stood and that a write of this device's has now: John has just dealt with it. It goes at once (J100),
+    // and every row of what was goes with it, at his own press.
+    if (every().some((key) => this.#stood.has(key) && !now.rows.has(key) && mayReturn(key, input))) {
+      for (const one of placed.sections) one.keys = one.keys.filter((key) => !this.#stale.has(key));
+      placed.appended = placed.appended.filter((key) => !this.#stale.has(key));
+      this.#stale.clear();
+    }
+    // Each place: kept for a row that is drawn, for a row of what was, and for a row that may come back as it was. A
+    // row that stood and whose item hera took stands on as it was; so does one that offers answers and now reads or
+    // offers otherwise, and its item's new form is put at the end.
+    const anew: string[] = [];
+    const grouped = new Set([...now.rows.values()].flatMap((row) => (row.type === "unreachable" ? row.items.map((item) => item.id) : [])));
+    const follow = (keys: readonly string[]): string[] => keys.flatMap((key) => {
+      if (this.#stale.has(key)) return [key];
+      const row = now.rows.get(key), last = this.#stood.has(key) ? this.#last.get(key) : undefined;
+      // An item that an unreachable host's group holds now is at the list's end with that group: its row asks otherwise.
+      if (row === undefined) return mayReturn(key, input) ? [key] : last === undefined ? [] : [this.#was(last, grouped.has(key) ? "changed" : "gone")];
+      if (row.type !== "item" || last === undefined || row.item.marks.rereading || !this.#asksOtherwise(last, row.item, input)) return [key];
+      anew.push(key);
+      return [this.#was(last, "changed")];
+    });
+    for (const one of placed.sections) one.keys = follow(one.keys);
+    placed.appended = [...follow(placed.appended), ...anew];
+    const has = new Set(every());
     for (const section of SECTIONS) {
       for (const key of now.order[section]) {
         if (has.has(key)) continue;
@@ -362,6 +430,41 @@ export class StableStream {
     // An item that has a row no more is waited for no more.
     for (const id of [...this.#firstSeen.keys()]) if (now.rows.get(id)?.type !== "item") this.#firstSeen.delete(id);
   }
+
+  // The row of the key `key` as it was last drawn, while hera reads the question of `item` again: of a row that
+  // stood whole and offers answers; null for any other, which says so in its own words where it stands.
+  #readAgain(key: string, item: Item, input: StableInput): ItemSlot | null {
+    const last = this.#stood.has(key) ? this.#last.get(key) : undefined;
+    if (!item.marks.rereading || last === undefined || !last.whole || !input.ready(item) || !offersAnswers(last.actions)) return null;
+    return { ...last, stale: "reading" };
+  }
+
+  // The row `last` as a row of what was: kept as it was last drawn, under a key of its own, which is given back.
+  #was(last: ItemSlot, stale: Stale): string {
+    this.#staled += 1;
+    const key = STALE + String(this.#staled) + ":" + last.id;
+    this.#stale.set(key, { ...last, key, stale });
+    return key;
+  }
+
+  // Whether the row `last`, drawn whole and offering answers, would be drawn of `item` in another shape now: with
+  // another title or other words, other options, or its marks' line come or gone. A row whose text is on its way,
+  // before or now, is the same row meanwhile, and one that offers no answer reads its new words where it stands.
+  #asksOtherwise(last: ItemSlot, item: Item, input: StableInput): boolean {
+    if (!last.whole || !input.ready(item) || !offersAnswers(last.actions)) return false;
+    const from = input.shown(item);
+    return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), rowActions(from, input.local, input.fullSwipe, last.grouped)) !== last.shape;
+  }
+}
+
+// Whether a row's actions offer an answer: an option's button under its lines, or options listed in words.
+function offersAnswers(actions: RowActions): boolean {
+  return actions.listed !== null || rowButtons(actions).options.some((action) => action.type === "answer");
+}
+
+// A row of what was, of a Positron item, once the rows' text is purged: of its first line alone, with nothing to offer (C1.6).
+function withheldSlot(slot: ItemSlot): ItemSlot {
+  return { ...slot, whole: false, row: { ...slot.row, line: null }, actions: { ...slot.actions, listed: null, options: [] } };
 }
 
 // The model's rows that the list may draw now: each by its key, and each section's keys in the model's order.

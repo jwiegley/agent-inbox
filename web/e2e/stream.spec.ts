@@ -46,6 +46,7 @@
 // a question asks for it first (`openForm`), and ends with its own write
 // settled: undone inside its hold, or applied.
 import type { Locator, Page, Route } from "@playwright/test";
+import * as L from "../src/core/lines";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
@@ -1034,7 +1035,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   await takeSelectReports(guard, browserName, 1);
 });
 
-test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads", async ({ fresh, guard }, info) => {
+test("aQuestionChangedUnderAPointerLeavesItsRowAsItWasAndItsNewRowIsAnsweredAsItReads", async ({ fresh, guard }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -1114,36 +1115,44 @@ test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnswered
   await setVisibility(page, "hidden");
   await setVisibility(page, "visible");
   await expect(row.getByTestId("row-title")).toHaveText(LATER, { timeout: LIVE_WAIT_MS });
-  // The row's menu, opened on the version before, is shut. And for CHANGED_SETTLE_MS from then no way to a write
-  // of that row takes anything: its answer is drawn waiting where the pointer rests, a press there sends nothing,
-  // the key selection is dropped, and a digit does nothing.
-  await expect(row.getByTestId("row-menu")).toHaveCount(0);
-  expect(await buttonAt(row, point), "the answer under the pointer, drawn waiting").toEqual({ action: "answer:1", ...WAITING });
+  // The row that stood is a row of what was (John's word of 2026-12-03; src/core/stream/stable.ts): where the pointer
+  // rests its answer stands as it stood, disabled, under the words it had; and the item's own row, with the changed
+  // version's words, is at the list's end. Until that day the row read the changed version where it stood, and took
+  // a press again once CHANGED_SETTLE_MS had passed.
+  const was = page.locator('[data-testid="row"][data-was="' + id + '"]');
+  await expect(was).toHaveCount(1);
+  await expect(was.getByTestId("row-stale")).toHaveText(L.rowChanged);
+  await expect(page.getByTestId("row-menu")).toHaveCount(0);
+  expect(await buttonAt(was, point), "the answer under the pointer, of the row of what was").toEqual({ action: "answer:1", disabled: true, busy: null });
+  expect(await buttonAt(row, point), "no button of the item's own row stands under the pointer").toBeNull();
   // The selection is followed once the drawing is painted, a frame later, which under the stopped clock is let pass:
-  // until 2026-12-03 it had gone already, with the list that a page shown again opened anew.
+  // the key selection made on the row before is dropped, and a digit does nothing. A press where the pointer rests
+  // sends nothing, now and at any later time.
   await letPass(page, FRAMES_MS);
-  expect(await buttonAt(row, point), "the answer under the pointer, waiting still").toEqual({ action: "answer:1", ...WAITING });
   await expect(selected).toHaveCount(0);
   await page.keyboard.press("1");
   await pressAtRest(page);
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(await buttonAt(row, point), "the row still waits: the page's clock stands").toEqual({ action: "answer:1", ...WAITING });
-  expect(itemWrites(seen), "nothing was written while the changed row waited").toEqual([]);
-
-  // Once that time has passed a click answers the row as it now reads: the answer carries the digest of the changed
-  // version, which hera does not hold and refuses. An answer under the digest of the version before, which is
-  // hera's own, would have been taken.
   await letPass(page, CHANGED_SETTLE_MS);
-  expect(await buttonAt(row, point), "the row waits no more").toEqual({ action: "answer:1", ...LIVE });
-  // The settle time is over, and the key selection that the change dropped is not back by itself: a digit writes
-  // nothing, however often it is pressed, until J or K has selected a row again. Had the change left the selection
-  // on the row, the digit inside the wait would have given the row the focus, and a digit here would answer it.
+  await pressAtRest(page);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(await buttonAt(was, point), "the row of what was takes nothing, whatever time has passed").toEqual({ action: "answer:1", disabled: true, busy: null });
+  expect(itemWrites(seen), "nothing was written by a press on the row of what was").toEqual([]);
+
+  // The item's row at the end answers as it reads, once it has stood its settle time and the pointer has come to it:
+  // the answer carries the digest of the changed version, which hera does not hold and refuses. An answer under the
+  // digest of the version before, which is hera's own, would have been taken.
+  point = await middleOf(rowButton(row, "answer:1"));
+  expect(await buttonAt(row, point), "the item's row waits no more").toEqual({ action: "answer:1", ...LIVE });
+  // The key selection that the change dropped is not back by itself: a digit writes nothing, however often it is
+  // pressed, until J or K has selected a row again.
   await page.keyboard.press("1");
   await page.keyboard.press("1");
   await page.waitForTimeout(NOTHING_SENT_MS);
   await expect(selected, "no row is selected since the change").toHaveCount(0);
   expect(itemWrites(seen), "a digit after the settle time, no row selected since the change").toEqual([]);
   const refused = { status: 409, json: expect.objectContaining({ error: expect.objectContaining({ code: "item_changed" }) }) };
+  await page.mouse.move(point.x, point.y);
   await page.mouse.move(point.x + 3, point.y + 2);
   await pressAtRest(page);
   await expect.poll(() => seen.responses("POST", write(id, "answer")), { timeout: WRITE_WAIT_MS }).toEqual([refused]);

@@ -307,6 +307,10 @@ const constants: [string, string][] = [
   ["newRows", "NEW"],
   ["refreshList", "Refresh"],
   ["gatheringList", "Loading"],
+  // John's word of 2026-12-03 (what he sees does not change under him): what became of the item of a row that stands as it was (stream/stable.ts). The
+  // words are this client's, to be entered in C11.7 with the ruling.
+  ["rowGone", "No longer waiting"],
+  ["rowChanged", "Changed: see the end"],
 ];
 
 describe("the lines this client composes", () => {
