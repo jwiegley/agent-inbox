@@ -786,6 +786,12 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
       expect(moved(onItem, await everyBox(page)), "every box of the item's screen once the notice has gone").toEqual([]);
       await backToTheStream(page);
       await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+      // The return brings the list to his row, which scrolls a list that is longer than its scroller. Such a list
+      // comes down by itself when a row leaves and it then fits, the browser's doing, and stays there once the row is
+      // back: seen on both phones on 2026-12-03, the list 104 and 107 px down at the return and at its top after the
+      // Undo, every row at its own place in the list. What the case holds is the page's doing, so the list is brought
+      // to its top before it is held.
+      await page.getByTestId("stream").evaluate((list) => list.closest(".scroll")?.scrollTo({ top: 0 }));
       await waitedOut(page, LIST_SETTLE_MS);
       // The list is drawn anew at the return, and is held from here as it now stands; the band is where it was.
       const back = await everyBox(page);
@@ -842,6 +848,8 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
       expect(await within(notice, band), "the notice that waited lies inside the band").toBe(true);
       await expect(notice, "the notice that waited goes by itself").toHaveText("", { timeout: NOTICE_GONE_MS });
     }
+    // The list opens again for the row that came back over the slide's time (J114, src/ui/look/slide.ts), by the engine's clock: it is waited out.
+    await expect.poll(() => page.evaluate(() => (document.querySelector('[data-testid="stream"]')?.getAnimations({ subtree: true }) ?? []).length), { intervals: [25] }).toBe(0);
     expect(moved(stood, await everyBox(page)), "every box once the answer is undone").toEqual([]);
     await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
     expect(moved(stood, await everyBox(page)), "every box once the strip is empty").toEqual([]);
