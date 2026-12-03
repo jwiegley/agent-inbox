@@ -5887,7 +5887,37 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 - **A row is its item's, and one.** A row's identity in the list is its
   item's id (`ItemSlot.key`), at every open: an item has one row at the
   most, and a row that still stands after a Refresh or a change of the
-  filter is the same row to the page, not one made anew.
+  filter is the same row to the page, not one made anew. The sections are
+  one list for that, each section's head a row of it over its rows
+  (`.stream-list` of `src/ui/stream/StreamScreen.tsx`): a row that a
+  fresh open sorts into another section, as one under `NEW` into its own,
+  is moved, where under a list of its section's own it was taken away and
+  made anew. A head stays at the scroller's top while its section's rows
+  pass under it, and the next section's head takes its place there.
+- **A page put away and shown again keeps its rows** (the coordinator's
+  word of 2026-12-02: "keep the drawn rows through the reopen when a
+  hidden page is shown again; no pass through Loading"). The page that is
+  hidden purges its Positron text, and that purge and the page's showing
+  again each owe the list a fresh open, whose first drawing waits for
+  hera's word and for the rows' text. A list that drew nothing meanwhile
+  took every row away, said `Loading`, and made each row anew: twice,
+  once under the cover and once before his eyes. So for those two the
+  list stays drawn (`StableStream.reopen(true)`): its rows stand where
+  they stood, each of its item as that stands now, a Positron row of its
+  first line alone since its text is gone (C1.6), and nothing new is put
+  at the end, until hera has been heard and every row is whole, or
+  `GATHER_MS` have passed; then the list is sorted anew in one drawing. A
+  row that stood is placed in that sort whether its text is in hand or
+  not, and its text comes into it where it stands. A row's open menu and
+  the key selection are of the list as it was drawn, and go with it as
+  they did (`StreamOver.reopened`, `StreamSelection.reopened`). A change
+  of the filter, John's Refresh, the idle purge with its cover, and a
+  page shown again under that cover let go of every row, as before. Held
+  by `aListThatStaysDrawnThroughAFreshOpenKeepsItsRowsUntilItIsSortedAnew`
+  and its three neighbours in `test/core/stream/stable.test.ts`, and by
+  the probe's two windows, `the page put away` and `the page shown again`
+  (`e2e/flicker/flicker.probe.ts`), which read no row drawn by new nodes
+  where every row was.
 - **The first drawing waits until it is whole.** A list that has drawn
   nothing says `Loading` (`stream-gathering`) and draws no row until hera
   has been heard since the page opened, or is not being asked (a backoff),

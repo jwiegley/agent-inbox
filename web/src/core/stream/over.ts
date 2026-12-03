@@ -105,6 +105,16 @@ export class StreamOver {
     this.#moved();
   }
 
+  // The list is opened anew while its rows stay drawn (stable.ts,
+  // `reopen(true)`): a row's menu is of the list as it was drawn before, and
+  // goes with it, as it went when a fresh open made every row anew. The
+  // filter and the review stay as they are. The screen calls it in the
+  // drawing that asks for that open, before it asks what stands (`drawn`),
+  // so no change is told.
+  reopened(): void {
+    this.#menu = null;
+  }
+
   // Shuts what stands over the list, if anything is open.
   shut(): void {
     if (!this.#filter && !this.#review && this.#menu === null) return;
