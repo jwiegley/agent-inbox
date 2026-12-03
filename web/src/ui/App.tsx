@@ -119,6 +119,9 @@ import { TopicScreen } from "./side/TopicScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
 
+// How long the Inbox lists nothing, with nothing of his on its way, before a screen that still stands beside it is cleared (J126).
+const INBOX_ZERO_CLEAR_MS = 1_500;
+
 export interface AppProps {
   app: InboxApp;
   // The theme on the page, started before the mount. Settings' screen shows its choice and changes it.
@@ -595,6 +598,27 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // every route but an item's, and on an item's never. The path's tag,
   // `shownTag`, is the item's in front once the entry has followed the pass.
   const beganTag = walked.value.tag;
+  // John, 2026-12-03 (J126, said again at about 13:25): "when I get to "inbox zero", the screen should be likewise
+  // clear." Beside the list, an item's or a chat's screen that still stands when the Inbox lists nothing, with no
+  // write of his on its way or queued, is left for the stream's own route, whose pane is empty. A form's steps are
+  // the item's own screen's to end (screenModel's `#endStep`), and nothing is taken from under his typing or from
+  // under a screen that covers the item.
+  const marksNow = session === null ? null : signalOf(session.flow.marks).value;
+  const frontId = inFront.value?.id ?? null;
+  useEffect(() => {
+    if (session === null || marksNow === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
+    if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;
+    if (frontId !== null && session.stored(frontId)?.form != null) return undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const clear = (): void => {
+      const at = document.activeElement;
+      const typing = at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement || (at instanceof HTMLElement && at.isContentEditable);
+      if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
+      else toStream();
+    };
+    timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [session, marksNow, layout.value, route.value.name, streamListed, frontId]);
   const passCount = walked.value.count;
   // The entry follows the pass (the parity plan's decision 7; John's J56).
   // What the item's screen has said of this pass tells which item is in

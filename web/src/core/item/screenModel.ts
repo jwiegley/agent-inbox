@@ -168,6 +168,9 @@ import { sameServedDigest } from "../digest";
 import { endOfStream, openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { submitOnly } from "../stream/submits";
+
+// How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
+const STEP_WAIT_MS = 15_000;
 import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
@@ -342,6 +345,8 @@ export class ItemScreenModel {
   // The form whose question John answered on this screen, from his tap until its next step shows, he takes the answer
   // back, or he goes to another item: the item's next version is taken by the model itself meanwhile.
   #stepping: string | null = null;
+  // When he answered that step, by the screen's clock.
+  #steppingSince = 0;
   // The item on screen that John made a write on and that stands for it: a form's question he answered, and the item a sheet's Send is out for.
   #stood: string | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
@@ -422,6 +427,7 @@ export class ItemScreenModel {
     this.#wasHolding = holding;
     this.#wasIdle = idle;
 
+    this.#endStep();
     this.#letGo();
     let walk = this.#walk();
     const move = this.#pager.due(walk);
@@ -456,12 +462,7 @@ export class ItemScreenModel {
     if (id !== null) this.#closedOut = false;
     if (item !== null) {
       let version = this.#copies.show(item);
-      if (this.#steppedOn(item, version.item) && submitOnly(item) !== null && !this.#session.stream.unsubmitted.has(item.id)) {
-        // The form's last step is its review with Submit answers alone, which the session submits for him (stream/submits.ts): it is
-        // not drawn, and the screen goes on as from an answer. The step he answered stands until then.
-        const gone = item.id;
-        queueMicrotask(() => { if (!this.#closed) this.#passOn(gone); });
-      } else if (this.#steppedOn(item, version.item)) {
+      if (this.#steppedOn(item, version.item)) {
         // The form's next step, which his own tap brought: it is the version on screen from now on, and is timed as a question of its own.
         version = this.#copies.takeNewVersion(item);
         this.#stepping = null;
@@ -1261,8 +1262,34 @@ export class ItemScreenModel {
     // so the badge is not held by the step in flight; the last step, the review's submit, goes on like any answer.
     const id = shown.item.id, form = shown.item.form;
     const step = form !== null && !form.review;
-    if (step) this.#stepping = id;
+    if (step) {
+      this.#stepping = id;
+      this.#steppingSince = this.#deps.now();
+      setTimeout(() => this.refresh(), STEP_WAIT_MS + 100);
+    }
     return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path, step);
+  }
+
+  // The form whose step he answered here has no next step for this screen to draw: its last step was the review with
+  // Submit answers alone, which the session submits for him (stream/submits.ts), or nothing came of it within
+  // STEP_WAIT_MS. The step would stand for good, with nothing to press (John, 2026-12-03: "I keep seeing the last
+  // thing displayed there with no way to make it go away"). The pass ends: the pane is clear, and in one column the
+  // list is back. It does not go on to the next item by itself, seconds after his press, since that would put
+  // another item's answers under his pointer unasked.
+  #endStep(): void {
+    const id = this.#stepping;
+    if (id === null || id !== this.#pager.current || this.#writing.has(id)) return;
+    const stream = this.#session.stream, item = this.#session.stored(id);
+    const submitted = this.#session.autoSubmits(id) || (item !== null && submitOnly(item) !== null && !stream.unsubmitted.has(id));
+    const waited = this.#deps.now() - this.#steppingSince >= STEP_WAIT_MS;
+    if (!submitted && (!waited || stream.orderedIds.includes(id))) return;
+    this.#stepping = null;
+    this.#stood = null;
+    if (this.#answered === id) this.#answered = null;
+    this.#pager.leave(id);
+    this.#left.add(id);
+    this.#go(null, true, true);
+    if (this.#pager.current === null) this.#closedOut = true;
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera

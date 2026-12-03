@@ -1812,6 +1812,11 @@ export class InboxSession {
   // The ids whose submit is being made now.
   readonly #autoSubmitting = new Set<string>();
 
+  // Whether the session submitted the review of the form `id` by itself, lately, or is doing so now.
+  autoSubmits(id: string): boolean {
+    return this.#autoSubmitted.has(id) || this.#autoSubmitting.has(id);
+  }
+
   // Submits each review whose one button is Submit answers, for him
   // (stream/submits.ts): once the device holds all it needs to answer it, a
   // Positron item's text among it; while hera is heard and the page is
