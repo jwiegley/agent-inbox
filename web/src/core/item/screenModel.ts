@@ -347,6 +347,8 @@ export class ItemScreenModel {
   #stepping: string | null = null;
   // When he answered that step, by the screen's clock.
   #steppingSince = 0;
+  // A form's step ended this screen's pass (`#endStep`), and no item is shown since: the pane stays clear until he opens an item or takes his answer back.
+  #stepEnded = false;
   // The item on screen that John made a write on and that stands for it: a form's question he answered, and the item a sheet's Send is out for.
   #stood: string | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
@@ -430,7 +432,10 @@ export class ItemScreenModel {
     this.#endStep();
     this.#letGo();
     let walk = this.#walk();
-    const move = this.#pager.due(walk);
+    const due = this.#pager.due(walk);
+    // The pass a form's step ended stays ended while other items are listed: the move on to the next of them is not taken, since it would come by
+    // itself, seconds after his press, and put another item's answers under his pointer. His Undo still brings the step back.
+    const move = this.#stepEnded && due?.type === "on" ? null : due;
     if (move !== null) {
       const left = this.#pager.current;
       this.#go(move.id, move.type === "on", false);
@@ -460,6 +465,7 @@ export class ItemScreenModel {
     if (this.#stepping !== id) this.#stepping = null;
     if (this.#stood !== id) this.#stood = null;
     if (id !== null) this.#closedOut = false;
+    if (id !== null) this.#stepEnded = false;
     if (item !== null) {
       let version = this.#copies.show(item);
       if (this.#steppedOn(item, version.item)) {
@@ -1289,6 +1295,7 @@ export class ItemScreenModel {
     this.#pager.leave(id);
     this.#left.add(id);
     this.#go(null, true, true);
+    this.#stepEnded = true;
     if (this.#pager.current === null) this.#closedOut = true;
   }
 
