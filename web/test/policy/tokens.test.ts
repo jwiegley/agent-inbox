@@ -216,6 +216,9 @@ describe("the tokens (2, 10.1)", () => {
 
   it("everyBoundaryIsAtLeastThree", () => {
     for (const theme of THEMES) {
+      // The focus ring of an armed option stands on the danger's fill, in that fill's text colour: the accent's ring there is 1.01:1 and 1.44:1.
+      expect(contrast(c(theme, "accent"), c(theme, "danger")), theme + ": the accent's ring on the danger's fill").toBeLessThan(3);
+      expect(contrast(c(theme, "on-danger"), c(theme, "danger")), theme + ": the armed option's ring on the danger's fill").toBeGreaterThanOrEqual(3);
       const pairs = boundaryPairs(theme).sort((a, b) => a[1] - b[1]);
       console.log(theme + ": lowest boundary " + pairs[0]![0] + " " + pairs[0]![1].toFixed(2));
       for (const [name, ratio] of pairs) expect(ratio, theme + ": " + name).toBeGreaterThanOrEqual(3);

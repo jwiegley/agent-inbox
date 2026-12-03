@@ -898,6 +898,13 @@ time {
   border-color: var(--danger);
 }
 
+/* The armed option is the one the keyboard is on, and the page's focus ring
+   is the accent's, inside the edge, where the danger's fill all but hides it
+   (1.01:1 in light, 1.44:1 in dark). On that fill the ring is its text's. */
+.btn[data-armed="true"]:focus-visible {
+  outline-color: var(--on-danger);
+}
+
 /* The disclosure's icon points down while what its control opens is open. */
 [aria-expanded="true"] > .icon[data-icon="disclose"] {
   rotate: 90deg;
