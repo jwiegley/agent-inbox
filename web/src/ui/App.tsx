@@ -603,10 +603,16 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // write of his on its way or queued, is left for the stream's own route, whose pane is empty. A form's steps are
   // the item's own screen's to end (screenModel's `#endStep`), and nothing is taken from under his typing or from
   // under a screen that covers the item.
+  // The Inbox must have emptied under the screen: one he opens while it is already empty, a row of the Read list, a
+  // chat from the Fleet or an item by its link, is his to read for as long as he likes. As first served the clearing
+  // took any item's route at an empty Inbox, and threw him out of each of those after 1.5 s.
   const marksNow = session === null ? null : signalOf(session.flow.marks).value;
   const frontId = inFront.value?.id ?? null;
+  const listedUnderIt = useRef(false);
+  if (route.value.name !== "item") listedUnderIt.current = false;
+  else if (streamListed !== null && streamListed > 0) listedUnderIt.current = true;
   useEffect(() => {
-    if (session === null || marksNow === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
+    if (session === null || marksNow === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0 || !listedUnderIt.current) return undefined;
     if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;
     if (frontId !== null && session.stored(frontId)?.form != null) return undefined;
     let timer: ReturnType<typeof setTimeout>;
