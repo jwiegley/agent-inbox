@@ -207,6 +207,30 @@ describe("what section 8 asks of every control", () => {
     expect(components.flatMap((f) => readText(f).match(/attachListScroll\(/g) ?? [])).toHaveLength(2);    // the adapter's own declaration, and the list's one call
   });
 
+  // The polish wave's audit 1, row 1: a list that is drawn anew is put at
+  // the row John came from, or the row a link names, before the browser
+  // paints it, so that no frame shows it at its top first. The stream's two
+  // arrivals and the History's place are layout effects; and the Fleet's
+  // three, in the order they depend on each other: core is told the list was
+  // made, the scroller is listened to, and then the place is taken, so that
+  // the scroll which puts the list there is heard. (The frames themselves
+  // are read in a browser: e2e/support/placed.ts.)
+  it("aListDrawnAnewIsPutAtItsRowBeforeThePaint", () => {
+    const stream = layoutEffectsOf("src/ui/stream/StreamScreen.tsx", "StreamScreen");
+    expect(stream.filter((effect) => effect.text.includes("link.made()") && effect.text.includes("scrollIntoView(")).map((effect) => effect.args)).toEqual([1]);
+    expect(stream.filter((effect) => effect.text.includes("returnStep(") && effect.text.includes("scrollIntoView(")).map((effect) => effect.args)).toEqual([1]);
+    expect(readText("src/ui/stream/StreamScreen.tsx").match(/scrollIntoView\(\{ block: "center" \}\)/g)).toHaveLength(2);
+    const history = layoutEffectsOf("src/ui/history/HistoryScreen.tsx", "HistoryScreen");
+    expect(history.filter((effect) => effect.text.includes("scroller.scrollTop = owed.current"))).toHaveLength(1);
+    const fleet = layoutEffectsOf("src/ui/side/FleetScreen.tsx", "FleetScreen").map((effect) => effect.text);
+    const at = (words: string): number => fleet.findIndex((text) => text.includes(words));
+    const made = at("kept.place.made()"), heard = at("kept.place.scrolled("), taken = at("kept.place.step(");
+    expect(made, "the Fleet's list says it was made in a layout effect").toBeGreaterThan(-1);
+    expect(heard, "its scroller is listened to after that").toBeGreaterThan(made);
+    expect(taken, "and its place is taken last").toBeGreaterThan(heard);
+    expect(readText("src/ui/side/FleetScreen.tsx").match(/kept\.place\.(made|scrolled|step)\(/g)).toHaveLength(3);
+  });
+
   // The fleet plan's Task 21 (Q24; D6): a session's detail, a steward's and a
   // topic draw what core decided. No file under src/ui/side reads a session's
   // reason, compares a status, or names a last response, a session's open

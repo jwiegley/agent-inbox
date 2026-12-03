@@ -392,8 +392,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // once, and ringed for 4 s. The tag is read off the page's value at each
   // drawing, and the arrival is said to be made before the row moves, so that
   // no drawing after this one, and no screen drawn after this one has gone,
-  // centres or rings it again.
-  useEffect(() => {
+  // centres or rings it again. All of it before the browser paints the
+  // drawing, as the History puts its list in place: no frame shows the list
+  // at its top first.
+  useLayoutEffect(() => {
     const tag = link.tag;
     // A list that has drawn nothing yet has no row to arrive at: the arrival is owed until it has (J91).
     if (tag === null || list.current === null || !stable.drawn) return;
@@ -418,8 +420,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // (returnStep): the group that holds the row is opened first, which draws
   // the screen again; then the row is selected, as the mark of his place,
   // and brought to the centre, once, with no ring. The place is spent before
-  // the row moves, and where no row shown is that item's.
-  useEffect(() => {
+  // the row moves, and where no row shown is that item's. All of it before
+  // the browser paints, the drawing that opens the group as well: the list
+  // drawn anew is first seen at his row, and never at its top.
+  useLayoutEffect(() => {
     const tag = owed.current?.tag ?? null;
     // A list that has drawn nothing yet has no row to come back to: the place is owed until it has (J91).
     if (tag === null || owed.current === null || list.current === null || !stable.drawn) return;
