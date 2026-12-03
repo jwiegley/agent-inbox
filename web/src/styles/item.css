@@ -335,9 +335,11 @@
   color: var(--text-muted);
 }
 
-/* A risky or protected item's question, said once more in the pinned panel
-   directly above the buttons that would answer it: one line, cut with an
-   ellipsis, in the weight of a name. The whole of it heads the screen. */
+/* A risky or protected item's question, said once more in the panel
+   directly above the buttons that would answer it, where the item is one
+   page and its heading can scroll away from them (Panel.tsx): one line, cut
+   with an ellipsis, in the weight of a name. The whole of it heads the
+   screen. */
 .panel-asked {
   font-weight: 600;
   color: var(--text-strong);

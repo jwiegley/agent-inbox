@@ -268,19 +268,25 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
       actions: recorder().actions, headed }));
     expect([withId(panel(true), "panel-question").length, withId(panel(false), "panel-question").map(textOf)]).toEqual([0, ["Finish the checkpoint?"]]);
     // A risky or protected item's own panel says the question once more, in short, directly above the buttons that answer or confirm it,
-    // so that what is approved is on screen at the press wherever the heading has scrolled to; an ordinary item's panel does not, and
-    // a panel with no heading over it keeps its own question and adds none.
-    const own = (of: Item, headed: boolean): El => (expand(Panel({ screen: screenOf(of), armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
-      actions: recorder().actions, headed })) as [El])[0];
+    // where the item is one page, so that what is approved is on screen at the press wherever the heading has scrolled to. A pinned panel
+    // does not: since J124 the heading stands right over it, pinned as it is, and the question was said twice within a few lines. An
+    // ordinary item's panel does not either, and a panel with no heading over it keeps its own question and adds none.
+    const own = (of: Item, headed: boolean, flows: boolean = false): El => (expand(Panel({ screen: screenOf(of), armedKey: null, contextOffered: false, contextFront: false, busy: false,
+      collapsed: null, actions: recorder().actions, headed, flows })) as [El])[0];
     const risky = item("d3-permission", { marks: { ...item("d3-permission").marks, needs_pane: null } }), guarded = item("c17-poll", { risk: { level: "protected", rule: null, context_word: null } });
     for (const one of [risky, guarded]) {
-      const drawnPanel = own(one, true), parts = (drawnPanel.children as El[]).map((el) => el.props["data-testid"]);
+      const drawnPanel = own(one, true, true), parts = (drawnPanel.children as El[]).map((el) => el.props["data-testid"]);
       expect(screenOf(one).bar.type === "options" && (screenOf(one).bar as { armed: boolean }).armed, one.id).toBe(true);
       expect([withId([drawnPanel], "panel-question").length, withId([drawnPanel], "panel-asked").map((el) => [el.tag, el.props.class, textOf(el)]), parts.indexOf("panel-asked"), parts.at(-1)], one.id)
         .toEqual([0, [["p", "panel-asked", one.ask]], parts.length - 2, "bar"]);
-      expect([withId([own(one, false)], "panel-question").map(textOf), withId([own(one, false)], "panel-asked")], one.id).toEqual([[one.ask], []]);
+      // Pinned under its heading, the same item's panel says the question at no place of its own.
+      expect([withId([own(one, true)], "panel-question"), withId([own(one, true)], "panel-asked")], one.id).toEqual([[], []]);
+      expect([withId([own(one, false)], "panel-question").map(textOf), withId([own(one, false)], "panel-asked"), withId([own(one, false, true)], "panel-asked")], one.id).toEqual([[one.ask], [], []]);
     }
-    expect([withId([own(item("c17-poll"), true)], "panel-asked"), withId([own(item("c17-poll"), true)], "panel-question")]).toEqual([[], []]);
+    for (const flows of [false, true])
+      expect([withId([own(item("c17-poll"), true, flows)], "panel-asked"), withId([own(item("c17-poll"), true, flows)], "panel-question")], String(flows)).toEqual([[], []]);
+    // The item's screen says which of the two its panel is, by the one fact that makes it a page.
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("headed flows={paged} kept={kept}");
     expect(rules(readText("src/styles/item.css")).find((rule) => rule.selector === ".panel-asked")?.decls).toEqual({ "font-weight": "600", "color": "var(--text-strong)",
       "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
     // Its bar offers the terminal view under that name, where the item has a session to show.
@@ -1076,7 +1082,7 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).not.toMatch(/showChat\(/);
     // The item's own panel is never collapsed.
     // The item's own screen heads what scrolls with the question (Context.tsx), and says so to its panel, which draws none (the owner's ruling of 2026-11-30).
-    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed kept={kept} />");
+    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);

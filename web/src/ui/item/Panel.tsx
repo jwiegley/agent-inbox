@@ -63,11 +63,14 @@ export interface PanelProps {
   // panel then draws none. Every other panel, over a chat's composer and in
   // a session's card, has no such heading and says its question itself.
   headed?: boolean;
+  // The panel is a part of one page that scrolls (ItemScreen.tsx, `paged`): the heading over it can be scrolled out of
+  // sight while its buttons are on screen, which a pinned panel's heading, pinned over it, cannot (J124).
+  flows?: boolean;
   // The bar John pressed on, kept in its place under the line the item's bar is now; null or left out where the bar is drawn as it stands.
   kept?: KeptBar | null;
 }
 
-export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, kept = null }: PanelProps): VNode {
+export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null }: PanelProps): VNode {
   // The bar whose boxes the panel is laid out by: the one he pressed on while it is kept, else the item's own.
   const laid = kept === null ? screen.bar : kept.bar;
   const own = <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
@@ -89,8 +92,10 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, co
       {whole && content.step !== null && <p class="panel-step" data-testid="panel-step">{content.step}</p>}
       {whole && <div class="panel-proposal" data-testid="panel-proposal" />}
       {/* A risky or protected item's question once more, in short, directly above the buttons that answer or confirm: what is
-          approved is on screen at the press, wherever the heading has scrolled to (S6.7). An ordinary item's panel has none. */}
-      {headed === true && laid.type === "options" && laid.armed && content.question !== null && (
+          approved is on screen at the press, wherever the heading has scrolled to (S6.7). Only where it can scroll away from
+          them, an item that is one page: since J124 the heading stands right over a pinned panel, pinned as it is, and said
+          the question twice within a few lines (John's lead, 2026-12-03). An ordinary item's panel has none. */}
+      {headed === true && flows === true && laid.type === "options" && laid.armed && content.question !== null && (
         <p class="panel-asked" data-testid="panel-asked">{content.question}</p>
       )}
       {kept === null ? own : (
