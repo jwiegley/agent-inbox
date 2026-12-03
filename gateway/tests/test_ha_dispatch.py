@@ -26,7 +26,7 @@ from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_
                                               stored_message, submit_turn, turn_key, write_event)
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
 from agent_inbox.executors.steward import answer_in_call, send_steward_answer, sent_answer
-from agent_inbox.lifecycle import close, stream_of
+from agent_inbox.lifecycle import close, said, stream_of
 from agent_inbox.model import blank_message, option
 from agent_inbox.notify import nonces
 from agent_inbox.readers.catalog import HostState
@@ -38,7 +38,7 @@ from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
-                           ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until)
+                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until)
 from tests.test_conductor_route import IDENTITY, answering
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_router_executor import r1, recording
@@ -804,8 +804,9 @@ def test_a_late_tap_of_the_card_that_was_replaced_ends_with_the_items_card_and_i
 
 def asked(ctx):
     """The fixture steward's nix-4 stored blocking, on a production context whose launcher and agent-deck answer
-    (`answering`, their calls in `ctx.calls`), and run due, so that its card stands: the item as the store then
-    holds it, and the body that was posted for it."""
+    (`answering`, their calls in `ctx.calls`), and run due as before John's word of 2026-12-03, since when a
+    steward's question takes no card (`ha_due_as_before`), so that its card stands, one from before: the item as
+    the store then holds it, and the body that was posted for it."""
     ctx.calls = []
     ctx.run = answering(ctx.calls)
     item = nix_4()
@@ -813,7 +814,7 @@ def asked(ctx):
     item["stream"] = stream_of(item)
     with txn(ctx.db):
         put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
-    ha_due(ctx)
+    ha_due_as_before(ctx)
     return get_item(ctx.db, STQ), ctx.posts[-1]
 
 
@@ -872,13 +873,12 @@ def test_an_item_that_changes_while_the_evidence_is_read_is_refused(tmp_path):
             await ctx.notifier.step()
     run(go())
     assert ctx.calls == []                                                  # nothing is typed, no launcher called
-    line, fresh = posts[1:]                                                 # its line, then C7.8's fresh card
+    # Its line, and no fresh card after it: nothing of a steward's is posted anew since John's word of 2026-12-03
+    # (`policy.card_item`). An ordinary item's fresh card follows its line as before (`test_ha_intake`).
+    (line,) = posts[1:]
     assert (line["tag"], line["body"], line["level"], line["buttons"]) == (
         item["tag"], "Not sent: the question changed", "passive", [])
-    assert (fresh["tag"], fresh["level"]) == (item["tag"], "passive")
-    assert fresh["body"].startswith("pin nixpkgs to 25.05")                 # with the new ask
-    assert [b["id"].split(":")[2] for b in fresh["buttons"] if b["kind"] == "answer"] == ["A", "B"]
-    assert press(fresh, "A") != press(body, "A")
+    assert get_item(ctx.db, item["id"])["ask"].startswith("pin nixpkgs to 25.05") and ctx.notifier.sender.queued() == []
     assert ctx.switches.breaker()["tripped"] is False                       # it counts nothing toward the breaker
     left = get_item(ctx.db, STQ)
     assert (left["state"], left["answer"]) == ("open", None)
@@ -1242,10 +1242,11 @@ def chat_card(tmp_path, session=ARES, route="conductor", binding=None):
     """`carded`, with a blocking chat of `session` by `route` with `binding` run due, so that its card stands: the
     context, its posts, the chat as stored and the card's buttons, each by its kind. The chat is stored as the
     catalog's row of its session has it (`follow_catalog`), a steward's naming its steward, so that a call's own
-    reading of the chat moves nothing of it and the card that stands is the chat's."""
+    reading of the chat moves nothing of it and the card that stands is the chat's. A steward's own chat takes no
+    card since John's word of 2026-12-03, so its card is one from before (`ha_due_as_before`)."""
     ctx, posts = carded(tmp_path)
     chat = follow_catalog(ctx, blocking_chat(ctx, session, route, binding), ctx.clock.now())
-    ha_due(ctx)
+    (ha_due_as_before if said(chat) else ha_due)(ctx)
     return ctx, posts, chat, {button["kind"]: button for button in posts[-1]["buttons"]}
 
 

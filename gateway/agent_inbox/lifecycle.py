@@ -32,9 +32,32 @@ MARK_READ_RETURN_S = 14400
 # C2.6: the group of the Inbox page that a row of each kind counts in; a row of any other kind counts as a notice.
 _GROUPS = {"poll": "questions", "yesno": "questions", "chat": "chats"}
 
+# John's word of 2026-12-03: "Just omit all conductor and steward messages altogether." What a conductor or a steward
+# asks or says is no row of the Inbox, and nothing counts it or notifies of it (`said`): it is read on that
+# steward's or conductor's own screen in the Fleet, and in the history. The sources that are theirs by the source
+# alone: a steward's question. C1.3's `conductor` is not one: it is the wire's name for the gateway's direct route,
+# which every chat that no discussion made has, an ordinary session's and its prose question's among them (CC-9); a
+# conductor's own chat, and a steward's, is told by its asker.
+SAID_SOURCES = ("steward",)
+# `said` as SQL, over a row of the table `items`, for the queries that read the stream without parsing each item.
+SAID_SQL = ("(items.source IN (" + ", ".join(f"'{source}'" for source in SAID_SOURCES) + ") "
+            "OR json_extract(items.data, '$.asker.conductor') IS NOT NULL "
+            "OR json_extract(items.data, '$.asker.steward') IS NOT NULL)")
+
 # The arguments of a reason whose words may come from a session's or a steward's files (DECISIONS.md is read raw),
 # which close cleans before it copies them into the text, as every served string is (C0.4).
 _QUOTED = ("default", "key")
+
+
+def said(item: dict) -> bool:
+    """Whether `item` is one that a conductor or a steward asks or says (John's word of 2026-12-03): its asker names
+    a conductor or a steward, as the item of a conductor's or a steward's own session does, a question, a chat or a
+    notice, or its source is a steward's (SAID_SOURCES). Such an item keeps the `stream` that its state gives it,
+    since the Fleet's screens of a steward and of a conductor list their open questions by it; but it is counted
+    nowhere (`counts`) and nothing notifies of it (`notify.policy.level_of`). It is the page's own rule for what is no
+    row of the Inbox, less the source `conductor` (SAID_SOURCES)."""
+    asker = item["asker"]
+    return asker["conductor"] is not None or asker["steward"] is not None or item["source"] in SAID_SOURCES
 
 
 def stream_of(item: dict, *, question_open: bool = True) -> str | None:
@@ -130,7 +153,8 @@ def mark_read(item: dict, now: float, tz: str, *, noise: bool, return_at: float 
 
 
 def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
-    """C2.6's counts over `items`, from each item's stored `stream`, never from its state (C1.1): `unread`, every row of
+    """C2.6's counts over `items`, from each item's stored `stream`, never from its state (C1.1), and never of an
+    item that a conductor or a steward asks or says (`said`), which no number here counts: `unread`, every row of
     the unread stream, those on unreachable hosts included; `blocking` and `rest`, each run's rows; `questions`,
     `chats` and `notices`, the same rows by kind, the Inbox page's three groups: those of kind `poll` or `yesno`,
     those of kind `chat`, and those of every other kind, so that the three add up to `unread`; `badge`, the rows
@@ -142,7 +166,7 @@ def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
     badge = check = 0
     away: dict[str, int] = {}
     for item in items:
-        if item["stream"] is None:
+        if item["stream"] is None or said(item):
             continue
         runs[item["stream"]] += 1
         groups[_GROUPS.get(item["kind"], "notices")] += 1

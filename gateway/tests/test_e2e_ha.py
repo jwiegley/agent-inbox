@@ -328,7 +328,7 @@ def test_a_reply_and_done_for_now_end_to_end(tmp_path):
             open_chat = get_item(ctx.db, chat["id"])
             assert (open_chat["state"], open_chat["stream"]) == ("open", "blocking")   # and the chat stays open
             assert len(bodies(j.cfg)) == 1                                  # sent: no line
-            other = blocking_chat(ctx, session=NIX)
+            other = blocking_chat(ctx, session=NIX, asker={"conductor": None})   # as an ordinary session's
             await due(ctx)
             assert names(fakeha.standing(j.cfg)[other["tag"]]) == ["later", "reply", "done", "open"]
             done_id = await accepted(ctx, await fakeha.tap(j.cfg, other["tag"], "done", post=j.post))

@@ -1174,22 +1174,40 @@ def ha_due(ctx: Context) -> None:
     ha_step(ctx, 20)
 
 
+def ha_due_as_before(ctx: Context) -> None:
+    """`ha_due` as a gateway did it before John's word of 2026-12-03, with the notifier's rule that nothing of a
+    conductor's or a steward's notifies switched off for these two steps (`lifecycle.said`, as `notify.policy` reads
+    it): so that the card of a steward's question stands, as one posted before that word still does on the phone.
+    What is answered from such a card goes as it always did, and that path is what a test wants of it."""
+    from agent_inbox.notify import policy
+    kept = policy.said
+    policy.said = lambda item: False
+    try:
+        ha_due(ctx)
+    finally:
+        policy.said = kept
+
+
 def ha_burst(ctx: Context, n: int, session: str = ARES, start: int = 0) -> list[dict]:
     """`n` polls of `session` stored at once (`poll`), `qna:` and the 12 hex digits of `start + i`, as stored."""
     asker = {**json.loads(contract_blocks("1.7")[0])["asker"], "session_id": session}
     return [poll(ctx, item_id=f"qna:{start + i:012x}", asker=asker) for i in range(n)]
 
 
-def blocking_chat(ctx: Context, session: str = ARES, route: str = "conductor", binding: str | None = None) -> dict:
+def blocking_chat(ctx: Context, session: str = ARES, route: str = "conductor", binding: str | None = None,
+                  asker: dict | None = None) -> dict:
     """The chat of `session`, a session of the fixture catalog, stored blocking and returned as stored: the item that
     `shape.chats.shape_session_chat` makes of the catalog's row for it, on hera, by `route` with `binding`, its
     `since` the clock's time, its `blocking.value` true, which nothing of phase 2C sets on a chat (C7.8), and its
     `stream` the one its state gives it. Its id is `chat:<session>` and it has its `chat` block. It is given an ask,
     the agent's line that John is to answer, which the shaper leaves None for a chat with no message yet: a card's
     body is the item's ask, and a chat with none does not fit and takes Later and Open alone, where this one's card
-    carries Later, Reply, Done for now and Open (C7.2)."""
+    carries Later, Reply, Done for now and Open (C7.2). `asker` goes over its asker: the fixture catalog's second
+    session of hera's own is the steward's, whose chat notifies of nothing (`lifecycle.said`), so a test that wants
+    a second chat with a card stores it with `{"conductor": None}`, as an ordinary session's."""
     item = shape_session_chat(session, ctx.catalog.session(session), host="hera", route=route, binding=binding,
                               positron_hosts=ctx.cfg.positron_hosts)
+    item["asker"].update(asker or {})
     item["ask"] = "Which of the two shall I take?"
     item["since"] = ts(ctx.clock.now())
     item["blocking"] = {**item["blocking"], "value": True}
