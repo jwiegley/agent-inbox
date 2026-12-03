@@ -112,11 +112,13 @@ _SIG_HEADERS = (("content_digest", "Content-Digest"), ("signature_input", "Signa
                 ("signature", "Signature"))
 
 # The headers of the web mode (C0.7, CC-78; the web app's design, 6.1): the page's policy, which every response of
-# `loopback` mode carries, and what a browser is told to hold the origin to TLS by.
+# `loopback` mode carries, and what a browser is told to hold the origin to TLS by. A font is the page's own file
+# and no other's (`font-src 'self'`, since 2026-12-02): the bundle carries its one face, and nothing is fetched
+# from a font service.
 CSP = "; ".join((
-    "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "connect-src 'self'",
-    "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
-    "require-trusted-types-for 'script'", "trusted-types inbox"))
+    "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
+    "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'none'",
+    "frame-ancestors 'none'", "require-trusted-types-for 'script'", "trusted-types inbox"))
 SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
