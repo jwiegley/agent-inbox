@@ -665,14 +665,20 @@ describe("the project's own sources", () => {
     const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "acceptance-out/", "test/fixtures/"];
     const shot = /^e2e\/screenshots\/[^/]+\.png$/;
     const icons = ["public/icons/icon-192.png", "public/icons/icon-512.png", "public/icons/icon-maskable-512.png", "public/icons/apple-touch-icon.png"];
+    // The bundled font, which is no text, and its licence as IBM ships it, with the copyright sign in its first line and a CR at each line's end (fonts/README.md).
+    const font = ["fonts/inbox-sans.woff2", "fonts/LICENSE.txt"];
     const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json" && !shot.test(f)
-      && !icons.includes(f));
+      && !icons.includes(f) && !font.includes(f));
     expect(ours).toContain("package.json");
     expect(ours).toContain("e2e/smoke.spec.ts");
     expect(ours).toContain("e2e/screenshots/README.md");
     expect(ours).toContain("public/manifest.webmanifest");
     expect(ours).toContain("scripts/make-icons.mjs");
     expect(listFiles(webRoot).filter((f) => icons.includes(f))).toHaveLength(4);     // each name left out is a file that is there
+    expect(listFiles(webRoot).filter((f) => font.includes(f))).toHaveLength(2);
+    expect(ours).toContain("fonts/fonts.json");
+    expect(ours).toContain("fonts/README.md");
+    expect(ours).toContain("scripts/make-fonts.py");
     expect(ours.flatMap((f) => scanAscii(f, readBytes(f)))).toEqual([]);
   });
 
