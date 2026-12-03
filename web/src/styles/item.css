@@ -62,7 +62,7 @@
    context is behind the panel (below), the panel has the pane and its own
    rule. */
 .item:not([data-context-behind="true"]) > .panel {
-  max-height: calc(100% - 3rem - var(--control-min) - var(--band-h));
+  max-height: calc(100% - var(--bar-min) - var(--control-min) - var(--band-h));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -105,6 +105,21 @@
 .item-head-title {
   font-weight: 600;
   color: var(--text-strong);
+}
+
+/* Where it is a control, which opens its session: a button with no room at
+   its sides, so that the middle dots about it stand as far from it as from
+   every other part of the line. */
+.item-head-first > .btn {
+  padding-inline: 0;
+}
+
+/* The item's place in the list, in its bar: a count, small and quiet, and
+   no title. */
+.item > .bar > .bar-title {
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 /* The word the context adds to the item's risk. */
