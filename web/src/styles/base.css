@@ -373,6 +373,17 @@ time {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
+  container: list / inline-size;
+}
+
+/* The detail's pane, and the list's above, are containers by their names:
+   what stands in a pane is laid out by the pane's own width, which is not
+   the window's (a detail beside a list is narrower than a phone at a window
+   of 700), by `@container list` and `@container detail` in rem. A sheet is
+   in the top layer and a menu is anchored inside its pane, so neither is
+   cut or moved by it (seen in three engines, 2026-12-02). */
+.col--detail {
+  container: detail / inline-size;
 }
 
 .col--list > .bar {

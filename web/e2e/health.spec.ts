@@ -238,6 +238,52 @@ test("healthDrawsTheSnapshotAsHeraServedIt", async ({ page, profile }) => {
   await expect(device.getByTestId("device-bundle")).toHaveText(readEnv().bundle);
 });
 
+// The Agenda look's plan, stage 3: Health stands in the detail's pane, and
+// its rows are laid out by that pane's own width, which is not the
+// window's. Beside the list at a window of 700 the detail is 19rem,
+// narrower than a phone, and while the window's width decided, a label's
+// column of 8rem and more left the value some 36 px there. Now a label
+// stands beside its value where the pane has 28rem, and over it where it
+// has not, at every width of the window; and the value has room either way.
+test("aRowsLabelStandsBesideItsValueOnlyWhereTheDetailHasTheWidth", async ({ page }, info) => {
+  const whole = page.viewportSize();
+  if (whole === null) throw new Error("the project gives no viewport");
+  const phone = info.project.name.endsWith("-phone");
+  await openStream(page);
+  await openHealth(page);
+  try {
+    for (const width of phone ? [whole.width, 320] : [1440, 1100, 900, 700]) {
+      const at = "at a window " + String(width) + " wide";
+      await page.setViewportSize({ width, height: whole.height });
+      await expect.poll(() => page.evaluate(() => window.innerWidth), at).toBe(width);
+      await expect(page.getByTestId("health-row").first()).toBeVisible();
+      const found = await page.evaluate(() => {
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const pane = document.querySelector('[data-testid="detail"]');
+        const rows = [...document.querySelectorAll('[data-testid="health-row"]')].flatMap((row) => {
+          const label = row.querySelector('[data-testid="health-label"]'), value = row.querySelector('[data-testid="health-value"]');
+          if (label === null || value === null) return [];
+          const l = label.getBoundingClientRect(), v = value.getBoundingClientRect();
+          return [{ beside: v.left >= l.right - 1 && v.top < l.bottom, under: v.top >= l.bottom - 1, room: (row.getBoundingClientRect().right - v.left) / rem }];
+        });
+        return { paneRem: pane === null ? 0 : pane.getBoundingClientRect().width / rem, container: pane === null ? "" : getComputedStyle(pane).getPropertyValue("container-name"), rows };
+      });
+      expect(found.container, at).toBe("detail");
+      expect(found.rows.length, at + ": the rows that have a label").toBeGreaterThan(3);
+      const wide = found.paneRem >= 28;
+      expect(found.rows.map((row) => row.beside), at + ", a detail of " + found.paneRem.toFixed(2) + "rem: each label beside its value").toEqual(found.rows.map(() => wide));
+      expect(found.rows.map((row) => row.under), at + ": each value under its label").toEqual(found.rows.map(() => !wide));
+      // Whichever way, a value has at least 9rem to stand in, which is what a detail of exactly 28rem leaves it beside the widest label's column.
+      for (const row of found.rows) expect(row.room, at + ": the room a value has, in rem").toBeGreaterThanOrEqual(9);
+      // The widths that tell the two rules apart: a window of 700 has the list beside a detail under 28rem, and one of 900 a detail of 28rem and more.
+      if (width === 700) expect(wide, at).toBe(false);
+      if (width === 900 || width === 1440) expect(wide, at).toBe(true);
+    }
+  } finally {
+    await page.setViewportSize(whole);
+  }
+});
+
 test("pairingASecondBrowserRaisesTheAlarmHere", async ({ page, profile, fresh }) => {
   test.setTimeout(HEALTH_TEST_MS);
   const seen = watch(profile.context);

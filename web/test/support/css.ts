@@ -1,16 +1,18 @@
 // A style sheet for the tests: its rules, the tokens of tokens.css in both
 // themes, and the arithmetic of colour the palette is measured by (the
 // look-and-feel addendum, 10.1). It reads the CSS this project writes and no
-// more: style rules, `@media` blocks one deep, `@keyframes`, which it
-// passes over, and `@font-face`, whose descriptors it gives as a rule's
-// declarations under the selector `@font-face` (the Agenda look's plan,
-// stage 1). Anything else it throws on, so that a sheet it cannot read
-// fails a test instead of passing one.
+// more: style rules, `@media` blocks one deep, `@container` blocks one deep
+// (the Agenda look's plan, stage 3), `@keyframes`, which it passes over, and
+// `@font-face`, whose descriptors it gives as a rule's declarations under the
+// selector `@font-face` (stage 1). Anything else it throws on, so that a
+// sheet it cannot read fails a test instead of passing one.
 import { expect } from "vitest";
 
 // One selector's declarations in one place of a sheet: `media` is the
-// condition of the `@media` block the rule is in, as `(min-width: 700px)`,
-// or null at the top; a value has its white space collapsed.
+// condition of the `@media` block the rule is in, as `(min-width: 43.75em)`,
+// or the whole of a container's block's own words, as `@container detail
+// (min-width: 28rem)`, or null at the top; a value has its white space
+// collapsed.
 export interface Rule { selector: string; media: string | null; decls: Record<string, string> }
 
 function squash(text: string): string {
@@ -86,8 +88,13 @@ function readRules(text: string, from: number, media: string | null, out: Rule[]
     } else if (/^@(-[a-z]+-)?keyframes\s/.test(prelude)) {
       i = afterBlock(text, stop);
     } else if (/^@media\s/.test(prelude)) {
-      if (media !== null) throw new Error("an @media block inside another is not read: " + prelude);
+      if (media !== null) throw new Error("an @media block inside another block is not read: " + prelude);
       const close = readRules(text, stop + 1, squash(prelude.slice("@media".length)), out);
+      if (text.charAt(close) !== "}") throw new Error("a block is not closed: " + prelude);
+      i = close + 1;
+    } else if (/^@container\s/.test(prelude)) {
+      if (media !== null) throw new Error("an @container block inside another block is not read: " + prelude);
+      const close = readRules(text, stop + 1, prelude, out);
       if (text.charAt(close) !== "}") throw new Error("a block is not closed: " + prelude);
       i = close + 1;
     } else if (prelude === "@font-face") {
