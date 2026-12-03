@@ -12,11 +12,16 @@
 // keeps a pasted line break as it came: the break reaches the rule that
 // refuses it with every character kept, and is never stripped. Its text is
 // the sheet's own value, written back where the value differs from what was
-// typed, so that what John sees is what is sent. Return in the field is a
-// line break; Cmd-Return, Ctrl-Return and Send send, the two keys from
-// anywhere in the sheet, by the page's one key listener (ui/keys.ts), and
-// Escape and Cancel close the sheet with the text kept. While a Send is out
-// the field takes no typing, so that the text on screen is the one on its way.
+// typed, so that what John sees is what is sent. Return in the field sends,
+// as a press on Send does (John's J115, of 2026-12-02: the text is one line
+// by rule, and a phone has no Cmd-Return; returnSends.ts): the field hears
+// that one key itself, and tells a phone's keyboard that its Return is
+// Send. Shift-Return is a line break, which Send then refuses with its
+// line, as it refuses a pasted one. Cmd-Return and Ctrl-Return send too,
+// from anywhere in the sheet, by the page's one key listener (ui/keys.ts),
+// and Escape and Cancel close the sheet with the text kept. While a Send is
+// out the field takes no typing, so that the text on screen is the one on
+// its way.
 //
 // The field can hold a Positron item's typed words, which are never
 // written to a store (J40): it says `autocomplete="off"`, so that the
@@ -37,6 +42,7 @@ import type { TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import { returnStep } from "./returnSends";
 import { Sheet } from "./Sheet";
 
 export interface ReplySheetProps {
@@ -48,7 +54,7 @@ export interface ReplySheetProps {
   question: string | null;
   // The control that opened the sheet.
   opener: HTMLElement | null;
-  // Send. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
+  // Send: the button's press, and Return in the field. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
   onSend: () => void;
   // John's answer to hera's question whether the text goes as a command.
   onCommand: (yes: boolean) => void;
@@ -63,6 +69,14 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
   // A Reply's field is named by its word; a No, then chat's by the prompt over it.
   const name = chat ? undefined : L.reply;
   const refused = !state.asksCommand && state.line !== null;
+  // Whether the Send button can be pressed in this drawing, by which Return in the field sends or does nothing (returnSends.ts).
+  const canSend = state.text !== "" && !state.sending;
+  const keyed = (event: KeyboardEvent): void => {
+    const step = returnStep(event, canSend);
+    if (step === "leave") return;
+    event.preventDefault();
+    if (step === "send") onSend();
+  };
   // The text as the field has it is the sheet's to take; what the sheet kept of it is what the field shows.
   const typed = (event: Event): void => {
     const field = event.currentTarget;
@@ -81,7 +95,7 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
         <div class="item-sheet-field">
           {chat && <label class="field-label" for={fieldId} data-testid="sheet-prompt">{L.noThenChatPrompt}</label>}
           <textarea class="field" id={fieldId} data-testid="sheet-text" autocomplete="off" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={refused ? hintId + " " + lineId : hintId}
-            aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
+            aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} enterkeyhint="send" onKeyDown={keyed} onInput={typed} />
           <p class="field-label" id={hintId} data-testid="sheet-hint">{sheet.hint}</p>
           {/* Why a Send was refused: in a region that stands in the sheet from the start, so that a reader of the page hears the line as it comes into
               it, and the field names the line as what says more of it (the polish wave's audit 2, row 12). */}
