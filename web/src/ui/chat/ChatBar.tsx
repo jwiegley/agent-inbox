@@ -37,6 +37,8 @@ export interface ChatBarProps {
   onPane: (() => void) | null;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector; nothing elsewhere.
   inspector?: ComponentChildren;
+  // The freshness line as a bar's end holds it, its dot and one word (J116), which the page draws for a chat's page in one column; nothing elsewhere.
+  status?: ComponentChildren;
   // Whether the chat's menu is open.
   menuOpen: boolean;
   // More is pressed: the menu opens, or shuts.
@@ -45,7 +47,7 @@ export interface ChatBarProps {
   onCopyId: () => void;
 }
 
-export function ChatBar({ title, tag, onBack, onPane, inspector, menuOpen, onMenu, onCopyId }: ChatBarProps): VNode {
+export function ChatBar({ title, tag, onBack, onPane, inspector, status, menuOpen, onMenu, onCopyId }: ChatBarProps): VNode {
   // An accessible name is a line of core's, handed to its attribute as a variable.
   const newWindow = L.openInNewWindow;
   return (
@@ -53,6 +55,7 @@ export function ChatBar({ title, tag, onBack, onPane, inspector, menuOpen, onMen
       <Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="chat-back" onClick={onBack} />
       <h1 class="bar-title" data-testid="chat-title">{title}</h1>
       <div class="bar-actions">
+        {status}
         {inspector}
         {onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="chat-pane" onClick={onPane} />}
         <a class="btn btn--icon btn--quiet" data-testid="chat-new-window" href={routePath({ name: "item", tag })} target="_blank" rel="noopener" aria-label={newWindow} title={newWindow}>

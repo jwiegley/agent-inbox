@@ -172,6 +172,23 @@ describe("the chat's bar (3.2)", () => {
     expect(ids([screen])).toEqual(["chat", "chat-bar", "chat-back", "chat-title", "inspector-toggle", "chat-new-window", "chat-more"]);
   });
 
+  // The freshness line's dot and word (J116, John's ruling of 2026-12-02),
+  // which the page draws for the bar of a chat's page in one column, where
+  // no room is kept for the line under the bar: the bar draws what it is
+  // handed, first among its actions, and the screen's region hands it on. A
+  // bar handed none is as it was.
+  it("theFreshnessLinesDotAndWordStandFirstAmongTheBarsActionsWhereThePageHandsThem", () => {
+    const status = h("a", { "data-testid": "freshness" });
+    const [bar] = expand(ChatBar({ title: "archive-migrate", tag: TAG, onBack: () => undefined, onPane: () => undefined, status, ...NO_MENU })) as [El];
+    const [actions] = all([bar], (el) => el.props.class === "bar-actions") as [El];
+    expect((actions.children as El[]).map((el) => el.props["data-testid"])).toEqual(["freshness", "chat-pane", "chat-new-window", "chat-more"]);
+    expect(ids(expand(ChatBar({ title: "Chat", tag: TAG, onBack: () => undefined, onPane: null, status: false, ...NO_MENU })))).toEqual(["chat-bar", "chat-back", "chat-title", "chat-new-window",
+      "chat-more"]);
+    const [screen] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: false, title: "archive-migrate", tag: TAG,
+      onBack: () => undefined, onPane: null, status, ...NO_PARTS, ...NO_MENU })) as [El];
+    expect(ids([screen])).toEqual(["chat", "chat-bar", "chat-back", "chat-title", "freshness", "chat-new-window", "chat-more"]);
+  });
+
   // The screen says what it shows of the chat, and stands its parts in the one order: the bar, what the frame pins under a bar, the list.
   it("theScreenSaysWhichChatItShowsAndStandsTheBarThePinnedPartsAndTheListInOrder", () => {
     const pinned = [h("div", { class: "freshness" }), h("div", { class: "strip" })];

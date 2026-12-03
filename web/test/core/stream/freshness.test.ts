@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { healthScreen } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
-import { connectionSegment, freshnessParts, freshnessSegments, freshnessText, unheardLine } from "../../../src/core/stream/freshness";
+import { connectionSegment, freshnessName, freshnessParts, freshnessSegments, freshnessText, freshnessWord, unheardLine } from "../../../src/core/stream/freshness";
 import type { Segment } from "../../../src/core/stream/freshness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -251,6 +251,29 @@ describe("the line's segments (C10.2)", () => {
     // One segment is one part, as it stands; and no segment is no part.
     expect(freshnessParts(plain("Offline"))).toEqual(plain("Offline"));
     expect(freshnessParts([])).toEqual([]);
+  });
+
+  // The word a bar shows of the line (J116, John's ruling of 2026-12-02: on
+  // a phone's item page "the freshness state moves into the top bar as a dot
+  // and a word"): what the first segment says before its first joint, where
+  // that is one word; and none for a first segment that is a sentence, of
+  // which no one word says what it says. It is cut from the line: no word is
+  // composed here. And the control's name, the line whole, is its parts
+  // read one after another, which is freshnessText's line.
+  it("theWordOfTheLineIsItsFirstWordBeforeAJointAndASentenceHasNone", () => {
+    expect(freshnessWord(L.live(4))).toBe("Live");
+    expect(freshnessWord(L.live(0))).toBe("Live");
+    expect(freshnessWord(L.offline("14:02"))).toBe("Offline");
+    expect(freshnessWord(L.offline(null))).toBe("Offline");
+    for (const sentence of [L.clockDiffers, L.notPaired, "Not sent: hera refused (500)", "Not sent: hera refused (500) \u00B7 last synced 14:02", ""]) expect(freshnessWord(sentence), sentence).toBeNull();
+    // Every line the first segment can be, by state and connection, has its word or none, and the word is the line's own beginning.
+    const health = healthOf(writes(false), hosts(["clio", false, T0 - 7_200_000]));
+    const segments = segmentsOf({ alarms: 1, health, counts: countsOf(1) });
+    const [first, ...rest] = freshnessParts(segments);
+    expect(freshnessWord(first!.text)).toBe("Live");
+    expect(first!.text.startsWith("Live")).toBe(true);
+    expect(freshnessName(first!.text, rest)).toBe(freshnessText(segments));
+    expect(freshnessName("Offline", [])).toBe("Offline");
   });
 
   // The coordinator's ruling on the closing wave's fault: the first segment is

@@ -885,7 +885,8 @@ describe("the frame's place for the item (3.2)", () => {
     const one = frame("one", "item");
     expect(one.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
       ["section", "col col--detail", "detail", ["item"]]]);
-    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness-room", "laid-over", "foot-band"]);
+    // In one column no room for the freshness line is among them (J116): the item's bar has the line's dot and word.
+    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["laid-over", "foot-band"]);
     expect(withId(one, "stream-title")).toEqual([]);
     for (const layout of ["two", "three"] as const) {
       const wide = frame(layout, "item");
@@ -1288,12 +1289,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
       route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, strip, item: screen as never })) as El[];
     const parts = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class ?? child.props["data-testid"]);
     const band = (drawn: El[]): unknown[] => parts(byTestId(drawn, "foot-band"));
-    // Under 700: one pane, whose last part is the foot band (J95), after its scroller, which is the pane's last no more. A detail's pane, the
-    // frame's own and an item's screen, has before it the freshness line's room and the part that is laid over the scroller.
+    // Under 700: one pane, whose last part is the foot band (J95), after its scroller, which is the pane's last no more. The frame's own detail
+    // pane has before it the freshness line's room and the part that is laid over the scroller; an item's screen that part alone (J116).
     expect(parts(byTestId(frame("one", "stream"), "list"))).toEqual(["bar", "freshness", "scroll", "foot-band"]);
     expect(parts(byTestId(frame("one", "fleet"), "list"))).toEqual(["bar", "freshness", "scroll", "foot-band"]);
     expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness-room", "laid-over", "scroll", "foot-band"]);
-    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness-room", "laid-over", "foot-band"]);
+    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["laid-over", "foot-band"]);
     for (const layout of ["two", "three"] as const) {
       // From 700: the detail's, at its foot; an item's screen is handed the band alone. The list has none, and its scroller is its last part.
       for (const name of ["stream", "settings", "fleet"] as const) {

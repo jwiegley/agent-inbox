@@ -182,8 +182,13 @@ export interface ItemScreenProps {
   // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
   // screen has gone. The page has the history's entry follow what is said here.
   onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
-  // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
+  // What the frame pins under the bar: in the one pane under 700 the part that holds a failed pairing's line, and the foot band; and the band alone beside a list.
   pinned?: ComponentChildren;
+  // The freshness line in its room, in the one pane under 700, for the side screen that stands over the item, which has the line under its own bar as it has on every
+  // other route. The item's own page and a chat's draw no room (J116): each has the line's dot and word in its bar, `status`.
+  room?: ComponentChildren;
+  // The freshness line's dot and word, which the page draws in one column for the bar of the item or of the chat in its place (J116); nothing elsewhere.
+  status?: ComponentChildren;
   // Where the page's key listener finds the screen that takes an item's
   // keys: this screen puts itself there while it stands.
   keys: { current: KeyTaker | null };
@@ -622,7 +627,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // here. Nothing of the item is drawn under it. Its entry is its own and
   // follows no pass: the item's entry beneath it takes the item the pass
   // came to once that screen has gone.
-  if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;
+  if (covering !== null) return <>{typeof props.side === "function" && props.side(<>{props.room}{props.pinned}</>)}</>;
   const screen = view?.screen ?? null;
 
   // The pane of the session that asks the item, pushed over the item by its
@@ -646,7 +651,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // model shows it, in the pass this screen walks.
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
-      push={props.push} over={props.over} inspector={props.inspector}
+      push={props.push} over={props.over} inspector={props.inspector} status={props.status}
       onBack={back} onNext={() => current?.goOnFrom(screen.item.id)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
@@ -822,7 +827,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
         idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
-        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
+        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}

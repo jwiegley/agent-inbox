@@ -1,7 +1,8 @@
 // The item screen's bar (S6.1, S6.9, S6.10; the look-and-feel addendum, 3.2
 // and 4.7): Back, the item's place in the stream, and at its end the
-// inspector's button, where the page offers the inspector, then Pane, the
-// two chevrons and More, each an icon button of the look with its name.
+// freshness line's dot and word, in one column (J116), the inspector's
+// button, where the page offers the inspector, then Pane, the two chevrons
+// and More, each an icon button of the look with its name.
 // Back's name is the design's own word for it, the list it goes back to
 // (S6.1's `< Inbox`); what it does is its screen's, the browser's own Back.
 // Pane is not drawn for an item no session asks, which has no pane.
@@ -110,6 +111,9 @@ export interface ItemBarProps {
   idleReason?: string;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector; nothing elsewhere.
   inspector?: ComponentChildren;
+  // The freshness line as a bar's end holds it, its dot and one word (J116), which the page draws for an item's page in one column, where no room is kept for the line
+  // under the bar; nothing elsewhere.
+  status?: ComponentChildren;
 }
 
 export function ItemBar(props: ItemBarProps): VNode {
@@ -120,6 +124,7 @@ export function ItemBar(props: ItemBarProps): VNode {
       <Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="item-back" onClick={props.onBack} />
       <p class="bar-title num" data-testid="item-position">{props.position}</p>
       <div class="bar-actions">
+        {props.status}
         {props.inspector}
         {props.onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="item-pane" onClick={props.onPane} />}
         <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" onClick={props.onPrevious} />

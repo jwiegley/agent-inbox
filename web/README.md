@@ -6040,6 +6040,59 @@ real estate."
   again; with `onAPhoneTheNavigationStandsAtTheFootAndHasNoSuchControl` in
   the two phone projects.
 
+### An item's page on a phone, since J116
+
+John's ruling J116 (2026-12-02; the polish wave's audit 3, row 4, which
+counted four bars one over another on the phone's item page): "On an item
+page the tab bar is not drawn (Back returns to the list, where it is) and
+the freshness state moves into the top bar as a dot and a word."
+
+- **Which pages.** The item's own screen and a chat's, in front, in one
+  column: the root says `data-pushed="true"` of them and of nothing else
+  (`App.tsx`). Each has Back in its bar. A screen pushed over an item, a
+  session's pane or detail, a steward's or a topic, is the screen every
+  other route draws, with the navigation under it and the whole line in its
+  room; so are the screens pushed over a list and the review over Health,
+  whose route is their root's. From 700 nothing of this applies.
+- **No tab bar.** The sheet draws no navigation under a root that says so
+  (`base.css`). The foot band is then the page's last part and takes the
+  bottom inset the navigation took, none under an open keyboard; it is of
+  the height it has everywhere (J95) and stands at the page's foot, lower
+  than on a root's page by the navigation's height. The item's own measure
+  of whether it fits its pane counts that inset with the band
+  (`src/ui/item/itemFit.ts`).
+- **The line in the bar.** The frame hands an item's screen no room for
+  the freshness line there, and the room apart, for a side screen over the
+  item (`Frame.tsx`). The bar's end holds the line's dot over its first
+  word (`freshnessWord` of `src/core/stream/freshness.ts`: `Live`,
+  `Offline`; the dot alone for a line that begins with no one word), the
+  anchor to Health still, named by the whole line (`freshnessName`), a
+  control's least size each way and no wider, so that nothing in the bar
+  moves when the line changes. The line's other segments are not drawn
+  there. The bar's actions stand a step closer, by which the item's place
+  in the stream, two digits each side, is whole from a width of 383.
+- **A root from such a page** is two presses, or three from a chat opened
+  over an item: Back to where the navigation is, then its entry. The
+  specs' `openHealth`, `openSettings`, `openHistory` and `toTheStream` go
+  back so first (`e2e/support/appPage.ts`), and `freshnessWords(page)`
+  reads the line's words whole on either kind of page
+  (`e2e/support/parity.ts`).
+- **Held by** `theWordOfTheLineIsItsFirstWordBeforeAJointAndASentenceHasNone`
+  of `test/core/stream/freshness.test.ts`;
+  `inABarTheLineIsItsDotAndOneWordUnderTheWholeLineAsItsName`,
+  `anItemsPageInOneColumnIsHandedTheLinesRoomApart` and
+  `theRootSaysThatAnItemsPageIsInFrontInOneColumn` of
+  `test/ui/look.test.ts`;
+  `anItemsPageInOneColumnHasNoNavigationUnderItAndItsBarHoldsTheLinesDotAndWord`
+  and `theBottomInsetIsAddedOnce` of `test/policy/sheets.test.ts`; and in
+  the browser by `e2e/pushed.spec.ts`: in the two phone projects, that
+  every part of the item's bar and the band stands where it stood while
+  the line counts, at an answer, once it is recorded, back from a pane and
+  when the line reads `Offline`, that the list's frame is where it was
+  after Back, that a chat's page is the same, and that the band's inset is
+  no room of the item's; and in the two desktop projects, that an item
+  beside a list keeps the navigation and the whole line.
+
 ### The Inbox page since J82
 
 John's ruling J82 (2026-11-29): the Inbox page holds only what is current
