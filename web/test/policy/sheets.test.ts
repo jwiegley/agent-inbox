@@ -771,10 +771,29 @@ describe("base.css", () => {
     expectDecls(base, ".panel-proposal:empty", { "display": "none" });
     expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * var(--lh-read) * 1em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
     // A row of the options is as tall as what it holds at the width it has now: WebKit keeps an `auto` row's first height when the window's width changes.
-    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)", "grid-auto-rows": "min-content" });
-    expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr) minmax(0, 1fr)" });
+    // The options are ruled lines (the Agenda look's stage 5): one under another whatever their number and at every size of type, a rule over the
+    // first and one under each, and no gap between them.
+    expectDecls(base, ".panel-options", { "display": "grid", "gap": "0", "grid-template-columns": "minmax(0, 1fr)", "grid-auto-rows": "min-content",
+      "border-top": "1px solid var(--line)" });
+    expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
     expectDecls(base, '.app[data-type="large"] .panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
     expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
+    // An option's line has no boundary and no fill; its rule is drawn inside its foot and takes no room. The recommended one keeps the accent's
+    // fill and a risky item's the danger's outline, each a box apart from the next. These rules have one class's weight, by `:where`, so that
+    // every state of a button, which has two, stands over them: under a pointer, pressed, armed and disabled an option is drawn as a button is.
+    expectDecls(base, ":where(.panel-options) .btn", { "padding": "var(--s-3)", "border-color": "transparent", "border-radius": "0", "background-color": "transparent",
+      "box-shadow": "inset 0 -1px 0 var(--line)" });
+    expectDecls(base, ":where(.panel-options) .btn--primary", { "background-color": "var(--accent)", "box-shadow": "none" });
+    expectDecls(base, ":where(.panel-options) .btn--danger", { "border-color": "var(--danger)", "border-radius": "var(--r-1)",
+      "background-color": "color-mix(in srgb, var(--danger) 12%, var(--raised))", "box-shadow": "none" });
+    expectDecls(base, ".panel-options > .btn--danger ~ .btn--danger", { "margin-top": "var(--s-3)" });
+    expectDecls(base, ".panel-options:has(> .btn--danger)", { "border-top-color": "transparent" });
+    expectDecls(base, ".panel-options > .btn:has(+ .option-reason)", { "box-shadow": "none" });
+    expectDecls(base, ".panel-options > .option-reason", { "padding": "0 var(--s-3) var(--s-3)", "border-bottom": "1px solid var(--line)" });
+    const lines = rules(base).map((one) => one.selector);
+    for (const own of [".btn", ".btn--primary", ".btn--danger"]) expect(lines.indexOf(":where(.panel-options) " + own), own).toBeGreaterThan(lines.lastIndexOf(own));
+    expect(lines.indexOf(":where(.panel-options) .btn--primary")).toBeGreaterThan(lines.indexOf(":where(.panel-options) .btn"));
+    expect(lines.indexOf(":where(.panel-options) .btn--danger")).toBeGreaterThan(lines.indexOf(":where(.panel-options) .btn"));
     expectDecls(base, ".option-reason", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
 
     // The strip's chips keep their own heights: a short reply's chip is not drawn as tall as the one beside it whose reply wraps.

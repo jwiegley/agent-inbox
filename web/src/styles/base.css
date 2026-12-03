@@ -1777,22 +1777,23 @@ time {
   overscroll-behavior: contain;
 }
 
-/* The options: one under another; two of them side by side at equal width;
-   and one under another again in large type, each at full width. An option's
-   label starts at its start, whole, on as many lines as it needs. A row is
-   as tall as what it holds at the width it has now: where a row's height
-   were left to `auto`, WebKit would keep the height the row was first drawn
-   with when the window's width changes, and a label that then wraps would
-   stand outside its button. */
+/* The options (the Agenda look): ruled lines, one under another whatever
+   their number, with a rule over the first and one under each, and no box.
+   An option's label starts at its start, whole, on as many lines as it
+   needs. A row is as tall as what it holds at the width it has now: where a
+   row's height were left to `auto`, WebKit would keep the height the row
+   was first drawn with when the window's width changes, and a label that
+   then wraps would stand outside its button. */
 .panel-options {
   display: grid;
-  gap: var(--s-3);
+  gap: 0;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: min-content;
+  border-top: 1px solid var(--line);
 }
 
 .panel-options[data-style="sideBySide"] {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .app[data-type="large"] .panel-options[data-style="sideBySide"] {
@@ -1802,6 +1803,55 @@ time {
 .panel-options .btn {
   justify-content: flex-start;
   text-align: start;
+}
+
+/* An option's line: no boundary and no fill of its own, and the rule under
+   it drawn inside its foot, where it takes no room. The rule is no
+   boundary of a control, and is the line's colour: what says that the line
+   can be pressed is its key, in the key's own box. These rules have one
+   class's weight, and stand after the buttons' own of that weight and
+   under every state's: under a pointer, pressed down, armed and disabled an
+   option is drawn as any button is. */
+:where(.panel-options) .btn {
+  padding: var(--s-3);
+  border-color: transparent;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+/* The recommended option keeps the accent's fill, across the whole line. */
+:where(.panel-options) .btn--primary {
+  background-color: var(--accent);
+  box-shadow: none;
+}
+
+/* Every option of a risky or protected item keeps the danger's outline: a
+   box, apart from the next, and no rule over the first. */
+:where(.panel-options) .btn--danger {
+  border-color: var(--danger);
+  border-radius: var(--r-1);
+  background-color: color-mix(in srgb, var(--danger) 12%, var(--raised));
+  box-shadow: none;
+}
+
+.panel-options > .btn--danger ~ .btn--danger {
+  margin-top: var(--s-3);
+}
+
+.panel-options:has(> .btn--danger) {
+  border-top-color: transparent;
+}
+
+/* The line that says why an option is disabled, under it: inside the rule
+   of the option it speaks of, which is then under the reason. */
+.panel-options > .btn:has(+ .option-reason) {
+  box-shadow: none;
+}
+
+.panel-options > .option-reason {
+  padding: 0 var(--s-3) var(--s-3);
+  border-bottom: 1px solid var(--line);
 }
 
 /* The reason a disabled option is disabled, under it. */

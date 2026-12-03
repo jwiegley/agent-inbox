@@ -1103,6 +1103,43 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).toContain("entry.value = cleanHistoryState(history.state);");
   });
 
+  // The Agenda look's stage 5: the item is one column of reading, and its
+  // options are ruled lines with their keys in boxes. What the options'
+  // lines are is base.css's (.panel-options; test/policy/sheets.test.ts);
+  // the item's sheet has the key, the description beside the label where
+  // the detail is wide, the Options block's rules, pane text with a bar at
+  // its start and no frame, the header's even gaps and the bar's quiet count.
+  it("theOptionsAreRuledLinesWithTheirKeysInBoxes", () => {
+    const sheet = rules(readText("src/styles/item.css"));
+    const of = (selector: string, media: string | null = null): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === media)?.decls;
+    // The key: a box of one least width, in the mono face; the accent on its soft fill, and on the recommended option's fill that fill's text colour
+    // under the accent. A risky option's key has no box and takes the option's own colour, the danger's.
+    expect(of(".item-option-key")).toEqual({ "flex": "none", "min-width": "1.5rem", "padding-inline": "var(--s-2)", "border-radius": "var(--r-1)",
+      "font-family": "var(--font-mono)", "font-weight": "600", "text-align": "center" });
+    expect(of(".item-option-head > .item-option-key")).toEqual({ "background-color": "var(--accent-soft)", "color": "var(--accent)" });
+    expect(of(".btn:not(.btn--danger) .item-option-key")).toEqual({ "background-color": "var(--accent-soft)", "color": "var(--accent)" });
+    expect(of(".btn.btn--primary .item-option-key")).toEqual({ "background-color": "var(--on-accent)" });
+    const order = sheet.map((rule) => rule.selector);
+    expect(order.indexOf(".btn.btn--primary .item-option-key")).toBeGreaterThan(order.indexOf(".btn:not(.btn--danger) .item-option-key"));
+    expect(sheet.filter((rule) => rule.selector.includes(".btn--danger") && rule.selector.includes(".item-option-key") && !rule.selector.includes(":not(")).map((rule) => rule.selector)).toEqual([]);
+    // In a detail of 34rem or more an option is one line, its description beside a label of one width; the rule is the pane's own, a container's.
+    const WIDE = "@container detail (min-width: 34rem)";
+    expect(of(".panel-options .item-option-text", WIDE)).toEqual({ "flex-direction": "row", "align-items": "baseline", "gap": "var(--s-4)" });
+    expect(of(".panel-options .item-option-label:not(:last-child)", WIDE)).toEqual({ "flex": "0 0 12rem" });
+    expect(of(".panel-options .item-option-detail", WIDE)).toEqual({ "flex": "1", "min-width": "0" });
+    expect(sheet.filter((rule) => rule.media !== null).map((rule) => rule.media).filter((media, at, all) => all.indexOf(media) === at)).toEqual([WIDE]);
+    // The Options block: ruled as the options are.
+    expect(of(".item-option-list")).toEqual({ "margin-top": "var(--s-3)", "border-top": "1px solid var(--line)" });
+    expect(of(".item-option-list > li")).toEqual({ "padding": "var(--s-3)", "border-bottom": "1px solid var(--line)" });
+    // Pane text of the context: the pane's ground, a bar at its start, no frame and no corner.
+    expect(of(".item-context pre")).toMatchObject({ "border": "0", "border-inline-start": "2px solid var(--line)", "border-radius": "0", "background-color": "var(--pane-bg)" });
+    // The header's first line has even gaps: the asker's button brings no room at its sides. And the bar's count is small and quiet.
+    expect(of(".item-head-first > .btn")).toEqual({ "padding-inline": "0" });
+    expect(of(".item > .bar > .bar-title")).toEqual({ "font-size": "var(--fs-meta)", "font-weight": "400", "color": "var(--text-muted)" });
+    // A quiet act under the options is in the accent's ink.
+    expect(of(".item-escapes .btn--quiet")).toEqual({ "color": "var(--accent)" });
+  });
+
   // The item's own sheet lays out and names no colour of its own: every
   // colour, size of type and corner in it is a token, and the context
   // standing behind its button is a state the root's attribute carries.

@@ -331,12 +331,14 @@ test("aLabelWrapsAndNothingIsCut", async ({ page }) => {
   for (const height of short) { expect(height).toBeCloseTo(single, 1); expect(height).toBeGreaterThanOrEqual(TARGET); }
 });
 
-// Two options side by side share the panel's width, so a label that has one
-// line in a wide window has three in a narrow one, and the button with it. A
-// window's width changes under a page that stays: a phone is turned, a window
-// is dragged. The options are laid out for the width they have now, each
-// time, and never keep the height of the width they were first drawn at.
-test("sideBySideOptionsFollowTheWindowsWidth", async ({ page }) => {
+// Two options stand one under another, each a ruled line as wide as the
+// panel (the Agenda look's stage 5; they stood side by side before it, and
+// core still says `sideBySide` of them), so a label that has one line in a
+// wide window has more in a narrow one, and the button with it. A window's
+// width changes under a page that stays: a phone is turned, a window is
+// dragged. The options are laid out for the width they have now, each time,
+// and never keep the height of the width they were first drawn at.
+test("aPairOfOptionsFollowsTheWindowsWidth", async ({ page }) => {
   const whole = page.viewportSize();
   if (whole === null) throw new Error("the project gives no viewport");
   await openGallery(page);
@@ -353,19 +355,24 @@ test("sideBySideOptionsFollowTheWindowsWidth", async ({ page }) => {
     };
   });
   try {
-    for (const width of [1440, 390, 1440, 390]) {
+    // The narrow window is narrower than a phone: an option has the panel's whole width now, and the gallery's longer label has one line at 390.
+    for (const width of [1440, 200, 1440, 200]) {
       const at = "at " + String(width) + " wide";
       await page.setViewportSize({ width, height: whole.height });
       await expect.poll(() => page.evaluate(() => window.innerWidth), at).toBe(width);
       const found = await laid();
       expect(found.buttons, at).toHaveLength(4);
       expect(found.spilt, at + ": no label is outside its button").toEqual([0, 0, 0, 0]);
-      // Wide, each label is one line and each button as tall as a button of one line, never under a control's least height; narrow, the labels
-      // wrap and the buttons grow.
+      // Wide, each label is one line and each button as tall as a button of one line, never under a control's least height; narrow, the longer
+      // label of each pair, its second, wraps and its button grows, and none is under a line.
       if (width === 1440) for (const height of found.buttons) { expect(height, at).toBeCloseTo(single, 1); expect(height, at).toBeGreaterThanOrEqual(TARGET); }
-      else for (const height of found.buttons) expect(height, at).toBeGreaterThan(single + 1);
-      // The two of a pair are one row, as tall as the taller of them.
-      expect(found.rows, at).toEqual([Math.max(...found.buttons.slice(0, 2)), Math.max(...found.buttons.slice(2))]);
+      else {
+        for (const height of found.buttons) expect(height, at).toBeGreaterThanOrEqual(single - 0.05);
+        for (const longer of [found.buttons[1], found.buttons[3]]) expect(longer, at + ": the longer label's button, of " + JSON.stringify(found.buttons)).toBeGreaterThan(single + 1);
+      }
+      // The two of a pair stand one under another with no gap: their box is as tall as the two and the rule over the first.
+      const sums = [found.buttons.slice(0, 2), found.buttons.slice(2)].map((pair) => pair.reduce((sum, height) => sum + height, 0) + 1);
+      expect(found.rows.map((row, index) => Math.abs(row - (sums[index] ?? 0)) < 0.05), at + ": " + JSON.stringify(found)).toEqual([true, true]);
     }
   } finally {
     await page.setViewportSize(whole);
