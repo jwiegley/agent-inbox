@@ -1105,6 +1105,50 @@ describe("John's own Reload (9.3)", () => {
     expect([reloads, worker.activations]).toEqual([1, 1]);
   });
 
+  // The gateway is started anew at every deploy: his Reload gives hera its time to answer before it loads the page,
+  // after the takeover, so that no load is made into that gap (the fast path, 2026-12-03).
+  it("hisReloadWaitsForHeraToBeReachedAfterTheTakeoverAndThenLoads", async () => {
+    const order: string[] = [];
+    let reach: () => void = () => undefined;
+    watch.stop();
+    watch = new UpdateWatch({ ownBundle: OWN, worker, loses: () => Promise.resolve(clean), drops: () => null, unseen: () => false,
+      reached: () => new Promise((resolve) => {
+        order.push("reached asked, " + String(worker.activations) + " takeover");
+        reach = resolve;
+      }),
+      reload: () => {
+        order.push("reload");
+        reloads += 1;
+      },
+      reloadedFor: { get: () => Promise.resolve(null), set: () => Promise.resolve() } });
+    await watch.heard(NEW); worker.waits = true;
+    const asked = watch.reloadAsked(); await settle();
+    expect([reloads, watch.busy.get(), order]).toEqual([0, true, ["reached asked, 1 takeover"]]);
+    reach(); await asked;
+    expect([reloads, watch.busy.get(), order]).toEqual([1, false, ["reached asked, 1 takeover", "reload"]]);
+  });
+
+  it("a wait for hera that fails does not keep his Reload from going, and one that ends after the watch stopped reloads nothing", async () => {
+    const unreachable = new Error("no look");
+    let reach: () => void = () => undefined, fails = true;
+    watch.stop();
+    watch = new UpdateWatch({ ownBundle: OWN, worker: null, loses: () => Promise.resolve(clean), drops: () => null, unseen: () => false,
+      reached: () => (fails ? Promise.reject(unreachable) : new Promise((resolve) => { reach = resolve; })),
+      reload: () => {
+        reloads += 1;
+      },
+      reloadedFor: { get: () => Promise.resolve(null), set: () => Promise.resolve() },
+      onFault: (error) => {
+        faults.push(error);
+      } });
+    await watch.reloadAsked();
+    expect([reloads, faults]).toEqual([1, [unreachable]]);
+    fails = false;
+    const asked = watch.reloadAsked(); await settle();
+    watch.stop(); reach(); await asked;
+    expect(reloads).toBe(1);
+  });
+
   it("without a worker his Reload reloads at once", async () => {
     watch = make(null); lose = { ...clean, sheetOpen: true };
     await watch.heard(NEW); await watch.reloadAsked();

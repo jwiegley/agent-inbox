@@ -27,14 +27,24 @@
 // They are the tests' own doing, and each test takes exactly those lines out
 // of the guard; a line of anything else stays, and fails its test.
 //
+// And John's own Reload pressed while no gateway listens (the fast path of
+// 2026-12-03: a deploy copies a bundle in and starts the gateway anew within
+// a second or two). The page of this file has no service worker, so a load
+// made while hera is gone would leave it on the browser's own error: the
+// press is drawn waiting, no load is made while nothing listens, and the
+// page is loaded, on the bundle that is served, once the gateway that was
+// started answers.
+//
 // The file is one of the specs that restart the run's gateway (README.md,
 // "The specs that restart the gateway"): serial, in `chromium-desktop`
 // alone. It types nothing and writes nothing to hera; it sets dev-idle and
 // puts the fleet back as it began; and it leaves the gateway started, on
-// the gateway.toml as it found it, the `serve` of the run's file.
+// the gateway.toml as it found it, the `serve` of the run's file, with the
+// run's first bundle served and the worker's page loaded on it.
 import type { APIResponse, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { markWindow, openHealth, sameWindow } from "./support/appPage";
+import { bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
 import { readEnv } from "./support/env";
 import { openFleet, restoreFleet, sessionRow, setFleet } from "./support/fleetPage";
 import { live, member, openStream, watch } from "./support/page";
@@ -68,6 +78,10 @@ const FLEET_READ = "**" + FLEET_PATH;
 const STREAM_PATH = "/v1/stream";
 // Chromium's own line in the console for a call that no gateway listened for.
 const REFUSED_LINE = "Failed to load resource: net::ERR_CONNECTION_REFUSED";
+// How long a live page has to hear of another bundle by its stream alone, hera's keepalive and a margin (C2.4).
+const HEARD_WITHIN_MS = 30_000;
+// For how long the test leaves the page's Reload waiting with no gateway listening, before it starts one: the gap of a deploy.
+const GONE_FOR_MS = 2_000;
 // The name, on a page's window, of the list that the recorder of phases keeps.
 const PHASES = "inboxE2ePhases";
 
@@ -227,4 +241,63 @@ test("aPairedPageNeverReadsUnpairedAcrossARestart", async ({ page, profile, guar
   // A call that the page made while no gateway listened is the test's own doing, however many there were: the
   // gateway is back within seconds, and the page's first try may fall after that.
   takeLines(guard, REFUSED_LINE);
+});
+
+// John's Reload pressed while no gateway listens, as it does not for the second or two of a deploy that starts it
+// anew: `Update ready` is read, the second bundle being served; `serve` is stopped; the button beside the line is
+// pressed, and is drawn waiting; for GONE_FOR_MS the page asks for no document and is the document it was; `serve`
+// is started, on the second bundle; and the page is then loaded, once, and is the second bundle's page, live, with
+// no update to read. The page has no service worker (this file's profile blocks it), so a load made into the gap
+// would have been the browser's own error and no page of the client.
+test("hisReloadWhileNoGatewayListensWaitsForOneAndLoadsThePage", async ({ page, guard }) => {
+  test.setTimeout(RESTART_MS);
+  const env = readEnv(), second = secondBundle();
+  await openStream(page);
+  await markWindow(page);
+  const line = page.getByTestId("freshness"), update = page.getByTestId("freshness-update");
+  // Each asking for the page's own document, with when it came.
+  const loads: number[] = [];
+  const noted = (request: { isNavigationRequest(): boolean; frame(): unknown }): void => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads.push(Date.now());
+  };
+  try {
+    // The second bundle served under the page, which is shown and live: it hears by its stream, and reloads for nothing by itself.
+    await serveBundle(second.dir);
+    await expect(line).toHaveAttribute("data-update", "ready", { timeout: HEARD_WITHIN_MS });
+    await expect(update).toBeVisible();
+    await stopServing();
+    await expect(line, "the page says that it does not hear hera").toHaveText(/^Offline/, { timeout: OFFLINE_WITHIN_MS });
+    expect(await sameWindow(page), "the document is the one that stood before the stop").toBe(true);
+
+    page.on("request", noted);
+    await update.click();
+    await expect(update, "the button is drawn waiting from the press").toHaveAttribute("aria-busy", "true");
+    await page.waitForTimeout(GONE_FOR_MS);
+    expect(loads, "the documents asked for while no gateway listened").toEqual([]);
+    expect(await sameWindow(page), "the document is the one he pressed in").toBe(true);
+
+    const startedAt = Date.now();
+    await startServing(second.bundle);
+    await expect.poll(() => bundleOf(page).catch(() => null), { message: "the bundle of the page, loaded once hera answered", timeout: LIVE_WITHIN_MS }).toBe(second.bundle);
+    expect(loads, "the one document asked for, after the gateway was started").toHaveLength(1);
+    expect((loads[0] ?? 0) - startedAt, "how long after the start of the gateway the document was asked for, in ms").toBeGreaterThan(0);
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    await live(page);
+    await expect(line).toHaveAttribute("data-update", "current");
+    await expect(update).toHaveCount(0);
+  } finally {
+    page.off("request", noted);
+    // The first bundle's files are put back whether or not a gateway runs to say so, a gateway is started where none runs, and the first bundle is served.
+    await serveFirstBundle().catch(() => undefined);
+    await startIfStopped();
+    await serveFirstBundle();
+  }
+  // The page is brought back to the first bundle by a load of the test's own, for the specs after this one.
+  await paced(page);
+  await page.reload();
+  await live(page);
+  expect(await bundleOf(page)).toBe(env.bundle);
+  await expect(line).toHaveAttribute("data-update", "current");
+  // The calls that the page made while no gateway listened were refused at the socket: the test's own doing.
+  expect(takeLines(guard, REFUSED_LINE), "the browser's lines for the calls that no gateway listened for").toBeGreaterThan(0);
 });
