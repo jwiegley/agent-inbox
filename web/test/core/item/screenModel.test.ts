@@ -470,16 +470,25 @@ describe("the item screen's model: the plan's own cases", () => {
       const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: "\u2713 Chosen 2 of 2" });
       const submit: ItemOption = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
       const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
-      f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: G } });
+      f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: G, due_at: "2026-11-07T22:20:11.000Z" } });
       await clock.advance(3000);
       await settled(m, step(REVIEW, REVIEW_ASK, { answer: chosen, options: [submit] }), "THE REVIEW'S CONTEXT");
       // The session made the review's one answer, and the screen showed no review and went to no other item.
       expect([posts().filter((r) => r.path === ANSWER).length, sentBody().choice, session.autoSubmits(POLL)]).toEqual([2, "1", true]);
       expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut]).toEqual([null, null, true]);
       m.refresh();
-      await clock.advance(10 * SETTLE_MS);
+      await clock.advance(2 * SETTLE_MS);
       m.refresh();
       expect([m.view.get().id, m.view.get().closedOut]).toEqual([null, true]);
+      // His Undo of that submit brings nothing back to the pane: the review is a row of the list from now, with its button,
+      // and the form's last question, long answered, is not shown again under `Changed`.
+      f.on("DELETE", "/v1/holds/" + G, { status: 200, json: { hold_id: G, state: "cancelled", op: "answer", target: POLL } });
+      expect(await m.undo()).toEqual({ type: "undone" });
+      const others = [item("permission-r8", { context: null }), item("notice-stall", { context: null })].map(mirrored);
+      const undone = step(REVIEW, REVIEW_ASK, { rev: 5, options: [submit], answer: answer(String(sentBody().answer_id), { state: "cancelled", code: null, text: null }) });
+      await session.changed(page([undone, ...others]));
+      await settle(); m.refresh();
+      expect([m.view.get().id, session.stream.orderedIds.includes(POLL), session.stream.submits, posts().filter((r) => r.path === ANSWER).length]).toEqual([null, true, [], 2]);
       // A move of his own shows an item again, as from any pass that has ended.
       m.previous();
       expect(m.view.get().id).not.toBeNull();

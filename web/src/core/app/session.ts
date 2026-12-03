@@ -231,6 +231,16 @@ import type { Item } from "../wire/item";
 
 // How long the session remembers a review it submitted by itself: one that comes back open within it was undone or not delivered, and is listed.
 const AUTO_SUBMIT_MEMORY_MS = 60_000;
+// For how long after a write of this page's own on a form its review is this page's to submit at once: the review
+// follows the last question's answer by the hold and hera's few seconds.
+const OWN_STEP_MS = 30_000;
+// How long a page that did not answer the form's last question waits before it submits the review, and how much
+// longer at the most, by a share that each page draws for itself: the page he answered on has submitted by then, and
+// hera's word of that has taken the review out of this page's stream, so that one submit reaches hera and no other
+// page says `Already answered`. A review that no page of his stepped to, one answered at the terminal up to its
+// review, is submitted by whichever page's wait ends first.
+const OTHERS_WAIT_MS = 2_000;
+const OTHERS_SPREAD_MS = 1_500;
 import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
 import { ItemReads, herasWait, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
@@ -550,6 +560,7 @@ export class InboxSession {
     // The page is hidden until setVisible says otherwise, and the log counts no time meanwhile.
     this.timing.paused();
     this.stream = new StreamModel(this.#now);
+    this.stream.whole = (item) => this.#wholeOf(item);
     this.#reads = new ItemReads({
       read: (id) => this.#readWhole(id),
       // No Positron item, whose text the text cache alone holds (C1.6); nothing that came while hera was not heard; and no copy the snapshot held stands against.
@@ -612,7 +623,11 @@ export class InboxSession {
     });
     this.#unsubscribe = [
       // A row John just answered leaves as his own at once, before any snapshot that settles it (S6.5).
-      this.flow.marks.subscribe(() => this.#refresh()),
+      this.flow.marks.subscribe((marks) => {
+        // What this page has a write of its own out to, and when it last had (`#autoSubmit`).
+        for (const id of marks.sending) this.#wroteAt.set(id, this.#now());
+        this.#refresh();
+      }),
       this.line.subscribe((line) => {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
       }),
@@ -1811,6 +1826,18 @@ export class InboxSession {
   readonly #autoSubmitted = new Map<string, { digest: string; at: number }>();
   // The ids whose submit is being made now.
   readonly #autoSubmitting = new Set<string>();
+  // When this page last had a write of its own out to each item, by the flow's marks.
+  readonly #wroteAt = new Map<string, number>();
+  // The reviews this page did not step to, as it first saw each open: under which digest, and when.
+  readonly #reviewSeen = new Map<string, { digest: string; at: number }>();
+  // How long this page waits before it submits a review it did not step to: a share of the spread of its own.
+  readonly #othersWaitMs = OTHERS_WAIT_MS + Math.floor(Math.random() * OTHERS_SPREAD_MS);
+
+  // The copy this session has read of `item` with its text, of that version or a later one; else the item as held.
+  #wholeOf(item: Item): Item {
+    const copy = this.rowCopies.get().get(item.id);
+    return copy !== undefined && copy.rev >= item.rev && !copy.withheld ? copy : item;
+  }
 
   // Whether the session submitted the review of the form `id` by itself, lately, or is doing so now.
   autoSubmits(id: string): boolean {
@@ -1824,23 +1851,48 @@ export class InboxSession {
   // flow, as his own tap on its button would, so that the strip says it and
   // offers its Undo. One that comes back open with the digest it was
   // submitted with, within a minute, was undone or not delivered: it is a row
-  // from then on, and so is one the flow refused.
+  // from then on, and so is one the flow refused. hera says the same of a
+  // review whose answer came to nothing, to every page (submits.ts,
+  // `cameBack`), which the stream's model reads.
+  //
+  // Of the pages that show it, the one he answered the form's last question
+  // on submits at once, and has the strip's Undo: the page that had a write
+  // of its own out to the item within OWN_STEP_MS. Any other page, another
+  // tab or another device that is shown too, waits its `#othersWaitMs` from
+  // its first sight of the review, and submits only if the review is open
+  // still. Until 2026-12-03's browser run every page that was shown
+  // submitted at once: hera took one answer and refused the others, each of
+  // which said `Already answered on <device>` on its strip, and with a
+  // desktop and a phone both shown the one in his hand lost as often as not,
+  // and had no Undo.
   #autoSubmit(): void {
     if (this.#closed || this.#state !== "live" || !this.#visible) return;
     const marks = this.flow.marks.get(), now = this.#now();
     for (const [id, made] of this.#autoSubmitted) if (now - made.at > AUTO_SUBMIT_MEMORY_MS) this.#autoSubmitted.delete(id);
+    for (const [id, at] of this.#wroteAt) if (now - at > OWN_STEP_MS && !marks.sending.has(id)) this.#wroteAt.delete(id);
+    const open = new Set(this.stream.submits.map((item) => item.id));
+    for (const id of this.#reviewSeen.keys()) if (!open.has(id)) this.#reviewSeen.delete(id);
     let listed = false;
     for (const stored of this.stream.submits) {
       const id = stored.id;
       if (this.#autoSubmitting.has(id) || marks.sending.has(id) || marks.queued.has(id)) continue;
-      const copy = this.rowCopies.get().get(id);
-      const item = copy !== undefined && copy.rev >= stored.rev && !copy.withheld ? copy : stored;
+      const item = this.#wholeOf(stored);
       const key = submitOnly(item);
       if (key === null || !deviceCanAct(item)) continue;
       if (this.#autoSubmitted.get(id)?.digest === item.display_digest) {
         this.stream.unsubmitted.add(id);
         listed = true;
         continue;
+      }
+      if (!this.#wroteAt.has(id)) {
+        const seen = this.#reviewSeen.get(id);
+        const first = seen !== undefined && seen.digest === item.display_digest ? seen.at : now;
+        if (first === now) this.#reviewSeen.set(id, { digest: item.display_digest, at: now });
+        const left = first + this.#othersWaitMs - now;
+        if (left > 0) {
+          this.#setTimeout(() => this.#autoSubmit(), left);
+          continue;
+        }
       }
       this.#autoSubmitting.add(id);
       this.#autoSubmitted.set(id, { digest: item.display_digest, at: now });
@@ -2113,6 +2165,9 @@ export class InboxSession {
       for (const id of request.ids) if (markedSince(id)) this.#rows.unsettle(id);
       if (copies.size > 0) {
         this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
+        // A Positron review's text has come: whether it has Submit answers alone is read off this copy (the stream's `whole`), so the stream is arranged anew.
+        if ([...copies.values()].some((copy) => copy.form?.review === true)) this.#fed = null;
+        this.#refresh();
         this.#autoSubmit();
       }
       // More rows than one read takes: the next goes once the reads' pace allows, and not only at the next tick.
