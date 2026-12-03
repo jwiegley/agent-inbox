@@ -45,7 +45,7 @@ export interface ButtonProps {
   variants?: readonly ButtonVariant[];
   // Drawn before the label, and hidden from a reader of the page.
   icon?: IconName;
-  // The button's name where its label is not one: a line of core/lines.ts. An icon button must have it.
+  // The button's name where its label is not one: a line of core/lines.ts. An icon button must have it, and shows it to a pointer that rests on it.
   name?: string;
   // `button` unless given.
   type?: "button" | "submit";
@@ -103,6 +103,8 @@ export function Button(props: ButtonProps): VNode {
     "aria-pressed": props.pressed === undefined ? undefined : props.pressed ? "true" : "false",
     "aria-expanded": props.expanded === undefined ? undefined : props.expanded ? "true" : "false",
     "aria-label": named ? props.name : undefined,
+    // A square that holds an icon alone shows no word: its name is also what the browser shows a pointer that rests on it.
+    "title": variants.includes("icon") ? props.name : undefined,
     "aria-describedby": props.describedBy,
     "onClick": props.onClick,
   };
