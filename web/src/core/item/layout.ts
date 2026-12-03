@@ -28,8 +28,8 @@
 // A measure that cannot be read, a pane not laid out yet among them, keeps
 // the panel pinned.
 
-// The foot band's room, in rem, which is the undo strip at its tallest: its padding thrice (--s-3), a control's least height, and the bar of the hold (base.css, `.foot-band`).
-export const STRIP_ROOM_REM = 3 * 0.375 + 2.75 + 0.25;
+// The foot band's room, in rem, which is the undo strip at its tallest: its padding thrice (--s-3), a control of 2.75rem, and the bar of the hold. It is the sheets' `--band-h` (tokens.css), one height in every density (J95); test/core/item/layout.test.ts holds the two to one number.
+export const STRIP_ROOM_REM = 4.125;
 
 // By how much a page that flows must fit before its panel is pinned again, in CSS pixels.
 export const FLOW_SLACK_PX = 16;
