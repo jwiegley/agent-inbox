@@ -202,7 +202,14 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(declsOf(".item > .foot-band")).toEqual({ "order": "1" });
     // J121: the panel is the page's first part, ruled off under itself, and the pinned one likewise.
     expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "0 0 var(--s-5)", "border-top": "0", "border-bottom": "1px solid var(--line)", "background-color": "var(--ground)" });
-    expect(declsOf(".item > .panel")).toEqual({ "border-top": "0", "border-bottom": "1px solid var(--line)", "padding-bottom": "var(--s-5)" });
+    expect(declsOf(".item > .panel")).toEqual({ "border-top": "0", "border-bottom": "1px solid var(--line)", "padding-top": "var(--s-3)", "padding-bottom": "var(--s-5)" });
+    // J124: the question and the header's lines stand over the panel in a part of their own, the question first with no margin of its own; the
+    // panel follows with no rule between, as far under the header as the header's lines are under the question, in what scrolls too.
+    expect([declsOf(".item-top"), declsOf(".item-scroll > .item-top"), declsOf(".item-top > *"), declsOf(".item-top > * + *"), declsOf(".item-top > .item-ask"), declsOf(".item-scroll > .item-top + .panel")])
+      .toEqual([{ "flex": "none", "padding": "var(--s-5) var(--s-6) 0" }, { "padding": "0" }, { "max-width": "var(--measure)" }, { "margin-top": "var(--s-3)" }, { "margin-block": "0" },
+        { "margin-top": "var(--s-3)" }]);
+    // While the context is behind the panel the grid has no row for that part, and it is behind with the rest.
+    expect(declsOf('.item[data-context-behind="true"] > .item-top')).toEqual({ "display": "none" });
     for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
     // The pinned panel is never taller than the pane under the bar and the freshness line's room and over the foot band: a ceiling
     // for the drawing before the heights are read, which an item that fits never meets. The band's room in that sum is the band's
@@ -1138,8 +1145,9 @@ describe("the frame's place for the item (3.2)", () => {
     expect(of(".item-option-list > li")).toEqual({ "padding": "var(--s-3)", "border-bottom": "1px solid var(--line)" });
     // Pane text of the context: the pane's ground, a bar at its start, no frame and no corner.
     expect(of(".item-context pre")).toMatchObject({ "border": "0", "border-inline-start": "2px solid var(--line)", "border-radius": "0", "background-color": "var(--pane-bg)" });
-    // The header's first line has even gaps: the asker's button brings no room at its sides. And the bar's count is small and quiet.
-    expect(of(".item-head-first > .btn")).toEqual({ "padding-inline": "0", "font-size": "inherit" });
+    // The header's first line has even gaps: the asker's button brings no room at its sides, and none over or under it either: it keeps a
+    // control's least height and its margins take back what that is taller than a line of the caption. And the bar's count is small and quiet.
+    expect(of(".item-head-first > .btn")).toEqual({ "padding-inline": "0", "font-size": "inherit", "margin-block": "calc((var(--fs-meta) * var(--lh-ui) - var(--control-min)) / 2)" });
     expect(of(".item > .bar > .bar-title")).toEqual({ "font-size": "var(--fs-meta)", "font-weight": "400", "color": "var(--text-muted)" });
     // On a phone's item page (J116) the bar's parts stand a step closer, which is the room a count of three digits each side needs at 375 wide.
     expect(of('.app[data-pushed="true"] .item > .bar')).toEqual({ "gap": "var(--s-3)" });
@@ -1160,7 +1168,7 @@ describe("the frame's place for the item (3.2)", () => {
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
-      '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
+      '.item[data-context-behind="true"] > .item-top', '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band',
       '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
