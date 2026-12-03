@@ -127,7 +127,7 @@ test("anAnswerIsAcceptedForEachKindTheFleetCanShow", async ({ page, profile, gua
   expect(guard.violations).toEqual([]);
 });
 
-test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async ({ page, profile, guard }) => {
+test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async ({ page, profile, guard }, info) => {
   openForm("dev-menu");
   const seen = watch(profile.context);
   await openStream(page);
@@ -164,7 +164,10 @@ test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async 
   expect(shown, "the digest of hera's own item").not.toBe(heras);
   await expect(page.getByTestId("strip-line")).toHaveText("Item changed: look again.");
   // Since J104 the screen went on at the press, and hera's refusal brings nothing back: the strip says why, the
-  // item is a row of the list again, and the screen is not taken back to it.
+  // item is a row of the list again, and the screen is not taken back to it. In one column the list is one step
+  // back from the item the pass went on to; where the pass ended at his press the list is in front already.
+  await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the item at the press").toHaveCount(0);
+  if (info.project.name.endsWith("-phone") && !(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
   await expect(menu).toBeVisible({ timeout: CHANGED_WAIT_MS });
   await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen is not brought back to the refused item").toHaveCount(0);
   expect(paneText("dev-menu"), "nothing of the refused answer reached the pane, whose menu stands").toContain(MENU_OPEN);
