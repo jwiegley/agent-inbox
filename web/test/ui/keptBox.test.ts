@@ -103,7 +103,7 @@ describe("a row keeps its box while its text is away", () => {
     expect(screen.indexOf("useLayoutEffect(() => keepBoxes(")).toBeLessThan(screen.indexOf("useLayoutEffect(() => closeUp("));
     expect(row.match(/data-positron=\{flag\(/g)).toHaveLength(2);
     expect(row.match(/data-withheld=\{flag\(!row\.whole\)\}/g)).toHaveLength(2);
-    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector === '.stream .row[data-withheld="true"]').map((rule) => rule.decls)).toEqual([{ "min-height": "max(4rem, var(--kept, 0px))" }]);
+    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector === '.stream .row[data-withheld="true"]').map((rule) => rule.decls)).toEqual([{ "min-height": "max(var(--row-min), var(--kept, 0px))" }]);
     const module = readText("src/ui/look/keptBox.ts");
     expect(module).not.toMatch(/\.style\b|setProperty|textContent|innerText/);
     expect(readText("src/ui/viewport.ts")).toContain('row.style.setProperty("--kept", String(Math.round(px * 100) / 100) + "px");');

@@ -42,9 +42,9 @@
    and question a sliver; and a question of six lines over three long
    options was cut above a panel that scrolled in itself). The screen reads
    the heights and says so of itself, `data-flow` (core/item/layout.ts): the
-   panel is then drawn in what scrolls, after the context, a part of the
-   page with a rule over it, on the page's own ground, and with no scroll of
-   its own. What scrolls ends above the foot band, so the page's last
+   panel is then drawn in what scrolls, before the context (J121, below), a
+   part of the page with a rule under it, on the page's own ground, and with
+   no scroll of its own. What scrolls ends above the foot band, so the page's last
    control can be scrolled clear of everything. */
 .item-scroll > .panel {
   padding: 0 0 var(--s-5);
@@ -63,7 +63,7 @@
   padding-bottom: var(--s-5);
 }
 
-/* An item that fits keeps its panel pinned under what scrolls. The pinned
+/* An item that fits keeps its panel pinned over what scrolls. The pinned
    panel is never taller than the pane under the bar and the freshness
    line's room and over the foot band, a ceiling for the drawing before the
    heights are read, which an item that fits never meets. The band's room is

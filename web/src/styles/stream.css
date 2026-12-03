@@ -415,22 +415,39 @@
    a row it says nothing of is as tall as any row is at the least. So the
    text comes back into room that is there, and no row under it moves. */
 .stream .row[data-withheld="true"] {
-  min-height: max(4rem, var(--kept, 0px));
+  min-height: max(var(--row-min), var(--kept, 0px));
 }
 
 /* What became of the item of a row that stands as it was (Row.tsx's WasRow):
    one line where the row's age stands, at the end of its first line, laid
    over the row and taking no room, so that the row is the box it was. It
-   has the row's ground, and is drawn at full strength in a dimmed row. */
+   stands where the row's control has its padding, as far under the name's
+   top as an age is, has the pane's ground, and is drawn at full strength in
+   a dimmed row. */
 .row > .row-stale {
   position: absolute;
-  inset-inline-end: var(--s-5);
-  top: var(--s-4);
-  padding: var(--s-3);
-  background-color: var(--surface);
+  inset-inline-end: var(--row-pad-inline);
+  top: var(--row-pad-block);
+  padding-block-start: var(--s-1);
+  padding-inline-start: var(--s-4);
+  background-color: var(--ground);
   color: var(--text-strong);
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-ui);
   white-space: nowrap;
+}
+
+/* The answers of such a row: each in its place and of its size, and none to
+   be pressed. They are lined, on no fill, in the muted text, the
+   recommended one as the rest. A button out of reach for a moment is half
+   as strong (base.css, .btn:disabled), which on the accent's fill reads as
+   a fault of the drawing; these are not out of reach for a moment, their
+   question is over. */
+.row[data-stale] > .row-options > .btn:disabled {
+  opacity: 1;
+  border-color: var(--line);
+  background-color: transparent;
+  color: var(--text-muted);
 }
 
 /* The room the list holds at its foot (src/ui/look/extent.ts): the last

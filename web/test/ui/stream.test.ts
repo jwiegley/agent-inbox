@@ -214,9 +214,15 @@ describe("a row of the stream (S5.2)", () => {
     const [picking] = expand(WasRow({ row: { ...was, stale: "changed", line: L.rowChanged }, kind: "poll", since: PLAIN.since, timeZone: LA, picking: true })) as [El];
     expect([picking.props["data-picking"], all([picking], (el) => el.tag === "input").map((el) => [el.props.type, el.props.class, el.props.disabled]), textOf(byTestId([picking], "row-stale"))])
       .toEqual(["true", [["checkbox", "check", true]], "Changed: see the end"]);
-    // The line takes no room in the row: it is laid over the place the row's age stands in.
-    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector === ".row > .row-stale").map((rule) => [rule.decls["position"], rule.decls["top"], rule.decls["inset-inline-end"], rule.decls["white-space"]]))
-      .toEqual([["absolute", "var(--s-4)", "var(--s-5)", "nowrap"]]);
+    // The line takes no room in the row: it is laid over the place the row's age stands in, which is where the row's control has its padding
+    // (the Agenda look: a row is its control from edge to edge).
+    const sheet = rules(readText("src/styles/stream.css"));
+    expect(sheet.filter((rule) => rule.selector === ".row > .row-stale").map((rule) => [rule.decls["position"], rule.decls["top"], rule.decls["inset-inline-end"], rule.decls["white-space"]]))
+      .toEqual([["absolute", "var(--row-pad-block)", "var(--row-pad-inline)", "nowrap"]]);
+    // Its answers are lined and muted, on no fill and at full strength, the recommended one as the rest: over, and not out of reach for a moment.
+    // Nothing of the rule changes a button's size, so the row is the box it was.
+    expect(sheet.filter((rule) => rule.selector === ".row[data-stale] > .row-options > .btn:disabled").map((rule) => rule.decls))
+      .toEqual([{ "opacity": "1", "border-color": "var(--line)", "background-color": "transparent", "color": "var(--text-muted)" }]);
   });
 
   it("theRowKeepsNothingAndWritesNoWordOfItsOwn", () => {
@@ -708,7 +714,10 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row.
     const theirs = [...sheet, ...rules(readText("src/styles/base.css"))].filter((rule) => rule.selector.includes(".row-options"));
     const named = (rule: { decls: Record<string, string> }): string[] => Object.keys(rule.decls).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name));
-    expect(theirs.filter((rule) => named(rule).length > 0).map((rule) => [rule.selector, named(rule)])).toEqual([[".row-options", ["display"]]]);
+    // One rule more names their strength, and gives it back whole: the answers of a row of what was, which a disabled button's half would
+    // draw as a fault on the accent's fill (aRowOfWhatWasIsTheRowItWasInertWithItsLine's own pin of the rule).
+    expect(theirs.filter((rule) => named(rule).length > 0).map((rule) => [rule.selector, named(rule)]))
+      .toEqual([[".row-options", ["display"]], [".row[data-stale] > .row-options > .btn:disabled", ["opacity"]]]);
     expect(rules(readText("src/styles/base.css")).find((rule) => rule.selector === ".btn-label" && rule.media === null)?.decls).toEqual({ "overflow-wrap": "anywhere" });
   });
 
