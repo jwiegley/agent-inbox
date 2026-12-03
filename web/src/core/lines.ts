@@ -1484,7 +1484,7 @@ export function stateSince(state: string, since: string | null, cause: string | 
   return state + (since === null ? "" : " since " + since) + (cause === null ? "" : ": " + cause);
 }
 
-// Lines.swift. A number of seconds, as the scanner's silence; `noValue` for null.
+// Lines.swift. A number of seconds, as the scanner's silence, and as the hold's range says its own value; `noValue` for null.
 export function seconds(n: number | null): string {
   return n === null ? noValue : n + " s";
 }

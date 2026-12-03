@@ -500,6 +500,23 @@ describe("base.css", () => {
     expectDecls(readText("src/styles/settings.css"), ".settings-check", { "min-height": "2.75rem" });
     for (const label of [".stream-check", ".stream-pick"]) expectDecls(readText("src/styles/stream.css"), label, { "display": "inline-flex", "align-items": "center", "min-height": "2.75rem" });
     expectDecls(readText("src/styles/stream.css"), ".stream-pick", { "justify-content": "center", "min-width": "2.75rem" });
+    // A range (audit 2, row 5): its track and its thumb are the page's, on the tokens, in WebKit and in Firefox alike, each engine's part in a rule
+    // of its own. The track is the boundary's colour, which the tokens' test holds to 3:1 on every ground, and the thumb the accent's, as large
+    // as an icon and centred on the track by half of what it is taller by. No part of the track is filled, which in WebKit would take a style
+    // set from script; and no rule of it names an outline, so its focus ring is the page's own.
+    const track = { "height": "0.25rem", "border-radius": "var(--r-pill)", "background-color": "var(--line-strong)" };
+    const thumb = { "width": "1.25rem", "height": "1.25rem", "border": "0", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" };
+    expect(rules(base).filter((rule) => /\.range(?![\w-])/.test(rule.selector)).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".range", null, { "appearance": "none", "padding": "0", "border": "0", "background-color": "transparent" }],
+      [".range::-webkit-slider-runnable-track", null, track],
+      [".range::-webkit-slider-thumb", null, { "appearance": "none", "width": thumb.width, "height": thumb.height, "margin-top": "-0.5rem", "border": "0",
+        "border-radius": thumb["border-radius"], "background-color": thumb["background-color"] }],
+      [".range::-moz-range-track", null, track],
+      [".range::-moz-range-thumb", null, thumb],
+    ]);
+    expect((parseFloat(track.height) - parseFloat(thumb.height)) / 2).toBe(parseFloat(decl(base, ".range::-webkit-slider-thumb", "margin-top") ?? ""));
+    for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
+      expect(rules(readText("src/styles/" + file)).filter((rule) => /::-(?:webkit-slider|moz-range)/.test(rule.selector) && !rule.selector.startsWith(".range::")).map((rule) => rule.selector), file).toEqual([]);
     expectDecls(base, ".seg", { "display": "inline-flex", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "overflow": "hidden" });
     expectDecls(base, ".seg > .btn", { "border": "0", "border-radius": "0", "border-inline-start": "1px solid var(--line-strong)", "font-weight": "400" });
     expectDecls(base, ".seg > .btn:first-child", { "border-inline-start": "0" });
