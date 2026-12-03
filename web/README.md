@@ -4049,7 +4049,12 @@ number of its own:
   strip's edge or under the notice's among them: the strip and the notice now
   end a finger's tap on them, so that no click comes of it (`tapTaken` of
   `src/ui/look/tapEnds.ts`); whether an iPhone does as that engine did is
-  John's row `JD.13`. And a row that a key brings into view from above stands
+  John's row `JD.13`. Chromium, with a finger, gives the whole touch to such
+  a control, so that the line never hears the finger lift: since the Agenda
+  look a row of the stream is its control to its last edge, a pixel over the
+  band, and each line has a rule for its pressed state that draws nothing
+  (`.foot-band > .strip:active` of `base.css`), with which that engine
+  leaves a touch on the line with the line. And a row that a key brings into view from above stands
   clear of its run's or its section's heading, which stays at the scroller's
   top: the list's scroller, the stream's, the Fleet's and the History's alike,
   brings a row to under the heading's height (`scroll-padding-top` of

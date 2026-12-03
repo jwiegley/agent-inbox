@@ -1896,7 +1896,9 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     // Undo, which stands: it is the strip's, and neither the row's under the strip nor the Undo's. WebKit gives a
     // tap's click to a control near the finger where what the finger is on takes no click, a control under it
     // among them (the notice's case, below), and gave this one to the row, which it opened: the strip ends a
-    // finger's tap on its own ground, and no click comes of it (look/tapEnds.ts, tapTaken). The page's clock stands and
+    // finger's tap on its own ground, and no click comes of it (look/tapEnds.ts, tapTaken). Chromium gave the whole
+    // touch to the row, whose control ends a pixel over the band, and the strip heard nothing: the strip's rule for
+    // its pressed state keeps the touch with it (base.css, .foot-band > .strip:active). The page's clock stands and
     // hera's does not, so no time is spent here that the hold has not got: what the tap wrote is held with the
     // rest, below.
     await page.touchscreen.tap(brim.x, brim.y);
@@ -2064,7 +2066,8 @@ test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard }, info) => {
     expect(seen.paths("GET").filter((path) => path.startsWith("/v1/items/")).length, "the items read whole after the tap").toBe(reads);
 
     // And a tap at the notice's upper edge, a pixel and a half inside it, still on the notice and within a finger's
-    // reach of the list's last row, where WebKit gave such a tap's click to a row: the notice took it, and nothing
+    // reach of the list's last row, where WebKit gave such a tap's click to a row and Chromium the whole touch
+    // (look/tapEnds.ts; base.css, .foot-band > .notice:active): the notice took it, and nothing
     // else; no button of a row took it, no row opened, nothing was written, and no item was read whole.
     const edge = { x: at.x, y: top + EDGE_PX };
     expect(await standsAt(edge), "what stands at the notice's upper edge, " + said).toBe("stream-line");

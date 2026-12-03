@@ -14,6 +14,14 @@
 // lifts, and no click comes of it, for anything: a tap on such a line is
 // its own button's where it came down on one, and nothing's otherwise; it
 // is never a row's.
+//
+// Chromium gives more than the click away: where what a finger came down
+// on has nothing to say to a press, the whole touch, its `pointerdown` and
+// `touchstart` with it, goes to a control near the finger, and the line
+// never hears the finger lift. That engine is answered in the sheet
+// (base.css, `.foot-band > .strip:active`), and not here: a listener for a
+// click on a line that is no control is what the policy of
+// test/policy/ui.test.ts forbids.
 
 // Whether a finger lifted from such a line ends there, so that the browser
 // makes no click of it: where it came down on the line's own ground and

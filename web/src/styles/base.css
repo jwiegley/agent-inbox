@@ -1751,6 +1751,23 @@ time {
   background-color: var(--ground);
 }
 
+/* A finger's touch on either line is the line's own. Chromium gives the
+   whole touch, its pointerdown with it, to a control near the finger where
+   what the finger is on has nothing to say to a press, and it takes a rule
+   for an element's pressed state as its having something to say. A row of
+   the stream is its control to its last edge (stream.css), so the list's
+   last row ends its control a pixel over the band, and a tap on the top
+   edge of either line opened that row; the lines' own rule for a finger's
+   lifting (ui/look/tapEnds.ts) never heard of it. So each line has a rule
+   for its pressed state, which says again what the rule above says and
+   changes nothing that is drawn (e2e/stream.spec.ts,
+   aPressAsTheHoldEndsReachesNoRow and aPressOnTheNoticeReachesNoRow, in
+   the project chromium-phone). */
+.foot-band > .strip:active,
+.foot-band > .notice:active {
+  min-width: 0;
+}
+
 /* The line names what was sent: up to two lines of it, beside the button. */
 .strip-line {
   flex: 1;
