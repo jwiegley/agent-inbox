@@ -689,6 +689,10 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     });
     // A row of the stream is its control from edge to edge (Agenda): the row's padding is the control's, so that the inset above is the control's
     // own and the rule under the row is as wide as the list.
+    // A section's head, a row of the same list, is ruled as the rows are: the rule under it stands between the head and whatever row is
+    // under it, its first at rest and the one that passes while the head is kept at the scroller's top. It is drawn inside the head and
+    // takes no room, so that the head is as tall as the room the scroller keeps a row clear of (base.css, .col--list > .scroll).
+    expect(of(".stream-list > .run-head")).toEqual({ "box-shadow": "inset 0 -1px 0 var(--line)" });
     expect(of(".stream-rows > .row")).toEqual({ "padding": "0" });
     expect(of(".stream-rows > .row > .btn--row")).toEqual({ "min-height": "var(--row-min)", "padding": "var(--row-pad-block) var(--row-pad-inline)" });
     expect(of(".stream-row")?.["grid-template-columns"]).toBe("var(--col-kind) minmax(0, 1fr)");

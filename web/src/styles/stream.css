@@ -382,6 +382,17 @@
   font: inherit;
 }
 
+/* The head is ruled as the rows are (the Agenda look): the rule under it
+   stands between the head and its first row, and, while the head is kept
+   at the scroller's top, between the head and the row that passes under
+   it, whose lines would else read as the head's own. The rule is drawn
+   inside the head's foot and takes no room: the head's height is what the
+   scroller brings a row clear of (base.css, .col--list > .scroll), made
+   of the head's padding and its one line. */
+.stream-list > .run-head {
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
 /* A row's menu hangs under the row's own buttons, at the row's end. */
 .row > .menu {
   position: absolute;
