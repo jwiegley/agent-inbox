@@ -26,9 +26,9 @@
 // It draws no default line, no step and no slot for a proposal.
 //
 // On an item's own screen, while the item stands for a write of John's
-// (`ItemView.kept`), a form's question he answered until its next step
-// comes, and an item a sheet's Send is out for (since J104 any other item he
-// acts on leaves the screen at his press): the bar he pressed on is kept in
+// (`ItemView.kept`), an item a sheet's Send is out for (since J104 any other
+// item he acts on leaves the screen at his press, and since J126 a form's
+// question he answered does too): the bar he pressed on is kept in
 // its place, drawn as it was and neither seen nor reachable, so that every
 // part of the panel and of the screen over it stands where it stood at his
 // press; and the bar the item has now, a line, is laid over that place and

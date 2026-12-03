@@ -649,9 +649,9 @@
 }
 
 /* The bar John pressed on, kept in its place on an item that stands for his
-   write, a form's question he answered or one a sheet's Send is out for
-   (Panel.tsx; since J104 any other item he acts on leaves the screen at his
-   press): it is laid out as it was and not shown, so that the panel, and
+   write, one a sheet's Send is out for (Panel.tsx; since J104 any other
+   item he acts on leaves the screen at his press, a form's question among
+   them since J126): it is laid out as it was and not shown, so that the panel, and
    with it everything over the panel, stands where it stood at his press.
    The line the item's bar is now is laid over that place and takes no room:
    a line longer than the place scrolls in it. */

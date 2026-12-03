@@ -74,22 +74,19 @@
 // it read and goes on in the one press (S8.3; `next`). The chevrons and J
 // go on without answering (`skip`).
 //
-// A form's step (C1.2's Form, C8.18; John's word of 2026-11-30). An item
-// that is a form asks one question of several at a time, and its last step
-// is the review that submits them. A tap on a question's step is an answer
-// as any other, under the hold with its Undo, but the item does not leave
-// the screen for it: the same item asks the next question a moment later,
-// and John is in the middle of it. The item stands, the one he acted on,
-// its bar kept in its place under the line of his answer; and once hera
-// serves the item in its run again under another digest, the next question,
-// the review, or the step its dialog was found at where the tap was not
-// sent, the model takes that version by itself (`#stepping`), where any
-// other change of an item on screen waits under `Changed, show new version`
-// for John to take it (S6.8): this change he asked for. The new step's
-// controls wait their settle time as a new item's do. His Undo, and his own
-// move to another item, end it: a step that moves afterwards moved by no
-// tap of his. The review's tap, the form's last step, leaves the item as
-// any answer does.
+// A form's step (C1.2's Form, C8.18). An item that is a form asks one
+// question of several at a time, and its last step is the review that
+// submits them. A tap on a question's step is an answer as any other, under
+// the hold with its Undo, and the screen goes on from it at the press as
+// from any other (J126, John's word of 2026-12-03: "The item in the right
+// should only ever correspond to an item in the inbox, which should only
+// ever be in the inbox if it hasn't been processed yet"): the form's next
+// step is an item of the Inbox again when hera serves it, a row at the
+// list's end, and he opens it from there. From 2026-11-30 until that word
+// the item stayed on screen through its steps, its bar kept under the line
+// of his answer, and the model took each next step by itself; nothing of
+// that is left here. A form's step that changes while he reads it waits
+// under `Changed, show new version`, as any item's change does (S6.8).
 //
 // A move the stream calls for is taken at each `refresh`: back to the item
 // whose write he undid, once the stream has it again (S6.6), and on to an
@@ -338,10 +335,7 @@ export class ItemScreenModel {
   #covered = false;
   // The item on screen whose record is closed as answered while it stays there, a chat held on it: it is not opened again while it shows.
   #answered: string | null = null;
-  // The form whose question John answered on this screen, from his tap until its next step shows, he takes the answer
-  // back, or he goes to another item: the item's next version is taken by the model itself meanwhile.
-  #stepping: string | null = null;
-  // The item on screen that John made a write on and that stands for it: a form's question he answered, and the item a sheet's Send is out for.
+  // The item on screen that John made a write on and that stands for it: the item a sheet's Send is out for.
   #stood: string | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
   #sheetOut: string | null = null;
@@ -449,20 +443,11 @@ export class ItemScreenModel {
     const item = id === null || held === null ? null : this.#withItsContext(id, held);
     let screen: ShownScreen | null = null, shown: Shown<Item> | null = null;
     let face: Face = { id, version: null, bar: null };
-    // John is on another item than the form whose step he answered: its next step is his to take. And no other item is the one he acted on.
-    if (this.#stepping !== id) this.#stepping = null;
+    // No other item than the one on screen is the one he acted on.
     if (this.#stood !== id) this.#stood = null;
     if (id !== null) this.#closedOut = false;
     if (item !== null) {
-      let version = this.#copies.show(item);
-      if (this.#steppedOn(item, version.item)) {
-        // The form's next step, which his own tap brought: it is the version on screen from now on, and is timed as a question of its own.
-        version = this.#copies.takeNewVersion(item);
-        this.#stepping = null;
-        this.#stood = null;
-        this.#armed = null;
-        if (this.#answered === id) this.#answered = null;
-      }
+      const version = this.#copies.show(item);
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
         local: this.#session.local.get(), offline: !live, about: this.#aboutOf(item, live && !idle) });
       shown = version.item.withheld ? null : version;
@@ -509,15 +494,6 @@ export class ItemScreenModel {
         this.refresh();
       }, left) };
     }
-  }
-
-  // Whether `item`, the form whose step John answered on this screen, is
-  // served at another step than `shown`, the version on screen, and takes
-  // an answer there: it is in its run again, no write of the device's is on
-  // its way to it, and its digest is another.
-  #steppedOn(item: Item, shown: Item): boolean {
-    return this.#stepping === item.id && item.form !== null && item.stream !== null && !this.#writing.has(item.id)
-      && !this.#session.local.get().sending.has(item.id) && !sameServedDigest(shown, item);
   }
 
   // The copy the device holds of the question that `notice` is about, where
@@ -813,7 +789,7 @@ export class ItemScreenModel {
     const stored = id === null ? null : this.#session.stored(id);
     if (this.#holds() || id === null || version === null || stored === null || stored.stream === null) return Promise.resolve(null);
     if (!noise) this.#pager.noteMarkedRead(id);
-    return this.#made(id, () => this.#session.flow.write(noise ? { type: "noise" } : { type: "read" }, version), "read", null, null, false);
+    return this.#made(id, () => this.#session.flow.write(noise ? { type: "noise" } : { type: "read" }, version), "read", null, null);
   }
 
   // A steward question's More (S6.4), where the bar on screen enables it,
@@ -840,7 +816,7 @@ export class ItemScreenModel {
   drop(): Promise<FlowResult | null> {
     const shown = this.view.get().shown;
     if (shown === null || shown.item.source !== "steward" || shown.item.escapes.drop?.enabled !== true) return Promise.resolve(null);
-    return this.#made(shown.item.id, () => this.#session.flow.write({ type: "drop" }, shown), "left", null, null, false);
+    return this.#made(shown.item.id, () => this.#session.flow.write({ type: "drop" }, shown), "left", null, null);
   }
 
   // Chat about this (S6.9; chatAction's `heldChat`): a held Chat on the
@@ -993,8 +969,6 @@ export class ItemScreenModel {
     if (this.#closed || target === null || (outcome.type !== "undone" && outcome.type !== "waiting")) return outcome;
     // The item whose held chat is undone is on screen to be answered again: it is timed again.
     if (target === this.#answered) this.#answered = null;
-    // A form's step he took back is answered no longer: what its item changes to next is his to take.
-    if (target === this.#stepping) this.#stepping = null;
     // Whether this screen went on from the item of the write: the pass comes back to no other.
     const mine = target === this.#written || this.#left.has(target);
     // The walk takes an item he went on from again as the stream gives it.
@@ -1243,18 +1217,17 @@ export class ItemScreenModel {
 
   // Answers the version on screen with `key`, by `path`. Null while the
   // screen shows no version to answer. The screen goes on at the press
-  // (`#made`); but a form's question stays, the step he answered, whose next
-  // step the model takes when hera serves it (`#stepping`).
+  // (`#made`), from a form's question as from any other (J126, John's word
+  // of 2026-12-03: "The item in the right should only ever correspond to an
+  // item in the inbox, which should only ever be in the inbox if it hasn't
+  // been processed yet"): its next step is an item of the Inbox when hera
+  // serves it.
   #answer(key: string, path: AnswerPath): Promise<FlowResult | null> {
     const shown = this.view.get().shown;
     if (shown === null) return Promise.resolve(null);
     this.#armed = null;
-    // John's word of 2026-12-03 (J126): "The item in the right should only ever correspond to an item in the inbox,
-    // which should only ever be in the inbox if it hasn't been processed yet." Until then a form's question stayed
-    // on screen once he had answered its step, under the line of his answer and a Next, over an empty list. Now it
-    // goes on at the press like every other answer; its next step is an item of the Inbox when hera serves it.
     const id = shown.item.id;
-    return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path, false);
+    return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path);
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera
@@ -1268,34 +1241,21 @@ export class ItemScreenModel {
     this.#onward(this.#walk());
   }
 
-  // John's write `write` on the item `id`, the one shown (J104, above). Its
-  // clock stops at the press.
-  //
-  // Without `stays`, an answer, a Mark read, a Not a question and a Drop:
-  // the item leaves the screen at the press, where the flow took the press
-  // (below), the pass passes over it, and the next item shows at once
-  // (S6.5). The time log closes it with
+  // John's write `write` on the item `id`, the one shown (J104, above): an
+  // answer, a form's step among them (J126), a Mark read, a Not a question
+  // and a Drop. Its clock stops at the press. The item leaves the screen at
+  // the press, where the flow took the press (below), the pass passes over
+  // it, and the next item shows at once (S6.5). The time log closes it with
   // `outcome` once the flow has answered, or as left where hera refused.
   // hera's refusal, and an end the device cannot tell, let the walk take the
   // item again as the stream gives it, and bring the screen back to nothing:
   // the strip says why, and the item is a row of the list again (J100).
-  //
-  // With `stays`, a form's question: the item stays on screen while the flow
-  // makes the write and afterwards, the one he acted on, and is not opened a
-  // second time while it shows, so that the step leaves one record. A
-  // refusal that finds the item still on screen leaves its record open, and
-  // its clock runs on with the next drawing; the item is then no longer one
-  // he acted on.
-  async #made(id: string, write: () => Promise<FlowResult>, outcome: TimingOutcome, key: string | null, path: AnswerPath | null, stays: boolean): Promise<FlowResult> {
+  async #made(id: string, write: () => Promise<FlowResult>, outcome: TimingOutcome, key: string | null, path: AnswerPath | null): Promise<FlowResult> {
     this.#session.timing.leftScreen(id);
     this.#writing.add(id);
     this.#written = id;
     this.#free = null;
-    if (stays) {
-      this.#answered = id;
-      this.#stood = id;
-    }
-    // The flow marks the item as its call begins: the drawing made here reads that mark already, and the bar of an item that stays offers no second answer.
+    // The flow marks the item as its call begins: the drawing made here reads that mark already.
     const making = write();
     // The screen goes on at the press where the flow took the item, a write
     // of it on its way or entering the outbox. A press that the flow refuses
@@ -1303,7 +1263,7 @@ export class ItemScreenModel {
     // among them: the item is in the list still, and the screen stays on it
     // under the strip's line, the answer his to give again.
     const marks = this.#session.flow.marks.get(), taken = marks.sending.has(id) || marks.queued.has(id);
-    if (!stays && taken) {
+    if (taken) {
       this.#pager.leave(id);
       this.#left.add(id);
       if (this.#pager.current === id) this.#onward(this.#walk());
@@ -1313,14 +1273,13 @@ export class ItemScreenModel {
     this.#writing.delete(id);
     const refused = result.type === "refused";
     // A write that the flow took only after the press: the screen goes on now, where the item is the one shown still.
-    if (!stays && !taken && !refused && result.type !== "uncertain") this.#passOn(id);
+    if (!taken && !refused && result.type !== "uncertain") this.#passOn(id);
     const stayed = !this.#closed && this.#pager.current === id;
     if ((refused || result.type === "uncertain") && this.#left.delete(id)) this.#pager.settled(id);
     if (!refused || !stayed) await this.#session.timing.closed(id, outcome, key, path, refused).catch(() => undefined);
     if (refused) {
       if (this.#answered === id) this.#answered = null;
       if (this.#stood === id) this.#stood = null;
-      if (this.#stepping === id) this.#stepping = null;
     }
     this.refresh();
     return result;
