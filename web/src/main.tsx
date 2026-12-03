@@ -25,6 +25,7 @@ import { codeFromLocation } from "./core/app/pairLink";
 import { parseRoute, replaceWithPath } from "./core/app/routes";
 import { ThemeController } from "./core/app/theme";
 import { storeCouldNotBeRead } from "./core/lines";
+import { servedBundle } from "./core/net/served";
 import { faultReport } from "./core/net/sync";
 import { NoticeBoard } from "./core/notice";
 import { openDb } from "./core/store/db";
@@ -34,7 +35,7 @@ import { isBundleId } from "./core/wire/ids";
 import { browserFaces, facesInTime, markBundled } from "./fonts";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
-import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, registerWorker, watchInput } from "./ports";
+import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, pointerRests, registerWorker, watchEveryInput, watchInput } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
 import "./styles/stream.css";
@@ -163,6 +164,10 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
     badge: browserBadge(),
     reload: () => location.reload(),
+    // The page's look at hera's build list while it is hidden and as it is shown again (9.3; core/net/served.ts).
+    served: () => servedBundle((input, init) => window.fetch(input, init), location.origin),
+    // A pointer that rests on the page as it is shown is one John may press with (core/app/unseen.ts).
+    pointerRests: () => pointerRests(window, document),
     screen: () => screen.now(),
   });
 
@@ -202,6 +207,10 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // text at once, as a hidden one does. And once a second, while the page is
   // visible, the session's tick.
   watchInput(document, () => app.session.get()?.inputNoted());
+  // Every input of his, a pointer that only moves among them, ends the
+  // moment after a showing in which the page may still reload by itself
+  // for an update (9.3; core/app/unseen.ts).
+  watchEveryInput(document, () => app.touched());
   window.addEventListener("pagehide", () => app.session.get()?.purge());
   document.addEventListener("freeze", () => app.session.get()?.purge());
   window.setInterval(() => {

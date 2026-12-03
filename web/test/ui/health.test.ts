@@ -433,7 +433,7 @@ describe("the freshness line as the control that opens Health (C10.2; the addend
 
   it("theRootHandsTheLineItsOpenOnAPairedPageAloneAndTheBadgeTheAlarms", () => {
     const shell = readText("src/ui/App.tsx");
-    expect(shell).toContain("const freshness = phase !== \"starting\" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} />;");
+    expect(shell).toContain("const freshness = phase !== \"starting\" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} hidden={covered.value} />;");
     // And the line in the bar of an item's page, in one column (J116), opens Health by the same.
     expect(shell).toContain("const status = framed && single && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={openHealth} bar />;");
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(2);
@@ -578,7 +578,11 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect(reload).toContain("const asked = useMemo(() => new ReloadAsked(app.update, now), [app, now]);");
     expect(reload).toContain("useEffect(() => () => asked.letGo(), [asked]);");
     expect(reload).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) asked\.letGo\(\);\n\s+\}, \[asked, hidden\]\);/);
-    expect(reload).toContain("const question = asked.drawn(hidden);");
+    // The question is the watch's, one for the page, and three controls reach it, two of which stand at once: only
+    // the control whose press asked it draws it (John's ruling of 2026-12-03 made the freshness line's `Update ready` the third).
+    expect(reload).toContain("const standing = asked.drawn(hidden);\n  const question = own.current ? standing : null;");
+    expect(reload).toContain("if (!signalOf(app.update.asking).value) own.current = false;");
+    expect(reload).toMatch(/own\.current = true;\n\s+asked\.ask\(\);/);
     expect(reload).toContain("offered={updateIsReady(signalOf(app.update.state).value)} busy={signalOf(app.update.busy).value}");
     expect(reload).toContain("asked.ask();");
     expect(reload).toContain("onConfirm={() => void asked.confirm()} onCancel={() => asked.cancel()}");

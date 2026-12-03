@@ -367,15 +367,26 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
     // A page without a service worker makes its test when the bundle is first
     // heard (app/update.ts): what it could lose is the session's word over
     // the screen's, and its record is the browser's, in the store `marks`.
-    it("aTabWithNothingToLoseReloadsOnceForTheBundleItHearsAndKeepsTheRecord", async () => {
+    // But no tab reloads by itself while John may have a pointer on it (his
+    // ruling of 2026-12-03, before which this tab reloaded as it heard, in
+    // front of him): the page that hears while it is shown reads `Update
+    // ready`, and reloads as it is hidden.
+    it("aTabWithNothingToLoseReloadsOnceItIsHiddenForTheBundleItHeardAndKeepsTheRecord", async () => {
       b.f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: serving(SERVED) }));
       let reloads = 0;
-      const app = await started({ reload: () => { reloads += 1; } });
+      // The page's look at hera's build list, which names the bundle hera serves: a hidden page's way to hear, and the word its own moment follows.
+      const served = (): Promise<string | null> => Promise.resolve(SERVED);
+      const app = await started({ reload: () => { reloads += 1; }, served });
+      expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
+      app.setVisible(false);
+      await settle();
       expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 1, { bundle: SERVED, at: T0 }]);
-      // Another tab of the browser hears the same bundle afterwards: the record says a tab has reloaded for it.
+      // Another tab of the browser hears the same bundle afterwards: the record says a tab has reloaded for it, hidden or shown.
       let others = 0;
-      const other = open({ db: await openDb(b.factory), reload: () => { others += 1; } });
+      const other = open({ db: await openDb(b.factory), reload: () => { others += 1; }, served });
       await other.start(true);
+      await settle();
+      other.setVisible(false);
       await settle();
       expect([other.update.state.get(), others]).toEqual(["ready", 0]);
     });

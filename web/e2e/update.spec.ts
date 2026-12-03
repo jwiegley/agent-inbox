@@ -1,27 +1,41 @@
 // Updates end to end (the design, 9.3, 7.8 and section 11's two pages for
-// updates; Review Focus 1 and 2), against the fixture fleet, in both engines,
-// with two bundles of the same sources served in turn (support/bundle.ts):
-// a page whose tab has something over its root reads `Update ready` and
-// offers Reload in Settings and in Health, and its Reload takes the new
-// bundle and the new worker; a tab on the stream's root with nothing to lose
-// reloads by itself, once; a navigation takes the new bundle's index from
-// the network whatever the old worker's cache holds; of two tabs, the one
-// that holds a draft in a sheet stays where it is through the other's
-// Reload, keeps its draft, and takes the update at its own; an answer in
-// its hold keeps a tab from reloading; Reload asks before it drops a
-// Positron draft; and a Reload whose takeover outlasts the wait it is given,
-// the first bundle's worker being kept busy, still loads the page, on the
-// new bundle (W7's Task 40, in Chromium).
+// updates; Review Focus 1 and 2; John's ruling of 2026-12-03), against the
+// fixture fleet, in both engines, with two bundles of the same sources
+// served in turn (support/bundle.ts): a page whose tab has something over
+// its root reads `Update ready` and offers Reload in Settings and in Health,
+// and its Reload takes the new bundle and the new worker; a tab on the
+// stream's root with nothing to lose reloads by itself, once, while it is
+// hidden, and in the moment after it was shown again unless an input of
+// his came first; a tab he looks at reloads for nothing by itself, the
+// stream's root included, and `Update ready` beside its freshness line is
+// the one press that reloads it, whose coming moves nothing; a navigation
+// takes the new bundle's index from the network whatever the old worker's
+// cache holds; of two tabs, the one that holds a draft in a sheet stays
+// where it is through the other's Reload, keeps its draft, and takes the
+// update at its own; an answer in its hold keeps a tab from reloading;
+// Reload asks before it drops a Positron draft; and a Reload whose takeover
+// outlasts the wait it is given, the first bundle's worker being kept busy,
+// still loads the page, on the new bundle (W7's Task 40, in Chromium).
+//
+// The ruling ("If there is a button under my cursor, there should never,
+// ever, be any way in which the content under that cursor can change without
+// me explicitly changing it") changed one rule this file held: until it, a
+// tab on the stream's root with nothing to lose reloaded by itself whenever
+// it heard of another bundle, shown or not.
 //
 // How a page hears of the other bundle. A page that is live hears it by
 // itself, in the `health` frame that hera sends when its stream next wakes,
-// 15 s at the latest (C2.4), and a page that syncs hears it in that sync. So
-// that no test's page hears while the test is still on its way to it, the
-// bundle is replaced while the page is put away, as a phone lies in a pocket
-// while the build session rebuilds: hidden, its stream ended. Shown again,
-// it syncs, and hears then (`servedWhileAway`). The one page that is left
-// open and shown meanwhile, the second tab's, holds a sheet, and is held to
-// what it reads by its stream alone.
+// 15 s at the latest (C2.4), and a page that syncs hears it in that sync. A
+// page that is hidden has no stream, and looks at hera's build list every
+// 20 s (`HIDDEN_LOOK_MS` of src/core/app/inboxApp.ts); shown again, it
+// looks at once, and syncs. So that no test's page hears while the test is
+// still on its way to it, the bundle is replaced while the page is put
+// away, as a phone lies in a pocket while the build session rebuilds:
+// hidden, its stream ended. Shown again, it hears then (`servedWhileAway`),
+// within the 20 s of its first look in every test but the one that waits
+// for that look. The pages that are left open and shown meanwhile, the
+// second tab's, which holds a sheet, and the one John looks at, are held to
+// what they read by their streams alone.
 //
 // Each test pairs a device of its own, so that what a page keeps of the
 // second bundle, its worker, its cache and the record of the bundle it
@@ -43,16 +57,16 @@
 // What the file types and leaves, in a project. Typed operations: one in a
 // phone project, the answer to a poll declared for dev-prose, `> Keep` in its
 // pane; two in a desktop project, that answer and one message to
-// dev-positron, typed into its pane after its hold. Six devices paired in a
-// desktop project and five in a phone project, each revoked with its
+// dev-positron, typed into its pane after its hold. Nine devices paired in a
+// desktop project and eight in a phone project, each revoked with its
 // profile. It leaves dev-menu's menu open, as it asked for it, no declared
 // question standing, dev-positron at its prompt, and the first bundle served.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, paced, test, WORKER_WAIT_MS } from "./fixtures";
+import { expect, paced, test, VISIBILITY, WORKER_WAIT_MS } from "./fixtures";
 import { declaredPoll, keepRecorded, markWindow, openHealth, openSettings, PROSE, sameWindow, secondProfile, takeSettingsReports, toTheStream } from "./support/appPage";
-import { backToFirstBundle, bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
+import { backToFirstBundle, bundleOf, LIST, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
 import { ownDevice, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { declare, openForm, scan, typedIn, typedOnce } from "./support/fleet";
@@ -74,7 +88,7 @@ test.beforeEach(() => {
 test.afterEach(() => serveFirstBundle());
 
 // The lines of 9.3 that a page shows (the contracts' C11.7 and the design's own words): the freshness line's
-// segment, the control, and the question before a Positron draft is dropped.
+// segment, which beside the whole line is the button that reloads, the control, and the question before a Positron draft is dropped.
 const UPDATE_READY = "Update ready";
 const RELOAD = "Reload";
 const RELOAD_DROPS_DRAFT = "Reload and lose the Positron draft?";
@@ -140,6 +154,10 @@ const SPENT_REQUESTS = 40;
 function earnedBackMs(): number {
   return Math.ceil(SPENT_REQUESTS * 60_000 / addressPerMinute());
 }
+// How often a hidden page looks at hera's build list (`HIDDEN_LOOK_MS` of src/core/app/inboxApp.ts), and how long
+// a page that was shown again may still reload by itself (`SHOWN_GRACE_MS` of src/core/app/unseen.ts).
+const HIDDEN_LOOK_MS = 20_000;
+const SHOWN_GRACE_MS = 1_000;
 // How often J is pressed at the most to bring the selection to a row of the stream.
 const J_MOST = 40;
 // A test pairs a browser, installs two workers and loads its page several times; the tests that wait for the
@@ -287,16 +305,16 @@ async function cachedIndexBundle(p: { name: string; key: string }): Promise<stri
 
 // A test's end: the first bundle is served again and `page` brought back to it, the other
 // pages of its profile closed first, since a page that an old worker still controls keeps that worker's
-// registration from being replaced. The page is put away before, where it still answers, a page whose load
-// never ended being given ACT_WAIT_MS to: it then hears nothing of the bundle served again, and is loaded by
-// nothing but the helper's own loads, the first step of which serves the first bundle whatever has become of
-// the page. And the address is let earn back what the test spent of hera's limit (earnedBackMs).
+// registration from being replaced. The page is taken off the client before, to the build's own list, a document
+// of the origin that runs nothing of the client: so it hears nothing of the bundle served again, by no stream, no
+// sync and no look of a hidden page, and is loaded by nothing but the helper's own loads, the first of which
+// brings it to the stream. A page whose load never ended is given ACT_WAIT_MS to leave. And the address is let
+// earn back what the test spent of hera's limit (earnedBackMs).
 async function backToTheFirst(page: Page, others: readonly Page[] = []): Promise<void> {
   for (const other of others) await other.close();
-  let late: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([setVisibility(page, "hidden").catch(() => undefined), new Promise((lapsed) => { late = setTimeout(lapsed, ACT_WAIT_MS); })]);
-  clearTimeout(late);
-  await backToFirstBundle(page);
+  await paced(page);
+  await page.goto("/" + LIST, { timeout: ACT_WAIT_MS }).catch(() => undefined);
+  await backToFirstBundle(page, "/stream");
   await page.waitForTimeout(earnedBackMs());
 }
 
@@ -367,6 +385,8 @@ test("updateReadyShowsAndReloadTakesTheNewBundle", async ({ fresh, guard, browse
     await live(page);
     await readsUpdateReady(page);
     await expect(page.getByTestId("settings-reload")).toHaveText(RELOAD);
+    // And the freshness line's own control stands beside the line: at the end of the list's line beside Settings, and of the line's room over it in one column.
+    await updateInItsPlace(page);
     // The page asked its worker to look, and the second bundle's worker installed beside the first's, and waits:
     // its cache stands beside the first's, each whole, and the page is the page it was.
     await aWorkerWaits(page);
@@ -398,28 +418,176 @@ test("updateReadyShowsAndReloadTakesTheNewBundle", async ({ fresh, guard, browse
   });
 });
 
-test("aTabOnTheStreamsRootReloadsByItself", async ({ fresh }) => {
+// The stream's root with nothing over it, no sheet, no hold and an empty outbox: a tab that has nothing to lose.
+// Its window is marked, and it has no record of a reload yet.
+async function onTheRootWithNothingToLose(page: Page): Promise<void> {
+  await openStream(page);
+  await expect(page.getByTestId("sheet")).toHaveCount(0);
+  await expect(page.getByTestId("strip-undo")).toHaveCount(0);
+  expect(await outbox(page)).toEqual([]);
+  expect(await kept(page, MARKS, RELOADED), "the record of a reload, before any").toBeUndefined();
+  await markWindow(page);
+}
+
+// In the page: the box of each part of the list's pane that a reader's eye or a pointer rests on, by a name: the
+// pane, its bar, its freshness line, its scroller, the foot band, and each row of the stream by its item.
+function listBoxes(): Record<string, [number, number, number, number]> {
+  const boxes: Record<string, [number, number, number, number]> = {};
+  const put = (name: string, element: Element | null): void => {
+    if (element === null) return;
+    const box = element.getBoundingClientRect();
+    boxes[name] = [box.left, box.top, box.width, box.height];
+  };
+  const pane = document.querySelector('[data-testid="list"]');
+  put("pane", pane);
+  put("bar", pane?.querySelector(".bar") ?? null);
+  put("line", document.querySelector('[data-testid="freshness"]'));
+  put("scroller", pane?.querySelector(".scroll") ?? null);
+  put("band", document.querySelector('[data-testid="foot-band"]'));
+  for (const row of document.querySelectorAll('[data-testid="row"]')) put("row " + (row.getAttribute("data-item") ?? ""), row);
+  return boxes;
+}
+
+// The update's control stands in its own place, beside the line and over nothing of it: after the line's end,
+// within the line's height, and inside the window; and it is the one control at its own middle.
+async function updateInItsPlace(page: Page): Promise<void> {
+  const update = page.getByTestId("freshness-update");
+  await expect(update).toBeVisible();
+  await expect(update).toHaveText(UPDATE_READY);
+  const line = await page.getByTestId("freshness").boundingBox(), box = await update.boundingBox(), width = page.viewportSize()?.width ?? 0;
+  if (line === null || box === null) throw new Error("the line or the update's control has no box");
+  expect(box.x, "the control begins where the line has ended").toBeGreaterThanOrEqual(line.x + line.width);
+  expect(box.x + box.width, "the control ends inside the window").toBeLessThanOrEqual(width);
+  expect([box.y >= line.y, box.y + box.height <= line.y + line.height + 0.5], "the control stands within the line's height").toEqual([true, true]);
+  expect(await update.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === button;
+  }), "the control is what a press at its middle reaches").toBe(true);
+}
+
+test("aHiddenTabOnTheStreamsRootReloadsByItself", async ({ fresh }) => {
   test.setTimeout(UPDATE_TEST_MS);
   const env = readEnv(), second = secondBundle();
   const page = await ownPage(fresh);
   await endingOnTheFirst(page, [], async () => {
-    // The stream's root with nothing over it, no sheet, no hold and an empty outbox: nothing to lose.
-    await openStream(page);
-    await expect(page.getByTestId("sheet")).toHaveCount(0);
-    await expect(page.getByTestId("strip-undo")).toHaveCount(0);
-    expect(await outbox(page)).toEqual([]);
-    expect(await kept(page, MARKS, RELOADED), "the record of a reload, before any").toBeUndefined();
-    await markWindow(page);
+    await onTheRootWithNothingToLose(page);
 
-    // With no click: the page hears of the second bundle, and is the second bundle's page.
-    await servedWhileAway(page, second.dir);
-    await loadedInto(page, second.bundle);
+    // Put away, and left there: with no click and no showing the page hears of the second bundle by its own look
+    // at hera's build list, 20 s after it was hidden at the latest, and is the second bundle's page.
+    await setVisibility(page, "hidden");
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await serveBundle(second.dir);
+    await expect.poll(() => bundleOf(page).catch(() => null), { message: "the bundle of the hidden page, loaded again by itself", timeout: HIDDEN_LOOK_MS + RELOAD_WAIT_MS })
+      .toBe(second.bundle);
     expect(await sameWindow(page), "the page was loaded again").toBe(false);
     await expect(page).toHaveURL(env.origin + "/stream");
     await expect(page.getByTestId("stream")).toBeVisible();
     await onTheSecondAlone(page, second);
+    await expect(page.getByTestId("freshness-update")).toHaveCount(0);
     // And it recorded the bundle it reloaded for, by which it does so once (9.3).
     expect(await kept(page, MARKS, RELOADED)).toEqual({ bundle: second.bundle, at: expect.any(Number) });
+  });
+});
+
+// John's ruling of 2026-12-03. The page he looks at is on the stream's root with nothing to lose, which until the
+// ruling reloaded by itself as it heard: it hears by its stream, its worker comes to wait, and it stays the page it
+// was, with every box of the list's pane where it stood. `Update ready` has come beside the line, in the place the
+// line keeps free, and is the one press that reloads.
+test("aTabHeLooksAtReloadsForNothingByItselfAndUpdateReadyIsOnePress", async ({ fresh }) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    await onTheRootWithNothingToLose(page);
+    await expect(page.getByTestId("freshness-update")).toHaveCount(0);
+    const before = await page.evaluate(listBoxes);
+    expect(Object.keys(before), "the parts of the list's pane that were measured").toEqual(expect.arrayContaining(["pane", "bar", "line", "scroller"]));
+
+    // The second bundle is served while the page is shown and live: it hears by its stream, and reloads for nothing.
+    await serveBundle(second.dir);
+    await readsUpdateReady(page, HEARD_WAIT_MS);
+    await aWorkerWaits(page);
+    await page.waitForTimeout(2 * SHOWN_GRACE_MS);
+    expect(await sameWindow(page), "the page he looks at was not loaded again").toBe(true);
+    expect(await kept(page, MARKS, RELOADED), "the record of a reload, the page having made none").toBeUndefined();
+
+    // The control came, and moved nothing: each part that stood before stands where it stood.
+    await updateInItsPlace(page);
+    const after = await page.evaluate(listBoxes);
+    for (const [name, box] of Object.entries(before)) if (name in after) expect(after[name], "the box of " + name + ", the update's control drawn").toEqual(box);
+    expect(Object.keys(after).filter((name) => !name.startsWith("row ")), "the parts of the pane").toEqual(Object.keys(before).filter((name) => !name.startsWith("row ")));
+
+    // One press: the second bundle's page, on the route it was on.
+    const told = await tellings(page);
+    await busyTold(page, "freshness-update");
+    await page.getByTestId("freshness-update").click();
+    await loadedInto(page, second.bundle);
+    expect(told[0], "what the page told first after the press").toBe(BUSY + "true");
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    await expect(page).toHaveURL(env.origin + "/stream");
+    await onTheSecondAlone(page, second);
+    await expect(page.getByTestId("freshness-update")).toHaveCount(0);
+    // His own Reload neither reads nor writes the record.
+    expect(await kept(page, MARKS, RELOADED)).toBeUndefined();
+  });
+});
+
+// In the page: it is told that it is shown, and, in the same turn, where `touched`, that a pointer moved over it.
+function shownAgain(p: { name: string; touched: boolean }): void {
+  Reflect.set(window, p.name, "visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  if (p.touched) document.dispatchEvent(new Event("pointermove"));
+}
+
+// A page that a browser suspended while it was hidden hears of nothing until it is shown: shown again, with no
+// pointer on it and no input of his, it looks at hera's build list at once and is the second bundle's page.
+test("aTabShownAgainReloadsBeforeHeCanHaveAPointerOnIt", async ({ fresh }) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    await onTheRootWithNothingToLose(page);
+    // No pointer rests on the page: the test's own is taken off it.
+    await page.mouse.move(-10, -10);
+    expect(await page.evaluate(() => document.querySelector(":hover") === null), "nothing of the page is under a pointer").toBe(true);
+
+    await setVisibility(page, "hidden");
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await serveBundle(second.dir);
+    await page.evaluate(shownAgain, { name: VISIBILITY, touched: false }).catch(() => undefined);
+    await loadedInto(page, second.bundle);
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    await expect(page).toHaveURL(env.origin + "/stream");
+    await onTheSecondAlone(page, second);
+    expect(await kept(page, MARKS, RELOADED)).toEqual({ bundle: second.bundle, at: expect.any(Number) });
+  });
+});
+
+// The same showing with his pointer moving over the page as it is shown: the page stays the page it was, reads
+// `Update ready` and offers its one press; and once he has put it away again it reloads by itself.
+test("aTabShownAgainUnderHisPointerStaysAndReloadsOnceItIsPutAway", async ({ fresh }) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    await onTheRootWithNothingToLose(page);
+    await setVisibility(page, "hidden");
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await serveBundle(second.dir);
+    await page.evaluate(shownAgain, { name: VISIBILITY, touched: true });
+    await live(page);
+    await readsUpdateReady(page);
+    await page.waitForTimeout(2 * SHOWN_GRACE_MS);
+    expect(await sameWindow(page), "the page under his pointer was not loaded again").toBe(true);
+    await updateInItsPlace(page);
+    expect(await kept(page, MARKS, RELOADED), "the record of a reload, the page having made none").toBeUndefined();
+
+    // Put away again: the tab's own moment, at once, with no look to wait for.
+    await setVisibility(page, "hidden").catch(() => undefined);
+    await loadedInto(page, second.bundle);
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    await expect(page).toHaveURL(env.origin + "/stream");
+    await onTheSecondAlone(page, second);
   });
 });
 

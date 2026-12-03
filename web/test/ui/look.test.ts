@@ -718,7 +718,12 @@ describe("the freshness line (4.10)", () => {
   // of the alarms, the update and the way to Health).
   it("theTickingLineDrawsTheSameParts", () => {
     const text = readText("src/ui/FreshnessLine.tsx");
-    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)}\n");
+    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(said).slice(1)}\n");
+    // Beside the whole line that opens Health the update is a control of its own, and the line leaves that segment
+    // out (John's ruling of 2026-12-03); a bar's line and a pairing screen's say it in their words as before.
+    expect(text).toContain("const beside = onOpen !== undefined && bar !== true;");
+    expect(text).toContain('const said = beside ? segments.filter((segment) => segment.kind !== "updateReady") : segments;');
+    expect(text).toContain("{beside && <UpdateControl app={app} hidden={hidden === true} now={now} />}");
     expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: updateIsReady\(update\), nowMs: at\.value, timeZone,\n\s+\}\);/);
   });
 });

@@ -12,7 +12,7 @@
 // the test's clock for the one wait; push over a stand-in for the window;
 // the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
-import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, hearWorker, installedWindow, keepRegistration, registerWorker, watchInput } from "../src/ports";
+import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, hearWorker, installedWindow, keepRegistration, pointerRests, registerWorker, watchEveryInput, watchInput } from "../src/ports";
 import { TestClock, settle } from "./support/clock";
 import { readText } from "./support/node";
 
@@ -232,6 +232,47 @@ describe("what the page hears as John's input (CC-16)", () => {
     expect(main).toContain("watchInput(document, () => app.session.get()?.inputNoted());");
     expect(main.match(/inputNoted\(\)/g)).toHaveLength(1);
     expect(main).not.toMatch(/addEventListener\("(keydown|pointerdown|input)"/);
+  });
+
+  // John's ruling of 2026-12-03 (src/core/app/unseen.ts): what the page
+  // hears of him for its own reload is wider than presence's input, and a
+  // pointer that only moves is his too.
+  it("everyInputOfHisAPointerThatOnlyMovesAmongThemIsHeard", () => {
+    const doc = target();
+    let noted = 0;
+    watchEveryInput(doc, () => {
+      noted += 1;
+    });
+    const how = { capture: true, passive: true };
+    expect(doc.heard).toEqual([["keydown", how], ["pointerdown", how], ["input", how], ["pointermove", how], ["wheel", how], ["touchstart", how]]);
+    for (const type of ["keydown", "pointerdown", "input", "pointermove", "wheel", "touchstart"]) doc.fire(type);
+    expect(noted).toBe(6);
+    // main.tsx starts it on the document, for the app's own record of whether he is at the page.
+    expect(readText("src/main.tsx")).toContain("watchEveryInput(document, () => app.touched());");
+  });
+});
+
+// John's ruling of 2026-12-03: nothing under his pointer changes without
+// his own act, so a page reloads by itself for an update only while he
+// cannot have a pointer on it (src/core/app/unseen.ts). What the page hears
+// of him for that is wider than presence's input: a pointer that only moves
+// is his too.
+describe("what says John is at the page (2026-12-03)", () => {
+  it("aPointerRestsOnThePageOnlyWhereTheDevicesPointerHoversAndAnElementIsUnderIt", () => {
+    const asked: string[] = [];
+    const win = (matches: boolean): { matchMedia: (query: string) => { matches: boolean } } => ({ matchMedia: (query) => { asked.push(query); return { matches }; } });
+    const doc = (under: unknown): { querySelector: (selector: string) => unknown } => ({ querySelector: (selector) => (selector === ":hover" ? under : null) });
+    expect(pointerRests(win(true), doc({}))).toBe(true);
+    expect(asked).toEqual(["(hover: hover) and (pointer: fine)"]);
+    // A mouse that is outside the page has nothing under it.
+    expect(pointerRests(win(true), doc(null))).toBe(false);
+    // A phone's finger leaves `:hover` on what it tapped, and is not there: its page has no resting pointer.
+    expect(pointerRests(win(false), doc({}))).toBe(false);
+    // A window that answers no media query, and a document that cannot be asked, has none.
+    expect(pointerRests({}, doc({}))).toBe(false);
+    expect(pointerRests(win(true), { querySelector: () => { throw new Error("no selector"); } })).toBe(false);
+    // main.tsx hands the app the window's and the document's own answer.
+    expect(readText("src/main.tsx")).toContain("pointerRests: () => pointerRests(window, document),");
   });
 });
 

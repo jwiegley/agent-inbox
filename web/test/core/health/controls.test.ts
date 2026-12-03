@@ -171,7 +171,7 @@ function watched(): { update: UpdateWatch; reloads: number[]; draft: { held: boo
   const reloads: number[] = [], draft = { held: true, letter: false };
   const clean: LoseInputs = { route: "health", overRoot: false, sheetOpen: false, holdRunning: false, composerHasText: false, outboxEmpty: true };
   const update = new UpdateWatch({ ownBundle: "a".repeat(64), worker: null, loses: () => Promise.resolve(clean), drops: () => reloadDrop({ positron: draft.held, letter: draft.letter }),
-    reload: () => void reloads.push(1), reloadedFor: { get: () => Promise.resolve(null), set: () => Promise.resolve() } });
+    unseen: () => false, reload: () => void reloads.push(1), reloadedFor: { get: () => Promise.resolve(null), set: () => Promise.resolve() } });
   return { update, reloads, draft };
 }
 

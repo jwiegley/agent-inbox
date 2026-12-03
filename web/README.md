@@ -3083,7 +3083,10 @@ proof that the first bundle is served again.
 | Test | What it holds | Projects |
 |---|---|---|
 | `updateReadyShowsAndReloadTakesTheNewBundle` | with Settings in front, the second bundle served and the page's next sync: the freshness line has `data-update="ready"` and reads `Update ready`, Settings offers `Reload` (`settings-reload`), the second bundle's worker waits with its cache beside the first's, each whole, and the page was not loaded again. Health offers the same (`health-reload`); pressed, the button is drawn waiting from the tap, the worker that waited becomes the active one, and only then is the page loaded: the second bundle's, live, `data-update="current"`, no Reload offered, a worker in control and none waiting, and the one cache `inbox-<second>` | all four |
-| `aTabOnTheStreamsRootReloadsByItself` | on `/stream` with no sheet, no Undo on the strip and an empty outbox, with no click: the page is the second bundle's, loaded again at `/stream`, on the second bundle's worker and cache alone, and the record `reloaded` of the store `marks`, which it did not keep before, names the second bundle | all four |
+| `aHiddenTabOnTheStreamsRootReloadsByItself` | on `/stream` with no sheet, no Undo on the strip and an empty outbox, put away and left hidden, with no click and no showing: within the 20 s of its own look at hera's build list the page is the second bundle's, loaded again at `/stream`, on the second bundle's worker and cache alone, and the record `reloaded` of the store `marks`, which it did not keep before, names the second bundle | all four |
+| `aTabHeLooksAtReloadsForNothingByItselfAndUpdateReadyIsOnePress` | John's ruling of 2026-12-03. The same tab, shown and live, the second bundle served under it: it hears by its stream, its worker comes to wait, and it is not loaded again and writes no record; `freshness-update`, the button `Update ready`, has come at the end of the line, after the line's own end, within its height, inside the window and the one control at its own middle; the box of the list's pane, of its bar, its line, its scroller, the foot band and each row is where it was before the button came; one press of it, drawn waiting from the press, loads the second bundle's page at `/stream`, and the record is still unwritten | all four |
+| `aTabShownAgainReloadsBeforeHeCanHaveAPointerOnIt` | the tab put away, the second bundle served, and the tab shown again with no pointer on it and no input: it looks at hera's build list at once and is the second bundle's page, at `/stream`, its record written | all four |
+| `aTabShownAgainUnderHisPointerStaysAndReloadsOnceItIsPutAway` | the same showing with a pointer's move in the same turn: the page is live, reads `Update ready`, offers the button in its place and, two seconds on, was not loaded again and has no record; put away again it is the second bundle's page at once | all four |
 | `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: the first bundle's worker is the active one, its cache stands whole and the index it keeps is the first bundle's, read before the navigation; `goto("/history")` is that worker's to answer, and the page is the second bundle's at once. The second bundle's worker then installs and takes over as it comes to wait, with no load of the page and no sync made for it (the parity pass's Task 29): the one cache is the second's | all four |
 | `theOtherTabKeepsItsDraftAndReadsUpdateReady` | section 11's two pages; Review Focus 2. Two pages of one profile: the first on Settings, the second with the Reply's sheet of `dev-menu`'s question open and `keep this draft` in it. The second bundle served, the first hears by its sync and the second by its stream alone, and neither is loaded again as the worker comes to wait. Reload in the first, drawn waiting from the tap: the first is the second bundle's. The second was not loaded again though its controller changed: its sheet is open with the draft, its line reads `Update ready`, and it is the first bundle's page. Then its own: the sheet cancelled, Settings, Reload; it is the second bundle's page, and the same item's Reply opens on `keep this draft` | all four |
 | `anAnswerWithinItsHoldKeepsTheTabFromReloading` | on `/stream` under a hold of 5 s: the digit 1 on the selected row of a poll declared for `dev-prose` answers A, and the strip reads `Answered A \u00B7 dev-prose` with Undo. The second bundle is served and heard inside the hold: its worker comes to wait while the strip still offers Undo, and the page is not loaded again. hera records the answer and the pane takes `> Keep`; the page is the page it was, the first bundle's, and reads `Update ready` | all four |
@@ -8534,13 +8537,30 @@ P8) has its rules below, "The service worker".
 **Updates** (`app/update.ts`; `Reload.tsx`; the design's 9.3 and 7.8). Every
 sync and every health frame names the bundle hera serves; one that is not the
 page's own makes the freshness line read `Update ready`, and has the worker
-look for its successor. A tab reloads by itself only while it has nothing to
+look for its successor. **A tab he may have a pointer on reloads for nothing
+by itself** (John's ruling of 2026-12-03: "If there is a button under my
+cursor, there should never, ever, be any way in which the content under that
+cursor can change without me explicitly changing it"; until it a tab on the
+stream's root reloaded as it heard, shown or not). A tab reloads by itself
+only while it is hidden, or in the moment after it was shown again, which
+ends at his first input, a pointer's move among them, at a pointer found
+resting on the page, and after a second (`app/unseen.ts`); shown, it reads
+`Update ready`, and that segment is a button at the end of the freshness
+line, in a place the line keeps free always, which reloads as Settings' and
+Health's Reload do (`FreshnessLine.tsx`; on a phone's item page, whose bar
+has the line's dot and one word, the button is on the list and in Health).
+And it reloads by itself only while it has nothing to
 lose: the stream's root in front with nothing over it, no sheet open and none
 kept with a letter, no hold running, no composer holding text and an empty
-outbox. It does so at three moments alone: when a new worker comes to wait,
+outbox. Its moments are the worker's three, when a new worker comes to wait,
 when the controller changes, and when a bundle is first heard while a worker
 already waits (the worker's look for an update then finds nothing newer, and
-no other moment would follow). **One tab a browser reloads by itself for a
+no other moment would follow); and the page's own, whenever hera has just
+named its bundle: a hidden page has no stream, so it looks at hera's build
+list (`GET /build.json`, `net/served.ts`) as it is hidden and every 20 s
+after, and a page that is shown again looks at once, beside its sync. At a
+moment of its own a tab asks no worker to take over first and reloads under
+the worker it has, which answers the load with the network's index. **One tab a browser reloads by itself for a
 bundle**: the record `reloaded` of the store `marks` is the browser's, and a
 tab that finds the bundle it heard already in it stays. That departs from
 7.8's row, by which each tab reloads with nothing to lose, and fails toward

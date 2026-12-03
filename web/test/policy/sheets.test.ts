@@ -675,7 +675,10 @@ describe("base.css", () => {
     const TWO = "(min-width: 43.75em)";
     expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr) auto" });
     expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
-    expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
+    // The freshness line and the update's control share the one cell, as the scroller and a failed pairing's line do theirs: the
+    // control is at the cell's end, in the place the line's margin keeps free (2026-12-03), and each names the cell, since a part
+    // that named its row alone would be given a column of its own beside one that names the cell.
+    for (const part of [".freshness", ".freshness-update"]) expectDecls(base, ".col--list > " + part, { "grid-area": "2 / 1" });
     // The scroller and a failed pairing's line share the one cell: the line takes no row of its own, whose height would be the list's loss. The foot
     // band has the row under them (J95), one height always.
     for (const part of [".scroll", ".failed"]) expectDecls(base, ".col--list > " + part, { "grid-area": "3 / 1" });
@@ -981,13 +984,41 @@ describe("base.css", () => {
   // there with it until J95, and stands in the foot band. The two parts are
   // the base's, and work in a pane that is a column and in a screen that is
   // a grid, which says their rows itself.
+  // The update's control (the design, 9.3; John's ruling of 2026-12-03:
+  // nothing under his pointer changes without his own act). `Update ready`
+  // is a button at the end of the freshness line, and its place is free
+  // always: the line, the control that opens Health, ends before it by the
+  // button's width and the pane's inset, ready or not, in the list's pane
+  // and in the line's room, by a margin, which no press reaches. So the
+  // button comes where no control stood, and moves nothing: it is one width
+  // whatever the face, no taller than the line (a button's least height is
+  // the line's own), in the line's own row of the list's grid.
+  it("theUpdatesControlHasAPlaceThatIsFreeAlwaysAtTheEndOfTheLine", () => {
+    const SLOT = "calc(6.5rem + max(var(--s-5), env(safe-area-inset-right)))";
+    for (const line of [".col--list > .freshness", ".freshness-room > .freshness"]) expectDecls(base, line, { "margin-inline-end": SLOT });
+    expectDecls(base, ".freshness-update", { "width": "6.5rem", "padding": "0 var(--s-2)", "font-size": "var(--fs-meta)", "white-space": "nowrap" });
+    expectDecls(base, ".col--list > .freshness-update", { "grid-area": "2 / 1", "justify-self": "end", "align-self": "center",
+      "margin-inline-end": "max(var(--s-5), env(safe-area-inset-right))" });
+    // The line's own room is not padding of the line, which a press would reach.
+    for (const rule of rules(base).filter((one) => /\.freshness(?![\w-])/.test(one.selector) && !one.selector.includes("--bar")))
+      expect(rule.decls["padding-inline-end"], rule.selector).toBeUndefined();
+    expect(decl(base, ".btn", "min-height")).toBe(decl(base, ".freshness", "min-height"));
+    // The button is drawn only while an update is ready, beside the line and never in it, and is one real button.
+    const line = readText("src/ui/FreshnessLine.tsx");
+    expect(line).toContain('<button type="button" class="btn freshness-update" data-testid="freshness-update"');
+    expect(line).toContain("{updateIsReady(signalOf(app.update.state).value) && <UpdateReady busy={signalOf(app.update.busy).value} onReload={reload} />}");
+  });
+
   it("aDetailsOnePaneKeepsTheFreshnessLinesRoomAndLaysAFailedPairingsLineOverItsScroller", () => {
     const all = rules(base);
     const naming = (name: string): unknown[] => all.filter((one) => new RegExp("\\." + name + "(?![\\w-])").test(one.selector)).map((one) => [one.selector, one.media, one.decls]);
     // The room: the line's one line, which is a control's least height; over what scrolls and under a bar and its menu.
+    // And it is what the update's control is placed in, at its end, where the line keeps a place free for it always (2026-12-03).
+    const SLOT = "calc(6.5rem + max(var(--s-5), env(safe-area-inset-right)))";
     expect(naming("freshness-room")).toEqual([
-      [".freshness-room", null, { "flex": "none", "height": "var(--control-min)", "z-index": "var(--z-sticky)" }],
-      [".freshness-room > .freshness", null, { "background-color": "var(--ground)" }],
+      [".freshness-room", null, { "position": "relative", "flex": "none", "height": "var(--control-min)", "z-index": "var(--z-sticky)" }],
+      [".freshness-room > .freshness", null, { "background-color": "var(--ground)", "margin-inline-end": SLOT }],
+      [".freshness-room > .freshness-update", null, { "position": "absolute", "inset-block-start": "0", "inset-inline-end": "max(var(--s-5), env(safe-area-inset-right))" }],
     ]);
     expect(decl(base, ".freshness", "min-height")).toBe(decl(base, ".freshness-room", "height"));
     const layers = readText("src/styles/tokens.css");

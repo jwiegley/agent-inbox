@@ -18,6 +18,22 @@
 // sheet and a test, how many of the device's alarms stand and whether an
 // update is ready, which its segments say in words.
 //
+// That an update is ready is said by a control of its own, beside the line
+// and not in it (John's ruling of 2026-12-03: nothing under his pointer
+// changes without his own act, so a page that he looks at reloads for no
+// update by itself, and the reload is one press where he already looks):
+// `Update ready`, a button at the line's end that reloads the page as
+// Health's and Settings' Reload do, with the same question first where a
+// reload would drop what only memory holds (ui/health/Reload.tsx). The
+// sheet keeps its place free at the end of the line always, in the list's
+// pane and in the line's room over a detail (base.css, `.freshness-update`):
+// the line that opens Health ends before it, so the button comes to a place
+// where no control stood and no word of the line, and its coming and going
+// moves nothing. The line that stands beside it leaves the segment out; a
+// line that has no such place says it in its words as before, the bar's of
+// an item's page in its name, and a pairing screen's, where no update is
+// offered.
+//
 // In the bar of an item's page and of a chat's, in one column (J116, John's
 // ruling of 2026-12-02: "the freshness state moves into the top bar as a dot
 // and a word"), the same control draws its dot and the line's first word,
@@ -28,9 +44,11 @@ import { useEffect } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { routePath } from "../core/app/routes";
 import { updateIsReady } from "../core/health/controls";
+import { updateReady } from "../core/lines";
 import { connectionSegment, freshnessName, freshnessParts, freshnessSegments, freshnessWord } from "../core/stream/freshness";
 import type { Segment } from "../core/stream/freshness";
 import { signalOf } from "./cells";
+import { useReload } from "./health/Reload";
 
 // How often the line's `now` moves, so that the seconds of `Live` count up.
 const TICK_MS = 1_000;
@@ -98,6 +116,38 @@ export function Freshness({ state, line, rest, alarms, update, onOpen, bar }: Fr
   );
 }
 
+export interface UpdateReadyProps {
+  // A Reload is on its way: the button is drawn waiting, and takes no press.
+  busy: boolean;
+  // The button was pressed; it is handed itself, which takes the focus back from the question.
+  onReload: (opener: EventTarget | null) => void;
+}
+
+// The update's control beside the line: one real button under the line's own
+// words for it, which says that it waits from John's press until the page
+// is told to reload. A function of its props that calls no hook.
+export function UpdateReady({ busy, onReload }: UpdateReadyProps): VNode {
+  return (
+    <button type="button" class="btn freshness-update" data-testid="freshness-update" disabled={busy ? true : undefined} aria-busy={busy ? "true" : undefined}
+      data-writing={busy ? "true" : undefined} onClick={(event) => onReload(event.currentTarget)}>
+      {updateReady}
+    </button>
+  );
+}
+
+// The update's control with its hooks: the button while an update is ready,
+// and the question its press may ask first, which goes under the root's
+// cover and with the line.
+function UpdateControl({ app, hidden, now }: { app: InboxApp; hidden: boolean; now: () => number }): VNode {
+  const { reload, question } = useReload(app, hidden, now);
+  return (
+    <>
+      {updateIsReady(signalOf(app.update.state).value) && <UpdateReady busy={signalOf(app.update.busy).value} onReload={reload} />}
+      {question}
+    </>
+  );
+}
+
 export interface FreshnessLineProps {
   app: InboxApp;
   // The page's clock, in milliseconds since 1970.
@@ -108,9 +158,11 @@ export interface FreshnessLineProps {
   onOpen?: (event: MouseEvent) => void;
   // The line as a bar's end holds it: its dot and one word (Freshness, `bar`).
   bar?: boolean;
+  // Whether the page is hidden, and the root covered (the addendum, 4.15): no question of the update's control stands meanwhile.
+  hidden?: boolean;
 }
 
-export function FreshnessLine({ app, now, timeZone, onOpen, bar }: FreshnessLineProps) {
+export function FreshnessLine({ app, now, timeZone, onOpen, bar, hidden }: FreshnessLineProps) {
   const at = useSignal(now());
   useEffect(() => {
     const tick = window.setInterval(() => {
@@ -126,9 +178,15 @@ export function FreshnessLine({ app, now, timeZone, onOpen, bar }: FreshnessLine
   const segments = freshnessSegments({
     state, connection, alarms, health: signalOf(app.health).value, counts: signalOf(app.counts).value, updateReady: updateIsReady(update), nowMs: at.value, timeZone,
   });
+  // The update's control stands beside the whole line that opens Health, and says the update in that line's place.
+  const beside = onOpen !== undefined && bar !== true;
+  const said = beside ? segments.filter((segment) => segment.kind !== "updateReady") : segments;
   // The first segment is the connection's, whatever it reads; the others follow it, each after its joint.
   return (
-    <Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)}
-      alarms={alarms} update={update} onOpen={onOpen} bar={bar} />
+    <>
+      <Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(said).slice(1)}
+        alarms={alarms} update={update} onOpen={onOpen} bar={bar} />
+      {beside && <UpdateControl app={app} hidden={hidden === true} now={now} />}
+    </>
   );
 }

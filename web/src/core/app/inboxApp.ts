@@ -107,6 +107,7 @@ import { PairingFlow } from "./pairingFlow";
 import type { PairingStep } from "./pairingFlow";
 import { InboxSession } from "./session";
 import type { ScreenNow } from "./session";
+import { Unseen } from "./unseen";
 import { UpdateWatch } from "./update";
 import type { LoseInputs, WorkerPort } from "./update";
 
@@ -148,6 +149,15 @@ export interface AppEnv {
   badge: { set(count: number): void } | null;
   // Reloads the page.
   reload: () => void;
+  // The bundle hera's build list names now, null where it could not be
+  // read (net/served.ts): the page's look for an update while it is hidden
+  // and as it is shown again. It never rejects. A page that is handed none
+  // makes no such look, and hears of a bundle by its syncs and its stream
+  // alone.
+  served?: (() => Promise<string | null>) | null;
+  // Whether a pointer rests on the page now, as far as the browser can tell
+  // (app/unseen.ts); a page that is handed none is taken to have none.
+  pointerRests?: (() => boolean) | null;
   // What the page shows now, which only its screens know: the route in
   // front, whether something stands over that route's root, and whether a
   // sheet is open.
@@ -186,6 +196,11 @@ const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refus
 const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 // What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
 const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
+
+// How often a hidden page looks at the build's list hera serves: the engine
+// follows no stream while the page is hidden (7.4), and a tab that is put
+// away is to be the build hera serves when John comes back to it.
+export const HIDDEN_LOOK_MS = 20_000;
 
 // What each cell of the alarms reads while no pairing is in force: none, and always this one list.
 const NO_ALARMS: DeviceAlarm[] = [];
@@ -331,11 +346,16 @@ export class InboxApp {
   readonly #storage: AppEnv["storage"];
   readonly #pushPort: PushPort | null;
   readonly #badge: AppEnv["badge"];
+  readonly #served: (() => Promise<string | null>) | null;
   readonly #fn: Functions;
   readonly #keys: KeyStore;
   #inForce: InForce | null = null;
   // Whether the page is visible, as start() or setVisible() last said.
   #visible = false;
+  // Whether John cannot have a pointer on the page (app/unseen.ts), which the watch of updates asks before a tab reloads by itself.
+  readonly #unseen: Unseen;
+  // The timer of a hidden page's next look at hera's build list; null while none is set.
+  #lookTimer: unknown = null;
   // The last change of what is in force, settled or on its way: the next one begins after it.
   #changes: Promise<void> = Promise.resolve();
   // True from a pairing's beforeCommit until its commit has been made or
@@ -363,7 +383,11 @@ export class InboxApp {
     this.#storage = env.storage;
     this.#pushPort = env.pushPort;
     this.#badge = env.badge;
+    const served = env.served ?? null;
+    this.#served = served === null ? null : () => served();
     this.#fn = detached(env);
+    const rests = env.pointerRests ?? null;
+    this.#unseen = new Unseen(this.#fn.now, rests === null ? undefined : () => rests());
     this.#keys = new KeyStore(env.db);
     this.journal = new Journal(env.db);
     this.update = new UpdateWatch({
@@ -371,6 +395,7 @@ export class InboxApp {
       worker: env.worker,
       loses: () => this.#loses(),
       drops: () => this.#inForce?.session.reloadDrops() ?? null,
+      unseen: () => this.#unseen.now(),
       reload: this.#fn.reload,
       // The browser's record, in the store `marks` of the page's own database (store/marks.ts).
       reloadedFor: { get: () => reloadedFor(env.db), set: (bundle) => setReloadedFor(env.db, bundle, Math.round(this.#fn.now())) },
@@ -421,6 +446,8 @@ export class InboxApp {
   // read is an empty one, and is emptied (#open).
   async start(visible: boolean): Promise<void> {
     this.#visible = visible;
+    this.#unseen.began(visible);
+    if (!visible) this.#lookLater();
     await this.#readPersistent();
     try {
       await new Cache(this.#db).pruneStale(this.#fn.now());
@@ -446,13 +473,74 @@ export class InboxApp {
   // that only while it has nothing in flight (pairingFlow.ts). Before
   // start() has read the key it is start()'s to do.
   setVisible(visible: boolean): void {
+    const was = this.#visible;
     this.#visible = visible;
+    this.#unseen.setVisible(visible);
     // The session first, so that a change the engine reports as it starts finds the page visible.
     this.#inForce?.session.setVisible(visible);
     this.#inForce?.engine.setVisible(visible);
     if (visible && this.#inForce === null) void this.#follow();
     if (visible && this.phase.get() !== "starting") void this.pairing.resume();
     this.pairing.wake();
+    if (visible !== was) this.#updatesAt(visible);
+  }
+
+  // An input of John's, of any kind, a pointer that only moves over the
+  // page among them: the moment after a showing in which a tab may still
+  // reload by itself is over (app/unseen.ts).
+  touched(): void {
+    this.#unseen.input();
+  }
+
+  // What the watch of updates is owed at a change of the page's visibility
+  // (9.3): a look at hera's build list, at once. Hidden, the page looks
+  // again from then on, every HIDDEN_LOOK_MS, and each look that hera
+  // answers is the tab's own moment, the first among them, for an update it
+  // had already heard of. Shown, those looks end, and the one made now
+  // stands beside the sync that the engine begins, so that a page a browser
+  // suspended while it was hidden hears of a new bundle in the moment it
+  // may still reload in.
+  #updatesAt(visible: boolean): void {
+    if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
+    this.#lookTimer = null;
+    void this.#look();
+    if (!visible) this.#lookLater();
+  }
+
+  // A hidden page's next look, HIDDEN_LOOK_MS from now, and the one after it while the page is still hidden then.
+  #lookLater(): void {
+    if (this.#served === null) return;
+    this.#lookTimer = this.#fn.setTimeout(() => {
+      this.#lookTimer = null;
+      void this.#look().then(() => {
+        if (!this.#visible && this.#lookTimer === null) this.#lookLater();
+      });
+    }, HIDDEN_LOOK_MS);
+  }
+
+  // One look at hera's build list: the watch of updates hears the bundle it
+  // names, and a list that could not be read changes nothing. It never
+  // rejects.
+  async #look(): Promise<void> {
+    const served = this.#served;
+    if (served !== null) await this.#heard(await served().catch(() => null));
+  }
+
+  // The watch of updates hears `bundle`, hera's own word of what it serves,
+  // from a sync, a health frame or a look; and where hera named a bundle
+  // that is a moment of the tab's own (9.3): while the page is hidden,
+  // since what the tab had to lose may be gone since its last test, and in
+  // the moment after it was shown again, in which a tab may still reload by
+  // itself. Hera has answered just now, so it is there for the load. The
+  // watch makes no test while John may have a pointer on the page, so a
+  // page that he looks at is told the moment for nothing. It never rejects.
+  async #heard(bundle: string | null): Promise<void> {
+    try {
+      await this.update.heard(bundle);
+      if (bundle !== null) await this.update.moment();
+    } catch (error) {
+      this.#tell(error);
+    }
   }
 
   // The browser's `online` event: the engine skips the rest of a delay, and a pairing that waits for hera asks at once.
@@ -754,12 +842,13 @@ export class InboxApp {
   // it carries, each as hera sent it. Before the cells take them, so that no
   // listener of a cell that throws keeps either back: the app badge is set
   // to the count hera gave with any counts (C2.6), and the watch of updates
-  // hears the bundle any health names, null where it names none. This is the
+  // hears the bundle any health names, null where it names none, which is a
+  // moment of the tab's own (`#heard`). This is the
   // one place either is done from: never a subscription to the cells, which
   // the cache's own values are put into at the open.
   #changed(change: SyncChange): void {
     if (change.counts !== null) this.#setBadge(change.counts.badge);
-    if (change.health !== null) void this.update.heard(change.health.web?.bundle ?? null).catch((error: unknown) => this.#tell(error));
+    if (change.health !== null) void this.#heard(change.health.web?.bundle ?? null);
     if (change.counts !== null) this.counts.set(change.counts);
     if (change.health !== null) this.health.set(change.health);
     if (change.roster !== null) this.roster.set(change.roster);
