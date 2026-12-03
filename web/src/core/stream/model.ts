@@ -118,7 +118,10 @@ function byNewestThenId(a: Item, b: Item): number {
 function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
-  const inStream = items.filter((item) => item.stream !== null);
+  // John's word of 2026-12-03 (J123): "I should never see entries in the inbox that I cannot interact with, unless
+  // they are critical notices." An item that can only be answered at its terminal (`marks.needs_pane`) offers him
+  // nothing here but a look at the terminal: it is no row of the Inbox. A notice is told to him whatever it offers.
+  const inStream = items.filter((item) => item.stream !== null && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
   const notSent = local.notSent.blocking + local.notSent.rest;
 
