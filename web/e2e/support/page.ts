@@ -567,6 +567,15 @@ export async function open(page: Page, found: Locator, bar: string = "options"):
   return id;
 }
 
+// The options of the item on screen stand, and none of them takes a press: the bar John saw, kept in its place
+// and inert once the item offers it no longer by no press of his there, answered at its terminal, read again or
+// changed (src/ui/item/Panel.tsx, `kept.seen`; his word of 2026-12-03, that what he sees does not change under him).
+export async function optionsStandInert(page: Page): Promise<void> {
+  const options = page.getByTestId("item").getByTestId("option");
+  await expect(options.first(), "the first option of the bar that is kept").toBeDisabled();
+  expect(await options.evaluateAll((all) => all.map((one) => one instanceof HTMLButtonElement && one.disabled)), "each option of the bar that is kept is disabled").not.toContain(false);
+}
+
 // The question that the session `title` asks, opened from its row as `open`
 // opens a row: its item's id.
 export function openItem(page: Page, title: string): Promise<string> {

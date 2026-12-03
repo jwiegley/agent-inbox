@@ -643,8 +643,16 @@
   grid-row: 4;
 }
 
+/* What an item's bar says now while the bar he saw is kept (.item-was,
+   below): in the room of the freshness line, at its top, and over the
+   panel's head where it is taller or there is no such room. */
+.item[data-context-behind="true"] > .item-was {
+  grid-area: 2 / 1;
+  align-self: start;
+}
+
 .item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept),
-.item[data-context-front="true"] .item-bar > :not(.item-escapes) {
+.item[data-context-front="true"] > .panel .item-bar > :not(.item-escapes) {
   display: none;
 }
 
@@ -668,4 +676,46 @@
   inset: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* The bar he saw, kept in its place on an item that offers it no longer by
+   no press of his on this screen (John's word of 2026-12-03: what he sees
+   does not change under him; Panel.tsx, `kept.seen`): it is drawn, each
+   control of it disabled where it stood with the words it had. No option
+   moves, goes or reads otherwise. */
+.panel-kept[data-seen="true"] > .panel-kept-bar {
+  visibility: visible;
+}
+
+/* What that item's bar says now, its line and the one button it may have:
+   a part of no height directly under the screen's own bar, whose box is
+   laid over the freshness line's room, as tall as that room where its
+   words fit one row, and, where it is taller or there is no such room,
+   over the top of what scrolls. It takes no room, so nothing of the
+   screen moves as it comes and goes, and it stands where no option of the
+   panel does. It is on the pane's raised ground with a rule under it, so
+   that it reads whatever is under it, and under the bar's own menu. */
+.item-was {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: var(--z-bar);
+}
+
+.item-was > .item-bar {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-4);
+  min-height: 2.75rem;
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.item-was > .item-bar > * + * {
+  margin-top: 0;
 }

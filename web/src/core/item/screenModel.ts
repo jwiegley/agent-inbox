@@ -217,12 +217,19 @@ export interface ItemView {
   // On an item John acted on here that stands for it, a form's step or one a sheet's Send is out for, while its bar
   // offers no answer: the bar he pressed on, as it was last drawn with its controls, which the screen keeps in its
   // place, unseen and inert, so that every part of the screen stands where it stood at his press, the bar's line laid
-  // over it. Null on any other item.
+  // over it. And on an item whose bar offered controls on this screen and offers none now by no press of his here,
+  // answered at its terminal, read again or changed: the same bar, kept in its place and `seen`,
+  // every control of it inert where it stood with the words it had (John's word of 2026-12-03: an option he sees is
+  // never moved, relabelled or replaced under him), while what the item's bar says now is laid over the screen's
+  // head and takes no room. Null on any other item, and for a Positron item from a purge on: the bar's words are
+  // its text, which the page lets go of (C1.6).
   kept: KeptBar | null;
 }
 
-// The bar an item's screen last drew with controls (`ItemView.kept`): the bar, the key that was armed and the offline line over it.
-export interface KeptBar { bar: AnswerBar; armedKey: string | null; offlineLine: string | null }
+// The bar an item's screen last drew with controls (`ItemView.kept`): the bar, the key that was armed and the offline
+// line over it; and whether it is drawn, `seen`, as it is where the item ceased to offer it by no press of his on
+// this screen, or kept unseen under the line of his own act.
+export interface KeptBar { bar: AnswerBar; armedKey: string | null; offlineLine: string | null; seen: boolean }
 
 // What the model is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
@@ -366,7 +373,7 @@ export class ItemScreenModel {
   // Whether the model's own `undo` is asking the flow: the session's word of that Undo is then the model's own to take (`#undoneElsewhere`).
   #undoing = false;
   // The bar last drawn with controls, of the item it was drawn for: what the screen keeps in place once he has acted on that item (`view.kept`).
-  #live: ({ id: string } & KeptBar) | null = null;
+  #live: ({ id: string } & Omit<KeptBar, "seen">) | null = null;
   // What could be answered at the last drawing, and when that last changed, by the page's clock.
   #face: Face | null = null;
   #changedAt = 0;
@@ -420,6 +427,8 @@ export class ItemScreenModel {
       this.#purges = purges;
       this.#copies.leftFront();
       this.#about = null;
+      // The bar kept of a Positron item holds its options' words, which a purge takes (C1.6): it is kept no longer, whatever the screen then lays out anew.
+      if (this.#live !== null && this.#session.stored(this.#live.id)?.positron !== false) this.#live = null;
     }
     const live = this.#deps.live(), holding = this.#session.holdsText, idle = this.#session.idled;
     if ((live && !this.#wasLive) || (holding && !this.#wasHolding)) this.#heardAnew += 1;
@@ -496,8 +505,12 @@ export class ItemScreenModel {
     if (id === null || this.#live?.id !== id) this.#live = null;
     if (id !== null && screen !== null && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
       this.#live = { id, bar: screen.bar, armedKey: armed, offlineLine: screen.offlineLine };
-    const kept = id !== null && this.#stood === id && this.#live !== null && (bar === "settled" || bar === "resolved")
-      ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine } : null;
+    // And an item that offers its controls no longer by no press of his here keeps that bar too, seen and inert:
+    // nothing of what he saw is taken from under him, moved or said otherwise.
+    const his = this.#stood === id;
+    const lined = bar === "settled" || bar === "resolved" || (!his && bar === "changed");
+    const kept = id !== null && this.#live !== null && lined
+      ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his } : null;
     this.view.set({
       id, title: item === null ? "" : navigationTitle(item),
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),

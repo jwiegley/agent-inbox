@@ -131,6 +131,7 @@ import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
+import { AnswerBar } from "./AnswerBar";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
@@ -832,6 +833,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
         idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
+      {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over
+          the screen's head, a part of no height, where no option of the panel stands. */}
+      {screen !== null && kept !== null && kept.seen && (
+        <div key="was" class="item-was" data-testid="item-was">
+          <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds} actions={actions} />
+        </div>
+      )}
       {props.pinned}
       {/* John's words of 2026-12-03 (J121, J124): the title, its metadata, the answers, and then what the question says. */}
       {screen !== null && !paged && <Context part="top" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}

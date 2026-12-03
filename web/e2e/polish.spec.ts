@@ -699,10 +699,15 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
   await undone();
 
-  // Answered at its terminal, by no press of his on this page: the row goes, and nothing slides.
+  // Answered at its terminal, by no press of his on this page: the row stands as it was, a row of what was (John's word of 2026-12-03: what he
+  // sees does not change under him; src/core/stream/stable.ts), and the row under it is where it stood in every frame, with nothing animated.
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const taken = afterItLeft(await framesAs(page, gone, await under(), answerMenuInThePane), "an answer at the terminal");
-  expect(taken.filter((frame) => frame.moving || frame.left > STILL_PX), "the frames in which the row under it is anywhere but at its end").toEqual([]);
+  const taken = await framesAs(page, gone, await under(), answerMenuInThePane);
+  expect(taken.frames.length, "the frames read while hera took the row").toBeGreaterThan(2);
+  expect(taken.frames.filter((frame) => frame.moving || !(Math.abs((frame.top ?? Number.NaN) - taken.top) <= STILL_PX)).map((frame) => [frame.t, frame.top, frame.moving]),
+    "the frames in which the row under it is anywhere but where it stood").toEqual([]);
+  expect(taken.scrolled[1], "the scroller stands where it stood").toBe(taken.scrolled[0]);
+  await expect(page.locator('[data-testid="row"][data-was="' + gone + '"]'), "the row of what was, where the row stood").toHaveCount(1);
   expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
 });
 
@@ -877,14 +882,16 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack", as
     expect(offPlace(stood, top, stood.scrolled), "the rows that stand elsewhere in the list after his second Undo than before his first answer").toEqual([]);
     expect([top.scrolled, top.height, top.room], "the scroller, the list's length and the room after his second Undo").toEqual([0, stood.height, 0]);
 
-    // Answered at its terminal, with the list at its end: nothing is held for it, and the scroller is brought back as before.
+    // Answered at its terminal, with the list at its end: the row stands as it was, a row of what was (John's word of 2026-12-03), so the list is
+    // as long as it was, nothing is held for it, and the scroller stands where it stood.
     await toTheEnd();
     expect((await readList(page)).scrolled, "the list at its end again").toBe(stood.scrolled);
     await answerMenuInThePane();
     await expect(rowOf(page, gone)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+    await expect(page.locator('[data-testid="row"][data-was="' + gone + '"]'), "the row of what was, where the row stood").toHaveCount(1);
     await waitedOut(page, LIST_SETTLE_MS);
     const taken = await readList(page);
-    expect([taken.room, taken.scrolled, taken.height - taken.shown], "the room, the scroller and what the list has under it once the gateway took the row").toEqual([0, 0, 0]);
+    expect([taken.room, taken.scrolled, taken.height], "the room, the scroller and the list's length once the gateway took the row").toEqual([0, stood.scrolled, stood.height]);
     expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
   } finally {
     await page.setViewportSize(whole);

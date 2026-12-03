@@ -20,8 +20,8 @@
 // to stand where it now stands, and no more: nothing where the content
 // alone still reaches the foot of what is shown. The scroller is written
 // nowhere here. It stands where the browser leaves it in a list that is
-// long enough, which in a list scrolled past rows that left is where a
-// browser that anchors its scrolling puts it.
+// long enough, which is where it stood: no engine anchors the list's
+// scroller (stream.css).
 //
 // The room is let go as it is no longer needed, and never grows but at such
 // a press: at each drawing and at each scroll of the list it is made no

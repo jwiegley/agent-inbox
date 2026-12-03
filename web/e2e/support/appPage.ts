@@ -158,9 +158,10 @@ export function noNotice(): void {
   holdLimited("none");
 }
 
-// The notice of `reason`, as the stream of `page` draws it.
+// The notice of `reason`, as the stream of `page` draws it: its item's own row. A row of what was, of a notice hera took, is no item's
+// (src/core/stream/stable.ts) and stands until John's next act on the list.
 export function noticeRow(page: Page, reason: string): Locator {
-  return page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: reason });
+  return page.locator('[data-testid="row"][data-item][data-kind="notice"]').filter({ hasText: reason });
 }
 
 // The name, on a page's window, of the mark that a load of the page would take away.

@@ -33,6 +33,16 @@
 // part of the panel and of the screen over it stands where it stood at his
 // press; and the bar the item has now, a line, is laid over that place and
 // takes no room of its own. A line longer than the place scrolls in it.
+//
+// And while the item offers its controls no longer by no press of his on
+// this screen (`kept.seen`; John's word of 2026-12-03: what he sees does not
+// change under him), answered at its terminal, read again or changed: the
+// bar he saw is kept in its place and drawn, every control
+// of it disabled where it stood with the words it had. No option is taken
+// from under his finger, moved or said otherwise. What the item's bar is
+// now, its line and the one button it may have, is not drawn here: the
+// screen lays it over its own head, where no option stands
+// (ItemScreen.tsx, `item-was`).
 import type { VNode } from "preact";
 import type { CollapsedPanel, ShownScreen } from "../../core/item/itemScreen";
 import { commandClipped } from "../../core/lines";
@@ -99,12 +109,12 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, co
         <p class="panel-asked" data-testid="panel-asked">{content.question}</p>
       )}
       {kept === null ? own : (
-        <div class="panel-kept" data-testid="panel-kept">
+        <div class="panel-kept" data-testid="panel-kept" data-seen={kept.seen ? "true" : undefined}>
           <div class="panel-kept-bar" aria-hidden="true" inert>
             <AnswerBar bar={kept.bar} itemId={screen.item.id} offlineLine={kept.offlineLine} armedKey={kept.armedKey} contextOffered={contextOffered} contextFront={contextFront}
               busy actions={NO_HANDS} />
           </div>
-          <div class="panel-kept-line">{own}</div>
+          {!kept.seen && <div class="panel-kept-line">{own}</div>}
         </div>
       )}
     </section>

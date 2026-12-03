@@ -385,6 +385,51 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([slotOf(after, plain.id).row.line === plain.row.line, slotOf(after, plain.id).nth], "the row reads other words, in its next shape").toEqual([false, 2]);
   });
 
+  // Such a row keeps the box it stood in (John's word of 2026-12-03: what he sees does not change under him; read in webkit-phone, a chat's row
+  // grew by a line four seconds after his answer to its session's poll, and every row under it would have moved by that line). The row says
+  // `held` while it reads otherwise than in the shape it was first drawn whole in, by which the screen holds it to the height it had; it is
+  // held no more where it reads in that shape again, and at a fresh open; and at no press of his on another row (his second word of that day:
+  // nothing under his pointer changes but by his own act on it).
+  it("aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheListIsOpenedAnew", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const plain = all(before).flatMap((slot) => (slot.type === "item" && !slot.item.positron && slot.row.line !== null && slot.actions.listed === null && slot.actions.options.length === 0 ? [slot] : []))[0];
+    if (plain === undefined) throw new Error("the fixture has no row with a line and without an answer");
+    const said = plain.item.ask ?? "";
+    expect(all(before).filter((slot) => slot.type === "item" && slot.held), "no row is held as the list is first drawn").toEqual([]);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (said more)" }));
+    expect(slotOf(bench.take(), plain.id).held, "in other words than it stood in").toBe(true);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (and more)" }));
+    expect(slotOf(bench.take(), plain.id).held, "in others still").toBe(true);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said }));
+    expect(slotOf(bench.take(), plain.id).held, "in the words it stood in").toBe(false);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (said more)" }));
+    expect(slotOf(bench.take(), plain.id).held).toBe(true);
+    // His own press on another row: that row goes, and this one keeps its box still.
+    bench.local = marks({ sending: [poll], lines: [[poll, "Sending 1"]] });
+    const pressed = bench.take();
+    expect([slotOf(pressed, plain.id).held, slotOf(pressed, plain.id).row.line === plain.row.line]).toEqual([true, false]);
+    // A fresh open: every row is drawn anew, in its own box.
+    bench.list.reopen();
+    expect(all(bench.take()).filter((slot) => slot.type === "item" && slot.held)).toEqual([]);
+  });
+
+  // A row that offered no answer and comes to offer one is a new row as much as one that offers others: its buttons would not fit the box it
+  // had, and they are new under his finger. The row that stood stands as it was, and the item's row is at the end.
+  it("aRowThatComesToOfferAnswersStandsAsItWasAndItsNewRowIsAtTheEnd", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const asked = slotOf(before, poll);
+    const plain = all(before).flatMap((slot) => (slot.type === "item" && !slot.item.positron && slot.row.line !== null && slot.actions.listed === null && slot.actions.options.length === 0 ? [slot] : []))[0];
+    if (plain === undefined) throw new Error("the fixture has no row with a line and without an answer");
+    const at = keys(before).indexOf(plain.id);
+    // Its item is a poll's now, with the poll's options.
+    bench.alter(plain.id, (item) => ({ ...asked.item, id: item.id, rev: item.rev + 1, since: item.since, asker: item.asker }));
+    const after = bench.take();
+    expect(slotOf(after, plain.id).actions.options.length, "the item's row offers answers now").toBeGreaterThan(0);
+    expect([was(after), after.appended.map((slot) => slot.key), slotOf(after, plain.id).held]).toEqual([[[plain.id, "changed", at]], [plain.id], false]);
+  });
+
   it("aChangeThatLeavesTheRowsBoxAsItIsUpdatesItsWordsInPlace", () => {
     const bench = new Bench();
     const before = bench.take();
@@ -626,6 +671,35 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.coming = new Set();
     const after = bench.take();
     expect([keys(after), slotOf(after, poll).row.line, slotOf(after, poll).nth]).toEqual([[...keys(before), came.id], whole.ask, 3]);
+  });
+
+  // C1.6 for a row of what was: a Positron item's row that hera took stands as it was, with its words; the purge of a page that is put away takes
+  // every word of it, the title with the line and the options, from the row that is drawn and from the item it is drawn of. What stands is the row
+  // of that item without its text, at its place, inert as before. (Read in a browser first: the row of a Positron question that John's own
+  // message had closed still read the session's title while the page was hidden.) And no shape the list keeps of any row holds a word of it.
+  it("aPurgeTakesEveryWordOfAPositronRowOfWhatWas", () => {
+    const bench = new Bench();
+    const whole = basicItems().find((item) => item.id === poll)!;
+    const words = [whole.ask ?? "", whole.asker.title ?? "", ...(whole.options ?? []).map((option) => option.label ?? "")].filter((word) => word.length > 3);
+    expect(words.length, "the words of the sample").toBeGreaterThan(2);
+    bench.alter(poll, (item) => ({ ...item, positron: true, withheld: true, ask: null, options: null, asker: { ...item.asker, title: null } }));
+    bench.copies.set(poll, { ...whole, positron: true });
+    const before = bench.take();
+    const at = keys(before).indexOf(poll);
+    bench.leave(poll, "Answered at the terminal: 2");
+    const stood = all(bench.take())[at];
+    expect(stood?.type === "item" ? [stood.stale, stood.row.line, stood.row.title] : null, "the row of what was, with its words").toEqual(["gone", whole.ask, whole.asker.title]);
+    const kept = (of: unknown): string[] => words.filter((word) => JSON.stringify(of).includes(JSON.stringify(word).slice(1, -1)));
+    expect(kept(stood).length, "the words in the row before the purge").toBe(words.length);
+    bench.copies.delete(poll);
+    bench.list.purged();
+    const purged = all(bench.take())[at];
+    expect(purged?.type === "item" ? [purged.stale, purged.key === stood?.key, purged.whole, purged.row.line, purged.row.title, purged.item.withheld, purged.actions.options, purged.actions.listed] : null,
+      "the same row of what was, of the item without its text").toEqual(["gone", true, false, null, "Positron item", true, [], null]);
+    expect(kept(purged), "the words of the item in the row after the purge").toEqual([]);
+    // A row's shape is a mark of its words, and no word.
+    expect(kept(shapeOf(presentRow({ ...whole, positron: true }, NO_MARKS, T0, LA), rowActions({ ...whole, positron: true }, NO_MARKS, true, false)))).toEqual([]);
+    expect(stood?.type === "item" && /^[0-9a-f]{16}$/.test(stood.shape)).toBe(true);
   });
 
   it("aPurgeOfAListThatWasNeverDrawnLeavesItGatheringAndAFreshOpenLetsGoOfEveryRow", () => {
