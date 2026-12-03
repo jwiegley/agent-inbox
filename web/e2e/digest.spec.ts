@@ -163,15 +163,14 @@ test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async 
   expect(answersTo(seen, id)[0]?.digest, "the digest of the version shown").toBe(shown);
   expect(shown, "the digest of hera's own item").not.toBe(heras);
   await expect(page.getByTestId("strip-line")).toHaveText("Item changed: look again.");
-  // The page reads the item again, and keeps the version John read on screen under the bar that says it changed.
-  await expect(item).toHaveAttribute("data-bar", "changed", { timeout: CHANGED_WAIT_MS });
-  await expect(changed).toHaveText("Changed \u00B7 Show new version");
-  await expect(page.getByTestId("option").and(page.locator(":enabled"))).toHaveCount(0);
-  await expect(header).toHaveText(headerOf(EARLIER));
+  // Since J104 the screen went on at the press, and hera's refusal brings nothing back: the strip says why, the
+  // item is a row of the list again, and the screen is not taken back to it.
+  await expect(menu).toBeVisible({ timeout: CHANGED_WAIT_MS });
+  await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen is not brought back to the refused item").toHaveCount(0);
   expect(paneText("dev-menu"), "nothing of the refused answer reached the pane, whose menu stands").toContain(MENU_OPEN);
 
-  // The new version is hera's, and an answer to it is taken.
-  await changed.click();
+  // He comes back to it by its row: the item is read anew, hera's own version under its options, and an answer to it is taken.
+  await open(page, menu);
   await expect(header).toHaveText(headerOf("dev-menu"));
   await option.click();
   await expect.poll(() => answersTo(seen, id), { timeout: WRITE_WAIT_MS }).toEqual([{ status: 409, digest: shown }, { status: 202, digest: heras }]);
