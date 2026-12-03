@@ -61,20 +61,20 @@ export class InspectorRest {
 // The room the inspector's offer is counted in (the plan's Task 23): the
 // widths of the columns that stand beside the detail in the layout of three
 // with the inspector, as the sheet lays them out (tokens.css: `--w-side`
-// 13.75rem, `--w-list` clamp(20rem, 32vw, 26rem), `--w-inspector` 22rem;
+// 10rem, `--w-list` clamp(20rem, 32vw, 26rem), `--w-inspector` 22rem;
 // test/policy/sheets.test.ts holds these numbers to those declarations), and
 // the floor the detail keeps beside an open inspector, 28rem.
-export const INSPECTOR_ROOM = { sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 } as const;
+export const INSPECTOR_ROOM = { sideRem: 10, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 } as const;
 
 // The least width of a window, in em, that has the room for the inspector:
 // the sidebar, the list at its greatest width, the inspector's own column
-// and the detail's floor, 89.75. The list has reached its greatest width by
-// then (32% of 89.75 is more than 26), and every narrower window leaves the
+// and the detail's floor, 86. The list has reached its greatest width by
+// then (32% of 86 is more than 26), and every narrower window leaves the
 // detail less than its floor whatever the list's clamp makes of it, so the
 // room is one threshold and one question (test/core/side/keys.test.ts counts
-// it out). At 16 CSS pixels an em that is a window from 1,436 wide, where
+// it out). At 16 CSS pixels an em that is a window from 1,376 wide, where
 // the detail keeps 448: under it an item's screen beside the inspector
-// would stand in a column narrower than a phone (176 px in a window of
+// would stand in a column narrower than a phone (236 px in a window of
 // 1,100).
 export const INSPECTOR_FROM_EM = INSPECTOR_ROOM.sideRem + INSPECTOR_ROOM.listMostRem + INSPECTOR_ROOM.inspectorRem + INSPECTOR_ROOM.detailFloorRem;
 
