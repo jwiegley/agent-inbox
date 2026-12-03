@@ -1064,8 +1064,8 @@ describe("base.css", () => {
   // what an on-screen keyboard leaves, and the base's panel adds the bottom
   // inset: the chat's sheet says neither again, and nothing of it stands
   // under a condition of width. Nothing of the chat is animated: its sheet
-  // names no animation and no transition, and the working dot's is the
-  // base's, which a reader who asked for less motion does not get.
+  // names no animation and no transition, and the base's working dot is a
+  // still mark.
   it("theChatsListIsTheBoxItsRowsAreMeasuredInAndTheChatIsOneLayoutAtEveryWidth", () => {
     expectDecls(chat, ".chat > .chat-list", { "position": "relative", "overflow-anchor": "none" });
     expectDecls(base, ".msg-text", { "max-width": "var(--w-read)" });
@@ -1247,10 +1247,9 @@ describe("base.css", () => {
     expectDecls(base, '.msg-delivery[data-tone="danger"]', { "color": "var(--danger)" });
     expectDecls(base, ".msg-divider", { "display": "flex", "align-items": "center", "gap": "var(--s-4)", "font-size": "var(--fs-1)", "color": "var(--text-muted)" });
     expectDecls(base, ".msg-live", { "font-size": "var(--fs-2)", "color": "var(--working)" });
-    expectDecls(base, ".working-dot", {
-      "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--working)",
-      "animation": "working calc(var(--t-2) * 8) var(--ease) infinite alternate",
-    });
+    // The working dot is a still mark (audit 1, row 7): it pulsed for as long as a session worked, which no press of John's began.
+    expectDecls(base, ".working-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--working)" });
+    expect(Object.keys(rules(base).find((rule) => rule.selector === ".working-dot")?.decls ?? {}).filter((property) => /^(?:animation|transition|opacity)/.test(property))).toEqual([]);
 
     expectDecls(base, ".pane-wrap", { "position": "relative", "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column" });
     expectDecls(base, ".pane", {
@@ -1359,13 +1358,13 @@ describe("base.css", () => {
       && Object.keys(rule.decls).some((property) => /^(?:background|border|box-shadow|outline)/.test(property)));
     expect(framed.map((rule) => rule.selector)).toEqual([".msg pre", '.msg[data-from="john"] .msg-text']);
 
-    // The one animation of the sheet is the working dot's, and it moves the
-    // dot's opacity alone; under reduced motion the floor at the sheet's end stops it.
-    const keyframes = [...base.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
-    expect(keyframes.map((match) => match[1])).toEqual(["working"]);
-    expect([...new Set([...(keyframes[0]?.[2] ?? "").matchAll(/([a-z-]+)\s*:/g)].map((match) => match[1]))]).toEqual(["opacity"]);
-    expect(all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("animation"))).map((rule) => rule.selector))
-      .toEqual([".working-dot"]);
+    // The sheet has no animation: the working dot's, its one, is gone (audit 1, row 7), and no sheet under src/styles holds a keyframe or names an
+    // animation, but the floor at the base's end, which stops whatever a later rule would bring for a reader who asked for less motion.
+    for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css"))) {
+      const sheet = readText("src/styles/" + file);
+      expect(sheet.replace(/\/\*[\s\S]*?\*\//g, " "), file).not.toMatch(/@(?:-[a-z]+-)?keyframes/);
+      expect(rules(sheet).filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("animation"))).map((rule) => rule.selector), file).toEqual([]);
+    }
     expect(decl(base, "*", "animation", REDUCED)).toBe("none !important");
 
     // The pill is a button with a class beside its own: its rule stands after

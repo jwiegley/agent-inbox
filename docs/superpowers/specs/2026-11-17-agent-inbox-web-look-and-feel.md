@@ -270,7 +270,7 @@ Shared classes live in `base.css`; a screen's sheet holds its layout and its own
 ### 4.15 Empty, loading, offline; the cover
 
 - **Empty.** One short sentence in the place of the content, `--text-muted`, `--fs-3`, padding `--s-8 --s-6`. No drawing. A filtered-empty list says what the filter hides (S5.5).
-- **Loading.** The words of the thing that loads, in the place where it will be, `role="status"`. No skeleton and no page spinner. The only moving marks are the working dot and the strip's bar.
+- **Loading.** The words of the thing that loads, in the place where it will be, `role="status"`. No skeleton and no page spinner. The only moving mark is the strip's bar; the working dot is a still mark, and the words beside it say what the session is doing.
 - **Offline.** The freshness line says it; rows stay, drawn from the cache; a control that cannot act offline is disabled with its line under it; a bar's offline line is a `.quote` with the `--attention` bar.
 - **The cover** (`cover`, W2-28). On `visibilitychange` to hidden the root takes the attribute that draws one element over everything: `--bg`, `--z-cover`, the brand mark centred in `--line-strong`. No text of any item is behind a translucent layer: the cover is opaque.
 

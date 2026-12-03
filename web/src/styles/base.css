@@ -2022,8 +2022,10 @@ time {
   color: var(--working);
 }
 
-/* The working dot: with the strip's bar, the one mark that moves. It moves
-   its opacity alone, and for a reader who asked for less motion not at all. */
+/* The working dot: a still mark in the working colour. It pulsed for as long
+   as a session worked, which was motion that no press of John's began and
+   that never ended while he read; the words beside it say what the session
+   is doing, and the dot only marks the line. */
 .working-dot {
   display: inline-block;
   flex: none;
@@ -2031,17 +2033,6 @@ time {
   height: 0.5rem;
   border-radius: var(--r-pill);
   background-color: var(--working);
-  animation: working calc(var(--t-2) * 8) var(--ease) infinite alternate;
-}
-
-@keyframes working {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0.35;
-  }
 }
 
 /* The pane as a log (4.14). The wrap takes what its column leaves and places
@@ -2186,8 +2177,8 @@ kbd {
    that gives something a transition says here what that transition becomes,
    a cross-fade of --t-1 or none; this block stays the sheet's last, and the
    test holds every rule in it to that. The floor is marked important so that
-   no rule above, whatever it selects by, brings an animation back: the
-   working dot stands still. The strip's countdown is motion too, and is not
+   no rule above, whatever it selects by, brings an animation back; the
+   sheet names none. The strip's countdown is motion, and is not
    drawn. A row that leaves is a cross-fade; and the row under the finger
    does not slide, so that its buttons appear in place. */
 @media (prefers-reduced-motion: reduce) {
