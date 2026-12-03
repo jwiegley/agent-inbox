@@ -970,10 +970,19 @@ describe("the parts of a side screen (3.2)", () => {
   it("aScreenWithNoFootHasItsScrollerLastAndTheFootStandsOnTheLooksPanel", () => {
     const [bare] = expand(SideFrame({ testid: "topic-screen", topic: "fleet", title: "+fleet", onBack: () => undefined })) as [El];
     expect(partsOf(bare)).toEqual(["bar", "scroll scroll--last side-scroll"]);
+    // A foot whose Chat does nothing yet says why, in one line over its controls, which the control names (the polish wave's audit 2, row 7).
     const [foot] = expand(DetailFoot({ chat: null, waits: false })) as [El];
-    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), byTestId([foot], "detail-chat").props.disabled]).toEqual(["footer", "panel", ["side-foot"], [], true]);
+    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), byTestId([foot], "detail-chat").props.disabled])
+      .toEqual(["footer", "panel", ["option-reason", "side-foot"], [], true]);
+    const why = byTestId([foot], "detail-foot-reason");
+    expect([why.tag, textOf(why), byTestId([foot], "detail-chat").props["aria-describedby"] === why.props.id]).toEqual(["p", "Waiting for hera to list it.", true]);
     const [both] = expand(DetailFoot({ pane: null, chat: () => undefined, waits: false })) as [El];
     expect([byTestId([both], "detail-pane").props.disabled, byTestId([both], "detail-chat").props.disabled]).toEqual([true, undefined]);
+    // Only the control that does nothing names the line.
+    expect([byTestId([both], "detail-pane").props["aria-describedby"], byTestId([both], "detail-chat").props["aria-describedby"]]).toEqual([byTestId([both], "detail-foot-reason").props.id, undefined]);
+    // A foot whose controls are ready has no such line, and names none.
+    const [ready] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: false })) as [El];
+    expect([partsOf(ready), byTestId([ready], "detail-pane").props["aria-describedby"], byTestId([ready], "detail-chat").props["aria-describedby"]]).toEqual([["side-foot"], undefined, undefined]);
     // While the detail waits both are drawn busy, which is disabled (the fix wave's X2).
     const [waiting] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: true })) as [El];
     expect(["detail-pane", "detail-chat"].map((id) => [byTestId([waiting], id).props.disabled, byTestId([waiting], id).props["aria-busy"]])).toEqual([[true, "true"], [true, "true"]]);
@@ -1176,8 +1185,9 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(steward).toContain("foot={<DetailFoot chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />}");
     expect(session).toContain("panels={open.shown} waits={open.waits} busy={open.busy}");
     expect(steward).toContain('panels={open.shown} waits={open.waits}\n      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy}');
-    expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} onClick={pane ?? undefined}>');
-    expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} onClick={chat ?? undefined}>');
+    // Each names the foot's one line as why it does nothing while it does nothing (the polish wave's audit 2, row 7).
+    expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} describedBy={pane === null ? FOOT_REASON_ID : undefined} onClick={pane ?? undefined}>');
+    expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} describedBy={chat === null ? FOOT_REASON_ID : undefined} onClick={chat ?? undefined}>');
     expect(topic).toContain('onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })}');
     // Digest is the panels' held write, which is handed the click's count and sends nothing inside the wait, for a later click of a double click, or while a
     // Digest is out for the steward (the fix wave's X1); the screen is drawn again when a Digest comes or goes, and draws the button by core's word. Read

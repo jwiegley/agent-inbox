@@ -145,6 +145,8 @@ const AGE_TICK_MS = 60_000;
 
 // The height of a window, in CSS pixels, under which the context stands behind the Context button (S6.2).
 const SHORT_WINDOW = 480;
+// The id of the line a pass ends on, which the bar's down chevron and More name as why they cannot be pressed while it is drawn (ItemBar's `idleReason`).
+const END_LINE_ID = "item-end-line";
 
 export interface ItemScreenProps {
   // The app, of which the screen reads the connection alone: whether hera is heard, and when it last was.
@@ -803,6 +805,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
+        idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
@@ -812,7 +815,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && paged && panel}
         {screen === null && endLine !== null && !leaves && (
           <div class="item-end">
-            <p class="empty" data-testid="end-line">{endLine}</p>
+            <p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>
             {leavesSomethingToReview(endLine) && <Button variants={["primary"]} testid="end-review" onClick={back}>{L.review}</Button>}
           </div>
         )}

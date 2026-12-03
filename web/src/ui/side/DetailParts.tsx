@@ -28,6 +28,7 @@ import { sideKey, takerOf } from "../keys";
 import type { KeyTaker, SideHands } from "../keys";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
+import { Reason } from "../look/Reason";
 import { Markdown } from "../markdown/Markdown";
 import { flag } from "./SessionRow";
 
@@ -121,6 +122,9 @@ export function DetailLine({ line, testid }: { line: string | null; testid: stri
   return line === null ? null : <p class="quote" data-tone="attention" role="status" data-testid={testid}>{line}</p>;
 }
 
+// The id of the line over a detail's foot that says why its Terminal view or its Chat cannot be pressed.
+const FOOT_REASON_ID = "detail-foot-reason";
+
 // The foot of a detail (S10.6): Pane, where the screen has one, and Chat,
 // pinned under the scroller on the look's panel. Each does nothing, and is
 // drawn so, until the fleet has listed what the detail shows. Chat leads to
@@ -133,12 +137,18 @@ export function DetailLine({ line, testid }: { line: string | null; testid: stri
 // controls' settle time is drawn as ready (Button.tsx, `settling`). Each
 // press is handed on with its event, whose count core judges
 // (`DetailPanels.mayOpen`).
+//
+// A control that does nothing yet says why (the polish wave's audit 2, row
+// 7): one line over the two, which stand at the panel's foot, so that the
+// line's going, once hera has listed the detail, moves neither.
 export function DetailFoot({ pane, chat, waits }: { pane?: ((event: MouseEvent) => void) | null; chat: ((event: MouseEvent) => void) | null; waits: Busy }): VNode {
+  const why = pane === null || chat === null ? L.notListedYet : null;
   return (
     <footer class="panel">
+      <Reason id={FOOT_REASON_ID} reason={why} testid="detail-foot-reason" />
       <div class="side-foot">
-        {pane !== undefined && <Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} onClick={pane ?? undefined}>{L.pane}</Button>}
-        <Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} onClick={chat ?? undefined}>{L.chatAction}</Button>
+        {pane !== undefined && <Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} describedBy={pane === null ? FOOT_REASON_ID : undefined} onClick={pane ?? undefined}>{L.pane}</Button>}
+        <Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} describedBy={chat === null ? FOOT_REASON_ID : undefined} onClick={chat ?? undefined}>{L.chatAction}</Button>
       </div>
     </footer>
   );

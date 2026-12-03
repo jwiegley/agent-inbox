@@ -1236,6 +1236,11 @@ time {
   color: var(--danger);
 }
 
+/* Why items of a menu cannot be pressed, once, at the menu's foot, with a row button's own room about it. */
+.menu > .option-reason {
+  padding: var(--s-3) var(--s-5);
+}
+
 /* A card (4.3): a thing that stands alone, and never holds a card. Its parts
    stand one under another, with a space between each and the next. */
 .card {

@@ -517,6 +517,31 @@ export function inTodaysWords(served: string): string {
 // The owner's ruling of 2026-11-30. The one line under the title of a session's terminal view: what it is, and where to type.
 export const paneReadOnly = "A read-only picture of the session's terminal. To type, use the terminal itself.";
 
+// Why a control cannot be pressed (the polish wave's audit 2, row 7)
+//
+// The six below are the polish wave's own wording, of 2026-12-02, for John's
+// rule that he is never shown a control he cannot use without being told
+// what to do instead: each is the line a disabled control is described by,
+// drawn beside it. None is in C11 or in Lines.swift.
+
+// Under the item's menu while Mark read, Not a question or Drop cannot be pressed: the item is in the stream no more.
+export const leftTheInbox = "This item has left the Inbox.";
+
+// Under the letters of a steward question's Reply while its Send cannot be pressed: no letter is chosen yet.
+export const chooseALetter = "Choose a letter first.";
+
+// Under the list's tools while Select is on and Mark read cannot be pressed: no notice the list still holds is picked.
+export const pickNotices = "Pick the notices to mark read.";
+
+// Beside the name of a part of the filter whose select cannot be opened: the stream holds nothing of that part.
+export const nothingToChoose = "Nothing to choose.";
+
+// Over the foot of a session's or a steward's detail while its Terminal view or its Chat cannot be pressed: hera's list of the fleet does not hold it yet.
+export const notListedYet = "Waiting for hera to list it.";
+
+// After the note of a session's terminal view while Copy cannot be pressed: the command it copies names the session's host, which is not known yet.
+export const copyWaitsForHost = "Copy waits for the session's host.";
+
 // The owner's ruling of 2026-11-30. The label of the closed disclosure that holds a context captured raw from a terminal (`context_format` `pane`), under an item's options.
 export const terminalCapture = "Terminal capture";
 

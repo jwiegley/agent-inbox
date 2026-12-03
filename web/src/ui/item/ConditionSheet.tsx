@@ -33,7 +33,11 @@ import type { ItemOption } from "../../core/wire/item";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
+import { describedBy, ReasonRoom } from "../look/Reason";
 import { Sheet } from "./Sheet";
+
+// The id of the line under the letters that says why Send cannot be pressed.
+const LETTER_REASON_ID = "sheet-letter-reason";
 
 export interface ConditionSheetProps {
   // The sheet's value.
@@ -56,6 +60,8 @@ export interface ConditionSheetProps {
 export function ConditionSheet({ sheet, question, options, opener, waits, onSend, onCancel }: ConditionSheetProps): VNode {
   const state = signalOf(sheet.state).value;
   const letters = options.filter((option) => option.enabled);
+  // Why Send cannot be pressed: no letter is chosen yet (the polish wave's audit 2, row 7).
+  const why = state.letter === null ? L.chooseALetter : null;
   const typed = (event: Event): void => {
     const field = event.currentTarget;
     if (!(field instanceof HTMLTextAreaElement)) return;
@@ -66,7 +72,8 @@ export function ConditionSheet({ sheet, question, options, opener, waits, onSend
   return (
     <Sheet kind="condition" title={L.replyWithCondition} opener={opener} focus="sheet-letter" onClose={onCancel} actions={[
       <Button key="cancel" testid="sheet-cancel" onClick={onCancel}>{L.cancel}</Button>,
-      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending || (waits ?? false)} onClick={onSend}>{L.send}</Button>,
+      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending || (waits ?? false)} describedBy={describedBy(LETTER_REASON_ID, why)}
+        onClick={onSend}>{L.send}</Button>,
     ]}>
       <div class="item-sheet">
         {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}
@@ -78,6 +85,8 @@ export function ConditionSheet({ sheet, question, options, opener, waits, onSend
             </Button>
           ))}
         </div>
+        {/* Why Send cannot be pressed, under the letters, in a room that is kept: choosing a letter empties it and moves nothing under it. */}
+        <ReasonRoom id={LETTER_REASON_ID} reason={why} testid="sheet-letter-reason" />
         <ul class="item-option-list">
           {letters.map((option) => (
             <li key={option.key} class="item-option-head">

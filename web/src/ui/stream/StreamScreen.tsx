@@ -93,6 +93,7 @@ import { signalOf } from "../cells";
 import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { describedBy, ReasonRoom } from "../look/Reason";
 import { EndLine } from "./EndLine";
 import { FilterBar } from "./FilterBar";
 import { FilterSheet } from "./FilterSheet";
@@ -739,6 +740,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   }, [selectedId]);
   useEffect(() => () => telling.current?.(null), []);
   const picked = picking.value;
+  // Why Mark read cannot be pressed while Select is on: nothing is picked that the list still holds (the polish wave's audit 2, row 7).
+  const unpicked = picked !== null && pickedBatch(picked, stream.rows) === null ? L.pickNotices : null;
   // What stands over the list in this drawing, as core's record says, asked
   // once the rows' writes are told of the drawing: a row's menu while its
   // row is drawn for the version it was opened on, and the filter and the
@@ -827,10 +830,13 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         <Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>
         <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>
         {picked !== null && (
-          <Button variants={["primary"]} testid="select-read" disabled={pickedBatch(picked, stream.rows) === null} busy={reading.value} onClick={() => void readPicked()}>
+          <Button variants={["primary"]} testid="select-read" describedBy={describedBy("select-read-reason", unpicked)}
+            disabled={pickedBatch(picked, stream.rows) === null} busy={reading.value} onClick={() => void readPicked()}>
             {L.markReadAction}
           </Button>
         )}
+        {/* Why Mark read cannot be pressed, on a line of the tools that is kept for as long as Select is on: a pick empties it and moves no row. */}
+        {picked !== null && <ReasonRoom id="select-read-reason" reason={unpicked} testid="select-read-reason" />}
         {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}
