@@ -366,6 +366,11 @@ describe("base.css", () => {
     // One that only waits its settle time is drawn as it is when ready, by the rule after it and nothing but its strength (John's word of 2026-12-02).
     expectDecls(base, '.btn[data-settling="true"]:disabled', { "opacity": "1" });
     expectDecls(base, '.btn[data-armed="true"]', { "background-color": "var(--danger)", "color": "var(--on-danger)", "border-color": "var(--danger)" });
+    // The focus ring on the armed fill is the fill's own text colour (audit 1, row 14): the page's ring is the accent's, inside the edge, which
+    // the danger's fill all but hides, and on-danger on danger is a pair the tokens' test holds. The rule changes the ring's colour and nothing else.
+    expect(rules(base).filter((rule) => rule.selector === '.btn[data-armed="true"]:focus-visible').map((rule) => [rule.media, rule.decls]))
+      .toEqual([[null, { "outline-color": "var(--on-danger)" }]]);
+    expect([decl(base, ":focus-visible", "outline"), decl(base, '.btn[data-armed="true"]', "background-color")]).toEqual(["2px solid var(--accent)", "var(--danger)"]);
     expectDecls(base, ".btn-label", { "overflow-wrap": "anywhere" });
     expectDecls(base, '[aria-expanded="true"] > .icon[data-icon="disclose"]', { "rotate": "90deg" });
 
