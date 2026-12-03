@@ -739,6 +739,11 @@ test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
 // the row stands again where it stood, and the strip's words change and go.
 // At each step every box of the frame is where it was, the band's own among
 // them, and so is every box of the list but while the answered row is away.
+// On a phone the item's own page has no navigation under it (J116, John's
+// ruling of 2026-12-02: "On an item page the tab bar is not drawn"): its
+// band is the list's, as wide and as high, and stands at the page's foot,
+// which is lower than on the list by the navigation's height; and back on
+// the list the band is where it stood there.
 test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
@@ -767,7 +772,10 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
     if (info.project.name.endsWith("-phone")) {
       await open(page, menu);
       const onItem = await everyBox(page);
-      expect(onItem["band 0"], "the band stands on the item's screen where it stands on the list").toEqual(stood["band 0"]);
+      const listBand = stood["band 0"]!, itemBand = onItem["band 0"]!;
+      expect([itemBand.x, itemBand.width, itemBand.height], "the band on the item's page is as wide and as high as on the list").toEqual([listBand.x, listBand.width, listBand.height]);
+      expect(itemBand.y + itemBand.height, "and stands at the page's foot, with no navigation under it (J116)").toBeCloseTo(page.viewportSize()?.height ?? 0, 0);
+      expect(itemBand.y, "which is lower than on the list, by the navigation's height").toBeGreaterThan(listBand.y);
       await page.getByTestId("item-menu").click();
       await page.getByTestId("menu-copy").click();
       await expect(notice).toHaveText(L.copied, { timeout: ACT_WAIT_MS });

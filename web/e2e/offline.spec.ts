@@ -39,6 +39,7 @@ import {
   ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openStream, option, outbox, question, queuedMark, refreshList, ROW_WAIT_MS, rowOf,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
+import { freshnessWords } from "./support/parity";
 import { takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
 
 test.use({ pageWorker: "allow" });
@@ -98,7 +99,8 @@ async function loadedOffline(page: Page, path?: string): Promise<void> {
   else await page.goto(path);
   expect(await bundleOf(page)).toBe(readEnv().bundle);
   await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "paired");
-  await expect(page.getByTestId("freshness")).toHaveText(OFFLINE_SINCE, { timeout: LIVE_WAIT_MS });
+  // The line's words whole: on an item's page in one column they are the name of the dot and word in its bar (J116).
+  await expect.poll(() => freshnessWords(page), { message: "the line says since when hera is not heard", timeout: LIVE_WAIT_MS }).toMatch(OFFLINE_SINCE);
 }
 
 // The record of the page's store `store` under `key`, as the page keeps it now; undefined for none.

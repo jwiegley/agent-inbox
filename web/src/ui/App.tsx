@@ -810,12 +810,23 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // count of this drawing, which are the ones that screen stood under when
   // it said so.
   const handed = passCounted(passCount, entry.value);
-  const item = framed && session !== null && beganTag !== null && ((pinned: ComponentChildren) => (
+  const single = layout.value === "one";
+  // The freshness line as the bar of an item's page holds it in one column
+  // (J116): its dot and one word, the same control under the same name,
+  // which opens Health. Wider, the list beside the item has the line.
+  const status = framed && single && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={openHealth} bar />;
+  const item = framed && session !== null && beganTag !== null && ((pinned: ComponentChildren, room?: ComponentChildren) => (
     <ItemScreen app={app} session={session} tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown === null ? null : { ...shown, under: { tag: beganTag, pass: handed.pass } };
-      }} pinned={pinned} keys={itemKeys} size={type.value} inspector={inspectorToggle} single={layout.value === "one"} />
+      }} pinned={pinned} room={room} status={status} keys={itemKeys} size={type.value} inspector={inspectorToggle} single={single} />
   ));
+  // An item's page in one column (J116): the item's own screen or a chat's,
+  // in front, each of which has Back in its bar. The root says so, and the
+  // navigation at the foot is not drawn there. Under a side screen that
+  // stands over the item the root does not say so: that screen is the one
+  // every other route draws, with the navigation under it.
+  const pushed = single && shown === "item" && item !== false && top === null;
   // The Fleet's list, which the frame places in the list on the Fleet's
   // route, and from 1,100 its four entries in the sidebar.
   const fleet = framed && session !== null && shown === "fleet" && (
@@ -880,7 +891,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const navToggle = framed && navChoiceOffered(layout.value)
     && <NavToggle shown={!navHidden} onToggle={turnNav} />;
   return (
-    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined}>
+    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined} data-pushed={pushed ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
       {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}

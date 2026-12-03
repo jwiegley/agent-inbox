@@ -425,7 +425,7 @@ describe("the freshness line as the control that opens Health (C10.2; the addend
     expect(text).toContain("const alarms = signalOf(app.alarms).value.length;");
     expect(text).toContain("const update = signalOf(app.update.state).value;");
     expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: updateIsReady\(update\), nowMs: at\.value, timeZone,\n\s+\}\);/);
-    expect(text).toContain("alarms={alarms} update={update} onOpen={onOpen} />");
+    expect(text).toContain("alarms={alarms} update={update} onOpen={onOpen} bar={bar} />");
     // The address is the route's own path, written in the attribute itself, once.
     expect(text.match(/href=/g)).toHaveLength(1);
     expect(text).toContain('href={routePath({ name: "health" })}');
@@ -434,7 +434,9 @@ describe("the freshness line as the control that opens Health (C10.2; the addend
   it("theRootHandsTheLineItsOpenOnAPairedPageAloneAndTheBadgeTheAlarms", () => {
     const shell = readText("src/ui/App.tsx");
     expect(shell).toContain("const freshness = phase !== \"starting\" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} />;");
-    expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
+    // And the line in the bar of an item's page, in one column (J116), opens Health by the same.
+    expect(shell).toContain("const status = framed && single && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={openHealth} bar />;");
+    expect(shell.match(/<FreshnessLine /g)).toHaveLength(2);
     // A plain click is the page's, and goes to Health by the root's own push, with no load; any other is the browser's.
     expect(shell).toMatch(/const openHealth = \(event: MouseEvent\): void => \{\n\s+if \(!plainClick\(event\)\) return;\n\s+event\.preventDefault\(\);\n\s+push\(\{ name: "health" \}, \{ v: 1 \}\);\n\s+\};/);
     expect(shell).toContain("badges={badges(counts, signalOf(app.alarms).value.length)}");

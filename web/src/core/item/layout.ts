@@ -17,8 +17,10 @@
 // Whether it fits is a sum of heights the screen reads of its own parts
 // (ui/item/itemFit.ts): what scrolls and the panel, each at the height its
 // content takes, against the pane less what stands above them, the bar and
-// the freshness line's room, and less the foot band's room under them
-// (J95), which is the undo strip's at its tallest. The band's room is in the
+// the freshness line's room where the pane has one, and less the foot
+// band's room under them (J95), which is the undo strip's at its tallest
+// and the bottom inset the band takes where it is the page's last part.
+// The band's room is in the
 // sum whether a strip stands or not, so that a strip's coming and going
 // never changes the layout, and moves no option under a finger. The two layouts draw the panel in boxes of slightly other
 // paddings, so a page that flows goes back to the pinned panel only once
@@ -40,7 +42,7 @@ export interface ItemHeights {
   pane: number;
   // What stands above what scrolls for good: the bar, and the freshness line's room where the pane has one.
   above: number;
-  // The foot band's room, the undo strip's at its tallest.
+  // The foot band's room, the undo strip's at its tallest, and the bottom inset the band takes where it is the page's last part.
   stripRoom: number;
   // What scrolls, at the height its content takes: the header, the question, the context.
   content: number;

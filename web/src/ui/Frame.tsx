@@ -116,11 +116,14 @@ export interface FrameProps {
   streamTitle?: string | null;
   // The item's screen, on the route `item`: the app draws it, around what the
   // frame pins under a bar, and the frame gives it the detail's pane whole.
-  // It is handed `pinned`: in the one pane under 700 the freshness line in
-  // its room, the part that holds a failed pairing's line, and the foot
-  // band; and the band alone beside a list, which has the others.
-  // Nothing while no pairing's session stands.
-  item?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
+  // It is handed `pinned`: in the one pane under 700 the part that holds a
+  // failed pairing's line, and the foot band; and the band alone beside a
+  // list, which has the others. In the one pane it is handed the freshness
+  // line in its room apart, as `room`, and draws it only around a side
+  // screen that stands over the item: its own page has the line's dot and
+  // word in its bar, and no room under it (J116). Nothing while no
+  // pairing's session stands.
+  item?: ((pinned: ComponentChildren, room?: ComponentChildren) => ComponentChildren) | false | null;
   // The Fleet's list, which the app draws and the frame places in the list's
   // scroller on the Fleet's route; nothing while no pairing's session stands.
   fleet?: ComponentChildren;
@@ -257,12 +260,19 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
     // detail, whose controls write: the freshness line in its room, and a
     // failed pairing's line in the part that is laid over the scroller,
     // which stands directly before it.
+    const room = <div class="freshness-room">{freshness}</div>, laidOver = <div class="laid-over">{failed}</div>;
     const overADetail = (
       <>
-        <div class="freshness-room">{freshness}</div>
-        <div class="laid-over">{failed}</div>
+        {room}
+        {laidOver}
       </>
     );
+    // An item's page (J116, John's ruling of 2026-12-02: "On an item page
+    // the tab bar is not drawn ... and the freshness state moves into the
+    // top bar as a dot and a word"): no room for the line is pinned under
+    // its bar, which holds the line's dot and word; the room is handed
+    // apart, for a side screen over the item.
+    if (route.name === "item" && typeof item === "function") return wholePane((under) => item(under, room), <>{laidOver}{band}</>);
     // A whole pane is handed the band with what is pinned, and its own sheet puts the band at its foot.
     if (whole !== null) return wholePane(whole, <>{overADetail}{band}</>);
     if (IN_DETAIL.includes(route.name)) return <Pane key="own-detail" which="detail" testid="detail" head={heading} pinned={overADetail} foot={band}>{detail}</Pane>;

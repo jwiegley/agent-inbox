@@ -409,6 +409,14 @@ const STREAMS = "**/v1/stream*";
 const SILENT_S = 720;
 export const SCANNER_SILENT = "Scanner silent " + String(SILENT_S / 60) + " min";
 
+// The freshness line's words, whole: the line's own text, or, where a bar
+// holds its dot and one word, on an item's page and a chat's in one column
+// (J116), the name it has there, which is the whole line.
+export async function freshnessWords(page: Page): Promise<string> {
+  const line = page.getByTestId("freshness");
+  return (await line.getAttribute("aria-label")) ?? (await line.textContent()) ?? "";
+}
+
 // The freshness line of `page` under one state of the connection, for a case
 // that reads what the line's own length does to a pane. A sync's health is
 // replaced by the first frame of the stream that follows it, so the stream's
@@ -423,6 +431,10 @@ export const SCANNER_SILENT = "Scanner silent " + String(SILENT_S / 60) + " min"
 //   which is awaited.
 // - `shorter()`: hera's own health again, and the two segments gone.
 // - `end()`: the stream is let through again, and the page is live.
+//
+// The line's words are read whole (`freshnessWords`): on an item's page and
+// a chat's in one column the line is its dot and one word in the bar (J116),
+// and its words are its name.
 export interface FreshnessStage { longer(): Promise<void>; shorter(): Promise<void>; end(): Promise<void> }
 export async function unheardFreshness(page: Page): Promise<FreshnessStage> {
   const line = page.getByTestId("freshness");
@@ -432,13 +444,13 @@ export async function unheardFreshness(page: Page): Promise<FreshnessStage> {
     await setVisibility(page, "hidden");
     await expect(line).toHaveAttribute("data-state", "hidden");
     await setVisibility(page, "visible");
-    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
+    await expect.poll(() => freshnessWords(page), { message: "the page syncs, and does not hear its stream", timeout: LIVE_WAIT_MS }).toMatch(/^Offline \u00B7 last synced /);
   };
   const shorter = async (): Promise<void> => {
     if (endSyncs !== null) await endSyncs();
     endSyncs = null;
     await syncedAnew();
-    await expect(line).not.toContainText(SCANNER_SILENT, { timeout: LIVE_WAIT_MS });
+    await expect.poll(() => freshnessWords(page), { timeout: LIVE_WAIT_MS }).not.toContain(SCANNER_SILENT);
   };
   await page.route(STREAMS, held);
   await syncedAnew();
@@ -452,7 +464,7 @@ export async function unheardFreshness(page: Page): Promise<FreshnessStage> {
         };
       });
       await syncedAnew();
-      await expect(line).toContainText(SCANNER_SILENT, { timeout: LIVE_WAIT_MS });
+      await expect.poll(() => freshnessWords(page), { timeout: LIVE_WAIT_MS }).toContain(SCANNER_SILENT);
     },
     shorter,
     end: async () => {

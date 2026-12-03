@@ -816,10 +816,12 @@ test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profil
 // context behind its button, where the panel flows from the pane's top, the notice's coming pushed the question
 // and every option down, its going let them up again, and so did a freshness line whose words wrapped. Task 17 laid
 // the notice over the top of the panel; since J95 it stands in the foot band, under the panel, whose room is there
-// always, and the freshness line keeps a row of one height, over which a line that wraps lies. In a window 479 px tall, dev-menu's question open: Chat about this is refused by
+// always, and the freshness line kept a row of one height, over which a line that wrapped lay. Since J116 (John's
+// ruling of 2026-12-02) an item's page has no such row: the line is its dot and one word in the bar's end, a
+// control of one size whatever the line says, and its words are its name. In a window 479 px tall, dev-menu's question open: Chat about this is refused by
 // the test in hera's own form, whose line the page shows as its passing notice for 2 s; and the page's syncs are
 // given a health that says the scanner silent and the notifications down, by which the freshness line gains two
-// segments and wraps. Every option is read before, while and after each line stands.
+// segments, in its name, and its control stands as it stood. Every option is read before, while and after each line stands.
 test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one pane, in which the lines stand over the item");
   openForm("dev-menu");
@@ -860,20 +862,24 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   expect(seen.responses("POST", "/chat").map((answer) => answer.status), "the one Chat, which the test refused").toEqual([CHAT_REFUSED.status]);
   await expect(item).toHaveAttribute("data-item", id);
 
-  // The freshness line: two segments more, and its words wrap. The page does not hear its stream throughout, which
-  // the item's bar says of itself in each of the three readings.
+  // The freshness line: two segments more, which the bar's control says in its name and draws none of, in the box
+  // it had. The page does not hear its stream throughout, which the item's bar says of itself in each of the three
+  // readings.
   const stage = await unheardFreshness(page);
   try {
     await expect(item).toHaveAttribute("data-item", id);
-    const short = await standsAtRest(page, OPTIONS);
+    const line = page.getByTestId("freshness");
+    await expect(line).toHaveText("Offline");
+    const short = await standsAtRest(page, OPTIONS), shortBox = await line.boundingBox();
     await stage.longer();
-    await expect(page.getByTestId("freshness")).toContainText(SCANNER_SILENT);
+    await expect(line).toHaveAttribute("aria-label", new RegExp(SCANNER_SILENT));
+    await expect(line, "the bar draws the line's first word and no more").toHaveText("Offline");
     const long = await standsAtRest(page, OPTIONS);
-    expect(long.freshnessHeight, "the line's words wrap: it is drawn taller than its one line, of " + JSON.stringify([short, long])).toBeGreaterThan(short.freshnessHeight);
+    expect([long.freshnessHeight, await line.boundingBox()], "the line's control stands as it stood with two segments more, of " + JSON.stringify([short, long])).toEqual([short.freshnessHeight, shortBox]);
     expect(movedSince(short, long), "the options that moved as the freshness line grew, from " + JSON.stringify(short)).toEqual([]);
     await stage.shorter();
     const again = await standsAtRest(page, OPTIONS);
-    expect(again.freshnessHeight, "the line is one line again").toBe(short.freshnessHeight);
+    expect([again.freshnessHeight, await line.boundingBox()], "and with the two gone").toEqual([short.freshnessHeight, shortBox]);
     expect(movedSince(short, again), "the options that moved as the freshness line shrank, from " + JSON.stringify(short)).toEqual([]);
   } finally {
     await stage.end();

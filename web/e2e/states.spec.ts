@@ -456,9 +456,12 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   // In the project's own window, 844 tall, the poll of three short options fits: its panel is pinned under what scrolls.
   await expect(item).not.toHaveAttribute("data-flow", "true");
   expect(await item.evaluate((root) => root.querySelector(":scope > .panel") !== null), "an item that fits keeps its panel pinned").toBe(true);
-  // A phone's window with its browser's bars, 664 tall: the same poll fits no longer, and the screen follows the window by itself.
-  await page.setViewportSize({ width: 390, height: 664 });
+  // A window too short for it, 560 tall: the same poll fits no longer, and the screen follows the window by itself. It did so at 664 until J116 (John's
+  // ruling of 2026-12-02), since which an item's page has no navigation under it and no room for the freshness line under its bar, and what they took is
+  // the item's. Then a phone's window with its browser's bars, 664 tall, John's own of 2026-11-30, in which the long item is read.
+  await page.setViewportSize({ width: 390, height: 560 });
   await expect(item).toHaveAttribute("data-flow", "true");
+  await page.setViewportSize({ width: 390, height: 664 });
   await page.waitForTimeout(HAND_MS);
   await item.locator('[data-testid="option"][data-key="2"]').tap();
   await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: ACT_WAIT_MS });
@@ -494,8 +497,8 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   expect(top.lines, "the question runs to six lines or so").toBeGreaterThanOrEqual(5);
   expect([top.headWhole, top.askWhole], "the header and the whole question read from the top, over the strip: " + JSON.stringify(top)).toEqual([true, true]);
   expect(top.order, "the header, the question, each option and what is under them, one under another").toEqual([...top.order].sort((a, b) => a - b));
-  // The strip takes no room over the item: what scrolls begins right under the freshness line's room and ends above the foot band, the
-  // pane's last part, in which the strip stands.
+  // The strip takes no room over the item: what scrolls begins right under the bar, where an item's page in one column has no room for the
+  // freshness line (J116), and ends above the foot band, the pane's last part, in which the strip stands.
   expect([top.stripInBand, Math.abs(top.scrollerTop - top.roomTop) <= 1], "the strip stands in the band at the pane's foot: " + JSON.stringify(top)).toEqual([true, true]);
   expect(rem).toBeGreaterThan(0);
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";

@@ -24,8 +24,25 @@ export function secondProfile(fresh: BrowserContext): Promise<{ page: Page; devi
   return pairIn(fresh, uniqueName("pw2"));
 }
 
-// A root opened as John opens it: its entry of the navigation is pressed, and its screen awaited.
+// The most pages of an item's or a chat's that stand one over another before a root's: a chat opened from an item, over that item.
+const PUSHED_MOST = 3;
+
+// Which page of an item's or a chat's is in front of `page`, by its screen and its item; empty where neither is.
+function pushedInFront(page: Page): Promise<string> {
+  return page.evaluate(() => [...document.querySelectorAll('[data-testid="chat"], [data-testid="item"]')]
+    .map((screen) => (screen.getAttribute("data-testid") ?? "") + " " + (screen.getAttribute("data-item") ?? "")).join(", "));
+}
+
+// A root opened as John opens it: its entry of the navigation is pressed, and its screen awaited. On an item's page and a chat's in one column the navigation is not
+// drawn (J116): there he goes back first, by the page's own Back, a chat's and then that of the item it was opened over, to where the navigation is, and presses the
+// entry there.
 async function openRoot(page: Page, entry: string, screen: string): Promise<void> {
+  const app = page.getByTestId("app");
+  for (let pages = 0; pages < PUSHED_MOST && await app.getAttribute("data-pushed") === "true"; pages += 1) {
+    const front = await pushedInFront(page);
+    await page.getByTestId("item-back").or(page.getByTestId("chat-back")).click({ timeout: ACT_WAIT_MS });
+    await expect.poll(() => pushedInFront(page), { message: "the page went back from " + front, timeout: ACT_WAIT_MS }).not.toBe(front);
+  }
   await page.getByTestId(entry).click({ timeout: ACT_WAIT_MS });
   await expect(page.getByTestId(screen)).toBeVisible({ timeout: ACT_WAIT_MS });
 }

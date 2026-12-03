@@ -60,6 +60,7 @@ import { webRoot } from "./support/gateway";
 import {
   ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
+import { freshnessWords } from "./support/parity";
 import { addressPerMinute } from "./support/restart";
 import { cacheContents, untilControlled, workerState } from "./support/worker";
 
@@ -193,7 +194,7 @@ async function onTheSecondAlone(page: Page, second: Bundle): Promise<void> {
   await live(page);
   expect(await bundleOf(page)).toBe(second.bundle);
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-update", "current");
-  await expect(page.getByTestId("freshness")).not.toContainText(UPDATE_READY);
+  await expect.poll(() => freshnessWords(page)).not.toContain(UPDATE_READY);
   await expect.poll(() => cacheContents(page), { message: "the caches of the origin", timeout: WORKER_WAIT_MS }).toEqual([cacheOf(second.dir)]);
   await expect.poll(() => workerState(page), { message: "the page's worker", timeout: WORKER_WAIT_MS }).toEqual({ controlled: true, active: readEnv().origin + WORKER_SCRIPT, waiting: false });
 }
@@ -209,11 +210,12 @@ async function aWorkerWaits(page: Page): Promise<void> {
   expect(await sameWindow(page), "the page was not loaded again as the worker came to wait").toBe(true);
 }
 
-// The page reads that an update is ready, and has not been loaded again for it: its line says so, and its bundle is the first.
+// The page reads that an update is ready, and has not been loaded again for it: its line says so, and its bundle is the first. The line's words are read whole
+// (`freshnessWords`): on an item's page in one column the line is its dot and one word in the bar (J116), and says the rest in its name.
 async function readsUpdateReady(page: Page, within: number = ACT_WAIT_MS): Promise<void> {
   const line = page.getByTestId("freshness");
   await expect(line).toHaveAttribute("data-update", "ready", { timeout: within });
-  await expect(line).toContainText(UPDATE_READY);
+  await expect.poll(() => freshnessWords(page)).toContain(UPDATE_READY);
   expect(await bundleOf(page)).toBe(readEnv().bundle);
 }
 

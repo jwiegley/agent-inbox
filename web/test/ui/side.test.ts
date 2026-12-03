@@ -1239,7 +1239,8 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}");
     expect(shell).toContain("over={pushOver} side={side} onBack={back} onGone={toStream}");
     // An item's screen draws the side screen the page hands it in its own place, the pane's among them, and nothing of its own there.
-    expect(itemScreen).toContain('if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;');
+    // Around it the freshness line's room, which the item's own page does not draw (J116), and then what is pinned: what every other route hands a side screen.
+    expect(itemScreen).toContain('if (covering !== null) return <>{typeof props.side === "function" && props.side(<>{props.room}{props.pinned}</>)}</>;');
     expect(itemScreen).not.toContain("L.close");
   });
 });
@@ -1818,6 +1819,11 @@ describe("the inspector (S11; the design, section 8)", () => {
     };
     expect(bar({ inspector: InspectorToggle({ on: true, onToggle: nothing }) })).toEqual(["inspector-toggle", "item-pane", "item-prev", "item-next", "item-menu"]);
     expect([bar({}), bar({ inspector: false })]).toEqual([["item-pane", "item-prev", "item-next", "item-menu"], ["item-pane", "item-prev", "item-next", "item-menu"]]);
+    // The freshness line's dot and word (J116), which the page hands the bar in one column, stand first among the actions, at the start of the bar's end.
+    const status = h("a", { "data-testid": "freshness" });
+    expect(bar({ status })).toEqual(["freshness", "item-pane", "item-prev", "item-next", "item-menu"]);
+    expect(bar({ status, inspector: InspectorToggle({ on: true, onToggle: nothing }) })).toEqual(["freshness", "inspector-toggle", "item-pane", "item-prev", "item-next", "item-menu"]);
+    expect(bar({ status: false })).toEqual(["item-pane", "item-prev", "item-next", "item-menu"]);
   });
 });
 
@@ -1896,7 +1902,7 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     // The button is drawn only where the inspector is offered, once, and handed to the item's screen and to the frame.
     expect(shell).toContain("const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;");
     expect(shell.match(/<InspectorToggle /g)).toHaveLength(1);
-    expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} single={layout.value === \"one\"} />");
+    expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} single={single} />");
     // The pane is drawn while core says so, of the item the detail shows or else the stream's selected row's, as the session holds it.
     expect(shell).toContain("const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);");
     // The item the detail shows is known in the drawing that opens it (inFrontOf of ui/keys.ts, held by keys.test.ts: W7's Task 16), of what the item's screen said of
@@ -1910,12 +1916,13 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(itemScreen).toContain("page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });");
     expect(shell).toContain("onSelected={(itemId) => {\n        selected.value = itemId;\n      }} />");
     expect(streamScreen).toContain("telling.current?.(selectedId);\n  }, [selectedId]);\n  useEffect(() => () => telling.current?.(null), []);");
-    // The button reaches the item's bar, and a chat's through its screen and its region.
-    expect(itemScreen).toContain("busy={holds} onAct={act} inspector={props.inspector} />");
-    expect(itemScreen).toContain("push={props.push} over={props.over} inspector={props.inspector}\n");
-    expect(chatScreen).toContain("onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}");
-    expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} menuOpen={props.menuOpen} "
-      + "onMenu={props.onMenu}");
+    // The button reaches the item's bar, and a chat's through its screen and its region; and beside it, by the same way, the freshness line's dot and word, which the
+    // page draws in one column (J116), where it offers no inspector.
+    expect(itemScreen).toContain("busy={holds} onAct={act} inspector={props.inspector} status={props.status} />");
+    expect(itemScreen).toContain("push={props.push} over={props.over} inspector={props.inspector} status={props.status}\n");
+    expect(chatScreen).toContain("onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} pinned={props.pinned}");
+    expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} "
+      + "menuOpen={props.menuOpen}\n        onMenu={props.onMenu}");
   });
 });
 
