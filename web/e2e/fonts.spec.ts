@@ -70,6 +70,22 @@ function tenZeros(page: Page): Promise<number> {
   });
 }
 
+// The width, in em, of ten letters m set as the page's own text at each of three weights. The bundled file is one
+// variable face, so a weight between two others is drawn between them; a family of separate faces has no 600, and
+// draws it as its 700.
+function tenLettersByWeight(page: Page): Promise<number[]> {
+  return page.evaluate(() => [400, 600, 700].map((weight) => {
+    const probe = document.createElement("span");
+    probe.textContent = "mmmmmmmmmm";
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.setProperty("font-weight", String(weight));
+    (document.getElementById("app") ?? document.body).append(probe);
+    const em = probe.getBoundingClientRect().width / parseFloat(getComputedStyle(probe).fontSize);
+    probe.remove();
+    return em;
+  }));
+}
+
 // What the page knows of the bundled face: the root's mark, the first family its text is asked in (an engine writes
 // the name with quotes or without), and the face's own status.
 function face(page: Page, family: string): Promise<{ mark: string | null; asked: string; status: string[]; checked: boolean }> {
@@ -131,6 +147,10 @@ test("theBundledFaceIsServedUnderThePolicyAndThePageIsDrawnInItFromItsFirstFrame
   expect(known.status).toEqual(["loaded"]);
   expect(known.checked).toBe(true);
   expect(Math.abs(await tenZeros(page) - TEN_ZEROS_EM)).toBeLessThan(NEAR);
+  // And the one file answers for every weight: 600 is drawn wider than 400 and narrower than 700.
+  const [regular, semibold, bold] = await tenLettersByWeight(page);
+  expect(semibold).toBeGreaterThan(Number(regular) + NEAR);
+  expect(bold).toBeGreaterThan(Number(semibold) + NEAR);
 
   // Nothing moved after the first drawing: every box stands where it stood, and the engine reported no shift.
   await page.waitForTimeout(1_500);
@@ -166,6 +186,9 @@ test("aFaceThatComesLateIsNotDrawnOnThatLoadAndNothingMovesWhenItComes", async (
   expect(before.status).toEqual([browserName === "webkit" ? "error" : "loading"]);
   const zeros = await tenZeros(page);
   expect(Math.abs(zeros - TEN_ZEROS_EM)).toBeGreaterThan(0.1);
+  const [regular, semibold, bold] = await tenLettersByWeight(page);                    // the fallback's two local faces: 600 is its 700
+  expect(semibold).toBeGreaterThan(Number(regular) + NEAR);
+  expect(bold).toBe(semibold);
   const first = await boxes(page);
 
   // The face arrives. Chromium takes it, and it is loaded; WebKit gave it up before, and Firefox gives it up as
