@@ -575,13 +575,19 @@ export class StableStream {
   // Whether the row `last`, drawn whole, would be drawn of `item` in another shape now, with another title or other
   // words, other options, or its marks' line come or gone, and offers answers, as it stood or as it would be drawn:
   // a row that comes to offer answers is a new row as much as one that offers others. A row whose text is on its
-  // way, before or now, is the same row meanwhile; and one that offers no answer, before and now, reads its new
-  // words where it stands, in the box it had (`held`).
+  // way is the same row meanwhile, and one whose text comes back into the box it had; one that was never drawn
+  // whole is a new row once it is. A row that offers no answer, before and now, reads its new words where it
+  // stands, in the box it had (`held`).
   #asksOtherwise(last: ItemSlot, item: Item, input: StableInput): boolean {
-    if (!last.whole || !input.ready(item)) return false;
+    if (!input.ready(item)) return false;
     const from = input.shown(item);
     // A Positron item whose text is away is drawn of its first line alone: the same row, without its text.
     if (from.withheld) return false;
+    // A row that stands without its text, and whose text has come. Where it was drawn whole before, as before a purge, the screen kept its box
+    // (`#boxes`; keptBox.ts) and the text comes into it. Where it never was, drawn of its first line alone once its text had been waited for
+    // (READY_WAIT_MS), it has no box to keep: whole, it would be taller where it stands by its line and its answers, and every row under it
+    // would move. It stands as it was, and its whole row is at the end.
+    if (!last.whole) return !this.#boxes.has(item.id);
     const actions = rowActions(from, input.local, input.fullSwipe, last.grouped);
     if (!offersAnswers(last.actions) && !offersAnswers(actions)) return false;
     return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), actions) !== last.shape;
