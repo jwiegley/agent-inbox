@@ -180,7 +180,10 @@ import type { SessionChatOpened } from "../chat/sessionChat";
 import { servedDigestDiffers } from "../digest";
 import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
+import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
+import { deviceCanAct } from "../item/canAct";
+import { submitOnly } from "../stream/submits";
 import { heldChatReturns } from "../item/escapeAction";
 import type { HeldChatReturn } from "../item/escapeAction";
 import { HistoryModel } from "../history/model";
@@ -225,6 +228,9 @@ import type { Health } from "../wire/health";
 import { isTag, newUuid } from "../wire/ids";
 import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
+
+// How long the session remembers a review it submitted by itself: one that comes back open within it was undone or not delivered, and is listed.
+const AUTO_SUBMIT_MEMORY_MS = 60_000;
 import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
 import { ItemReads, herasWait, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
@@ -698,6 +704,7 @@ export class InboxSession {
         this.synced.set(false);
       }
       this.#refresh();
+      this.#autoSubmit();
       this.flow.itemsChanged(this.#watched(), change.serverTime);
       this.flow.holdsChanged(change.holds, change.serverTime);
       if (this.#state === "live" && this.#visible) this.#flush();
@@ -1279,6 +1286,7 @@ export class InboxSession {
       this.#idle.noteInput(this.#now());
       this.#idled = false;
       this.timing.resumed();
+      this.#autoSubmit();
       this.#tellShows();
     } else {
       this.timing.paused();
@@ -1796,6 +1804,54 @@ export class InboxSession {
     this.#fed = { items, counts, health: this.#health, local };
     this.stream.update(items, counts, this.#health, local);
     this.#rowsChanged();
+    this.#autoSubmit();
+  }
+
+  // The reviews this session submitted by itself, by id: the digest hera served each with, and when.
+  readonly #autoSubmitted = new Map<string, { digest: string; at: number }>();
+  // The ids whose submit is being made now.
+  readonly #autoSubmitting = new Set<string>();
+
+  // Submits each review whose one button is Submit answers, for him
+  // (stream/submits.ts): once the device holds all it needs to answer it, a
+  // Positron item's text among it; while hera is heard and the page is
+  // shown, so that of his devices the one he is at makes the answer; by the
+  // flow, as his own tap on its button would, so that the strip says it and
+  // offers its Undo. One that comes back open with the digest it was
+  // submitted with, within a minute, was undone or not delivered: it is a row
+  // from then on, and so is one the flow refused.
+  #autoSubmit(): void {
+    if (this.#closed || this.#state !== "live" || !this.#visible) return;
+    const marks = this.flow.marks.get(), now = this.#now();
+    for (const [id, made] of this.#autoSubmitted) if (now - made.at > AUTO_SUBMIT_MEMORY_MS) this.#autoSubmitted.delete(id);
+    let listed = false;
+    for (const stored of this.stream.submits) {
+      const id = stored.id;
+      if (this.#autoSubmitting.has(id) || marks.sending.has(id) || marks.queued.has(id)) continue;
+      const copy = this.rowCopies.get().get(id);
+      const item = copy !== undefined && copy.rev >= stored.rev && !copy.withheld ? copy : stored;
+      const key = submitOnly(item);
+      if (key === null || !deviceCanAct(item)) continue;
+      if (this.#autoSubmitted.get(id)?.digest === item.display_digest) {
+        this.stream.unsubmitted.add(id);
+        listed = true;
+        continue;
+      }
+      this.#autoSubmitting.add(id);
+      this.#autoSubmitted.set(id, { digest: item.display_digest, at: now });
+      const fail = (): void => {
+        this.stream.unsubmitted.add(id);
+        this.#fed = null;
+        this.#refresh();
+      };
+      void this.flow.answer(new ItemCopies().show(item), key, null, "screen")
+        .then((result) => { if (result.type === "refused" || result.type === "uncertain") fail(); }, fail)
+        .finally(() => this.#autoSubmitting.delete(id));
+    }
+    if (listed) {
+      this.#fed = null;
+      this.#refresh();
+    }
   }
 
   // Sends the outbox's due entries through the flow, one flush at a time:
@@ -1992,7 +2048,8 @@ export class InboxSession {
   // John was on (the acceptance run of 2026-11-30: hera's 429 to an item
   // read whole). Its later versions are read once its row is on screen.
   #drawnRows(): Item[] {
-    const visible = this.#rows.visible, rows = this.stream.rows;
+    // A review the session submits by itself is read whole like a row on screen: a Positron one is answered only once its text has come.
+    const visible = new Set([...this.#rows.visible, ...this.stream.submits.map((item) => item.id)]), rows = [...this.stream.submits, ...this.stream.rows];
     if (!this.#rowsAtOnce) return rows.filter((item) => visible.has(item.id));
     const behind = [...rows.filter((item) => !visible.has(item.id)), ...this.history.view.get().days.flatMap((day) => day.items)]
       .filter((item) => !visible.has(item.id) && !this.#askedBehind.has(item.id));
@@ -2049,7 +2106,10 @@ export class InboxSession {
       }
       const copies = this.#rows.received(request, held);
       for (const id of request.ids) if (markedSince(id)) this.#rows.unsettle(id);
-      if (copies.size > 0) this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
+      if (copies.size > 0) {
+        this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
+        this.#autoSubmit();
+      }
       // More rows than one read takes: the next goes once the reads' pace allows, and not only at the next tick.
       if (this.#rows.owes(this.#drawnRows(), this.rowCopies.get())) this.#setTimeout(() => this.#rowsChanged(), ROW_FETCH_PACE_MS);
     })();

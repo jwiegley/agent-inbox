@@ -23,6 +23,7 @@ import * as L from "../lines";
 import { Cell } from "../observe";
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
+import { submitOnly } from "./submits";
 import type { Counts } from "../wire/sync";
 import { filterLabel, filterMatches } from "./filter";
 import type { StreamFilter } from "./filter";
@@ -92,6 +93,8 @@ interface Arranged {
   counts: Counts | null;
   // The ids of the items whose `stream` is not null, the ones being sent among them.
   members: ReadonlySet<string>;
+  // The items the Inbox does not list because the session submits them by itself (submits.ts).
+  submits: Item[];
 }
 
 // A section's rows, each section's own list.
@@ -99,7 +102,7 @@ function emptySections(): Record<Section, StreamRow[]> {
   return { questions: [], chats: [], notices: [] };
 }
 
-const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>() };
+const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [] };
 
 // Newest `since` first, then by id (J82, and again J94 of 2026-12-01, which
 // turned back J91's oldest first): what was asked last stands first in its
@@ -118,7 +121,7 @@ function byNewestThenId(a: Item, b: Item): number {
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
 // any, those of both runs as one.
-function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): Arranged {
+function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   // John's word of 2026-12-03 (J123): "I should never see entries in the inbox that I cannot interact with, unless
@@ -133,7 +136,10 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // a steward or a conductor asks or says is a row: by its asker or by its source, a question of theirs too, which
   // an hour before he had kept (J131).
   const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null || item.source === "conductor" || item.source === "steward";
-  const inStream = items.filter((item) => item.stream !== null && !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
+  const answerable = items.filter((item) => item.stream !== null && !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
+  // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed.
+  const submits = answerable.filter((item) => submitOnly(item) !== null && !unsubmitted.has(item.id));
+  const inStream = answerable.filter((item) => !submits.includes(item));
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
   const notSent = local.notSent.blocking + local.notSent.rest;
 
@@ -149,7 +155,7 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
     return rows;
   };
 
-  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)) };
+  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits };
 }
 
 // The items the rows stand for, in order, each group's in its place; the outbox's row stands for none.
@@ -210,6 +216,14 @@ export class StreamModel {
   // still in the stream. Nothing is drawn from it.
   readonly #departures = new Map<string, number>();
 
+  // The ids of the reviews the session could not submit by itself, or whose submit he undid: they are rows, with their button (submits.ts).
+  readonly unsubmitted = new Set<string>();
+
+  // The items of the newest update that are no rows because the session submits them by itself.
+  get submits(): Item[] {
+    return this.#latest.submits;
+  }
+
   // `now` is the clock, in milliseconds, which the filter's idle time is read by.
   constructor(now: () => number) {
     this.#now = now;
@@ -221,7 +235,7 @@ export class StreamModel {
   // drawn.
   update(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): void {
     const wasShown = this.orderedIds;
-    const latest = arrange(items, counts, health, local);
+    const latest = arrange(items, counts, health, local, this.unsubmitted);
     this.#latest = latest;
     this.#generation += 1;
     for (const [id, left] of this.#departures)

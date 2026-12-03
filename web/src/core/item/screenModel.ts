@@ -167,6 +167,7 @@ import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
 import { endOfStream, openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
+import { submitOnly } from "../stream/submits";
 import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
@@ -455,7 +456,12 @@ export class ItemScreenModel {
     if (id !== null) this.#closedOut = false;
     if (item !== null) {
       let version = this.#copies.show(item);
-      if (this.#steppedOn(item, version.item)) {
+      if (this.#steppedOn(item, version.item) && submitOnly(item) !== null && !this.#session.stream.unsubmitted.has(item.id)) {
+        // The form's last step is its review with Submit answers alone, which the session submits for him (stream/submits.ts): it is
+        // not drawn, and the screen goes on as from an answer. The step he answered stands until then.
+        const gone = item.id;
+        queueMicrotask(() => { if (!this.#closed) this.#passOn(gone); });
+      } else if (this.#steppedOn(item, version.item)) {
         // The form's next step, which his own tap brought: it is the version on screen from now on, and is timed as a question of its own.
         version = this.#copies.takeNewVersion(item);
         this.#stepping = null;
