@@ -30,6 +30,16 @@ describe("the bundle hera's build list names (9.3)", () => {
       expect(await servedBundle(answering(status, body).ask, ORIGIN), String(status) + " " + body).toBeNull();
   });
 
+  it("aLookIsGivenUpByTheSignalItIsHandedAndIsThenNoBundle", async () => {
+    const { ask, asked } = answering(200, JSON.stringify({ bundle: BUNDLE, files: [] }));
+    const look = new AbortController();
+    await servedBundle(ask, ORIGIN, look.signal);
+    expect(asked).toEqual([[ORIGIN + "/build.json", { cache: "no-store", credentials: "omit", signal: look.signal }]]);
+    // The browser's fetch rejects a request that was given up: no bundle, and nothing rejected here.
+    look.abort();
+    expect(await servedBundle((_input, init) => (init?.signal?.aborted === true ? Promise.reject(new DOMException("aborted", "AbortError")) : Promise.reject(new Error("asked"))), ORIGIN, look.signal)).toBeNull();
+  });
+
   it("a look that hera does not answer is no bundle, and rejects with nothing", async () => {
     expect(await servedBundle(() => Promise.reject(new TypeError("Failed to fetch")), ORIGIN)).toBeNull();
     expect(await servedBundle(() => {

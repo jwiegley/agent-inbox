@@ -14,10 +14,11 @@ const BUILD_LIST = "/build.json";
 // The bundle that hera's build list names now; null where hera gave no
 // answer, another answer than a 200, a list that could not be read, or one
 // that names no bundle id. `ask` is the page's fetch, called past what the
-// browser kept of an earlier answer. It never rejects.
-export async function servedBundle(ask: (input: string, init?: RequestInit) => Promise<Response>, origin: string): Promise<string | null> {
+// browser kept of an earlier answer. `signal`, where it is given, gives the
+// look up: a look that was given up is no bundle. It never rejects.
+export async function servedBundle(ask: (input: string, init?: RequestInit) => Promise<Response>, origin: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const answer = await ask(origin + BUILD_LIST, { cache: "no-store", credentials: "omit" });
+    const answer = await ask(origin + BUILD_LIST, signal === undefined ? { cache: "no-store", credentials: "omit" } : { cache: "no-store", credentials: "omit", signal });
     if (answer.status !== 200) return null;
     const list: unknown = await answer.json();
     const bundle: unknown = typeof list === "object" && list !== null && "bundle" in list ? list.bundle : null;

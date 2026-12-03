@@ -50,7 +50,7 @@ import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
 import { startPair, uniqueName } from "./support/gateway";
 import { fits } from "./support/look";
-import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, SETTLE_MS, setVisibility, shownAtHisHand, stopClock, watch } from "./support/page";
+import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, putAway, SETTLE_MS, setVisibility, shownAtHisHand, stopClock, watch } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness } from "./support/parity";
 
@@ -498,8 +498,7 @@ test("reloadsComingMovesNoAcknowledge", async ({ page, fresh }) => {
   expect(Object.keys(before.boxes), "the one Acknowledge, of " + JSON.stringify(before)).toEqual(["alarm-ack"]);
   try {
     // The second bundle is served while the page is away, and its sync names it: Health offers Reload, and the alarm stands as it stood.
-    await setVisibility(page, "hidden");
-    await expect(line).toHaveAttribute("data-state", "hidden");
+    await putAway(page);
     await serveBundle(second.dir);
     // Shown under his pointer: with no input of his the page would be loaded again for the bundle in the moment after the showing (2026-12-03).
     await shownAtHisHand(page);
