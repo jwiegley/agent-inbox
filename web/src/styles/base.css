@@ -696,7 +696,7 @@ time {
   gap: var(--s-2);
   width: 2.75rem;
   padding: 0;
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
 }
 
 .freshness--bar > .freshness-seg {
