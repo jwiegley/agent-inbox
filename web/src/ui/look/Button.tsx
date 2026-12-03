@@ -49,6 +49,10 @@ export interface ButtonProps {
   name?: string;
   // `button` unless given.
   type?: "button" | "submit";
+  // What the button is to a menu (look/menuKeys.ts): an item of one, which
+  // says so and takes the focus by the menu's keys and by no Tab; or the
+  // control that opens one, which says that a menu is what it opens.
+  menu?: "item" | "opener";
   disabled?: boolean;
   // A write the button started is under way, true: it is disabled, says it
   // is busy, and is drawn at half strength. Or the button only waits its
@@ -97,6 +101,9 @@ export function Button(props: ButtonProps): VNode {
   const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> = {
     ...dataAttributes(props),
     "type": props.type ?? "button",
+    "role": props.menu === "item" ? "menuitem" : undefined,
+    "tabindex": props.menu === "item" ? -1 : undefined,
+    "aria-haspopup": props.menu === "opener" ? "menu" : undefined,
     "class": ["btn", ...variants.map((variant) => "btn--" + variant)].join(" "),
     "disabled": stopped ? true : undefined,
     "aria-busy": waits ? "true" : undefined,

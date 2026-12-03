@@ -58,11 +58,11 @@ export function ChatBar({ title, tag, onBack, onPane, inspector, menuOpen, onMen
         <a class="btn btn--icon btn--quiet" data-testid="chat-new-window" href={routePath({ name: "item", tag })} target="_blank" rel="noopener" aria-label={newWindow}>
           <Icon name="window" />
         </a>
-        <Button variants={["icon", "quiet"]} icon="more" name={L.more} testid="chat-more" expanded={menuOpen} onClick={onMenu} />
+        <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="chat-more" expanded={menuOpen} onClick={onMenu} />
       </div>
       {menuOpen && (
-        <div class="menu" role="group" aria-label={L.more}>
-          <Button variants={["row"]} testid="chat-menu-copy" data={{ focus: "true" }} onClick={onCopyId}>{L.copyIdAction}</Button>
+        <div class="menu" role="menu" aria-label={L.more}>
+          <Button variants={["row"]} menu="item" testid="chat-menu-copy" data={{ focus: "true" }} onClick={onCopyId}>{L.copyIdAction}</Button>
         </div>
       )}
     </header>

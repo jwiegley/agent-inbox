@@ -5,7 +5,9 @@
 // the screen's, which is handed each press with its click's own count. It is the look's panel, and where it stands is its row's to
 // say (stream.css). It is a function of its props and keeps nothing. Which
 // of its items takes the focus as it opens is said here (menuFocus): the
-// first that starts no write.
+// first that starts no write. It is a menu to a reader of the page, and its
+// items a menu's: it moves by the arrows, Home and End, and Tab leaves it
+// (look/menuKeys.ts; the polish wave's audit 2, row 9).
 //
 // A chat's Done for now is an item of its row's menu, a write as Mark read
 // is (S5.6; C3.4): it waits with the row's writes, and never takes the focus
@@ -98,13 +100,13 @@ export interface RowMenuProps {
 export function RowMenu({ actions, busy, onAct }: RowMenuProps): VNode {
   const focus = menuFocus(actions);
   return (
-    <div class="menu" role="group" aria-label={more} data-testid="row-menu">
+    <div class="menu" role="menu" aria-label={more} data-testid="row-menu">
       {actions.map((action) => {
         const code = actionCode(action);
         // The item that takes the focus as the menu opens says so, for the screen that puts the focus there.
         const data: Readonly<Record<string, string>> = code === focus ? { action: code, focus: "true" } : { action: code };
         return (
-          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={data} busy={startsWrite(action) && busy} onClick={(event) => onAct(action, event.detail)}>
+          <Button key={code} variants={["row"]} menu="item" icon={actionIcon(action)} testid="menu-item" data={data} busy={startsWrite(action) && busy} onClick={(event) => onAct(action, event.detail)}>
             {rowActionName(action)}
           </Button>
         );

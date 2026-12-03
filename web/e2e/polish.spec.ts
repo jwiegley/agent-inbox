@@ -8,6 +8,10 @@
 //   its field and let go over the scrim.
 // - Audit 2, row 7: a control that cannot be pressed names a line that says
 //   why, drawn beside it, and that line's coming and going move nothing.
+// - Audit 2, row 9: a menu moves by Up, Down, Home and End, which reach
+//   neither the list nor the page's own keys; Tab leaves and shuts it; and
+//   Escape gives the focus back to the control that opened it, the row's
+//   More for a menu a right click opened.
 //
 // The run has one fleet, which the projects use one after another: each test
 // that needs a question asks for it first (`openForm`), and ends with
@@ -19,7 +23,7 @@ import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, itemWrites, join, longStream, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
+import { HAND_MS, itemWrites, join, LIST_SETTLE_MS, longStream, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowOf, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 
 // What a test types into a Reply that it never sends.
 const TYPED = "Kept in the sheet";
@@ -172,6 +176,110 @@ test("theLetterSheetsSendSaysWhyItCannotBePressedAndALetterMovesNothing", async 
     for (const [at, was] of stood.entries()) expect(Math.abs((stands[at] ?? 0) - was), "a letter chosen moved what stood at " + String(was) + " to " + String(stands[at])).toBeLessThanOrEqual(STILL_PX);
     await page.getByTestId("sheet-cancel").click();
     await expect(sheet).toHaveCount(0);
+    expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+  } finally {
+    await end();
+  }
+});
+
+// Audit 2, row 9 (`menuKeys` and `menuMove` of src/ui/look/menuKeys.ts), with a keyboard, on a device of the test's
+// own with three notices joined to its syncs. A row's menu, opened by its More, is a menu to a reader of the page.
+// Down, Up, Home and End move the focus among its items, round the ends, and none of them scrolls the list, selects
+// another row or opens anything; J, a key of the page's own, does nothing under the menu, as before. Tab leaves
+// the menu, which shuts, the focus on what follows it. Escape shuts it and gives the focus back to More; and so
+// for a menu a right click opened, whose opener is the row's More. The item's bar's menu moves the same way.
+// Nothing is written to any item.
+test("aMenuMovesByItsKeysAndShutsWhenTheFocusLeavesIt", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("menu-keys"));
+  const end = await longStream(page, NOTICES);
+  try {
+    await openStream(page);
+    const row = rowOf(page, "page:" + "2".padStart(32, "0")), more = row.getByTestId("row-more"), menu = page.getByTestId("row-menu"), items = menu.getByTestId("menu-item");
+    await expect(row).toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS);
+    await row.scrollIntoViewIfNeeded();
+    // Which of the menu's items has the focus, by its place; -1 while none has. And what the page shows besides: how far the list is scrolled, which row is selected, and which item's screen stands.
+    const focused = (): Promise<number> => items.evaluateAll((all) => all.findIndex((one) => one === document.activeElement));
+    const around = (): Promise<{ scrolled: number; selected: string[]; item: string | null; path: string }> => page.evaluate(() => ({
+      scrolled: document.querySelector('[data-testid="stream"]')?.closest(".scroll")?.scrollTop ?? -1,
+      selected: [...document.querySelectorAll('[data-testid="row"][data-selected="true"]')].map((one) => one.getAttribute("data-item") ?? ""),
+      item: document.querySelector('[data-testid="item"]')?.getAttribute("data-item") ?? null, path: location.pathname,
+    }));
+
+    await row.hover();
+    await more.click();
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute("role", "menu");
+    await expect(more).toHaveAttribute("aria-haspopup", "menu");
+    const count = await items.count();
+    expect(count, "the items of a notice's menu").toBeGreaterThanOrEqual(2);
+    expect(await items.evaluateAll((all) => all.map((one) => [one.getAttribute("role"), one.getAttribute("tabindex")])), "each item is a menu's, and no Tab's").toEqual(Array.from({ length: count }, () => ["menuitem", "-1"]));
+    await expect.poll(focused, "the menu takes the focus as it opens").toBeGreaterThanOrEqual(0);
+    const stood = await around();
+
+    // Home, End, and the arrows round both ends.
+    await page.keyboard.press("Home");
+    expect(await focused()).toBe(0);
+    await page.keyboard.press("ArrowUp");
+    expect(await focused(), "Up from the first item is the last").toBe(count - 1);
+    await page.keyboard.press("ArrowDown");
+    expect(await focused(), "Down from the last item is the first").toBe(0);
+    await page.keyboard.press("ArrowDown");
+    expect(await focused()).toBe(1);
+    await page.keyboard.press("End");
+    expect(await focused()).toBe(count - 1);
+    // A key of the page's own, under the menu.
+    await page.keyboard.press("j");
+    await page.waitForTimeout(HAND_MS);
+    await expect(menu).toBeVisible();
+    expect(await focused()).toBe(count - 1);
+    expect(await around(), "the menu's keys moved nothing of the page").toEqual(stood);
+
+    // Tab leaves the menu, which shuts; the focus is on a control of the page, and in no menu.
+    await page.keyboard.press("Tab");
+    await expect(menu).toHaveCount(0);
+    expect(await page.evaluate(() => {
+      const active = document.activeElement;
+      return active !== null && active !== document.body && active.closest(".menu") === null;
+    }), "after Tab the focus stands on a control outside the menu").toBe(true);
+
+    // Escape gives the focus back to More.
+    await row.hover();
+    await more.click();
+    await expect(menu).toBeVisible();
+    await expect.poll(focused).toBeGreaterThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(more, "the control that opened the menu has the focus again").toBeFocused();
+
+    // A menu a right click opened: its opener is the row's More.
+    await row.getByTestId("row-open").click({ button: "right", position: ROW_START });
+    await expect(menu).toBeVisible();
+    await expect.poll(focused).toBeGreaterThanOrEqual(0);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(more, "the row's More has the focus after a menu a right click opened").toBeFocused();
+
+    // The item's bar's menu: the same keys, and Escape back to its More.
+    await open(page, row, "notice");
+    const itemMore = page.getByTestId("item-menu"), entries = page.locator('.item > .bar > .menu [role="menuitem"]:not(:disabled)');
+    await itemMore.click();
+    await expect(page.locator(".item > .bar > .menu")).toHaveAttribute("role", "menu");
+    const onEntry = (): Promise<number> => entries.evaluateAll((all) => all.findIndex((one) => one === document.activeElement));
+    await expect.poll(onEntry).toBeGreaterThanOrEqual(0);
+    const entryCount = await entries.count();
+    await page.keyboard.press("Home");
+    expect(await onEntry()).toBe(0);
+    await page.keyboard.press("End");
+    expect(await onEntry()).toBe(entryCount - 1);
+    await page.keyboard.press("ArrowDown");
+    expect(await onEntry()).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".item > .bar > .menu")).toHaveCount(0);
+    await expect(itemMore).toBeFocused();
     expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
   } finally {
     await end();

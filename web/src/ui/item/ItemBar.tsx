@@ -124,12 +124,12 @@ export function ItemBar(props: ItemBarProps): VNode {
         {props.onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="item-pane" onClick={props.onPane} />}
         <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" onClick={props.onPrevious} />
         <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} describedBy={props.onNext === null ? props.idleReason : undefined} onClick={props.onNext ?? undefined} />
-        <Button variants={["icon", "quiet"]} icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} disabled={props.menu.length === 0} describedBy={props.menu.length === 0 ? props.idleReason : undefined} onClick={props.onMenu} />
+        <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} disabled={props.menu.length === 0} describedBy={props.menu.length === 0 ? props.idleReason : undefined} onClick={props.onMenu} />
       </div>
       {props.menuOpen && props.menu.length > 0 && (
-        <div class="menu" role="group" aria-label={L.more}>
+        <div class="menu" role="menu" aria-label={L.more}>
           {props.menu.map((entry) => (
-            <Button key={entry.act} variants={["row"]} testid={"menu-" + entry.act} data={entryData(entry, focus)} disabled={!entry.enabled}
+            <Button key={entry.act} variants={["row"]} menu="item" testid={"menu-" + entry.act} data={entryData(entry, focus)} disabled={!entry.enabled}
               busy={entry.act !== "copy" && props.busy} describedBy={!entry.enabled && entry.reason !== null ? MENU_REASON_ID : undefined} onClick={() => props.onAct(entry.act)}>
               {entry.name}
             </Button>

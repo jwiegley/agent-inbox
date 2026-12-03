@@ -153,6 +153,7 @@ import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { chatKey } from "../keys";
 import type { ChatTaker } from "../keys";
+import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import { ChatBar } from "./ChatBar";
 import { ChatBottom } from "./ChatBottom";
@@ -472,7 +473,12 @@ export function ChatScreen(props: ChatScreenProps): VNode {
       over.shutMenu();
     };
     document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    // The menu moves by its keys, and shuts when the focus leaves it (look/menuKeys.ts).
+    const unkeyed = menuKeys(root.current?.querySelector<HTMLElement>(".bar > .menu") ?? null, () => menuOpener.current, () => over.shutMenu());
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      unkeyed();
+    };
   }, [menuShown, over]);
   // More opens the menu, and shuts it; Copy id copies the chat's id, the menu shuts, and the page's notice says what became of the copy (J62).
   const toggleMenu = (event: MouseEvent): void => {

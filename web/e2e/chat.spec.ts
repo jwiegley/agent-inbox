@@ -1194,7 +1194,8 @@ test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, 
   // More opens the menu: its one entry, in view and with the focus, and nothing that marks the chat as no question.
   await more.click();
   await expect(more).toHaveAttribute("aria-expanded", "true");
-  await expect(menu.getByRole("button")).toHaveText(["Copy id"]);
+  // Its entries are a menu's items to a reader of the page (the polish wave's audit 2, row 9).
+  await expect(menu.getByRole("menuitem")).toHaveText(["Copy id"]);
   await expect(copy).toBeInViewport({ ratio: 1 });
   await expect(copy).toBeFocused();
   await expect(menu).not.toContainText("Not a question");
@@ -1250,7 +1251,7 @@ test("noMenuOfAChatOffersNotAQuestion", async ({ fresh }, info) => {
   const more = page.getByTestId("chat-more"), menu = page.getByTestId("chat-bar").locator(".menu");
   await more.click();
   await expect(more).toHaveAttribute("aria-expanded", "true");
-  const ofTheBar = await menu.getByRole("button").allTextContents();
+  const ofTheBar = await menu.getByRole("menuitem").allTextContents();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
