@@ -240,9 +240,20 @@ async function watchWhatStands(page: Page): Promise<Watching> {
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
         return hit !== null && control.contains(hit);
       };
+      // How far under its place a row is drawn while the list closes up after a row that left by his own press (J114, src/ui/look/slide.ts): the
+      // slide's transform, on the row or on a block of the list it stands in, which is no place of the row's. What is kept here is where each row
+      // is laid out at each change of the document; the slide's own frames are read in polish.spec.ts (theRowsUnderARowHeAnsweredSlideUpAndOnlyThen).
+      const slid = (row: Element): number => {
+        let by = 0;
+        for (let at: Element | null = row; at !== null && at.getAttribute("data-testid") !== "stream"; at = at.parentElement) {
+          const drawn = getComputedStyle(at).transform;
+          if (drawn !== "none") by += new DOMMatrixReadOnly(drawn).m42;
+        }
+        return by;
+      };
       for (const row of document.querySelectorAll('[data-testid="row"][data-item]')) {
         const id = row.getAttribute("data-item") ?? "", frame = row.getBoundingClientRect();
-        rows[id] = frame.top;
+        rows[id] = frame.top - slid(row);
         made.push(id + " " + String(Math.round(frame.height)));
         for (const cover of over) {
           const whole = reaches(cover, row);
@@ -960,7 +971,8 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   let point = await middleOf(rowButton(upper, "read"));
   await rowButton(upper, "read").dblclick();
   await expect(upper).toHaveCount(0);
-  expect(await buttonAt(lower, point), "the control of the row that moved up, where the pressed one stood").toEqual(underMarkRead);
+  // The row comes up over the slide's time, by the engine's clock, which the page's stopped one does not hold, and takes no pointer on its way (J114, src/ui/look/slide.ts).
+  await expect.poll(() => buttonAt(lower, point), "the control of the row that moved up, where the pressed one stood").toEqual(underMarkRead);
   await expect.poll(() => itemWrites(seen)).toEqual([write(upperId, "read")]);
   // A click of its own after a real move of the pointer over that row, still inside its wait: nothing. Where no
   // control of that row stands there, a press would open the row, which is no write and is not this case's.
@@ -994,7 +1006,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   point = { x: (left + right) / 2, y: (from + to) / 2 };
   await page.mouse.dblclick(point.x, point.y);
   await expect(upper).toHaveCount(0);
-  expect(await buttonAt(lower, point), "the answer of the row that moved up, where the pressed one stood").toEqual({ action: "answer:" + key(lowerId), ...WAITING });
+  await expect.poll(() => buttonAt(lower, point), "the answer of the row that moved up, where the pressed one stood, the slide over").toEqual({ action: "answer:" + key(lowerId), ...WAITING });
   const one = [write(upperId, "read"), write(upperId, "answer")];
   await expect.poll(() => itemWrites(seen)).toEqual(one);
   // A press of its own where the pointer rests, inside the wait: nothing.

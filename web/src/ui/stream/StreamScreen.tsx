@@ -95,6 +95,8 @@ import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { menuKeys } from "../look/menuKeys";
+import { beforeLeaving, closeUp } from "../look/slide";
+import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
 import { EndLine } from "./EndLine";
 import { FilterBar } from "./FilterBar";
@@ -677,6 +679,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   }, [keys, over]);
 
   const local = signalOf(session.local).value;
+  // The rows close up after a row John dealt with has left (J114; look/slide.ts): the list is measured here, in the drawing, while the page still holds a row
+  // of an item a write of this device has, which this drawing takes out; and the rows under it are drawn from where they stood once the drawing is in the page.
+  const closing = useRef<Before | null>(null);
+  closing.current = beforeLeaving(list.current, (id) => local.sending.has(id) || local.queued.has(id));
+  useLayoutEffect(() => closeUp(list.current, closing.current));
   const rowCopies = signalOf(session.rowCopies).value;
   const fullSwipe = signalOf(session.fullSwipe).value;
   // What the list draws in this drawing (J91): at a fresh open the model's
