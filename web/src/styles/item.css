@@ -363,6 +363,13 @@
   margin-top: var(--s-4);
 }
 
+/* The region hera's question comes into stands in the sheet from the start,
+   for a reader of the page; while it holds nothing it has no height, and
+   gives up the space the sheet puts over each of its parts. */
+.item-sheet > [role="status"]:empty {
+  margin-top: 0;
+}
+
 /* The field of a sheet: its hint stands close under it, as its line does. */
 .item-sheet-field > .field + .field-label {
   margin-top: var(--s-2);

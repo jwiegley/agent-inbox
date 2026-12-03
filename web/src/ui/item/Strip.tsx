@@ -6,7 +6,9 @@
 //
 // The region is in the page from the start, on every paired screen, and
 // holds nothing while there is no strip, so that it takes no room and a
-// reader of the page hears each line as it comes into it: empty, the sheet
+// reader of the page hears each line as it comes into it (its role says
+// that it is one, and that it speaks politely: it says no `aria-live`
+// besides, which would say the same twice): empty, the sheet
 // gives it no box to speak of, and does not take it out of the page, since
 // a region that was not there is not heard at its first line. With a strip: the
 // line, without the ` \u00B7 Undo` a held write's template ends in (stripLine);
@@ -104,7 +106,7 @@ export interface StripRegionProps {
 export function StripRegion({ strip, bar, onUndo, holding, kept }: StripRegionProps): VNode {
   const follows = kept === true && strip !== null && !strip.undoable;
   return (
-    <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
+    <div class="strip" role="status" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
       data-holding={holding === true ? "true" : undefined} data-kept={follows ? "true" : undefined} onTouchEnd={tapTaken}>
       {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
       {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}

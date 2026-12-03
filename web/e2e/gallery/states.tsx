@@ -316,7 +316,7 @@ const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: loo
 // held for the settle time after its Undo went: it keeps its box.
 function strip(tone: Tone, line: string | null, held?: number, holding: boolean = false): VNode {
   return (
-    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"} data-holding={holding ? "true" : undefined}>
+    <div class="strip" role="status" data-tone={tone} data-undoable={held === undefined ? undefined : "true"} data-holding={holding ? "true" : undefined}>
       {line !== null && <p class="strip-line">{line}</p>}
       {held !== undefined && <Button icon="undo">Undo</Button>}
       {held !== undefined && <progress value={held} max={1} />}

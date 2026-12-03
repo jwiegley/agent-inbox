@@ -38,6 +38,8 @@ import { Sheet } from "./Sheet";
 
 // The id of the line under the letters that says why Send cannot be pressed.
 const LETTER_REASON_ID = "sheet-letter-reason";
+// The id of the line under the field that says why a Send was refused.
+const LINE_ID = "sheet-line-condition";
 
 export interface ConditionSheetProps {
   // The sheet's value.
@@ -98,8 +100,12 @@ export function ConditionSheet({ sheet, question, options, opener, waits, onSend
         <div class="item-sheet-field">
           <label class="field-label" for="sheet-text-condition">{L.condition}</label>
           <textarea class="field" id="sheet-text-condition" data-testid="sheet-text" autocomplete="off" rows={2} value={state.text} readOnly={state.sending}
-            aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
-          {state.line !== null && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
+            aria-describedby={state.line !== null ? LINE_ID : undefined} aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
+          {/* Why a Send was refused: in a region that stands in the sheet from the start, so that a reader of the page hears the line as it comes into
+              it, and the field names the line as what says more of it (the polish wave's audit 2, row 12). */}
+          <div role="status">
+            {state.line !== null && <p class="field-status" id={LINE_ID} data-tone="danger" data-testid="sheet-line">{state.line}</p>}
+          </div>
         </div>
       </div>
     </Sheet>

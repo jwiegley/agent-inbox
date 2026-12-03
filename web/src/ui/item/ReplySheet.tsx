@@ -3,7 +3,8 @@
 // text of a No, then chat. The question above the field, as John read it;
 // over the field of a No, then chat what it asks for; under it the one-line
 // hint and, where a Send was refused, why, the device's line or hera's as it
-// stands, which a reader of the page hears as it comes. ReplySheet.swift,
+// stands, which a reader of the page hears as it comes, since the region it
+// comes into stands in the sheet from the start. ReplySheet.swift,
 // carried as a drawing: what the sheet holds and what its Send does is
 // core's (item/sheets.ts).
 //
@@ -58,7 +59,7 @@ export interface ReplySheetProps {
 export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, onCancel }: ReplySheetProps): VNode {
   const state = signalOf(sheet.state).value;
   const chat = kind === "no-then-chat";
-  const fieldId = "sheet-text-" + kind, hintId = "sheet-hint-" + kind;
+  const fieldId = "sheet-text-" + kind, hintId = "sheet-hint-" + kind, lineId = "sheet-line-" + kind;
   // A Reply's field is named by its word; a No, then chat's by the prompt over it.
   const name = chat ? undefined : L.reply;
   const refused = !state.asksCommand && state.line !== null;
@@ -79,20 +80,27 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
         {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}
         <div class="item-sheet-field">
           {chat && <label class="field-label" for={fieldId} data-testid="sheet-prompt">{L.noThenChatPrompt}</label>}
-          <textarea class="field" id={fieldId} data-testid="sheet-text" autocomplete="off" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={hintId}
+          <textarea class="field" id={fieldId} data-testid="sheet-text" autocomplete="off" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={refused ? hintId + " " + lineId : hintId}
             aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
           <p class="field-label" id={hintId} data-testid="sheet-hint">{sheet.hint}</p>
-          {refused && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
-        </div>
-        {state.asksCommand && (
-          <div class="quote" data-tone="attention">
-            <p role="status" data-testid="sheet-command">{state.line ?? L.sendAsCommand}</p>
-            <div class="item-sheet-acts">
-              <Button testid="sheet-command-yes" onClick={() => onCommand(true)}>{L.yes}</Button>
-              <Button testid="sheet-command-no" onClick={() => onCommand(false)}>{L.no}</Button>
-            </div>
+          {/* Why a Send was refused: in a region that stands in the sheet from the start, so that a reader of the page hears the line as it comes into
+              it, and the field names the line as what says more of it (the polish wave's audit 2, row 12). */}
+          <div role="status">
+            {refused && <p class="field-status" id={lineId} data-tone="danger" data-testid="sheet-line">{state.line}</p>}
           </div>
-        )}
+        </div>
+        {/* hera's question, in a region that stands from the start too: empty, it takes no room (item.css). */}
+        <div role="status">
+          {state.asksCommand && (
+            <div class="quote" data-tone="attention">
+              <p data-testid="sheet-command">{state.line ?? L.sendAsCommand}</p>
+              <div class="item-sheet-acts">
+                <Button testid="sheet-command-yes" onClick={() => onCommand(true)}>{L.yes}</Button>
+                <Button testid="sheet-command-no" onClick={() => onCommand(false)}>{L.no}</Button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </Sheet>
   );

@@ -1174,7 +1174,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   it("theRegionIsInThePageWithNoStripAndHoldsNothing", () => {
     const empty = drawn(null, null);
     expect([empty.tag, empty.props, empty.children]).toEqual([
-      "div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "onTouchEnd": tapTaken }, []]);
+      "div", { "class": "strip", "role": "status", "data-testid": "strip", "onTouchEnd": tapTaken }, []]);
   });
 
   // While the write is held: the line without the Undo its template ends in, the Undo button, and under them the bar of the hold.
@@ -1182,7 +1182,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const undone: string[] = [];
     const held = drawn(HELD, { left: 1_200, whole: 3_000 }, () => undone.push("undo"));
     expect(held.props).toEqual({
-      "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": tapTaken });
+      "class": "strip", "role": "status", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": tapTaken });
     expect((held.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-testid"]])).toEqual([
       ["p", "strip-line", "strip-line"], ["button", "btn", "strip-undo"], ["progress", undefined, undefined]]);
     const [line, undo, bar] = held.children as [El, El, El];
