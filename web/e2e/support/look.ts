@@ -585,9 +585,9 @@ const PANE: Screen = {
 // The inspector: the fourth pane, beside dev-menu's item, shown by its key
 // and ready once it has rested on the item's session and drawn that
 // session's word and its pane. It is offered only where the window has room
-// for it beside the detail, from 1,436 CSS pixels (INSPECTOR_FROM_EM of
+// for it beside the detail, from 1,376 CSS pixels (INSPECTOR_FROM_EM of
 // src/core/side/inspector.ts): the desktop projects' window is 1,440 wide,
-// four over, and a phone's never shows it. While it stands it reads the
+// sixty-four over, and a phone's never shows it. While it stands it reads the
 // fleet's snapshot, its session's detail every 30 s and that session's pane
 // every 2 s, over the one whole read of the item's own screen.
 const INSPECTOR: Screen = {
@@ -735,8 +735,15 @@ export async function atRest(page: Page, name: string): Promise<void> {
 // The layout that the app's root names at each of WIDTHS (the design, section 8).
 const LAYOUTS: Readonly<Record<(typeof WIDTHS)[number], string>> = { 320: "one", 390: "one", 700: "two", 1100: "three", 1440: "three" };
 
-// The least side of a control, in CSS pixels: 2.75rem.
-const TARGET = 44;
+// The least side of a control, in CSS pixels, which is the look's
+// --control-min and follows the pointer (the Agenda look): 2.75rem where the
+// pointer is coarse, a finger's, and 1.75rem where it is fine. A test asks
+// the page which pointer it has and holds the page to that pointer's floor.
+export const TARGET_COARSE = 44, TARGET_FINE = 28;
+
+export async function leastTarget(page: Page): Promise<number> {
+  return await page.evaluate(() => matchMedia("(pointer: coarse)").matches) ? TARGET_COARSE : TARGET_FINE;
+}
 
 interface Fit { window: [number, number]; document: [number, number]; body: [number, number]; cut: string[]; small: string[] }
 
@@ -768,24 +775,25 @@ function fit(least: number): Fit {
 // The page fits its window at each of WIDTHS, the window's height kept (10.2):
 // the app's root names the layout of that width; neither the document nor the
 // body holds more than the window shows, across or down; every label of the
-// navigation fits its entry; and no visible control is under 44 by 44. The
-// window is given back the size it had.
+// navigation fits its entry; and no visible control is under the least side
+// of a control for the page's pointer. The window is given back the size it had.
 export async function fits(page: Page): Promise<void> {
   const whole = page.viewportSize();
   if (whole === null) throw new Error("the page has no viewport of its own to change");
+  const least = await leastTarget(page);
   try {
     for (const width of WIDTHS) {
       const at = "at " + String(width) + " wide";
       await page.setViewportSize({ width, height: whole.height });
       await expect(page.getByTestId("app"), at).toHaveAttribute("data-layout", LAYOUTS[width]);
-      const found = await page.evaluate(fit, TARGET);
+      const found = await page.evaluate(fit, least);
       expect(found.window, at).toEqual([width, whole.height]);
       for (const [what, [across, down]] of [["the document", found.document], ["the body", found.body]] as const) {
         expect(across, at + ": " + what + " across").toBeLessThanOrEqual(width);
         expect(down, at + ": " + what + " down").toBeLessThanOrEqual(whole.height);
       }
       expect(found.cut, at + ": the labels of the navigation that are cut").toEqual([]);
-      expect(found.small, at + ": the controls under 44 by 44").toEqual([]);
+      expect(found.small, at + ": the controls under " + String(least) + " by " + String(least)).toEqual([]);
     }
   } finally {
     await page.setViewportSize(whole);

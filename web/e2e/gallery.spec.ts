@@ -22,7 +22,7 @@ import type { Page } from "@playwright/test";
 import { expect, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { GALLERY_PATH, galleryStates, openGallery } from "./support/gallery";
-import { BOUNDARY_FLOOR, contrast, focusKept, HOSTILE, literal, ratioOf, setTheme, SHOT_REFUSAL } from "./support/look";
+import { BOUNDARY_FLOOR, contrast, focusKept, HOSTILE, leastTarget, literal, ratioOf, setTheme, SHOT_REFUSAL } from "./support/look";
 import type { Contrast } from "./support/look";
 import { readPng, rgbOf } from "./support/pixels";
 
@@ -41,9 +41,6 @@ const ICONS: readonly string[] = [
 const ICON_SIDES: Readonly<Record<string, number>> = { "icon": 20, "icon icon--tag": 16, "icon icon--nav": 24 };
 const HALF_STROKE = 0.875;
 const GRID = 24;
-
-// The least side of a control, in CSS pixels: 2.75rem.
-const TARGET = 44;
 
 // What a test plants on the window before the page's own code runs, so that
 // an alert of the hostile text, had one run, would be found there.
@@ -90,8 +87,16 @@ function pageScroll(): { document: number; body: number; scrolling: number; scro
   };
 }
 
-// In the page: every visible control that is under 44 by 44, as its tag, its
-// class and its size; and how many controls were measured.
+// In the page: how tall a button of one line is: its line with its own
+// padding and border, and never under the least side of a control.
+function oneLine(button: Element, least: number): number {
+  const style = getComputedStyle(button);
+  const px = (name: string): number => Number.parseFloat(style.getPropertyValue(name));
+  return Math.max(least, px("line-height") + px("padding-top") + px("padding-bottom") + px("border-top-width") + px("border-bottom-width"));
+}
+
+// In the page: every visible control that is under `least` by `least`, as its
+// tag, its class and its size; and how many controls were measured.
 function smallControls(least: number): { measured: number; small: string[] } {
   const small: string[] = [];
   let measured = 0;
@@ -249,9 +254,12 @@ test("noStateIsColourAlone", async ({ page }) => {
   await expect(reason).toBeVisible();
   expect((await reason.evaluate(boxOf)).top).toBeGreaterThanOrEqual((await disabled.evaluate(boxOf)).bottom);
 
-  // The current entry of the navigation, against its neighbour.
+  // The selected row, against a row at rest: the bar at its start, besides its ground.
+  await differs("box-shadow", inState("row-selected", ".row"), inState("row-rest", ".row"));
+
+  // The current entry of the navigation, against its neighbour: its sign besides the fill is its weight (the Agenda look has no ring on it).
   await openGallery(page, { state: "nav-current-stream" });
-  await differs("box-shadow", '[data-testid="nav-stream"][aria-current="page"]', '[data-testid="nav-history"]:not([aria-current])');
+  await differs("font-weight", '[data-testid="nav-stream"][aria-current="page"]', '[data-testid="nav-history"]:not([aria-current])');
 });
 
 test("everyIconIsDrawnInsideItsBox", async ({ page }) => {
@@ -295,6 +303,7 @@ test("everyIconIsDrawnInsideItsBox", async ({ page }) => {
 
 test("aLabelWrapsAndNothingIsCut", async ({ page }) => {
   await openGallery(page);
+  const TARGET = await leastTarget(page);
   // A label of 160 characters in a place 16rem wide: the button grows, and nothing of it is off its side.
   const long = await page.locator(inState("button-long-label", "button")).evaluate(sizes);
   expect(long.text).toHaveLength(160);
@@ -314,9 +323,12 @@ test("aLabelWrapsAndNothingIsCut", async ({ page }) => {
   const whole = chips.filter((chip) => chip.text.length === 40);
   expect(whole).toHaveLength(1);
   for (const chip of whole) expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth);
-  // It wraps, and is taller for it; each short reply beside it keeps a chip's own height, and is not drawn as tall as it.
-  for (const chip of whole) expect(chip.height).toBeGreaterThan(TARGET);
-  expect(chips.filter((chip) => chip.text.length !== 40).map((chip) => chip.height)).toEqual([TARGET, TARGET, TARGET, TARGET, TARGET, TARGET, TARGET]);
+  // It wraps, and is taller for it; each short reply beside it keeps a chip's own height, a button of one line's, and is not drawn as tall as it.
+  const single = await page.locator(inState("replies-row", ".chip")).first().evaluate(oneLine, TARGET);
+  for (const chip of whole) expect(chip.height).toBeGreaterThan(single + 1);
+  const short = chips.filter((chip) => chip.text.length !== 40).map((chip) => chip.height);
+  expect(short).toHaveLength(7);
+  for (const height of short) { expect(height).toBeCloseTo(single, 1); expect(height).toBeGreaterThanOrEqual(TARGET); }
 });
 
 // Two options side by side share the panel's width, so a label that has one
@@ -328,7 +340,10 @@ test("sideBySideOptionsFollowTheWindowsWidth", async ({ page }) => {
   const whole = page.viewportSize();
   if (whole === null) throw new Error("the project gives no viewport");
   await openGallery(page);
+  const TARGET = await leastTarget(page);
   const options = page.locator('.panel-options[data-style="sideBySide"]');
+  // A button of one line there: a control's least height where the pointer is a finger's, and its line with its own padding where it is fine.
+  const single = await options.first().locator(".btn").first().evaluate(oneLine, TARGET);
   const laid = (): Promise<{ rows: number[]; buttons: number[]; spilt: number[] }> => options.evaluateAll((all) => {
     const buttons = all.flatMap((one) => [...one.querySelectorAll(".btn")]);
     return {
@@ -345,9 +360,10 @@ test("sideBySideOptionsFollowTheWindowsWidth", async ({ page }) => {
       const found = await laid();
       expect(found.buttons, at).toHaveLength(4);
       expect(found.spilt, at + ": no label is outside its button").toEqual([0, 0, 0, 0]);
-      // Wide, each label is one line and each button a control's least height; narrow, the labels wrap and the buttons grow.
-      if (width === 1440) expect(found.buttons, at).toEqual([TARGET, TARGET, TARGET, TARGET]);
-      else for (const height of found.buttons) expect(height, at).toBeGreaterThan(TARGET);
+      // Wide, each label is one line and each button as tall as a button of one line, never under a control's least height; narrow, the labels
+      // wrap and the buttons grow.
+      if (width === 1440) for (const height of found.buttons) { expect(height, at).toBeCloseTo(single, 1); expect(height, at).toBeGreaterThanOrEqual(TARGET); }
+      else for (const height of found.buttons) expect(height, at).toBeGreaterThan(single + 1);
       // The two of a pair are one row, as tall as the taller of them.
       expect(found.rows, at).toEqual([Math.max(...found.buttons.slice(0, 2)), Math.max(...found.buttons.slice(2))]);
     }
@@ -356,8 +372,11 @@ test("sideBySideOptionsFollowTheWindowsWidth", async ({ page }) => {
   }
 });
 
-test("everyControlIsAtLeastFortyFourByFortyFour", async ({ page }) => {
+// The least side follows the pointer (--control-min): 44 where it is a finger's, 28 where it is fine.
+test("everyControlIsAtLeastTheLeastSideForItsPointer", async ({ page }, info) => {
   await openGallery(page);
+  const TARGET = await leastTarget(page);
+  expect(TARGET, info.project.name).toBe(phone(info.project.name) ? 44 : 28);
   const states = await galleryStates(page);
   const whole = await page.evaluate(smallControls, TARGET);
   expect(whole.small, "the gallery whole").toEqual([]);
@@ -395,7 +414,7 @@ test("aShrunkViewportWithAFieldFocusedHidesTheBarAndKeepsTheFieldInView", async 
   const box = await field.evaluate(boxOf);
   expect(box.top).toBeGreaterThanOrEqual(0);
   expect(box.bottom).toBeLessThanOrEqual(500);
-  expect(box.height).toBeGreaterThanOrEqual(TARGET);
+  expect(box.height).toBeGreaterThanOrEqual(await leastTarget(page));
   expect((await page.evaluate(pageScroll)).scrolling).toBe(0);
   await expect(field).toBeFocused();
 
@@ -427,7 +446,8 @@ test("aSheetRidesTheFootOnAPhoneAndIsCentredFromSevenHundred", async ({ page }, 
     expect(Math.abs(sheet.bottom - sheet.innerHeight)).toBeLessThanOrEqual(0.5);
     expect(sheet.height).toBeLessThanOrEqual(0.85 * sheet.innerHeight);
     expect([sheet.left, sheet.width]).toEqual([0, sheet.innerWidth]);
-    expect(sheet.corners).toEqual(["16px", "16px"]);
+    // The top corners of a sheet at the foot: --r-4, which is 0.375rem in the Agenda look.
+    expect(sheet.corners).toEqual(["6px", "6px"]);
   } else {
     expect([sheet.innerWidth, sheet.innerHeight]).toEqual([1440, 900]);
     expect(sheet.width).toBe(Math.min(560, 0.92 * sheet.innerWidth));
@@ -574,7 +594,7 @@ test("aHoveredRowThatIsNotSelectedHasNoFillOnItsControl", async ({ page }, info)
   await openGallery(page);
   expect(await page.evaluate(() => matchMedia("(hover: hover)").matches), "a desktop's pointer hovers").toBe(true);
   const row = inState("row-rest", ".row"), control = inState("row-rest", ".row > .btn--row");
-  const selected = inState("row-selected", ".row"), outside = inState("button-row", "button");
+  const selected = inState("row-selected", ".row"), outside = inState("button-row", "button"), pressed = inState("button-pressed", "button");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     // The fill of the selected row, with the pointer away from every row.
@@ -588,9 +608,12 @@ test("aHoveredRowThatIsNotSelectedHasNoFillOnItsControl", async ({ page }, info)
     expect(under, theme + ": the control's background is its row's own").toBe(own);
     expect(alpha(under), theme + ": and that is no fill").toBe(0);
     expect(fill, theme + ": the selected row's differs").not.toBe(under);
-    // A row button in no row takes the hover's fill, which is the selected row's.
+    // A row button in no row takes the hover's fill, the soft fill that a pressed button has. The selected row's was the same fill until the
+    // Agenda look, in which it is the surface with a bar at its start.
+    const soft = await computed(page, pressed, "background-color");
+    expect(alpha(soft), theme + ": a pressed button has a fill").toBeGreaterThan(0);
     await page.locator(outside).hover();
-    expect(await computed(page, outside, "background-color"), theme + ": a row button outside a row, under the pointer").toBe(fill);
+    expect(await computed(page, outside, "background-color"), theme + ": a row button outside a row, under the pointer").toBe(soft);
   }
 });
 
@@ -608,6 +631,7 @@ test("aHoveredRowThatIsNotSelectedHasNoFillOnItsControl", async ({ page }, info)
 test("aTapOnTheEndOfARowIsTheRowsAndNotAHiddenButtons", async ({ page, browserName }, info) => {
   test.skip(!phone(info.project.name), "a tap is a phone's: under a pointer that hovers the row shows its buttons");
   await openGallery(page, { state: "row-with-actions" });
+  const TARGET = await leastTarget(page);
   expect(await page.evaluate(() => matchMedia("(hover: hover)").matches), "a phone's pointer does not hover").toBe(false);
   const actions = page.locator(inState("row-with-actions", ".row-actions"));
   const hidden = actions.locator("button");

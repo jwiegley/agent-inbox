@@ -8,7 +8,7 @@
 // reads. C on the list's selected row, which acts only on a row John sees,
 // and on the row that has the focus; Escape in the search, which is the
 // search's own until the field is left. And the inspector, which I shows and
-// hides, offered from a window 1,436 CSS pixels wide: it follows the
+// hides, offered from a window 1,376 CSS pixels wide: it follows the
 // selected item, asks hera only for the session its selection rested on,
 // draws no pane that the detail already shows, and keeps the arrows for its
 // pane's box while that box has the focus. A phone has neither the inspector
@@ -83,10 +83,10 @@ const INSPECTED_WITHIN_MS = 4_000;
 const PANE_WATCH_MS = 4 * PANE_EVERY_MS;
 const PANE_READS_LEAST = 3, PANE_READS_MOST = 5;
 // Two windows that are not offered the inspector: one of the two-pane layout, under 1,100 CSS pixels; and one of
-// three panes that is a pixel narrower than the 1,436 from which the detail keeps its 28rem beside the inspector
+// three panes that is a pixel narrower than the 1,376 from which the detail keeps its 28rem beside the inspector
 // (INSPECTOR_FROM_EM of src/core/side/inspector.ts). The desktop projects' own window, 1,440 wide, is offered it.
 const NOT_OFFERED: readonly { width: number; height: number; layout: string }[] = [
-  { width: 900, height: 900, layout: "two" }, { width: 1_435, height: 900, layout: "three" },
+  { width: 900, height: 900, layout: "two" }, { width: 1_375, height: 900, layout: "three" },
 ];
 // A window short enough that the Fleet's list is taller than its box, and a pane's text than the inspector's box, in CSS pixels.
 const SHORT_WINDOW_PX = 480;

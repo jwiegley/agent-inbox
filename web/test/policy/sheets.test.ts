@@ -203,7 +203,7 @@ describe("base.css", () => {
     expectDecls(base, '.badge[data-tone="attention"]', { "background-color": "var(--attention)", "color": "var(--on-accent)" });
     expectDecls(base, '.badge[data-tone="danger"]', { "background-color": "var(--danger)", "color": "var(--on-danger)" });
     expectDecls(base, ".nav", {
-      "grid-area": "nav", "display": "flex", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
+      "grid-area": "nav", "display": "flex", "background-color": "var(--bg)", "border-top": "1px solid var(--line)",
       "padding-bottom": "env(safe-area-inset-bottom)", "z-index": "var(--z-bar)",
     });
     expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "none" });
@@ -217,9 +217,10 @@ describe("base.css", () => {
     });
     expectDecls(base, ".nav-entry .icon", { "color": "var(--accent)" });
     expectDecls(base, '.nav-entry[aria-current="page"]', {
-      "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
-      "box-shadow": "inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent))",
+      "background-color": "var(--accent-soft)", "color": "var(--text-strong)", "font-weight": "600",
     });
+    // Agenda has no ring and no glow on the entry: its sign besides the fill is its weight.
+    expect(decl(base, '.nav-entry[aria-current="page"]', "box-shadow")).toBeNull();
     // A count stays inside its entry however many digits it has: it is no wider than what is left of the entry after its start.
     expectDecls(base, ".nav .badge", {
       "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "max-width": "calc(50% - var(--s-3))", "pointer-events": "none",
@@ -258,9 +259,19 @@ describe("base.css", () => {
       "grid-template": '"nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr)',
     }, THREE);
     expectDecls(base, ".col", { "grid-area": "main", "display": "flex", "flex-direction": "column", "min-width": "0", "min-height": "0" });
-    expectDecls(base, ".col--list", { "grid-area": "list", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, TWO);
+    expectDecls(base, ".col--list", { "grid-area": "list", "background-color": "var(--bg)", "border-inline-end": "1px solid var(--line)" }, TWO);
     expectDecls(base, ".col--detail", { "grid-area": "detail" }, TWO);
-    expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, THREE);
+    // The grounds (Agenda): the navigation, the list and the sidebar on the page's ground, the detail on the surface; and a part that is pinned
+    // over what scrolls takes its pane's ground by --ground, which a sheet and a menu say anew for what hangs in them.
+    expectDecls(base, ".app", { "--ground": "var(--bg)" });
+    expectDecls(base, ".col--detail", { "--ground": "var(--surface)", "background-color": "var(--ground)" });
+    expect(rules(base).filter((one) => "--ground" in one.decls).map((one) => [one.selector, one.media, one.decls["--ground"]])).toEqual([
+      [".app", null, "var(--bg)"], [".col--detail", null, "var(--surface)"], [".sheet", null, "var(--raised)"], [".menu", null, "var(--raised)"],
+    ]);
+    expect(rules(base).filter((one) => one.decls["background-color"] === "var(--ground)").map((one) => one.selector)).toEqual([
+      ".col--detail", ".freshness-room > .freshness", ".laid-over > .failed", ".bar", ".foot-band", ".foot-band > .notice", ".run-head", ".table th",
+    ]);
+    expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--bg)", "border-inline-end": "1px solid var(--line)" }, THREE);
     // While the inspector is drawn the root says so, and the grid has a fourth column for it, of the inspector's own width (the fleet plan's ruling E31).
     expectDecls(base, '.app[data-inspector="true"]', {
       "grid-template": '"nav list detail inspector" auto "side list detail inspector" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)',
@@ -270,7 +281,7 @@ describe("base.css", () => {
     expectDecls(base, ".scroll", { "scrollbar-gutter": "stable" });
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     expectDecls(base, ".bar", {
-      "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--surface)",
+      "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--ground)",
       "border-bottom": "1px solid var(--line)", "padding-top": "env(safe-area-inset-top)",
       "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))", "z-index": "var(--z-bar)",
     });
@@ -278,9 +289,9 @@ describe("base.css", () => {
       "font-size": "var(--fs-title)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
     });
     expectDecls(base, ".root-title", { "flex": "1", "min-width": "0" });
-    expectDecls(base, ".root-title .display", {
-      "font-size": "var(--fs-display)", "text-shadow": "0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent))",
-    });
+    expectDecls(base, ".root-title .display", { "font-size": "var(--fs-display)" });
+    // Agenda has no glow: no rule of the sheet draws a shadow behind text.
+    expect(rules(base).filter((one) => "text-shadow" in one.decls).map((one) => one.selector)).toEqual([]);
     expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-ui)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
     expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-meta)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
     // On a paired page the whole line is the control that opens Health, an anchor (4.10; the pre-flight's F10): as tall as a control, and not underlined.
@@ -347,7 +358,7 @@ describe("base.css", () => {
     const HOVER = "(hover: hover)";
     expectDecls(base, ".btn", {
       "display": "inline-flex", "align-items": "center", "justify-content": "center", "gap": "var(--s-4)", "min-height": "var(--control-min)", "min-width": "var(--control-min)",
-      "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-ui)", "font-weight": "600", "line-height": "var(--lh-ui)", "border": "1px solid var(--line-strong)",
+      "padding": "var(--s-1) var(--s-5)", "font-size": "var(--fs-ui)", "font-weight": "600", "line-height": "var(--lh-ui)", "border": "1px solid var(--line-strong)",
       "border-radius": "var(--r-1)", "background-color": "var(--raised)", "color": "var(--text-strong)",
     });
     expectDecls(base, ".btn--primary", { "background-color": "var(--accent)", "color": "var(--on-accent)", "border-color": "transparent" });
@@ -404,7 +415,7 @@ describe("base.css", () => {
       [".btn" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       [".btn--primary" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent)" }],
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
-      [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--accent-soft)" }],
+      [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--surface)", "box-shadow": "inset 3px 0 0 var(--accent)" }],
       [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
       [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
     ]);
@@ -640,7 +651,7 @@ describe("base.css", () => {
     expectDecls(base, ".col--list > .foot-band", { "grid-row": "4" });
     // A failed pairing's line is laid over the scroller's top (Q28).
     expectDecls(base, ".col--list > .failed", { "align-self": "start", "z-index": "var(--z-bar)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
-    expectDecls(base, ".col--list > .failed", { "background-color": "var(--surface)" }, TWO);
+    expectDecls(base, ".col--list > .failed", { "background-color": "var(--bg)" }, TWO);
     // Neither the notice nor the strip is the list's own child any more: no rule lays either over the list.
     const all = rules(base);
     expect(all.filter((one) => /\.col--list > \.(?:notice|strip)(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
@@ -917,7 +928,7 @@ describe("base.css", () => {
     // The room: the line's one line, which is a control's least height; over what scrolls and under a bar and its menu.
     expect(naming("freshness-room")).toEqual([
       [".freshness-room", null, { "flex": "none", "height": "var(--control-min)", "z-index": "var(--z-sticky)" }],
-      [".freshness-room > .freshness", null, { "background-color": "var(--bg)" }],
+      [".freshness-room > .freshness", null, { "background-color": "var(--ground)" }],
     ]);
     expect(decl(base, ".freshness", "min-height")).toBe(decl(base, ".freshness-room", "height"));
     const layers = readText("src/styles/tokens.css");
@@ -925,7 +936,7 @@ describe("base.css", () => {
     expect(decl(base, ".bar", "z-index")).toBe("var(--z-bar)");
     // What is laid over the scroller: one part of no height, over everything of the pane, whose one line, a failed pairing's, stands on the pane's
     // ground with a rule under it. The notice stood there too until J95, and stands in the foot band.
-    const ground = { "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" };
+    const ground = { "background-color": "var(--ground)", "border-bottom": "1px solid var(--line)" };
     expect(naming("laid-over")).toEqual([
       [".laid-over", null, { "flex": "none", "height": "0", "z-index": "var(--z-notice)" }],
       [".laid-over > .failed", null, ground],
@@ -982,11 +993,11 @@ describe("base.css", () => {
     expect(naming).toEqual([
       ["base.css", ".col--list > .foot-band", null, { "grid-row": "4" }],
       ["base.css", ".foot-band", null, { "flex": "none", "box-sizing": "content-box", "display": "grid", "grid-template": "minmax(0, 1fr) / minmax(0, 1fr)",
-        "height": "var(--band-h)", "padding-bottom": "var(--inset-band)", "border-top": "1px solid var(--line)", "background-color": "var(--bg)", "overflow": "hidden" }],
+        "height": "var(--band-h)", "padding-bottom": "var(--inset-band)", "border-top": "1px solid var(--line)", "background-color": "var(--ground)", "overflow": "hidden" }],
       ["base.css", ".foot-band > .strip", null, { "grid-area": "1 / 1", "min-width": "0" }],
       ["base.css", ".foot-band > .notice", null, { "grid-area": "1 / 1", "min-width": "0" }],
       ["base.css", ".foot-band > .strip", null, { "align-self": "start" }],
-      ["base.css", ".foot-band > .notice", null, { "align-self": "start", "box-sizing": "border-box", "max-height": "100%", "z-index": "1", "background-color": "var(--bg)" }],
+      ["base.css", ".foot-band > .notice", null, { "align-self": "start", "box-sizing": "border-box", "max-height": "100%", "z-index": "1", "background-color": "var(--ground)" }],
       ["chat.css", ".chat > .foot-band", null, { "grid-row": "5" }],
       ["item.css", ".item > .foot-band", null, { "order": "1" }],
       ["item.css", '.item[data-context-behind="true"] > .foot-band', null, { "grid-row": "4" }],
@@ -1126,7 +1137,7 @@ describe("base.css", () => {
   it("theChatsListIsTheBoxItsRowsAreMeasuredInAndTheChatIsOneLayoutAtEveryWidth", () => {
     expectDecls(chat, ".chat > .chat-list", { "position": "relative", "overflow-anchor": "none" });
     expectDecls(base, ".msg-text", { "max-width": "var(--measure)" });
-    expect(decl(readText("src/styles/tokens.css"), ":root", "--measure")).toBe("46rem");
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--measure")).toBe("36rem");
     const own = rules(chat);
     expect(own.filter((one) => /\.chat-list|\.msg(?![\w-])/.test(one.selector) && Object.keys(one.decls).some((property) => /^(?:width|max-width|min-width)$/.test(property)))).toEqual([]);
     expectDecls(chat, '.app[data-type="large"] .chat-bottom > .chips', { "flex-wrap": "wrap", "overflow-x": "visible" });
@@ -1237,7 +1248,9 @@ describe("base.css", () => {
     // The bar of a blocking row is drawn inside its edge and takes no room (J91): a row whose run changes where it stands keeps its box.
     expectDecls(base, '.row[data-run="blocking"]', { "box-shadow": "inset 3px 0 0 var(--attention)" });
     expect(decl(base, '.row[data-run="blocking"]', "border-inline-start")).toBeNull();
-    expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--accent-soft)" });
+    // The selected row (Agenda): the surface, the ground of the detail that shows it, and the accent's bar at its start; a row pressed down is
+    // drawn the same (the press rules, above), so that a press and the selection it makes are one picture.
+    expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--surface)", "box-shadow": "inset 3px 0 0 var(--accent)" });
     expectDecls(base, '.row[data-dimmed="true"] *', { "color": "var(--text-muted)" });
     // No row is drawn closed (J100): a row John has dealt with is gone, and the sheet has no rule for one that stays greyed.
     expect(rules(base).filter((one) => one.selector.includes("aria-disabled") || one.selector.includes("row-closed")).map((one) => one.selector)).toEqual([]);
@@ -1267,7 +1280,7 @@ describe("base.css", () => {
     expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--row-pad-inline)", "top": "var(--row-pad-block)", "opacity": "0", "pointer-events": "none" });
     expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1", "pointer-events": "auto" });
     expectDecls(base, ".run-head", {
-      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "padding": "var(--s-3) var(--s-5)",
+      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--ground)", "padding": "var(--s-3) var(--s-5)",
     });
     expectDecls(base, ".run-head-count", { "font-variant-numeric": "tabular-nums" });
     expectDecls(base, '.run-head[data-run="blocking"] .run-head-count', { "color": "var(--attention)" });
@@ -1277,7 +1290,7 @@ describe("base.css", () => {
     expectDecls(base, ".table td", { "display": "block", "font-size": "var(--fs-ui)" });
     expectDecls(base, ".table td", { "display": "table-cell", "height": "var(--control-min)", "border-bottom": "1px solid var(--line)" }, WIDE);
     expectDecls(base, ".table th", {
-      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "text-align": "start", "font-size": "var(--fs-meta)",
+      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--ground)", "text-align": "start", "font-size": "var(--fs-meta)",
       "font-weight": "600", "color": "var(--text-muted)",
     });
     for (const sorted of ['.table th[aria-sort="ascending"]', '.table th[aria-sort="descending"]']) expectDecls(base, sorted, { "color": "var(--text-strong)" });
@@ -1453,7 +1466,7 @@ describe("base.css", () => {
   // Each state's rule holds a ring, a weight, a shape or an opacity besides
   // its fill; and a tone, which is a colour, changes nothing else.
   it("everyStateRuleHasASignBesidesColour", () => {
-    const SIGNS: [string, string][] = [['.btn[aria-pressed="true"]', "box-shadow"], ['.nav-entry[aria-current="page"]', "box-shadow"], ['.seg > .btn[aria-pressed="true"]', "font-weight"],
+    const SIGNS: [string, string][] = [['.btn[aria-pressed="true"]', "box-shadow"], ['.nav-entry[aria-current="page"]', "font-weight"], ['.row[data-selected="true"]', "box-shadow"], ['.seg > .btn[aria-pressed="true"]', "font-weight"],
       [".btn:disabled", "opacity"], [".field:disabled", "opacity"], [".check:disabled", "opacity"], [".check::before", "clip-path"], ['.row[data-run="blocking"]', "box-shadow"], ['.row[data-arrived="true"]', "outline"],
       ['.tag[data-dot="idle"] .tag-dot', "background-color"], ['.freshness[data-state="live"] .freshness-dot', "background-color"], ['.table th[aria-sort="none"] .icon', "opacity"]];
     for (const [selector, property] of SIGNS) expect(decl(base, selector, property), selector).not.toBeNull();
@@ -1490,11 +1503,12 @@ describe("base.css", () => {
       expect(base, needed).toContain(needed);
   });
 
-  // A control's least side is one token, `--control-min` (the Agenda look's plan, stage 2), which is 2.75rem, 44 CSS pixels: every control class takes its
-  // height from it, or from a length of at least that.
+  // A control's least side is one token, `--control-min` (the Agenda look's plan, stages 2 and 4): 2.75rem, 44 CSS pixels, under a finger, and 1.75rem, 28,
+  // under a pointer that is fine. Every control class takes its height from it, or from a length of at least the finger's.
   it("everyControlClassIsAtLeastFortyFourPixels", () => {
     const LEAST = "var(--control-min)";
-    expect(decl(readText("src/styles/tokens.css"), ":root", "--control-min")).toBe("2.75rem");
+    const tokens = readText("src/styles/tokens.css");
+    expect([decl(tokens, ":root", "--control-min", "(pointer: coarse)"), decl(tokens, ":root", "--control-min")]).toEqual(["2.75rem", "1.75rem"]);
     expect(decl(base, ".btn", "min-height")).toBe(LEAST); expect(decl(base, ".btn", "min-width")).toBe(LEAST); expect(decl(base, ".field", "min-height")).toBe(LEAST);
     for (const r of rules(base).filter((r) => /\.btn|\.chip|\.field|\.nav-entry/.test(r.selector)))
       for (const p of ["height", "min-height"]) if (r.decls[p] !== undefined && r.decls[p] !== "auto" && r.decls[p] !== LEAST) expect(parseFloat(r.decls[p]!), r.selector + " " + p).toBeGreaterThanOrEqual(2.75);
