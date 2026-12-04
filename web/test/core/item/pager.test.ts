@@ -395,6 +395,35 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.due(walk(pager))).toBeNull();
   });
 
+  // An item that waits in the stream and is no row of the Inbox, a steward's question since J125 (John's word of 2026-12-03: "Just omit all
+  // conductor and steward messages altogether"), is no part of the pass's order: opened by its link or from the Fleet and answered, the screen
+  // goes on to the list's first item. His Undo comes back to it all the same, once it waits again: the order is for rows, the return for the
+  // item he took his answer back from. Until this was held the screen stayed where it had gone, and the question was nowhere on the page.
+  it("anUndoneItemThatIsNoRowIsComeBackToThoughThePassNeverWalksIt", () => {
+    const rows = ORDER.filter((id) => id !== ingest), theirs = ITEMS.filter((one) => one.id !== ingest);
+    const of = (pager: ItemPager, sending: string[] = [], unlisted: string[] = [ingest]): Walk => pager.walk(rows, theirs, new Set(sending), new Set(), UNREACHABLE, [], unlisted);
+    const pager = new ItemPager(ingest);
+    expect([of(pager).order.includes(ingest), [...of(pager).offList]]).toEqual([false, [ingest]]);
+    pager.leave(ingest);
+    pager.show(pager.next(of(pager)));
+    pager.settled(ingest);
+    expect(pager.current).toBe(rows[0]);
+    // Undo is asked while the answer is out: nothing moves until the item waits again.
+    pager.returnTo(ingest);
+    expect([of(pager, [ingest]).offList.size, pager.due(of(pager, [ingest]))]).toEqual([0, null]);
+    expect(pager.due(of(pager))).toEqual(back(ingest));
+    pager.show(ingest);
+    expect(pager.due(of(pager))).toBeNull();
+    // The pass walks none of it still: from the list's last row the next is its first, and never the question.
+    const walking = new ItemPager(rows.at(-1) ?? "");
+    walking.leave(rows.at(-1) ?? "");
+    expect(walking.next(of(walking))).toBe(rows[0]);
+    // And an item that neither is a row nor waits in the stream is not come back to.
+    const taken = new ItemPager(rows[0] ?? "");
+    taken.returnTo(ingest);
+    expect(taken.due(of(taken, [], []))).toBeNull();
+  });
+
   it("aMoveJohnMakesFirstEndsTheWaitForTheUndoneItem", () => {
     const pager = new ItemPager(positron);
     pager.returnTo(poll);

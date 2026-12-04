@@ -45,11 +45,16 @@ export interface Walk {
   // (`counts.unreachable`), which both advanceNext and endLine take, so that
   // an item the one passes over is counted by the other.
   unreachable: Readonly<Record<string, number>>;
+  // The ids of the items that wait in the stream and are no rows of the
+  // Inbox (the stream model's `unlisted`: a steward's or a conductor's, one
+  // that needs its terminal), without the `excluded` ids. The pass walks
+  // none of them; an Undo's return comes back to one (`due`).
+  offList: ReadonlySet<string>;
 }
 
 // A move the pager makes on its own when the stream changes.
 //
-// - back: to the item whose write John undid, now that the stream has it again (S6.6).
+// - back: to the item whose write John undid, now that the stream has it again (S6.6), a row of the Inbox or not.
 // - on: to the item the pass comes to, after it had ended (S5.7).
 export type PagerMove = { type: "back"; id: string } | { type: "on"; id: string };
 
@@ -124,7 +129,8 @@ export class ItemPager {
   // is those of them that the stream has, without the ids in `sending` or
   // `queued` and those John has just answered or marked read here. `items`
   // are the unread stream's items, the first of an id where two have it; and
-  // `unreachable` is the gateway's count of items on each unreachable host.
+  // `unreachable` is the gateway's count of items on each unreachable host,
+  // and `unlisted` the ids of the stream's items that are no rows.
   //
   // The item shown keeps its place in `places` though neither order has it
   // any more, as the stream's has an item no longer once a write to it is on
@@ -132,7 +138,7 @@ export class ItemPager {
   // last had its place, and at the end where none of those is left. So the
   // pass goes on from where the item stood, whoever made the write.
   walk(order: readonly string[], items: readonly Item[], sending: ReadonlySet<string>, queued: ReadonlySet<string>,
-    unreachable: Readonly<Record<string, number>>, listed: readonly string[] = []): Walk {
+    unreachable: Readonly<Record<string, number>>, listed: readonly string[] = [], unlisted: readonly string[] = []): Walk {
     const excluded = new Set([...sending, ...queued, ...this.#leaving]);
     const byId = new Map<string, Item>();
     for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
@@ -145,7 +151,8 @@ export class ItemPager {
       const before = next === undefined ? places.length : places.indexOf(next);
       places = [...places.slice(0, before), shown, ...places.slice(before)];
     }
-    return { order: places.filter((id) => inStream.has(id) && !excluded.has(id)), places, items: byId, excluded, unreachable };
+    return { order: places.filter((id) => inStream.has(id) && !excluded.has(id)), places, items: byId, excluded, unreachable,
+      offList: new Set(unlisted.filter((id) => !excluded.has(id))) };
   }
 
   // The item the pass comes to now (advanceNext with the pass as it stands,
@@ -186,9 +193,14 @@ export class ItemPager {
   // The move the stream now calls for, null for none: back to the item whose
   // write John undid, once the walk has it again and the pager shows another;
   // else, after the pass has ended, on to the item the pass comes to now.
+  // The return is to the item he took his answer back from, whether the
+  // Inbox lists it or not: a steward's question opened by its link or from
+  // the Fleet is no row and no part of the pass's order (J125), and his Undo
+  // of an answer to it left the screen on the item it had gone on to, the
+  // question he had just reopened nowhere on the page.
   due(walk: Walk): PagerMove | null {
     const returning = this.#returning;
-    if (returning !== null && returning !== this.#current && walk.order.includes(returning)) return { type: "back", id: returning };
+    if (returning !== null && returning !== this.#current && (walk.order.includes(returning) || walk.offList.has(returning))) return { type: "back", id: returning };
     if (this.#current !== null) return null;
     const next = this.next(walk);
     return next === null ? null : { type: "on", id: next };

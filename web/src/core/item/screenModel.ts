@@ -1143,7 +1143,8 @@ export class ItemScreenModel {
   // host.
   #walk(): Walk {
     const stream = this.#session.stream, marks = this.#session.flow.marks.get();
-    return this.#pager.walk(stream.orderedIds, stream.rows, marks.sending, marks.queued, this.#session.counts?.unreachable ?? {}, this.#session.listed);
+    return this.#pager.walk(stream.orderedIds, stream.rows, marks.sending, marks.queued, this.#session.counts?.unreachable ?? {}, this.#session.listed,
+      stream.unlisted.map((item) => item.id));
   }
 
   // The snapshot the session holds of `id` where it is marked as superseded

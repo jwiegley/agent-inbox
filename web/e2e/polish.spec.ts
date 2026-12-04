@@ -559,13 +559,16 @@ test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) =
   await field.press("Enter");
   await expect.poll(answers).toEqual([["A", CONDITION, "screen"]]);
   await expect(sheet).toHaveCount(0);
-  // His Undo takes the answer back at hera. Where the screen then stands is not held here: an Undo brings the screen back to an item of the pass, and
-  // a steward's question, which is no row, is none, so the screen stays on the item it went on to (put to the coordinator on 2026-12-03 as a fault of
-  // the item opened by its link; when the question was a row the screen came back to it, and this line held that).
+  // The screen went on from the question to an item of the Inbox. His Undo takes the answer back at hera and brings the screen back to the
+  // question, with its options, though it is no row and no part of the pass (the Undo's return is for the item he un-answered, row or not; until
+  // 2026-12-03 the screen stayed on the item it had gone on to).
+  await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the question").toHaveCount(0);
   await page.getByTestId("strip-undo").click();
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
   await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
   await expect.poll(() => seen.responses("DELETE", "").filter((answer) => answer.status === 200).length, { message: "the hold of the answer, cancelled at hera", timeout: WRITE_WAIT_MS }).toBe(1);
-  expect(id).toBe(STEWARD_QUESTION);
+  await expect(rowOf(page, id), "the question is a row no more than before").toHaveCount(0);
   expect(answers(), "one answer was sent").toEqual([["A", CONDITION, "screen"]]);
 });
 

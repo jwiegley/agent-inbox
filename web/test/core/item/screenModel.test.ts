@@ -2333,6 +2333,32 @@ describe("the item screen's model: an answer given through a sheet", () => {
     m.close(); await settle();
   });
 
+  // The same for a steward's question as hera serves it, which is no row of the Inbox since J125 and no part of the pass: opened by its link or
+  // from the Fleet, its letter sent, the screen goes on to the list's first item, and his Undo brings it back to the question, with its options.
+  // Found in a browser on 2026-12-03 (e2e/polish.spec.ts): the screen stayed on the item it had gone on to, and the question he had just taken
+  // his answer back from was nowhere on the page.
+  it("anUndoBringsTheScreenBackToAnItemThatIsNoRowOfTheInbox", async () => {
+    const served = { ...decodeItem(parseJson(fixture("steward-ready"))), context: null };
+    await synced([served, item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(STEWARD), { status: 200, json: { item: { ...(JSON.parse(fixture("steward-ready")) as Record<string, unknown>), context: "THE STEWARD'S CONTEXT" } } });
+    expect([served.asker.steward, session.stream.orderedIds, session.stream.unlisted.map((one) => one.id)]).toEqual(["ingest-steward", [PERMISSION, NOTICE], [STEWARD]]);
+    const m = await opened(STEWARD);
+    expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([STEWARD, "options"]);
+    f.on("POST", STEWARD_ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    const sheet = letters(m);
+    sheet.choose("A");
+    await sheet.send(); await settle();
+    expect([m.view.get().id, [...session.local.get().sending]]).toEqual([PERMISSION, [STEWARD]]);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: STEWARD } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.context]).toEqual([STEWARD, "options", "THE STEWARD'S CONTEXT"]);
+    // It is a row no more than before, and his own move goes on from it as from any item opened by its link.
+    expect([session.stream.orderedIds, session.stream.unlisted.map((one) => one.id)]).toEqual([[PERMISSION, NOTICE], [STEWARD]]);
+    m.skip();
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.close(); await settle();
+  });
+
   it("aHeldReplyClosesTheItemAsAnsweredAndThePassGoesOn", async () => {
     await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
     f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
