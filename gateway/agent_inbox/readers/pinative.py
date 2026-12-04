@@ -129,6 +129,21 @@ def unknown(cause: str) -> Reading:
     return Reading("unknown", None, cause)
 
 
+# C10.1's three words for why a Pi session is unread (`PiNative.unread_sessions`), by the reader's own cause: its
+# record is not where Pi's roots hold one; its host's command gave nothing; and every other, a record that was
+# found and proved nothing among them.
+_NO_RECORD_CAUSES = ("no-directory", "no-file")
+_HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
+
+
+def unread_cause(cause: str | None) -> str:
+    """C10.1's word for the cause of an `unknown` reading of a Pi session: `no_record`, `host_unread` or
+    `unreadable`, the last for every cause that is neither of the others, one that a later reader gives too."""
+    if cause in _NO_RECORD_CAUSES:
+        return "no_record"
+    return "host_unread" if cause in _HOST_CAUSES else "unreadable"
+
+
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
     """Where the gateway of `cfg` finds the Pi sessions' directories: Pi's own two in production (PI_ROOTS); in
     development one directory of the development fleet's under the state directory, so that no gateway but
@@ -789,6 +804,8 @@ class PiNative:
         self._local: dict[str, tuple] = {}  # by session id: the identity of the file last read
         self._far: dict[str, tuple[str, int, Reading]] = {}  # by session id: the file last read, its size, its reading
         self._failing: dict[str, float] = {}  # by remote: when the run of failed rounds that it is in began
+        # By Pi session id: when the run of `unknown` readings that it is in began, and its host (`_note_unread`)
+        self._unread: dict[str, tuple[float, str]] = {}
         # By session id, for a Code Mode session whose script asks (C8.20): its transcript's own reading, which
         # the screen's is published in place of; and the dialog that the last look showed, with the script's call
         # and the answers it had gained, by which the next look is held to the same.
@@ -828,7 +845,8 @@ class PiNative:
     def _forget(self, listed: dict[str, list[Session]]) -> None:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
-        for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens):
+        for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
+                     self._unread):
             for gone in kept.keys() - named:
                 del kept[gone]
 
@@ -868,6 +886,38 @@ class PiNative:
                 self._local.pop(session.id, None)
             else:
                 self._local[session.id] = identity
+        self._note_unread(listed.get(HERA, []))
+
+    def _note_unread(self, sessions: list[Session]) -> None:
+        """Note, after a round that read `sessions`, which of its Pi sessions the reader proves nothing of: one
+        whose reading is `unknown` is in a run that began at the read which first gave it so, and one whose
+        reading proves something, or that has none, is in no run."""
+        for session in sessions:
+            if session.tool != "pi":
+                continue
+            reading = self._readings.get(session.id)
+            if reading is not None and reading.state == "unknown":
+                self._unread.setdefault(session.id, (self._at[session.id], session.host))
+            else:
+                self._unread.pop(session.id, None)
+
+    def unread_sessions(self, now: float) -> list[dict]:
+        """The listed Pi sessions whose own record the reader cannot read, as C10.1's `unread_sessions` has them
+        but for the form of the time: each one of which every reading has been `unknown` for UNREAD_AFTER_S at
+        `now`, as `{"session_id", "host", "cause", "since"}`, the cause by its newest reading (`unread_cause`) and
+        `since` the clock's time of the read that began the run; the longest unread first, and then by id. A
+        session whose question stands in a record that the reader does not find is one of these, which is why
+        Health says them (John's report of 2026-12-03: a recovered session's box stood unseen for six hours).
+        A Pi session that never had a turn has no record either, and is one too until its first: the reader
+        cannot tell the two apart, and says so of both. A Claude session is none of these: its transcript is
+        named by its listing (C8.14)."""
+        unread = []
+        for session_id, (since, host) in self._unread.items():
+            reading = self._readings.get(session_id)
+            if reading is not None and reading.state == "unknown" and now - since >= UNREAD_AFTER_S:
+                unread.append({"session_id": session_id, "host": host, "cause": unread_cause(reading.cause),
+                               "since": since})
+        return sorted(unread, key=lambda one: (one["since"], one["session_id"]))
 
     def failing(self) -> dict[str, float]:
         """The remotes whose command is failing, each with the clock's time of the first round of that run of
@@ -889,6 +939,8 @@ class PiNative:
         for gone in self._failing.keys() - set(hosts):
             del self._failing[gone]  # nothing of it is owed a read now
         await asyncio.gather(*(self._refresh_remote(host, listed[host]) for host in hosts))
+        for host in hosts:
+            self._note_unread(listed[host])
 
     def _note_round(self, host: str, at: float, failure: dict | None) -> None:
         """Note that the round of `host` begun at `at` failed, with `failure` what the log says of it, or was got,

@@ -63,6 +63,9 @@ class Reader:
     def failing(self):
         return {}
 
+    def unread_sessions(self, now):
+        return []
+
 
 class Dialog:
     """A Claude session's pane with the dialog of its open call in it, moved by the keys as the real dialog was

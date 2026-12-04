@@ -468,6 +468,16 @@ def _hosts(hosts: dict[str, HostState], counts: dict[str, tuple[int, int]]) -> l
             for host, state in hosts.items()]
 
 
+def _unread_sessions(reader: object | None, now: float) -> list[dict]:
+    """C10.1's `unread_sessions`: the listed Pi sessions whose own record the reader of them cannot read, as it
+    says them at `now` (`readers.pinative.PiNative.unread_sessions`), each `since` as a timestamp; none with no
+    reader. It is said here and is no notice: a session that never had a turn is one of them, and would page for
+    nothing."""
+    if reader is None:
+        return []
+    return [{**one, "since": ts(one["since"])} for one in reader.unread_sessions(now)]
+
+
 def _stewards_source(stewards: dict[str, StewardFiles]) -> str:
     """C10.1's `sources.stewards`: `unreadable` while any steward's LEDGER.md cannot be read, where its questions are
     kept (C8.5), else `ok`."""
@@ -612,7 +622,8 @@ class Health:
 
     def snapshot(self, now: float) -> dict:
         """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
-        `unreadable` before any, the fleet's three as its collector's readers stand (`_fleet_sources`); each host's
+        `unreadable` before any, the fleet's three as its collector's readers stand (`_fleet_sources`), and after them
+        the Pi sessions whose own record cannot be read (`_unread_sessions`), from the reader's memory; each host's
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
         context has none; the executors' writes in hand; each active device's build; the latest reconciliation,
@@ -640,6 +651,7 @@ class Health:
                         "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
                         "stewards": read.get("stewards", _NOT_READ),
                         **_fleet_sources(self.ctx.fleet, now)},
+            "unread_sessions": _unread_sessions(self.ctx.pinative, now),
             "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
