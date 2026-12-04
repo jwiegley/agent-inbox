@@ -1736,8 +1736,8 @@ export const webPushOnThisDevice = "Web push on this device";
 export const autoApprove = "Auto-approve";
 
 // Under that checkbox: what it does, in his terms, and where what it did is read. By his choice of the same evening it never answers a protected question.
-export const autoApproveSays = "Approves by itself a session's question that only asks for approval: two options, one of them a yes. "
-  + "Never a protected one. Each is listed under Read.";
+export const autoApproveSays = "Approves a session's plain approve-or-decline questions for you. "
+  + "Protected ones still come to you, and each approval is listed under Read.";
 
 // Under it while hera, though heard, has not said whether it is on: why the box cannot be pressed.
 export const autoApproveNotSaid = "hera has not said whether this is on.";

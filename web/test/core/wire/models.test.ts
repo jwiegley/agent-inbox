@@ -1160,16 +1160,16 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
       "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
+      "auto_approve": {"enabled": true, "changed_at": "2026-11-07T22:00:00.000Z", "changed_by": "7c1e2b9a40d3"},
       "web": {"bundle": "${hex("b", 64)}", "origin": "https://inbox.hera.lan"},
-      "proxy": "ok",
-      "auto_approve": {"enabled": true, "changed_at": "2026-11-07T22:00:00.000Z", "changed_by": "7c1e2b9a40d3"}
+      "proxy": "ok"
     }`;
 
   it("theSnapshotIsReadKeyForKeyAsC101GivesIt", () => {
     const h = decodeHealth(parseJson(EXAMPLE));
-    // Exactly C10.1's keys, in its order, `web` and `proxy` and then `auto_approve` the last three.
+    // Exactly C10.1's keys, in its order: `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120).
     expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors", "builds",
-      "reconciliation", "web", "proxy", "auto_approve"]);
+      "reconciliation", "auto_approve", "web", "proxy"]);
     expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });
     expect(Object.keys(object(EXAMPLE))).toEqual(Object.keys(h));
     expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.hera.lan" });

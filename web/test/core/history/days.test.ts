@@ -11,7 +11,7 @@
 // escape: the middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
-import { dayStartMs, historyActions, historyDays, historyOrder, medianSeconds, recentlyAnswered, todayLine, undoConfirmation } from "../../../src/core/history/days";
+import { autoApproved, dayStartMs, historyActions, historyDays, historyOrder, medianSeconds, recentlyAnswered, todayLine, undoConfirmation } from "../../../src/core/history/days";
 import type { HistoryAction, HistoryDay } from "../../../src/core/history/days";
 import { MOST_IN_A_BATCH, canBatch } from "../../../src/core/history/noticeActions";
 import { historyRow } from "../../../src/core/history/screen";
@@ -450,6 +450,29 @@ describe("HistoryContractTests.swift", () => {
 
   // The Swift's own order put the lesser id first of two that left together;
   // Recently Answered reads in the history's order, hera's (C3.2).
+  // John's Auto-approve (2026-12-03; C8.22): what hera approved by herself closes under the code `answered`, as his own
+  // answers do, but its answer is hers, `by` `policy`, on an item that is no form. It is listed in its day under her
+  // words, and is none of his answers: the day's line counts it nowhere, and Recently Answered leaves it out. The
+  // review of a form that the gateway submits is `by` `policy` too, and is his: it is a form, and submits his own taps.
+  it("whatHeraApprovedByHerselfIsListedInItsDayAndIsNoneOfHisAnswers", () => {
+    const text = "Auto-approved 1 \u00B7 14:02";
+    const byPolicy = (n: number, form: Item["form"]): Item => left("answered", "2026-11-07T21:5" + String(n) + ":00.000Z", n, (one) => {
+      one.reason = { code: "answered", text, at: one.reason!.at };
+      one.form = form;
+      Object.assign(answerOf(one), { answer_id: null, by: "policy", device_id: null, via: null, path: null, hold_id: null, due_at: null });
+    });
+    const approved = byPolicy(1, null), submitted = byPolicy(2, { step: 3, steps: 3, review: true }), his = left("answered", "2026-11-07T21:53:00.000Z", 3);
+    expect([autoApproved(approved), autoApproved(submitted), autoApproved(his), autoApproved(left("policy", LEFT_AT, 4)),
+      autoApproved(left("answered", LEFT_AT, 5, (one) => { one.answer = null; }))]).toEqual([true, false, false, false, false]);
+    const items = [approved, submitted, his];
+    expect(ids(historyDays(items, T0, LA))).toEqual([[his.id, submitted.id, approved.id]]);
+    expect(line(items)).toBe("Today: 2 handled \u00B7 2 answered \u00B7 0 elsewhere \u00B7 0 read");
+    expect(line([approved])).toBe("Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read");
+    expect(recentlyAnswered(items).map((one) => one.id)).toEqual([his.id, submitted.id]);
+    // What Read offers on it is what it offers on any answered item.
+    expect(historyActions(approved)).toEqual(historyActions(his));
+  });
+
   it("recentlyAnsweredKeepsJohnsOwnAnswersNewestFirst", () => {
     const items = [
       left("answered", LEFT_AT, 1),
