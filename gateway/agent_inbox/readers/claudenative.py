@@ -181,13 +181,15 @@ class LimitAsked:
     """The rate-limit options menu, open on the screen of a session whose transcript says that it is at its limit
     (C8.24): `call_id`, LIMIT_CALL and the notice's `uuid`, the id that its item is made of; `asked_at`, the
     notice's time; `said`, the notice's own words, the record's; and what the screen drew, `title`, the menu's
-    title, and `rows`, its rows' labels in their order. The rows are Claude Code's own words, made when the menu
-    opened; none is the session's."""
+    title, `rows`, its rows' labels in their order, and `pointer`, the number of the row that the pointer stood
+    on, from which a row can or cannot be come to (`shape.limitmenu.reaches`). The rows are Claude Code's own
+    words, made when the menu opened; none is the session's."""
     call_id: str
     asked_at: float | None
     said: str | None
     title: str
     rows: tuple[str, ...]
+    pointer: int
 
 
 def _limit_of(entry: dict) -> Limit | None:

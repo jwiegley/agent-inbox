@@ -20,7 +20,8 @@ from tests.limitmenus import CALL, FUNDS, ROWS, STOP, WAIT, Menu, session_of, wi
 from tests.test_claudenative import SID
 from tests.test_limit_witness import SAID, WITNESS
 
-ASKED = LimitAsked(CALL, WITNESS.at, SAID, "What do you want to do?", ROWS)
+ASKED = LimitAsked(CALL, WITNESS.at, SAID, "What do you want to do?", ROWS, 1)
+FIRST, MIDDLE, LAST = (FUNDS, STOP, WAIT), (STOP, FUNDS, WAIT), ROWS   # the row that adds funds in each place
 ID = native_id(SID, CALL)
 
 
@@ -66,6 +67,55 @@ def test_only_the_rows_known_by_their_labels_are_pressed_here(label, pressed):
     assert typed(label) is pressed
     item = shaped(dataclasses.replace(ASKED, rows=(STOP, label)))
     assert item["options"][1]["enabled"] is pressed
+
+
+@pytest.mark.parametrize("rows, at, wanted, key", [
+    (FIRST, 1, 2, "Down"), (FIRST, 1, 3, "Down"), (FIRST, 2, 3, "Down"), (FIRST, 3, 2, "Up"),
+    (MIDDLE, 1, 3, None),                                            # only over the row of funds: no way
+    (MIDDLE, 2, 1, "Up"), (MIDDLE, 2, 3, "Down"),                    # off the row of funds, either way
+    (MIDDLE, 3, 1, "Down"),                                          # round from the last row to the first
+    (LAST, 1, 2, "Down"), (LAST, 2, 1, "Up"), (LAST, 3, 1, "Up"), (LAST, 3, 2, "Up"),
+    (LAST, 1, 1, None), (LAST, 2, 2, None),                          # there already
+    ((STOP, FUNDS, WAIT, "Upgrade your plan", "Stop"), 5, 1, "Down"),   # round, where the way up is not clean
+    ((STOP, FUNDS, WAIT, "Upgrade your plan", "Stop"), 3, 1, None),     # a row it does not know on either way
+    ((STOP, FUNDS, WAIT, "Upgrade your plan", "Stop"), 1, 5, None),
+    ((STOP, WAIT, "Stop", FUNDS), 4, 1, "Up"),                       # the plain way up before the way round
+    ((FUNDS, STOP, "Upgrade your plan", WAIT), 4, 2, None),          # round would put it on the first row: funds
+])
+def test_the_next_arrow_toward_a_row_never_steps_onto_a_row_that_the_gateway_does_not_know(rows, at, wanted, key):
+    assert limitmenu.way(rows, at, wanted) == key
+    assert limitmenu.reaches(rows, at, wanted) is (key is not None or at == wanted)
+
+
+def test_up_is_never_the_arrow_from_the_first_row_whose_going_round_was_not_seen():
+    for rows in (FIRST, MIDDLE, LAST, (STOP, WAIT), (STOP, WAIT, "Stop")):
+        for wanted in range(1, len(rows) + 1):
+            assert limitmenu.way(rows, 1, wanted) != "Up" and limitmenu.aside(rows, 1) != "Up"
+        assert limitmenu.aside(rows, len(rows)) != "Down"            # nor Down the step away from the last
+
+
+@pytest.mark.parametrize("rows, at, key", [
+    (FIRST, 2, "Down"), (FIRST, 3, "Up"),                            # never up onto the row of funds
+    (MIDDLE, 1, None), (MIDDLE, 3, None),                            # its only neighbour is the row of funds
+    (LAST, 1, "Down"), (LAST, 2, "Up"),                              # never down onto the row of funds
+    ((STOP, WAIT, "Stop"), 2, "Up"),                                 # up before down, where both are known
+    ((STOP, WAIT, "Stop"), 1, "Down"), ((STOP, WAIT, "Stop"), 3, "Up"),
+    ((STOP, "Upgrade your plan"), 1, None), (("Upgrade your plan", STOP), 2, None),
+])
+def test_the_step_away_from_the_chosen_row_goes_to_a_neighbour_that_the_gateway_knows_or_nowhere(rows, at, key):
+    assert limitmenu.aside(rows, at) == key
+
+
+@pytest.mark.parametrize("pointer, enabled", [(1, [True, False, False]), (2, [True, False, True]),
+                                              (3, [True, False, True])])
+def test_a_row_that_the_pointer_cannot_come_to_but_over_the_row_of_funds_is_answered_at_the_terminal(pointer, enabled):
+    item = shaped(dataclasses.replace(ASKED, rows=MIDDLE, pointer=pointer))
+    assert [one["enabled"] for one in item["options"]] == enabled and item["marks"]["needs_pane"] is None
+    assert {one["disabled_reason"] for one in item["options"] if not one["enabled"]} == {ANSWER_IN_PANE}
+    for at in (1, 2, 3):                                             # and with the row of funds first or last, none is
+        for rows, known in ((FIRST, [False, True, True]), (LAST, [True, True, False])):
+            assert [one["enabled"] for one in shaped(dataclasses.replace(ASKED, rows=rows, pointer=at))["options"]] \
+                == known
 
 
 def test_a_menu_of_which_no_row_is_pressed_here_and_a_session_with_no_terminal_say_so_for_the_whole_item():

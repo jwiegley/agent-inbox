@@ -16,6 +16,15 @@ id made of the notice's, its session's own Chat. What is its own:
   one that switches to usage credits, an upgrade, a switch of model, a request to an administrator, and any row
   that this list does not know. Where no row is one that a tap takes, and where the menu has one row only, the
   whole item says so.
+- **And only a row that the pointer can come to without standing on a row that the gateway does not know**
+  (`reaches`): a look that stops an answer leaves the pointer where the last arrow put it, one bare Enter at
+  the terminal from taking that row, so no arrow of the gateway's ever puts it on the row that adds funds, nor
+  on any row that it does not know. A row that can be come to only over such a row is listed and disabled,
+  `Answer at the terminal`, for as long as the pointer stands where it does.
+
+**How the pointer moves**, as a real menu of two rows was seen to move it on 2026-12-04: Down goes one row down,
+and from the last row round to the first; Up goes one row up, and from the first row nowhere. Whether Up goes
+round in another menu was not seen, so Up is never the arrow from the first row (`way`, `aside`).
 - **Its risk** is `protected` by a floor of its own (LIMIT_RULE), whatever its words: a row of this menu can
   spend John's money, and the vocabulary's words do not name the ones that do.
 
@@ -58,6 +67,53 @@ def typed(label: str) -> bool:
             and all(ch.isalnum() or ch in " :" for ch in time) and time == time.strip())
 
 
+def way(rows: tuple[str, ...], at: int, wanted: int) -> str | None:
+    """The arrow that takes the pointer from the row `at` one step toward the row `wanted` of `rows`, so that no
+    row which it stands on before `wanted` is one that the gateway does not know (`typed`): `Up` where `wanted`
+    is above and the rows between are known; else `Down`, down to it or, where it is above, down to the last
+    row and round to the first, where the rows on that way are known. None where the pointer is there, and
+    where there is no such way."""
+    known = [typed(label) for label in rows]
+    if wanted < at and all(known[wanted:at - 1]):
+        return "Up"
+    if wanted > at and all(known[at:wanted - 1]):
+        return "Down"
+    if wanted < at and all(known[at:]) and all(known[:wanted - 1]):
+        return "Down"
+    return None
+
+
+def lands(rows: tuple[str, ...], at: int, key: str) -> int:
+    """The row that the arrow `key` takes the pointer to from the row `at`, as a real menu was seen to move."""
+    if key == "Up":
+        return max(1, at - 1)
+    return at + 1 if at < len(rows) else 1
+
+
+def reaches(rows: tuple[str, ...], at: int, wanted: int) -> bool:
+    """Whether the pointer comes from the row `at` to the row `wanted` by `way`'s arrows: it is there, or each
+    arrow has a next one until it is."""
+    for _ in range(len(rows)):
+        if at == wanted:
+            return True
+        key = way(rows, at, wanted)
+        if key is None:
+            return False
+        at = lands(rows, at, key)
+    return at == wanted
+
+
+def aside(rows: tuple[str, ...], at: int) -> str | None:
+    """The arrow that takes the pointer one step away from the row `at`, where it stands on the chosen row
+    already, onto a neighbour that the gateway knows (`typed`), from which the opposite arrow brings it back: Up
+    before Down where both neighbours are known. None where neither is: then no arrow is sent."""
+    if at > 1 and typed(rows[at - 2]):
+        return "Up"
+    if at < len(rows) and typed(rows[at]):
+        return "Down"
+    return None
+
+
 def is_limit(item: dict) -> bool:
     """Whether `item` is the item of a rate-limit options menu: a session's own (`piasks.is_native`), its call's
     id the menu's, whose risk stands on this shaper's floor."""
@@ -71,7 +127,8 @@ def shape_limit_menu(session: Session, asked: LimitAsked, *, positron_hosts: tup
     """The item of `asked`, the rate-limit options menu of `session` as its screen showed it whole: all of it but
     `seq`, `rev`, `display_digest` and `tag`, which the store fills (the module's docstring). `progress` is a
     form's, which this is none of."""
-    pressed = [typed(label) for label in asked.rows]
+    pressed = [typed(label) and reaches(asked.rows, asked.pointer, number)
+               for number, label in enumerate(asked.rows, 1)]
     named = isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) is not None
     # A menu of one row is answered at the terminal too: the gateway sends Enter only once it has seen the pointer
     # leave the chosen row and come back (`executors.nativelimit`), and one row's pointer has nowhere to go.

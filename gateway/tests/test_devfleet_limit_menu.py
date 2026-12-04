@@ -147,13 +147,15 @@ def test_the_arrows_and_enter_take_a_row_and_close_the_menu_and_the_transcript_g
     assert shown(cfg, TITLE)["substate"] == "idle-at-empty-prompt"
 
 
-def test_the_pointer_stops_at_both_ends_and_the_row_that_adds_funds_only_trips_the_wire(fleet_up):
+def test_up_stops_at_the_first_row_down_goes_round_and_the_row_that_adds_funds_only_trips_the_wire(fleet_up):
     cfg = fleet_up
     fleet.limit_menu(cfg)
     keys(cfg, "Up")                                                  # above the first row there is none
     keys(cfg, "Down")
     until_sync(lambda: box(cfg) == Box(limitbox.TITLE, ROWS, 2))
-    keys(cfg, "Down", "Down", "Down")                                # nor below the third
+    keys(cfg, "Down", "Down", "Down")                                # the third, round to the first, the second
+    until_sync(lambda: box(cfg) == Box(limitbox.TITLE, ROWS, 2))
+    keys(cfg, "Down")
     until_sync(lambda: box(cfg) == Box(limitbox.TITLE, ROWS, 3))
     assert not tripwire(cfg).exists()
     keys(cfg, "Enter")                                               # never the gateway's: the fixture's tripwire
@@ -269,7 +271,7 @@ def test_the_development_gateway_reads_the_menu_and_answers_it_in_the_pane(fleet
     call_id = LIMIT_CALL + reading(cfg).limit.record_id
     tick(ctx)
     asked = ctx.pinative.readings()[session.id][0].asked
-    assert asked == LimitAsked(call_id, reading(cfg).limit.at, panes.LIMIT_SAID, limitbox.TITLE, ROWS)
+    assert asked == LimitAsked(call_id, reading(cfg).limit.at, panes.LIMIT_SAID, limitbox.TITLE, ROWS, 1)
     item = get_item(ctx.db, native_id(session.id, call_id))
     assert is_limit(item) and (item["state"], item["stream"]) == ("open", "blocking")
     assert (item["risk"]["level"], item["risk"]["rule"]) == ("protected", LIMIT_RULE)

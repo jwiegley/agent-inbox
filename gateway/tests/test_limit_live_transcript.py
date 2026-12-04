@@ -12,8 +12,9 @@ from agent_inbox.shape.limitmenu import LIMIT_RULE, typed
 LIVE = json.loads((Path(__file__).parent / "fixtures" / "limit_menu_live.json").read_text())
 RUNS = {run["name"]: run for run in LIVE["runs"]}
 STOP = "Stop and wait for limit to reset"
-# By run: the row that the pointer stood on at the tap, and the keys that the gateway typed for Stop, row 1.
-ANSWERED = {"stop": (1, ["Down", "Up", "Enter"]), "moved": (2, ["Up", "Enter"])}
+# By run: the row that the pointer stood on at the tap, and the keys that the gateway typed for Stop, row 1. The
+# menu's second row is none that the gateway knows: from it one arrow goes up to Stop, and from Stop none goes away.
+ANSWERED = {"stop": (1, ["Enter"]), "moved": (2, ["Up", "Enter"])}
 # By run: the answer's status, the receipt's state and code, what the tap's one look read, and the reading after.
 REFUSED = {"answered-at-the-terminal": ("retrying", "no_box", None, ["none", None]),
            "narrowed": ("retrying", "other_box", "foot", ["unknown", "screen-unfit"]),
@@ -76,6 +77,8 @@ def test_every_key_followed_a_look_that_showed_the_menu_whole_and_the_pointer_wh
         assert pointer(after) == at                                  # and the pointer seen moved by that one row
         assert 250 <= after["ms"] - step["ms"] <= 2000               # an arrow, then its look a settle later
     assert pointer(steps[enter - 2]) == pointer(steps[enter - 1]) == 1   # two looks before Enter: on Stop
+    if not keys[:-1]:                                                # and with no arrow sent, a settle apart
+        assert enter == 2 and 250 <= steps[1]["ms"] - steps[0]["ms"] <= 2000
     after = steps[enter + 1:]
     assert all(step["does"] == "look" and step["unseen"] is None for step in after)   # and no key after it
     assert [step["read"] for step in after[-2:]] == [None, None]     # the menu gone at two looks in a row
@@ -85,7 +88,7 @@ def test_every_key_followed_a_look_that_showed_the_menu_whole_and_the_pointer_wh
 
 def test_no_run_typed_anything_but_down_up_and_enter():
     typed_keys = {step["key"] for run in LIVE["runs"] for step in run["gateway"] if step["does"] == "key"}
-    assert typed_keys == {"Down", "Up", "Enter"}
+    assert typed_keys == {"Up", "Enter"}                             # of Down, Up and Enter, the two that it needed
     assert all(step["does"] in ("look", "key") for run in LIVE["runs"] for step in run["gateway"])
 
 

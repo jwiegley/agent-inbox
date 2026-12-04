@@ -85,13 +85,88 @@ def test_stop_is_seen_to_leave_its_row_and_come_back_before_enter_and_the_menu_i
     assert "limit" not in json.dumps(records(ctx)).replace("limit-", "") and "Stop" not in json.dumps(records(ctx))
 
 
-@pytest.mark.parametrize("stands, choice, keys", [
-    (1, "2", ["Down", "Enter"]), (3, "2", ["Up", "Enter"]), (3, "1", ["Up", "Up", "Enter"]),
-    (2, "2", ["Down", "Up", "Enter"]), (2, "1", ["Up", "Enter"])])
-def test_the_pointer_is_moved_from_wherever_it_is_seen_and_the_row_is_taken_by_its_label(tmp_path, stands, choice, keys):
-    ctx, pane, item = made(tmp_path, stands=stands)
-    answer(ctx, item, choice)
-    assert pane.keys == keys and pane.taken == int(choice) and receipt(ctx)["code"] == "menu_closed"
+FIRST, MIDDLE, LAST = (FUNDS, STOP, WAIT), (STOP, FUNDS, WAIT), ROWS   # the row that adds funds in each place
+
+
+@pytest.mark.parametrize("rows, stands, label, keys", [
+    (FIRST, 1, STOP, ["Down", "Enter"]), (FIRST, 1, WAIT, ["Down", "Down", "Enter"]),
+    (FIRST, 2, STOP, ["Down", "Up", "Enter"]),                       # away to the row it knows, not up onto funds
+    (FIRST, 2, WAIT, ["Down", "Enter"]), (FIRST, 3, STOP, ["Up", "Enter"]),
+    (FIRST, 3, WAIT, ["Up", "Down", "Enter"]),
+    (MIDDLE, 1, STOP, ["Enter"]),                                    # its one neighbour is funds: no arrow away
+    (MIDDLE, 1, WAIT, None),                                         # only over funds: answered at the terminal
+    (MIDDLE, 2, STOP, ["Up", "Enter"]), (MIDDLE, 2, WAIT, ["Down", "Enter"]),   # off the row of funds
+    (MIDDLE, 3, STOP, ["Down", "Enter"]),                            # round to the first row, not up over funds
+    (MIDDLE, 3, WAIT, ["Enter"]),
+    (LAST, 1, STOP, ["Down", "Up", "Enter"]), (LAST, 1, WAIT, ["Down", "Enter"]),
+    (LAST, 2, STOP, ["Up", "Enter"]),
+    (LAST, 2, WAIT, ["Up", "Down", "Enter"]),                        # away up to Stop, never down onto funds
+    (LAST, 3, STOP, ["Up", "Up", "Enter"]), (LAST, 3, WAIT, ["Up", "Enter"]),
+])
+def test_no_arrow_ever_puts_the_pointer_on_the_row_that_adds_funds_wherever_that_row_and_the_pointer_are(
+        tmp_path, rows, stands, label, keys):
+    ctx, pane, item = made(tmp_path, rows=rows, stands=stands)
+    choice, funds = rows.index(label) + 1, rows.index(FUNDS) + 1
+    if keys is None:
+        assert item["options"][choice - 1]["disabled_reason"] == "Answer at the terminal"
+        status, _ = answer(ctx, item, str(choice))
+        assert status != 202 and pane.keys == [] and pane.taken is None
+        return
+    status, _ = answer(ctx, item, str(choice))
+    assert status == 202 and pane.keys == keys and pane.taken == choice and receipt(ctx)["code"] == "menu_closed"
+    assert funds not in pane.stood                                   # after no key did the pointer stand on it
+
+
+def test_where_no_neighbour_is_known_the_row_is_seen_pointed_at_two_looks_and_no_arrow_is_sent(tmp_path):
+    ctx, pane, item = made(tmp_path, rows=MIDDLE)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and pane.taken == 1
+    assert argvs(pane) == [look_argv(target_of(NAME)), look_argv(PANE), key_argv(PANE, "Enter"), look_argv(PANE),
+                           look_argv(PANE)]                          # two looks, Enter, and gone at two looks
+    assert [(one["status"], one.get("arrows")) for one in records(ctx)] == [("calling", None), ("answered", 0)]
+
+
+def test_where_no_arrow_is_sent_the_two_looks_are_a_settle_apart(tmp_path, monkeypatch):
+    ctx, pane, item = made(tmp_path, rows=MIDDLE)
+    slept = []
+    sleep = nativelimit.asyncio.sleep
+
+    async def timed(seconds):
+        slept.append((seconds, len(argvs(pane))))
+        await sleep(0)
+    monkeypatch.setattr(native, "SETTLE_S", 0.3)
+    monkeypatch.setattr(nativelimit.asyncio, "sleep", timed)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and (0.3, 1) in slept              # after the first look, before the second
+
+
+def test_a_pointer_that_moved_between_the_two_looks_gets_no_enter_where_no_arrow_is_sent(tmp_path):
+    ctx, pane, item = made(tmp_path, rows=MIDDLE)
+    looked = pane.look
+
+    def then_moved():
+        screen = looked()
+        pane.pointer = 2                                             # moved at the terminal, onto the row of funds
+        return screen
+    pane.look = then_moved
+    answer(ctx, item, "1")
+    stopped(ctx, pane, "changed")                                    # and no line says that an arrow was sent
+
+
+def test_a_conversation_gone_on_between_the_two_looks_ends_the_answer_as_changed_where_no_arrow_is_sent(tmp_path):
+    ctx, pane, item = made(tmp_path, rows=MIDDLE)
+    looked = pane.look
+
+    def then_went_on():
+        screen = looked()
+        if len(pane.entries) == 6:
+            pane.entries.append(prompt("Go on."))
+            pane.save()
+        return screen
+    pane.look = then_went_on
+    answer(ctx, item, "1")
+    assert pane.keys == [] and receipt(ctx)["code"] == "changed"
+    assert state(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
 
 
 def test_the_row_that_adds_funds_is_refused_before_anything_is_typed(tmp_path):
@@ -108,6 +183,17 @@ def test_a_session_of_another_host_is_answered_by_one_ssh_command_a_step(tmp_pat
     ctx, pane, item = made(tmp_path, far=True)
     answer(ctx, item, "2")
     assert pane.keys == ["Down", "Enter"] and pane.taken == 2 and receipt(ctx)["code"] == "menu_closed"
+
+
+def test_a_pointer_that_an_arrow_left_where_there_is_no_way_on_gets_no_further_key(tmp_path):
+    ctx, pane, item = made(tmp_path, rows=(STOP, FUNDS, WAIT, "Upgrade your plan"), stands=2)
+
+    def jumps(key):                                                  # a menu that moves as none was seen to
+        pane.pointer = 3
+        return True
+    pane.on_key = jumps
+    answer(ctx, item, "1")                                           # Stop: Up, and the pointer is seen on row 3,
+    stopped(ctx, pane, "arrow_moved", ["Up"], n=3)                   # between two rows that it does not know
 
 
 def test_rows_in_another_order_are_followed_by_their_labels(tmp_path):

@@ -831,8 +831,8 @@ def open_limit(transcript: Path) -> str | None:
 def limit(state: Path, title: str) -> None:
     """The program `limit`: the rate-limit options menu (`limit_screen`) while the session's transcript ends in
     the limit's notice and its live substate is not yet idle; else Claude's empty composer under the notice, or
-    under the session's last response where the transcript ends in no notice. Down and Up move the marker one row
-    and stop at the ends. Enter takes the marked row and a DIGIT takes its own at once, as the real menu does,
+    under the session's last response where the transcript ends in no notice. Down and Up move the marker one row:
+    Up stops at the first row, and Down from the last goes round to the first, as the real menu was seen to. Enter takes the marked row and a DIGIT takes its own at once, as the real menu does,
     and the menu closes; Esc cancels it. Nothing is written to the transcript, as the real one writes nothing:
     the session's live substate is then idle at an empty prompt. The row that adds funds, LIMIT_FUNDS_ROW, is
     never taken: its Enter and its digit write LIMIT_FUNDS_TRIPWIRE, and the menu stays."""
@@ -850,7 +850,7 @@ def limit(state: Path, title: str) -> None:
             raise SystemExit(0)
         for key in keys(decode(data)):
             if key in ("Up", "Down"):
-                pointer = min(max(pointer + (1 if key == "Down" else -1), 1), len(LIMIT_ROWS))
+                pointer = max(pointer - 1, 1) if key == "Up" else pointer + 1 if pointer < len(LIMIT_ROWS) else 1
                 continue
             if key == "Esc":
                 taken = 0

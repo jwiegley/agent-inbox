@@ -1525,7 +1525,7 @@ class PiNative:
             return dataclasses.replace(reading, dispatch=None), _NO_DIALOG
         if isinstance(box, str) or box.title != limitbox.TITLE:
             return dataclasses.replace(unknown("screen-unfit"), limit=limit), box if isinstance(box, str) else "title"
-        asked = claudenative.LimitAsked(call_id, limit.at, limit.said, box.title, box.rows)
+        asked = claudenative.LimitAsked(call_id, limit.at, limit.said, box.title, box.rows, box.pointer)
         return Reading("pending", asked, None, None, limit), None
 
     async def _goal_on_screen(self, session: Session, asked: GoalAsked) -> tuple[Reading, str | None]:

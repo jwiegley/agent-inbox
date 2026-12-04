@@ -22,11 +22,23 @@ Under the session's lock, which every executor shares:
    whole, under its own title, and its rows, with the notice, must be the question that the item shows, row for
    row, as its shaper shapes it now: the rows are made when the menu opens, and a menu drawn again with other
    rows, or in another order, gets no key.
-3. **The pointer is moved by what is seen.** One arrow is sent toward the chosen row, the screen is looked at
-   again, and the pointer must be seen on ANOTHER row than before, in a menu that is whole still and whose rows
-   are the same. Where it stands on the chosen row already, one arrow away from it is sent first, so that it is
-   seen to leave and come back: the menu takes no key for a moment after its rows change, and this shows that
-   it takes them now. A look that shows anything else stops the answer before the next key.
+3. **The pointer is moved by what is seen, and never onto a row that the gateway does not know.** A look that
+   stops the answer leaves the pointer where the last arrow put it, one bare Enter at the terminal from taking
+   that row, and one row of this menu spends money. So each arrow is one that puts the pointer on the chosen
+   row or on a row known by its label (`shape.limitmenu.way`): up to it, down to it, or down from the last row
+   round to the first, as the real menu goes, where the plain way would cross a row that is not known. Up is
+   never sent from the first row, where the real menu was seen to stay and another might go round. After each
+   arrow the screen is looked at again, and the pointer must be seen on ANOTHER row than before, in a menu
+   that is whole still and whose rows are the same; a look that shows anything else stops the answer before
+   the next key, and so does a pointer seen where no such way leads on. A row that can be come to only over
+   a row which is not known is none that the item offers (`shape.limitmenu.reaches`).
+   Where the pointer stands on the chosen row already, one arrow first takes it away to a neighbour that is
+   known, up before down (`shape.limitmenu.aside`), so that it is seen to leave and come back: the menu takes
+   no key for a moment after its rows change, and this shows that it takes them now. **Where neither neighbour
+   is known, no arrow is sent at all**: the pointer seen on the chosen row at two looks in a row,
+   `native.SETTLE_S` apart, with the same rows, is the proof before Enter. That the menu takes keys is then
+   unproved, and an Enter that it does not take ends as `uncertain`, with nothing chosen: the lesser risk,
+   beside a pointer left on the row that adds funds.
 4. **Before Enter** the transcript is read again, the same notice its newest record still, and the screen is
    looked at once more: the menu whole, the same rows, the pointer on the chosen row. Then Enter.
 5. **The screen says what came of it.** The transcript gains nothing when a row of this menu is taken, as a real
@@ -46,7 +58,7 @@ from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import LIMIT_CALL, Limit, LimitAsked
-from agent_inbox.shape.limitmenu import shape_limit_menu, typed
+from agent_inbox.shape.limitmenu import aside, shape_limit_menu, typed, way
 from agent_inbox.shape.piask import native_id
 
 KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
@@ -86,7 +98,7 @@ def _shown(ctx: Context, item: dict, session: Session, limit: Limit, box: limitb
     """Whether the menu `box`, under the notice of `limit`, is the question that `item` shows, with the row `row`
     one that a tap takes: its ask, its context and its options, label for label and each as enabled, are what
     its shaper makes of the menu now, and the row's own label is one that the gateway knows."""
-    asked = LimitAsked(LIMIT_CALL + limit.record_id, limit.at, limit.said, box.title, box.rows)
+    asked = LimitAsked(LIMIT_CALL + limit.record_id, limit.at, limit.said, box.title, box.rows, box.pointer)
     fresh = shape_limit_menu(session, asked, positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now())
     options = [(one["key"], one["label"], one["enabled"]) for one in item["options"] or ()]
     # Only a row known by its label is enabled (`limitmenu.typed`), and none is in an item that says where to
@@ -126,12 +138,22 @@ async def _arrow(terminal: Terminal, rows: tuple[str, ...], key: str, was: int) 
 
 async def _walk(terminal: Terminal, rows: tuple[str, ...], wanted: int, stood: int) -> None:
     """Bring the pointer to the row `wanted` from `stood`, the row that the first look showed it on, by the row
-    that each look shows (the module's step 3); or stop `not_sent` (`_arrow`)."""
+    that each look shows (the module's step 3), each arrow one that puts it on no row which the gateway does
+    not know (`limitmenu.way`). Where it stands on the row already, one arrow first takes it away to a
+    neighbour that the gateway knows (`limitmenu.aside`), and where neither neighbour is one, no arrow is sent
+    at all. Or stop `not_sent`: as `_arrow` does, and `arrow_stuck` where an arrow left the pointer on a row
+    from which there is no such way on."""
     at = stood
-    if at == wanted:  # seen to leave the row and come back: the menu takes keys
-        at = await _arrow(terminal, rows, "Down" if wanted < len(rows) else "Up", at)
+    if at == wanted:
+        key = aside(rows, at)
+        if key is None:
+            return
+        at = await _arrow(terminal, rows, key, at)  # seen to leave the row, and then to come back: the menu takes keys
     while at != wanted:
-        at = await _arrow(terminal, rows, "Down" if at < wanted else "Up", at)
+        key = way(rows, at, wanted)
+        if key is None:
+            raise _Stop(_NOT_SENT, "arrow_stuck")
+        at = await _arrow(terminal, rows, key, at)
 
 
 def _may_enter(last: limitbox.Box, rows: tuple[str, ...], wanted: int) -> str | None:
@@ -184,15 +206,19 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
                 raise _Stop(_NOT_SENT, "unbegun")
             called, stood, rows = True, box.pointer, box.rows
             await _walk(terminal, rows, wanted, stood)
+            if not terminal.arrows:  # no arrow was sent: the look before Enter is a settle after the first
+                await asyncio.sleep(native.SETTLE_S)
             try:  # the conversation may have gone on meanwhile: the transcript says, the screen cannot
                 await _gate(ctx, item, session, destination)
                 last = _whole(await terminal.look())
             except _Stop:
+                if not terminal.arrows:  # nothing was sent: the stop is what it would have been at the first look
+                    raise
                 raise _Stop(_NOT_SENT, "arrow_sent") from None
             terminal.pointer = last.pointer
             unfit = _may_enter(last, rows, wanted)
-            if unfit is not None:
-                raise _Stop(_NOT_SENT, unfit)
+            if unfit is not None:  # with no arrow sent, a menu that is not as the first look showed it
+                raise _Stop(_NOT_SENT, unfit if terminal.arrows else "changed")
             await terminal.enter()
             if await _closed(terminal):
                 outcome, done = _ANSWERED, DONE

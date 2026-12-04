@@ -41,10 +41,12 @@ def test_the_menu_whole_on_the_screen_under_the_transcripts_witness_is_a_questio
     ctx, pane = reading_of(tmp_path, far=far)
     reading = read(ctx, far)
     assert reading.state == "pending" and reading.limit == WITNESS
-    assert reading.asked == LimitAsked(CALL, WITNESS.at, SAID, limitbox.TITLE, ROWS)
+    assert reading.asked == LimitAsked(CALL, WITNESS.at, SAID, limitbox.TITLE, ROWS, 1)
     assert looks(pane) == 1 and pane.keys == []                      # one look, and no key
     if not far:
         assert read(ctx).asked == reading.asked and looks(pane) == 2   # looked at again at each round
+        pane.pointer = 3                                             # and the pointer is read where it stands
+        assert read(ctx).asked == LimitAsked(CALL, WITNESS.at, SAID, limitbox.TITLE, ROWS, 3)
 
 
 def test_no_pane_is_looked_at_on_no_word_of_the_record(tmp_path):

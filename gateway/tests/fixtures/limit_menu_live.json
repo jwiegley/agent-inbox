@@ -98,7 +98,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 17,
+     "ms": 18,
      "does": "look",
      "unseen": null,
      "read": [
@@ -112,33 +112,7 @@
     },
     {
      "by": "executor",
-     "ms": 30,
-     "does": "key",
-     "key": "Down"
-    },
-    {
-     "by": "executor",
-     "ms": 343,
-     "does": "look",
-     "unseen": null,
-     "read": [
-      "What do you want to do?",
-      [
-       "Stop and wait for limit to reset",
-       "(row 2: none that a tap takes; its words are left out)"
-      ],
-      2
-     ]
-    },
-    {
-     "by": "executor",
-     "ms": 353,
-     "does": "key",
-     "key": "Up"
-    },
-    {
-     "by": "executor",
-     "ms": 665,
+     "ms": 331,
      "does": "look",
      "unseen": null,
      "read": [
@@ -152,27 +126,13 @@
     },
     {
      "by": "executor",
-     "ms": 676,
-     "does": "look",
-     "unseen": null,
-     "read": [
-      "What do you want to do?",
-      [
-       "Stop and wait for limit to reset",
-       "(row 2: none that a tap takes; its words are left out)"
-      ],
-      1
-     ]
-    },
-    {
-     "by": "executor",
-     "ms": 686,
+     "ms": 341,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 695,
+     "ms": 351,
      "does": "look",
      "unseen": null,
      "read": [
@@ -186,22 +146,20 @@
     },
     {
      "by": "executor",
-     "ms": 1006,
+     "ms": 664,
      "does": "look",
      "unseen": null,
      "read": null
     },
     {
      "by": "executor",
-     "ms": 1317,
+     "ms": 975,
      "does": "look",
      "unseen": null,
      "read": null
     }
    ],
    "keys": [
-    "Down",
-    "Up",
     "Enter"
    ],
    "receipt": {
@@ -228,7 +186,7 @@
      "status": "answered",
      "reason": null,
      "digits": 0,
-     "arrows": 2,
+     "arrows": 0,
      "pointer": null
     }
    ],
@@ -272,7 +230,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 17,
+     "ms": 16,
      "does": "look",
      "unseen": null,
      "read": [
@@ -286,13 +244,13 @@
     },
     {
      "by": "executor",
-     "ms": 28,
+     "ms": 26,
      "does": "key",
      "key": "Up"
     },
     {
      "by": "executor",
-     "ms": 338,
+     "ms": 337,
      "does": "look",
      "unseen": null,
      "read": [
@@ -320,13 +278,13 @@
     },
     {
      "by": "executor",
-     "ms": 358,
+     "ms": 357,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 368,
+     "ms": 366,
      "does": "look",
      "unseen": null,
      "read": [
@@ -425,7 +383,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 17,
+     "ms": 20,
      "does": "look",
      "unseen": null,
      "read": null
@@ -497,7 +455,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 25,
+     "ms": 17,
      "does": "look",
      "unseen": null,
      "read": "foot"
@@ -569,7 +527,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 766,
+     "ms": 16,
      "does": "look",
      "unseen": null,
      "read": "short"

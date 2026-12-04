@@ -31,7 +31,7 @@ from agent_inbox.executors.limitbox import Box
 from agent_inbox.readers.claudenative import LimitAsked
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.readers.run import run_text
-from agent_inbox.shape.limitmenu import typed
+from agent_inbox.shape.limitmenu import aside, typed
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
@@ -253,9 +253,11 @@ def test_the_gateways_own_executor_answers_a_real_claude_codes_rate_limit_menu(l
         assert got["status"] != 202 and got["gateway"] == [] and got["after"]["read"][2] == 1, got
         assert got["item"]["options"][1][1] is False
 
-    # 2. Stop, the pointer on its row: seen to leave the row and come back, then Enter, and the menu seen gone.
+    # 2. Stop, the pointer on its row. Its one neighbour is a row that the gateway does not know, so no arrow is
+    # sent: the pointer seen on the row at two looks, then Enter, and the menu seen gone.
+    away = aside(box.rows, 1)
     got, _ = run_of("stop", "Stop and wait, the pointer on row 1", "1", hand=typed)
-    assert got["status"] == 202 and got["keys"] == ["Down", "Up", "Enter"], got
+    assert got["status"] == 202 and got["keys"] == (["Enter"] if away is None else ["Down", "Up", "Enter"]), got
     assert (got["receipt"]["state"], got["receipt"]["code"]) == ("sent", "menu_closed"), got["receipt"]
     assert got["item_after"][0] == "answered" and got["after"] == {"read": None, "at_prompt": True}
     assert got["transcript_unchanged"] is True

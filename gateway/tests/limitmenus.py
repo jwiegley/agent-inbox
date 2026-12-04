@@ -2,8 +2,8 @@
 notice of the limit, and its pane, with the rate-limit options menu in it, drawn as the real one is
 (`tests/fixtures/limit_menu.json`, which `test_limitbox` holds the reader to) and moved as the real one was seen
 to move in a scratch session of Claude Code 2.1.333 on 2026-12-04: Down and Up move the pointer one row, onto a
-row that cannot be chosen too, and stop at the ends; Enter takes the pointed row and closes the menu, and writes
-nothing to the transcript; a DIGIT takes its row at once, which is why none may ever be sent; Escape cancels."""
+row that cannot be chosen too; Up stops at the first row, and Down from the last row goes round to the first;
+Enter takes the pointed row and closes the menu, and writes nothing to the transcript; a DIGIT takes its row at once, which is why none may ever be sent; Escape cancels."""
 import dataclasses
 
 from agent_inbox.executors import limitbox
@@ -43,6 +43,7 @@ class Menu(A.Dialog):
         self.root, self.far, self.rows, self.disabled = root, far, tuple(rows), set(disabled)
         self.pointer, self.open, self.mode, self.dead, self.pane = 1, True, "0", "0", A.PANE
         self.calls, self.keys, self.targets = [], [], []
+        self.stood = []  # the row that the pointer stood on after each key
         self.entries = [prompt(), asst(text("Working."), stop="end_turn"), prompt("More."), limit(), ledger(),
                         ledger()]
         self.on_key, self.fail, self.drawn, self.taken = None, set(), None, None
@@ -60,12 +61,18 @@ class Menu(A.Dialog):
 
     def press(self, key):
         self.keys.append(key)
+        try:
+            self.moved(key)
+        finally:
+            self.stood.append(self.pointer)
+
+    def moved(self, key):
         if self.on_key is not None and self.on_key(key):
             return
         if not self.open or self.mode != "0":
             return
         if key == "Down":
-            self.pointer = min(len(self.rows), self.pointer + 1)
+            self.pointer = self.pointer + 1 if self.pointer < len(self.rows) else 1   # round to the first
         elif key == "Up":
             self.pointer = max(1, self.pointer - 1)
         elif key == "Enter":
