@@ -91,6 +91,18 @@ describe("a row of the history: the plan's own cases", () => {
         .toMatchObject({ reason: text, actions: [] });
   });
 
+  // John's word of 2026-12-03 (Auto-approve): what hera approved by herself closes `answered` under her own answer, `by` `policy`,
+  // with the reason `Auto-approved <key> \u00B7 <HH:MM>`. Read lists it as any answered item, under that reason as it was sent.
+  it("anItemHeraApprovedByHerselfReadsHerReasonAsSent", () => {
+    const text = "Auto-approved 1 \u00B7 14:02";
+    const answered = sample("answered");
+    const approved = sample("answered", { kind: "yesno", reason: { code: "answered", text, at: "2026-11-07T22:02:00.000Z" },
+      answer: { ...answered.answer!, answer_id: null, by: "policy", device_id: null, via: null, path: null, choice: "1", hold_id: null, due_at: null } });
+    const row = historyRow(approved, T0, LA);
+    expect([row.kindLabel, row.title, row.host, row.reason]).toEqual(["YES/NO", "mail-dev", "\u00B7 hera", text]);
+    expect(row.actions).toEqual(historyRow(sample("answered", { kind: "yesno" }), T0, LA).actions);
+  });
+
   it("aWithheldPositronSnapshotReadsPositronItemAndKeepsItsReason", () => {
     const positron = withheldForm(sample("answered", { positron: true }));
     const row = historyRow(positron, T0, LA);

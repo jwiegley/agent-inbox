@@ -1730,6 +1730,18 @@ export function rosterDevice(platform: string, state: string, time: string | nul
 // The design, 10.2. The setting that turns web push on and off for this browser.
 export const webPushOnThisDevice = "Web push on this device";
 
+// John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve'". The
+// gateway's own setting, one for every device (core/settings/autoApprove.ts).
+// None of the three is in C11 or in Lines.swift.
+export const autoApprove = "Auto-approve";
+
+// Under that checkbox: what it does, in his terms, and where what it did is read. By his choice of the same evening it never answers a protected question.
+export const autoApproveSays = "Approves by itself a session's question that only asks for approval: two options, one of them a yes. "
+  + "Never a protected one. Each is listed under Read.";
+
+// Under it while hera, though heard, has not said whether it is on: why the box cannot be pressed.
+export const autoApproveNotSaid = "hera has not said whether this is on.";
+
 // The design, 10.2. In place of that setting where push needs the installed app.
 export const installToTurnPushOn = "Install the app to the Home Screen to turn web push on";
 

@@ -858,6 +858,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     putPushSubscription: () => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }),
     deletePushSubscription: () => deletePushSubscription(),
     pushTest: () => pushTest(),
+    gatewaySettings: () => endpoints.gatewaySettings(),
+    setAutoApprove: () => endpoints.setAutoApprove(true),
   };
 
   // The id of its own a call names, and what it is journalled as (C0.5): an
@@ -876,6 +878,22 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     if (typeof resendId === "string") return { id: resendId, kind: "message" };
     return typeof writeId === "string" ? { id: writeId, kind: "write" } : null;
   }
+
+  // The gateway's own settings (wire/settings.ts): the read signs under no id; the write is a POST of `enabled` and its
+  // `write_id` and of nothing else, to its own path, and both read the same answer.
+  it("theGatewaysSettingsAreReadAndAutoApproveIsSetByItsOwnCall", () => {
+    const read = endpoints.gatewaySettings(), W1 = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+    expect([read.method, read.path, read.query, read.body, read.signWith, read.journal]).toEqual(["GET", "/v1/settings", [], null, "sig", null]);
+    for (const enabled of [true, false]) {
+      const set = endpoints.setAutoApprove(enabled, W1);
+      expect([set.method, set.path, set.query, set.body, set.signWith, set.journal])
+        .toEqual(["POST", "/v1/settings/auto-approve", [], { enabled, write_id: W1 }, "sig", { id: W1, kind: "write" }]);
+    }
+    const answer = { auto_approve: { enabled: true, changed_at: "2026-12-03T22:20:05.000Z", changed_by: "7c1e2b9a40d3" } };
+    expect([read.decode(answer), endpoints.setAutoApprove(true).decode(answer)]).toEqual([answer, answer]);
+    expect(() => read.decode(null)).toThrow(DecodeError);
+    expect(() => endpoints.setAutoApprove(true).decode({ enabled: true, changed_at: null, changed_by: null })).toThrow(DecodeError);
+  });
 
   it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
     const exported = Object.keys(endpoints).sort();
@@ -914,6 +932,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     putPushSubscription: (id) => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }, id),
     deletePushSubscription: (id) => deletePushSubscription(id),
     pushTest: (id) => pushTest(id),
+    // John's word of 2026-12-03: hera's Auto-approve, turned on or off.
+    setAutoApprove: (id) => endpoints.setAutoApprove(true, id),
     // W7's Task 50: a chat opened without a hold, from an item and by its session.
     openChat: (id) => openChat(STQ, id),
     // J90: Try again, of the notice of an answer that was not delivered; Answer differently is the same constructor's.

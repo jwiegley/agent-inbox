@@ -531,9 +531,10 @@ describe("base.css", () => {
       .toEqual([decl(base, ".btn--primary:focus-visible", "outline-color"), decl(base, ".btn--primary:focus-visible", "outline-offset")]);
     // Every checkbox the page draws is that box, and its label a control's height: no sheet sizes a checkbox itself.
     const sources = listFiles("src").filter((file) => file.endsWith(".tsx")).map((file) => readText("src/" + file)).join("\n");
-    // The sixth is the disabled one of a row of what was, in the place of the row's own while the rows are picked (Row.tsx's WasRow).
-    expect(sources.match(/type="checkbox"/g)).toHaveLength(6);
-    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(6);
+    // The sixth is the disabled one of a row of what was, in the place of the row's own while the rows are picked (Row.tsx's WasRow);
+    // the seventh hera's Auto-approve, in Settings (AutoApprove.tsx).
+    expect(sources.match(/type="checkbox"/g)).toHaveLength(7);
+    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(7);
     for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
       expect(rules(readText("src/styles/" + file)).filter((rule) => /(?<![\w.#-])input(?![\w-])/.test(rule.selector) && !rule.selector.includes('[type="range"]')
         && rule.selector !== "input").map((rule) => rule.selector), file).toEqual([]);

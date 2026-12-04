@@ -88,6 +88,7 @@ import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
 import { PushModel } from "../push";
+import { AutoApproveModel } from "../settings/autoApprove";
 import type { PushPort } from "../push";
 import type { DeviceAlarm } from "../security/alarms";
 import { Journal } from "../security/journal";
@@ -348,6 +349,12 @@ export class InboxApp {
   // push.ts); null without a pairing, from a pairing's end until the next is
   // opened, and in a page that was handed no push port.
   readonly push: Cell<PushModel | null> = new Cell<PushModel | null>(null);
+  // hera's Auto-approve as the pairing in force last heard it, and the one
+  // write that changes it (settings/autoApprove.ts); null without a pairing.
+  // It is told of every health snapshot here (`#changed`), the cache's among
+  // them at the open: what the cache held is drawn as hera last had it, and
+  // takes no press until she is heard.
+  readonly autoApprove: Cell<AutoApproveModel | null> = new Cell<AutoApproveModel | null>(null);
   // Whether John asked to pair this browser again, from the control of a
   // rewound audit's alarm (J51): the pairing screen then stands over the
   // paired page with its paste field (`pairingInFront`). False at the start,
@@ -790,6 +797,9 @@ export class InboxApp {
     const port = this.#pushPort;
     const push = port === null ? null : new PushModel({ call: (endpoint) => session.flow.call(endpoint), port, offlineLine: () => session.offlineLine(),
       onFault: (error) => this.#tell(error) });
+    const autoApprove = new AutoApproveModel({ call: (endpoint) => session.flow.call(endpoint), offlineLine: () => session.offlineLine(),
+      onFault: (error) => this.#tell(error) });
+    autoApprove.heard(kept?.health?.auto_approve ?? null);
     // Whether this pairing's push has been opened by its sync: once, after
     // the first change that carries hera's time, through the app's one door
     // (`openPush`). Nothing waits for it.
@@ -864,6 +874,7 @@ export class InboxApp {
     this.#guarded(() => this.alarms.set(watch.alarms.get()), sessionFault);
     this.#guarded(() => this.acknowledgedAlarms.set(watch.acknowledged.get()), sessionFault);
     this.#guarded(() => this.push.set(push), sessionFault);
+    this.#guarded(() => this.autoApprove.set(autoApprove), sessionFault);
     // What the cache held: shown, and neither set as the badge nor heard as
     // the bundle hera serves, which only a change of the engine says (`#changed`).
     this.counts.set(kept?.counts ?? null);
@@ -926,6 +937,7 @@ export class InboxApp {
     if (change.health !== null) void this.#heard(change.health.web?.bundle ?? null);
     if (change.counts !== null) this.counts.set(change.counts);
     if (change.health !== null) this.health.set(change.health);
+    if (change.health !== null) this.autoApprove.get()?.heard(change.health.auto_approve ?? null);
     if (change.roster !== null) this.roster.set(change.roster);
   }
 
@@ -1109,6 +1121,7 @@ export class InboxApp {
     this.#guarded(() => this.alarms.set(NO_ALARMS), told);
     this.#guarded(() => this.acknowledgedAlarms.set(NO_ALARMS), told);
     this.#guarded(() => this.push.set(null), told);
+    this.#guarded(() => this.autoApprove.set(null), told);
     this.session.set(null);
     this.syncState.set(NO_STATE);
     this.connection.set(this.#closed ? TAKEN : NO_CONNECTION);

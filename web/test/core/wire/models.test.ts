@@ -174,14 +174,14 @@ function health(): Health {
     builds: [{ device_id: "7c1e2b9a40d3", name: "iPhone", commit: hex("3", 40), profile_expires_at: "2026-11-12T22:00:00.000Z",
       approved: true, last_refresh: { at: "2026-11-07T03:00:00.000Z", status: "partial", cause: "not_on_wifi" } }],
     reconciliation: { date: "2026-11-07", discord_pages: 142, app_items: 141, missing: 1, app_only: 2, missed_menus: 3 },
-    web: null, proxy: null,
+    web: null, proxy: null, auto_approve: null,
   };
 }
 
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
   return { at: null, gateway: null, scanner: null, hosts: null, sources: null, writes: null, router_copy: null, notifier: null,
-    executors: null, builds: null, reconciliation: null, web: null, proxy: null };
+    executors: null, builds: null, reconciliation: null, web: null, proxy: null, auto_approve: null };
 }
 
 describe("WireModelsTests.swift", () => {
@@ -1161,14 +1161,16 @@ describe("health in the web mode (C10.1, CC-81)", () => {
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
       "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
       "web": {"bundle": "${hex("b", 64)}", "origin": "https://inbox.hera.lan"},
-      "proxy": "ok"
+      "proxy": "ok",
+      "auto_approve": {"enabled": true, "changed_at": "2026-11-07T22:00:00.000Z", "changed_by": "7c1e2b9a40d3"}
     }`;
 
   it("theSnapshotIsReadKeyForKeyAsC101GivesIt", () => {
     const h = decodeHealth(parseJson(EXAMPLE));
-    // Exactly C10.1's keys, in its order, `web` and `proxy` the last two.
+    // Exactly C10.1's keys, in its order, `web` and `proxy` and then `auto_approve` the last three.
     expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors", "builds",
-      "reconciliation", "web", "proxy"]);
+      "reconciliation", "web", "proxy", "auto_approve"]);
+    expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });
     expect(Object.keys(object(EXAMPLE))).toEqual(Object.keys(h));
     expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.hera.lan" });
     expect(h.proxy).toBe("ok");

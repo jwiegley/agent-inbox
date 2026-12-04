@@ -501,6 +501,28 @@ describe("the start (7.3, 7.4)", () => {
 });
 
 describe("the engine's changes (7.4, 7.6 item 5)", () => {
+  // hera's Auto-approve (John's word of 2026-12-03) is one for every device: the pairing's model hears it of every health
+  // snapshot, the sync's and a frame's, so that the box on a second device follows a change made on the first.
+  it("herAutoApproveReachesItsModelByTheSyncAndByAHealthFrame", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const off = { enabled: false, changed_at: null, changed_by: null }, on = { enabled: true, changed_at: "2026-11-07T22:20:20.000Z", changed_by: "0f0e0d0c0b0a" };
+    f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: { at: "2026-11-07T22:20:05.000Z", auto_approve: off } }));
+    const app = makeApp();
+    expect(app.autoApprove.get()).toBeNull();
+    await app.start(true);
+    await settle();
+    const model = app.autoApprove.get()!;
+    expect([model.known.get(), app.health.get()?.auto_approve]).toEqual([off, off]);
+    // Another device turned it on: hera's frame says so, and nothing is asked.
+    streams[0]!.push("event: health\ndata: " + JSON.stringify({ at: "2026-11-07T22:20:20.000Z", auto_approve: on }) + "\n\n");
+    await settle();
+    expect([model.known.get(), app.autoApprove.get() === model, f.requests.filter((request) => request.path.startsWith("/v1/settings"))]).toEqual([on, true, []]);
+    // A snapshot of a gateway that says nothing of it leaves what was heard.
+    streams[0]!.push('event: health\ndata: {"at":"2026-11-07T22:20:40.000Z"}\n\n');
+    await settle();
+    expect([model.known.get(), app.health.get()?.auto_approve]).toEqual([on, null]);
+  });
+
   it("countsAndHealthOfAFrameReachTheCells", async () => {
     await pairedAs(DEVICE, await testKey());
     const phone = {

@@ -9,6 +9,8 @@ import { DecodeError, asObject, bool, boolOrNull, dict, int, intOrNull, json, pa
 import type { Read } from "./decode";
 import { isBundleId } from "./ids";
 import type { JsonObject, JsonValue } from "./json";
+import { decodeAutoApprove } from "./settings";
+import type { AutoApprove } from "./settings";
 
 export interface Health {
   at: string | null;
@@ -31,6 +33,11 @@ export interface Health {
   // CC-81): `ok` or `no_forwarded_address`, kept as sent; null from a gateway
   // that serves no web client.
   proxy: string | null;
+  // Whether hera approves by herself a question that only asks for approval,
+  // and who last said so (C10.1 `auto_approve`; wire/settings.ts): with every
+  // sync's health, and in a `health` frame whenever it changes. Null from a
+  // gateway that has no such setting.
+  auto_approve: AutoApprove | null;
 }
 
 // The gateway itself (C10.1 `gateway`).
@@ -333,5 +340,6 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
     web: partOrNull(health, "web", path, decodeWeb),
     proxy: strOrNull(health, "proxy", path),
+    auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
   };
 }
