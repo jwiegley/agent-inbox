@@ -30,7 +30,7 @@
 }
 
 /* The head: the freshness line whole, which wraps and is never cut, then
-   when hera's snapshot was made, then Reload's row, each at the start of its
+   when hera's snapshot was made, then the row of its controls, each at the start of its
    own line. */
 .health-head {
   display: grid;
@@ -51,11 +51,15 @@
   min-height: calc(2 * var(--lh-ui) * 1em);
 }
 
-/* Reload's row: drawn always, with the button or without, and a control's
-   least height, which is the button's own. Reload comes while an update is
-   ready and stands over the alarms, whose Acknowledge takes a press at
-   once: with its row kept, its coming and its going move none of them. */
-.health-reload {
+/* The row of Health's own controls, the head's last part: `Review router`
+   always, and Reload beside it while an update is ready. It is one row, a
+   control's least height, which is a button's own: Reload's coming and its
+   going move neither the button beside it nor the alarms under it, whose
+   Acknowledge takes a press at once. It stands over every section, whose
+   rows come and go with hera's snapshot, so that none of them moves it. */
+.health-acts {
+  display: flex;
+  gap: var(--s-3);
   min-height: var(--control-min);
 }
 
@@ -99,14 +103,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* `Review router`: at the start of its own line, in the router copy's
-   section and alone where the snapshot has none. */
-.health-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-3);
 }
 
 /* The router review. A commit: its subject over its short form and its age. */

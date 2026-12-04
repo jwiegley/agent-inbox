@@ -3,9 +3,8 @@
 // with its wait (AlarmAcks); the question before a Reload that would drop
 // what only memory holds, a Positron draft or a personal item's kept letter
 // sheet (ReloadAsked, reloadQuestion), which Settings' Reload asks too; whether an
-// update is ready (updateIsReady); where `Review router` stands
-// (reviewPlace); which row's value is a commit (isCommit); and which
-// section names sessions (namesSessions). The
+// update is ready (updateIsReady); which row's value is a commit
+// (isCommit); and which section names sessions (namesSessions). The
 // components draw these and decide nothing.
 //
 // Two controls here come under John's pointer without a press of his on
@@ -26,16 +25,6 @@ import type { HealthRow, HealthSection } from "./screen";
 // offered.
 export function updateIsReady(state: UpdateState): boolean {
   return state === "ready";
-}
-
-// The key of the section `Review router` stands in: the router copy's.
-const ROUTER = "router";
-
-// The key of the section of `sections` that `Review router` stands in, the
-// router copy's; null where the screen has no such section, as with no
-// snapshot at all, and the button stands alone under the line.
-export function reviewPlace(sections: readonly HealthSection[]): string | null {
-  return sections.some((section) => section.key === ROUTER) ? ROUTER : null;
 }
 
 // Whether the value of `row` is a commit, which is drawn in the mono face:

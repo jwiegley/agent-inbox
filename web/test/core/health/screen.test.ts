@@ -465,7 +465,7 @@ describe("the sessions whose questions hera cannot read", () => {
     healthScreen({ state: "live", connection: CONNECTION, health: h, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA, titleOf });
 
   it("standLastEachUnderItsTitleOrItsIdWithItsHostWhyAndSinceWhen", () => {
-    // After the sources in the snapshot, and the last section on the screen: its coming moves no section, and so no `Review router`.
+    // After the sources in the snapshot, and the last section on the screen: its coming moves no section.
     const s = shown(health('"sources": {"catalog": "ok"}', UNREAD, '"executors": {"router": 2}'));
     expect(s.sections.map((one) => one.key)).toEqual(["sources", "executors", "unread_sessions"]);
     const block = section(s, "unread_sessions");

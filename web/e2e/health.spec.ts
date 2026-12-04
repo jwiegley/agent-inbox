@@ -33,6 +33,10 @@
 // acknowledgement would list it: no test here counts those rows on that
 // profile.
 //
+// The test before the last is of the rows that come and go in Health's
+// sections with hera's snapshot, which move no button of Health: staged on
+// the answer of the page's own sync, as the last test's list is.
+//
 // The last test is of the sessions whose own questions hera cannot read
 // (C10.1 `unread_sessions`, the lead's brief of 2026-12-04), which the
 // gateway of this tree does not serve yet: the list is staged on the answer
@@ -864,6 +868,83 @@ test("aRewoundAuditOffersANewPairingAndNoAcknowledge", async ({ fresh, guard }, 
   takeLines(guard, FORBIDDEN_LINE);
 });
 
+// The fixture's scanner has made a pass, as Health says: the row of its last pass holds a time. A case that compares
+// two readings of what hera serves begins after it. Run first on a new gateway, it would else take its first reading
+// of a fleet half read, and take what the scanner's first pass brings, the fleet's items in the navigation's count
+// and in the hosts' rows, for a change of its own making (seen 2026-12-04 on webkit-phone, one run in six of the last
+// case alone on a new gateway). The page is live here, and Health draws the pass as its frame arrives.
+async function scannerHasPassed(page: Page): Promise<void> {
+  await expect(page.locator('[data-testid="health-section"][data-section="scanner"] [data-row="last_pass"] [data-testid="health-value"]'), "the time of the scanner's last pass")
+    .toHaveText(/^[0-9]{1,2}:[0-9]{2}:[0-9]{2}$/, { timeout: ALARM_WAIT_MS });
+}
+
+// No row of Health moves a button of Health (John's rule of the button under his cursor; the design, section 8: no
+// control moves under a finger but by a drawing of its own list). Health's sections are hera's snapshot as it is
+// now, and their rows come and go with it: the scanner's `Hosts reached` and `Hosts failed` each stand only while
+// the list names a host, a path stands only while it is paused, a host and a source only while hera lists it, and a
+// value takes the lines its words need. `Review router` stood at the foot of the router copy's section, the sixth,
+// under all of them: a host that did not answer one pass moved it down by a row, and the host's answer moved it up
+// again, under a finger that had come to it. It was seen first as one run in seven of the next case on webkit-phone,
+// where the fixture gateway's scanner ended its first pass between two readings and `Hosts reached` came. It stands
+// in the head now, in the row of Health's own controls, over the alarms and every section, where Reload comes
+// beside it. Held here with the scanner's two lists staged on the answer of the page's own sync, the page kept from
+// its stream: with both empty, with a host in each, and with both empty again, the sections under the scanner's
+// stand lower and higher by the two rows, and no button of Health is anywhere but where it stood.
+test("theRowsThatComeAndGoInHealthMoveNoButtonOfIt", async ({ page }) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  await openStream(page);
+  await openHealth(page);
+  await scannerHasPassed(page);
+  const line = page.getByTestId("freshness"), sections = page.locator('[data-testid="health-section"]');
+  const BUTTONS = '[data-testid="health"] button';
+  // The rows of the scanner's section, by their keys; and where the top of each section stands, by its key.
+  const scannerRows = (): Promise<string[]> => page.locator('[data-testid="health-section"][data-section="scanner"] [data-testid="health-row"]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row") ?? ""));
+  const tops = async (): Promise<Record<string, number>> => Object.fromEntries(await sections.evaluateAll((found) => found.map((one) => [one.getAttribute("data-section") ?? "", one.getBoundingClientRect().top])));
+  const syncedAnew = async (): Promise<void> => {
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await setVisibility(page, "visible");
+    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
+  };
+  await expect(sections.first()).toBeVisible();
+  const stage = await unheardFreshness(page);
+  // The hosts the scanner is said to have reached and to have failed, from the next sync on.
+  let hosts: { hosts_ok: string[]; hosts_failed: string[] } = { hosts_ok: [], hosts_failed: [] };
+  const endHosts = await alter(page, SYNCS, (answer) => {
+    const sync = objectOf(answer), health = objectOf(sync["health"]);
+    return { ...sync, health: { ...health, scanner: { ...objectOf(health["scanner"]), ...hosts } } };
+  });
+  try {
+    // A scanner that names no host: its section has neither row.
+    await syncedAnew();
+    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent"]);
+    const bare = await standsAtRest(page, BUTTONS), bareTops = await tops();
+    expect(Object.keys(bare.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(bare.boxes)).toContain("review-open");
+
+    // A host in each list: both rows come, every section under the scanner's stands lower by them, and no button moved.
+    hosts = { hosts_ok: ["hera"], hosts_failed: ["dev-remote"] };
+    await syncedAnew();
+    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "reached", "failed"]);
+    const full = await standsAtRest(page, BUTTONS), fullTops = await tops();
+    expect((fullTops["router"] ?? Number.NaN) - (bareTops["router"] ?? Number.NaN), "how much lower the router copy's section stands under the two rows, from " + JSON.stringify(bareTops)).toBeGreaterThan(40);
+    expect(movedSince(bare, full), "the buttons that moved as the scanner's rows came, from " + JSON.stringify(bare.boxes)).toEqual([]);
+
+    // Both lists empty again: the rows go, the sections are where they stood, and no button moved.
+    hosts = { hosts_ok: [], hosts_failed: [] };
+    await syncedAnew();
+    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent"]);
+    expect(movedSince(full, await standsAtRest(page, BUTTONS)), "the buttons that moved as the scanner's rows went, from " + JSON.stringify(full.boxes)).toEqual([]);
+    expect(await tops(), "the sections, with the rows gone").toEqual(bareTops);
+    // Every button of Health stands over every section: nothing of hera's snapshot is drawn above one.
+    const [, reviewTop = Number.NaN, , reviewTall = Number.NaN] = bare.boxes["review-open"] ?? [];
+    expect(Math.min(...Object.values(bareTops)), "the top of the first section, under Review router at " + JSON.stringify(bare.boxes["review-open"])).toBeGreaterThanOrEqual(reviewTop + reviewTall);
+  } finally {
+    await endHosts();
+    await stage.end();
+  }
+});
+
 // C10.1 `unread_sessions`: the sessions whose own questions hera cannot read now, which only Health says. The block
 // stands while the list names one and not otherwise; it is the last section, so that its coming and its going move
 // no button of Health; and nothing of it reaches the navigation's counts or the alarms. While it stands the screen
@@ -901,6 +982,8 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
   // The gateway of this tree serves no list: no block.
   await expect(sections.first()).toBeVisible();
   await expect(block).toHaveCount(0);
+  // The fleet has been read: what the navigation counts from here on is hera's count of a fleet at rest.
+  await scannerHasPassed(page);
 
   const stage = await unheardFreshness(page);
   // The sessions that the staged list names, by the time of the sync that carries it.

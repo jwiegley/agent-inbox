@@ -24,8 +24,9 @@
 // own, since her cause is a code. It is Health's alone: no row of the
 // Inbox, no alarm and no count comes of it, and it offers nothing to press.
 // It is the last section, though the snapshot lists it after the sources:
-// it comes, grows and goes as hera's frames arrive, and a section over
-// `Review router` that did so would move that button under John's pointer.
+// it comes, grows and goes as hera's frames arrive, and moves no other
+// section so. No section moves a button: Health's controls stand in its
+// head and with its alarms, over every section (HealthScreen.tsx).
 // Under the last section stands this device, which has nothing to press.
 //
 // Two things differ from the Swift's view. A row whose time the snapshot

@@ -43,7 +43,7 @@ import { useEffect, useMemo } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { AlarmAcks, isCommit, namesSessions, reviewPlace, updateIsReady } from "../../core/health/controls";
+import { AlarmAcks, isCommit, namesSessions, updateIsReady } from "../../core/health/controls";
 import { healthScreen, sessionTitle } from "../../core/health/screen";
 import type { HealthScreen as HealthScreenModel } from "../../core/health/screen";
 import * as L from "../../core/lines";
@@ -82,23 +82,26 @@ export interface HealthViewProps {
 // of its own, which the sheet gives the room of two lines under 700, so
 // that a segment's coming and going moves no Acknowledge under it, and
 // which holds, under the line, how many items a sync could not read, while
-// there are any; the time of the snapshot and Reload's row, which is drawn
-// always and holds Reload while one is handed, so that the sheet can keep
-// it one height and Reload's coming moves no Acknowledge under it; the
-// alarms; directly under them the
-// alarms acknowledged in the last 30 days; `Review router` alone, where the
-// snapshot has no router copy to stand it in; each section as a
+// there are any; the time of the snapshot and the row of Health's own
+// controls, which is drawn always: `Review router` first, whatever the
+// snapshot holds, and Reload after it while one is handed, so that the row
+// is one height and Reload's coming moves neither `Review router` beside it
+// nor an Acknowledge under it; the alarms; directly under them the alarms
+// acknowledged in the last 30 days; each section as a
 // card under its title, a row its label over or beside its value, with its
 // note under it, a commit in the mono face, a session's name on one line
 // that the sheet cuts; and this device. A function of
 // its props, which calls no hook.
+//
+// No section holds a control. The sections are hera's snapshot as it is
+// now: a row of theirs comes and goes with it (the scanner's hosts reached
+// and failed, a paused path, a host, a source), and a value takes the lines
+// its words need. `Review router` stood at the foot of the router copy's
+// section, under five others, and each such row moved it under a finger
+// that had come to it (found 2026-12-04, as the fixture's scanner ended its
+// first pass between two readings of a browser case). In the head nothing
+// of the snapshot stands over it.
 export function HealthView({ screen, waits, reload, device, onAct, onReview }: HealthViewProps): VNode {
-  const place = reviewPlace(screen.sections);
-  const review = (
-    <div class="health-acts">
-      <Button testid="review-open" onClick={onReview}>{L.reviewRouter}</Button>
-    </div>
-  );
   return (
     <div class="health" data-testid="health">
       <div class="health-head">
@@ -107,11 +110,13 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
           {screen.unreadable !== null && <p class="row-mark" data-testid="health-unreadable">{screen.unreadable}</p>}
         </div>
         {screen.asOf !== null && <p class="row-mark" data-testid="health-as-of">{screen.asOf}</p>}
-        <div class="health-reload">{reload}</div>
+        <div class="health-acts">
+          <Button testid="review-open" onClick={onReview}>{L.reviewRouter}</Button>
+          {reload}
+        </div>
       </div>
       <Alarms alarms={screen.alarms} waits={waits} onAct={onAct} />
       <Acknowledged alarms={screen.acknowledged} />
-      {place === null && review}
       {screen.sections.map((section) => (
         <section class="card" key={section.key} data-testid="health-section" data-section={section.key}>
           <h2 class="label" data-testid="health-section-title">{section.title}</h2>
@@ -122,7 +127,6 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
               {row.note !== null && <p class="quote health-note" data-tone="attention" data-testid="health-note">{row.note}</p>}
             </div>
           ))}
-          {section.key === place && review}
         </section>
       ))}
       {device}

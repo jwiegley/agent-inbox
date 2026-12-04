@@ -3,7 +3,7 @@
 // settle time after the list of standing alarms changed, and none while its
 // own acknowledgement is under way; the question before a Reload that would
 // drop a Positron draft, whose act takes nothing for a settle time after it
-// opens; whether an update is ready; where `Review router` stands; and which
+// opens; whether an update is ready; and which
 // row's value is a commit. This client's own cases: the native Health had no
 // alarm of a paired device, cleared its breaker itself and never reloaded.
 //
@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { reloadDrop, UpdateWatch } from "../../../src/core/app/update";
 import type { LoseInputs } from "../../../src/core/app/update";
-import { AlarmAcks, ReloadAsked, isCommit, namesSessions, reloadQuestion, reviewPlace, updateIsReady } from "../../../src/core/health/controls";
+import { AlarmAcks, ReloadAsked, isCommit, namesSessions, reloadQuestion, updateIsReady } from "../../../src/core/health/controls";
 import { healthScreen } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -269,15 +269,6 @@ describe("the question before a Reload that would drop a Positron draft (9.3; th
 describe("what the screen asks of core beside its rows (9.3; section 8)", () => {
   it("anUpdateIsReadyOnlyInTheStateReady", () => {
     expect([updateIsReady("ready"), updateIsReady("current")]).toEqual([true, false]);
-  });
-
-  it("reviewRouterStandsInTheRouterCopysSectionAndAloneWithoutOne", () => {
-    const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
-    expect(whole.sections.map((section) => section.key)).toContain("router");
-    expect(reviewPlace(whole.sections)).toBe("router");
-    // A snapshot with no router copy, and no snapshot at all: the button stands alone, under the line.
-    expect(reviewPlace(whole.sections.filter((section) => section.key !== "router"))).toBeNull();
-    expect(reviewPlace([])).toBeNull();
   });
 
   it("aCommitsRowIsTheOneDrawnInTheMonoFace", () => {
