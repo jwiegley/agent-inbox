@@ -26,7 +26,7 @@
 // gateway without the fixture fleet reports as out of reach, their rows then
 // gathered under its group: so every test here needs the fleet, the tests of
 // a sample too.
-import type { BrowserContext, Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { digestOf, objectOf, withItem } from "./support/digest";
@@ -781,6 +781,85 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   await expect(menu.getByTestId("row-title")).toHaveText("clio-research");
   await expect(answersOf(menu)).toHaveCount(0);
   expect((await actionsOf(menu)).filter((action) => action !== "read")).toEqual(["open"]);
+});
+
+// The hard rule, for an unreachable host's group (John, 2026-12-03: "If there is a button under my cursor, there
+// should never, ever, be any way in which the content under that cursor can change without me explicitly changing
+// it"). Until that day's last change the group left its place by itself when its host was found again, and every
+// row under it came up by a row, and by one more for each row it stood open with. It stands now as it was drawn, a
+// group of what was (src/core/stream/stable.ts): the line it had, still his to open and shut, the row inside it a
+// row of what was, and over its end the line that says what became of it; and the items it held, which wait again,
+// are rows of their own at the list's end. Here hera's own health, which names no host out of reach, comes once the
+// page's stream is let open: no group and no row has another box in any frame, and none reads otherwise.
+test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fresh }) => {
+  const page = await paired(fresh, "clio");
+  const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
+  await join(page, [await digested(sample("clio-menu")), await digested(sample("clio-notice"))], down);
+  // The stream's openings wait, unanswered, until the test lets them go on: the page stands on what its sync brought meanwhile.
+  const waiting: Route[] = [];
+  let held = true;
+  await page.route(STREAMS, async (route) => {
+    if (held) waiting.push(route);
+    else await route.continue();
+  });
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await paced(page);
+  await page.goto("/stream");
+  const groups = page.locator('[data-testid="group"][data-host="clio"]');
+  await expect(groups).toHaveCount(2, { timeout: LIVE_WAIT_MS });
+  // The first group is opened, his own press: its one row stands inside it.
+  await groups.first().click();
+  await expect(rowOf(page, CLIO_MENU)).toBeVisible();
+  await page.waitForTimeout(1_000);
+  // In the page: at every frame from now on, the box and the words of each group's control and of each row, by its place in the list; what
+  // any of those that stood at the first frame has otherwise in a later one is kept, and so is the count of frames.
+  await page.evaluate(() => {
+    const read = (): string[] => [...document.querySelectorAll('[data-testid="stream"] [data-testid="group"], [data-testid="stream"] [data-testid="row"]')].map((one) => {
+      const box = one.getBoundingClientRect(), line = one.getAttribute("data-testid") === "group" ? one.textContent ?? "" : one.querySelector('[data-testid="row-title"]')?.textContent ?? "";
+      return [one.getAttribute("data-testid"), Math.round(box.top), Math.round(box.height), line.trim()].join(" | ");
+    });
+    const first = read(), seen = { frames: 0, first, changed: [] as string[], on: true };
+    Reflect.set(window, "__groupWatch", seen);
+    const tick = (): void => {
+      if (!seen.on) return;
+      seen.frames += 1;
+      const now = read();
+      first.forEach((was, place) => { if (now[place] !== was && !seen.changed.includes(was + " -> " + String(now[place]))) seen.changed.push(was + " -> " + String(now[place])); });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  // hera is heard: her health names no host out of reach.
+  held = false;
+  for (const route of waiting) await route.continue();
+  const stale = page.getByTestId("group-stale");
+  await expect(stale).toHaveCount(2, { timeout: LIVE_WAIT_MS });
+  await page.waitForTimeout(2_000);
+  const seen = await page.evaluate(() => {
+    const kept = Reflect.get(window, "__groupWatch") as { frames: number; first: string[]; changed: string[]; on: boolean };
+    kept.on = false;
+    return kept;
+  });
+  expect(seen.frames, "the frames read").toBeGreaterThan(30);
+  expect(seen.first.filter((one) => one.startsWith("group")).length, "the groups that stood").toBe(2);
+  expect(seen.changed, "what changed of a group or of a row that stood, in any frame").toEqual([]);
+  // Each group says what became of it, and is still the control it was, open or shut as he had it.
+  await expect(stale).toHaveText(["Changed: see the end", "Changed: see the end"]);
+  await expect(page.locator('.stream-group[data-was="true"]')).toHaveCount(2);
+  expect(await groups.evaluateAll((all) => all.map((one) => one.getAttribute("aria-expanded")))).toEqual(["true", "false"]);
+  // The row inside the open one is a row of what was, with nothing to press; and the item is a row of its own, after every row that stood.
+  const inside = page.locator('.stream-group[data-was="true"] [data-testid="row"]');
+  await expect(inside).toHaveCount(1);
+  await expect(inside).toHaveAttribute("data-was", CLIO_MENU);
+  expect(await inside.locator("button, input").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the row inside the group").not.toContain(false);
+  await expect(rowOf(page, CLIO_MENU)).toHaveCount(1);
+  const order = await page.locator('[data-testid="stream"] [data-testid="group"], [data-testid="stream"] [data-testid="row"]')
+    .evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? one.getAttribute("data-testid") ?? ""));
+  expect(order.slice(seen.first.length).sort(), "what came, after everything that stood").toEqual([CLIO_MENU, CLIO_NOTICE].sort());
+  // His press shuts the group of what was, and opens it again: it is his to change.
+  await groups.first().click();
+  await expect(groups.first()).toHaveAttribute("aria-expanded", "false");
+  await expect(inside).toHaveCount(0);
 });
 
 test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile }) => {

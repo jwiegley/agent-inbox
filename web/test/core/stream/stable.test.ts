@@ -11,7 +11,7 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState, Run, Section } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, trailed, upheld } from "../../../src/core/stream/stable";
-import type { ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
+import type { GroupSlot, ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
@@ -132,16 +132,29 @@ class Bench {
 // drawn before one that did; and the rows that stood are in the order they had.
 function broken(before: StableRows, after: StableRows): string[] {
   const was = all(before).map((slot) => slot.key), drew = new Set(was);
-  const stale = new Set(all(after).flatMap((slot) => (slot.type === "item" && slot.stale !== null && !drew.has(slot.key) && drew.has(slot.id) ? [slot.id] : [])));
+  // The key that a row of what was, or a group of what was, stood under: its item's id, or the group's own key; null for any other row.
+  const of = (slot: Slot): string | null => (slot.type === "item" && slot.stale !== null ? slot.id : slot.type === "group" ? slot.was : null);
+  const takes = (slot: Slot): string | null => {
+    const stood = of(slot);
+    return stood !== null && !drew.has(slot.key) && drew.has(stood) ? stood : null;
+  };
+  const stale = new Set(all(after).flatMap((slot) => takes(slot) ?? []));
   // The place in `before` that each row of `after` stands at: -1 for a row that did not stand.
-  const place = all(after).map((slot) => (slot.type === "item" && slot.stale !== null && !drew.has(slot.key) && drew.has(slot.id) ? was.indexOf(slot.id)
-    : drew.has(slot.key) && !stale.has(slot.key) ? was.indexOf(slot.key) : -1));
+  const place = all(after).map((slot) => {
+    const stood = takes(slot);
+    return stood !== null ? was.indexOf(stood) : drew.has(slot.key) && !stale.has(slot.key) ? was.indexOf(slot.key) : -1;
+  });
   const faults: string[] = [];
   const lastStood = place.reduce((last, at, index) => (at >= 0 ? index : last), -1);
   place.forEach((at, index) => { if (at < 0 && index < lastStood) faults.push("the row " + (all(after)[index]?.key ?? "") + " is new and is drawn before a row that stood"); });
   const order = place.filter((at) => at >= 0);
   if (order.some((at, index) => index > 0 && at < (order[index - 1] ?? -1))) faults.push("the rows that stood stand in another order: " + order.join(" "));
   return faults;
+}
+
+// The key each row at the list's own level stood under, in the order drawn: a group of what was by the key of the group it was.
+function stoodAs(rows: StableRows): string[] {
+  return all(rows).map((slot) => (slot.type === "group" && slot.was !== null ? slot.was : slot.key));
 }
 
 function all(rows: StableRows): Slot[] {
@@ -873,13 +886,73 @@ describe("the list while it is shown (J91, J100)", () => {
     const before = bench.take();
     const [group] = groups(before);
     if (group === undefined || group.ids[0] === undefined) throw new Error("the sample has no unreachable host's group");
-    // One of its items is resolved elsewhere: its row is gone from the group, and a group left with none goes with it.
-    bench.leave(group.ids[0], "Answered at the terminal");
-    const after = groups(bench.take()).find((one) => one.key === group.key);
-    expect(after?.ids ?? []).toEqual(group.ids.slice(1));
-    for (const id of group.ids.slice(1)) bench.leave(id, null);
+    // His own answers take its items, each waiting in the outbox for the host: their rows are gone from the group, and a group left with none
+    // by his own press goes with them, at the press (J100), no group of what was in its place.
+    bench.local = marks({ queued: group.ids });
     const none = bench.take();
-    expect([groups(none).some((one) => one.key === group.key), keys(none)]).toEqual([false, keys(before).filter((key) => key !== group.key)]);
+    expect([groups(none).some((one) => one.key.endsWith(group.key)), keys(none)]).toEqual([false, keys(before).filter((key) => key !== group.key)]);
+  });
+
+  // The hard rule, for a group (John, 2026-12-03: "If there is a button under my cursor, there should never, ever, be any way in which the content under
+  // that cursor can change without me explicitly changing it"). An unreachable host's group left its place by itself when its host was reachable
+  // again, or when hera took the items it held, and every row under it came up by a row, by as many more as it stood open with. It stands now as
+  // it was drawn, a group of what was, with the rows it had, each a row of what was; and the items that wait again are rows at the list's end.
+  it("aGroupWhoseHostIsReachableAgainStandsAsItWasAndItsItemsComeAtTheEnd", () => {
+    const bench = new Bench();
+    bench.health = basicHealth();
+    const before = bench.take();
+    const group = all(before).find((slot): slot is GroupSlot => slot.type === "group");
+    if (group === undefined) throw new Error("the sample has no unreachable host's group");
+    const at = keys(before).indexOf(group.key), held = group.items.map((slot) => slot.id);
+    const everyHeld = all(before).flatMap((slot) => (slot.type === "group" ? slot.items.map((item) => item.id) : []));
+    expect([at >= 0 && at < keys(before).length - 1, held.length > 0], "the group stands with rows under it, and holds items").toEqual([true, true]);
+    // Every host is reachable again.
+    bench.health = null;
+    const after = bench.take();
+    const stood = all(after)[at];
+    if (stood === undefined || stood.type !== "group") throw new Error("no group stands where the group stood");
+    // The group at its place, under a key of its own, as it was drawn: the same host, the same count, each row inside it a row of what was.
+    expect([stood.was, stood.stale, stood.key !== group.key, stood.host, stood.since, stood.items.map((slot) => [slot.id, slot.stale])])
+      .toEqual([group.key, "changed", true, group.host, group.since, held.map((id) => [id, "changed"])]);
+    // Every row that stood stands where it stood, but a group of what was at the list's very end, which leaves by itself; and the items
+    // that the groups held are rows of their own after all of them.
+    const places = stoodAs(after);
+    expect(places.slice(0, at + 2)).toEqual(keys(before).slice(0, at + 2));
+    expect(places.filter((key) => !everyHeld.includes(key))).toEqual(keys(before).slice(0, places.length - everyHeld.length));
+    expect(places.slice(-everyHeld.length).sort()).toEqual([...everyHeld].sort());
+    // No key moves into it, opened or not; the items' own rows are the ones the keys find.
+    const ids = bench.list.keyedIds(new Set([group.key, stood.key]));
+    expect(held.map((id) => [ids.filter((one) => one === id).length, ids.indexOf(id) > at])).toEqual(held.map(() => [1, true]));
+    // It stands through every later drawing, the host lost again among them, whose group is then an arrival of its own.
+    expect(keys(bench.take())).toEqual(keys(after));
+    bench.health = basicHealth();
+    const again = bench.take();
+    expect([all(again)[at]?.key, all(again).flatMap((slot, place) => (slot.type === "group" && slot.was === null && slot.key === group.key ? [place > at] : []))]).toEqual([stood.key, [true]]);
+    // A fresh open keeps no group of what was.
+    bench.health = null;
+    bench.reopen();
+    expect(all(bench.take()).some((slot) => slot.type === "group")).toBe(false);
+  });
+
+  it("aGroupWhoseItemsHeraTookStandsAsItWasAndLeavesByItselfOnlyAtTheListsEnd", () => {
+    const bench = new Bench();
+    bench.health = basicHealth();
+    const before = bench.take();
+    const found = all(before).filter((slot): slot is GroupSlot => slot.type === "group");
+    const group = found[0], end = found.at(-1);
+    if (group === undefined || end === undefined || group === end) throw new Error("the sample has no two unreachable hosts' groups");
+    const at = keys(before).indexOf(group.key);
+    expect([at < keys(before).length - 1, keys(before).at(-1)], "one group with rows under it, and one at the list's end").toEqual([true, end.key]);
+    // hera took every item the first held, answered at their terminals: no item of it waits anywhere. It stands as it was, and says so.
+    for (const slot of group.items) bench.leave(slot.id, "Answered at the terminal");
+    const after = bench.take();
+    const stood = all(after)[at];
+    if (stood === undefined || stood.type !== "group") throw new Error("no group stands where the group stood");
+    expect([stood.was, stood.stale, stood.items.map((slot) => slot.stale), stoodAs(after)]).toEqual([group.key, "gone", group.items.map(() => "gone"), keys(before)]);
+    // And every item of the group at the list's end: nothing that can be pressed stands after that one, and it leaves by itself.
+    for (const slot of end.items) bench.leave(slot.id, "Answered at the terminal");
+    const last = bench.take();
+    expect([stoodAs(last), all(last).filter((slot) => slot.type === "group").map((slot) => slot.key)]).toEqual([keys(before).slice(0, -1), [stood.key]]);
   });
 
   it("theShapeOfARowIsWhatItsBoxIsMadeBy", () => {

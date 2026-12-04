@@ -52,7 +52,12 @@ export type ItemRow = { type: "item"; key: string; itemId: string; row: RowPrese
   whole: boolean; held: boolean };
 export type WasRow = { type: "was"; key: string; itemId: string; stale: Stale; line: string; row: RowPresentation; item: Item; run: Run; actions: RowActions; whole: boolean;
   held: boolean };
-export type ScreenRow = ItemRow | WasRow | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ItemRow[] } | { type: "review"; key: string; line: string };
+// An unreachable host's group: its line, whether John has it open, and its rows while he has. `opens` is the key its
+// opening is kept under. A group of what was (stable.ts: its host is reachable again, or hera took its items) is
+// drawn as it was last drawn, with the line it had, under `stale`, the line that says what became of it, and with
+// rows of what was inside it; `opens` is then the key it stood under, so that it stays as open or as shut as he had it.
+export type GroupRow = { type: "group"; key: string; host: string; line: string; open: boolean; opens: string; stale: string | null; rows: (ItemRow | WasRow)[] };
+export type ScreenRow = ItemRow | WasRow | GroupRow | { type: "review"; key: string; line: string };
 
 // The screen. The sections that had a row at the list's fresh open, in the
 // page's order (J82): the questions, the chats, the notices, each with its
@@ -219,16 +224,18 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
   });
   const itemRow = (slot: ItemSlot): ItemRow => ({ type: "item", key: slot.key, itemId: slot.id, row: slot.row, state: rowState(slot.row.dimmed, slot.row.unopened),
     positron: slot.item.positron, item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held });
+  const wasRow = (slot: ItemSlot, stale: Stale): WasRow => ({ type: "was", key: slot.key, itemId: slot.id, stale, line: stale === "gone" ? rowGone : stale === "changed" ? rowChanged : changedInThePane,
+    row: slot.row, item: slot.item, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held });
   const screenRow = (slot: Slot): ScreenRow => {
     switch (slot.type) {
       case "item":
-        return slot.stale === null ? itemRow(slot)
-          : { type: "was", key: slot.key, itemId: slot.id, stale: slot.stale, line: slot.stale === "gone" ? rowGone : slot.stale === "changed" ? rowChanged : changedInThePane, row: slot.row, item: slot.item, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held };
+        return slot.stale === null ? itemRow(slot) : wasRow(slot, slot.stale);
       case "group": {
         const since = slot.since === null ? null : parseWireTime(slot.since);
-        const open = p.openGroups.has(slot.key);
+        const opens = slot.was ?? slot.key, open = p.openGroups.has(opens);
         return { type: "group", key: slot.key, host: slot.host, line: unreachableSince(slot.host, since === null ? null : hm(since, p.timeZone), slot.items.length),
-          open, rows: open ? slot.items.map(itemRow) : [] };
+          open, opens, stale: slot.stale === null ? null : slot.stale === "gone" ? rowGone : rowChanged,
+          rows: !open ? [] : slot.items.map((inner) => (slot.was === null || inner.stale === null ? itemRow(inner) : wasRow(inner, inner.stale))) };
       }
       case "review": return { type: "review", key: slot.key, line: notSentReview(slot.count) };
     }

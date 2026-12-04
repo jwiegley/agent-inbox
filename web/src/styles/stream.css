@@ -11,6 +11,13 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* A group of what was (Group.tsx): the line that says what became of it is
+   laid over the end of its own row, as on an item's row of what was (below,
+   .row-stale). */
+.stream-group[data-was="true"] {
+  position: relative;
+}
+
 /* The label of a row's control: the kind's column, of one width on every
    row, and beside it the row's lines, one under another. */
 .stream-row {
@@ -449,7 +456,8 @@
    stands where the row's control has its padding, as far under the name's
    top as an age is, has the pane's ground, and is drawn at full strength in
    a dimmed row. */
-.row > .row-stale {
+.row > .row-stale,
+.stream-group > .row-stale {
   position: absolute;
   inset-inline-end: var(--row-pad-inline);
   top: var(--row-pad-block);
@@ -460,6 +468,17 @@
   font-size: var(--fs-meta);
   line-height: var(--lh-ui);
   white-space: nowrap;
+}
+
+/* On a group of what was the line is as tall as the group's control and
+   stands in its middle, so that it covers the end of the group's own line
+   whole where the two meet in a narrow column. */
+.stream-group > .row-stale {
+  top: 0;
+  display: flex;
+  align-items: center;
+  min-height: var(--control-min);
+  padding-block-start: 0;
 }
 
 /* The answers of such a row: each in its place and of its size, and none to

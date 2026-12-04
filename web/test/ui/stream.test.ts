@@ -261,6 +261,20 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
     expect([button.props["aria-expanded"], button.props["data-open"], open.rows.map((row) => row.key)]).toEqual(["true", "true", ["qna:c1c2c3c4c5c6"]]);
     const rows = opened.children[1] as El;
     expect([rows.tag, rows.props.class, rows.children.map((row) => (row as El).props["data-testid"])]).toEqual(["ul", "stream-rows", ["row"]]);
+
+    // A group of what was (core/stream/stable.ts): the same row button with the line it had, which opens and shuts it by the key it stood under, and
+    // over its end the line that says what became of it, which the control is described by and which takes no room (stream.css, .row-stale).
+    expect([li.props["data-was"], control.props["aria-describedby"]]).toEqual([undefined, undefined]);
+    const gone = { ...open, key: "was:1:unreachable-questions-clio", opens: "unreachable-questions-clio", stale: "Changed: see the end" };
+    const [stood] = expand(Group({ group: gone, onToggle: (key) => toggled.push(key), children: inner })) as [El];
+    const still = byTestId([stood], "group"), said = byTestId([stood], "group-stale");
+    expect([stood.props["data-was"], stood.children.length, textOf(still), still.props["aria-expanded"], still.props["aria-describedby"], said.props.id, said.props.class, textOf(said)])
+      .toEqual(["true", 3, "clio unreachable since 13:02 \u00B7 1 item", "true", "group-was-was:1:unreachable-questions-clio", "group-was-was:1:unreachable-questions-clio", "row-stale", "Changed: see the end"]);
+    (still.props.onClick as () => void)();
+    expect(toggled).toEqual(["unreachable-questions-clio", "unreachable-questions-clio"]);
+    const sheet = readText("src/styles/stream.css");
+    expect(sheet).toContain(".row > .row-stale,\n.stream-group > .row-stale {\n  position: absolute;");
+    expect(sheet).toContain('.stream-group[data-was="true"] {\n  position: relative;\n}');
   });
 
   // J82: one review row, over the answers not sent of both runs, and the first row of the page. It says no run.

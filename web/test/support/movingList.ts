@@ -242,7 +242,7 @@ export function movingScreen(p: { view: StreamView; drawn: DrawnStream; local: L
         const since = content.since === null ? null : parseWireTime(content.since);
         const open = p.openGroups.has(id);
         return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
-          open, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
+          open, opens: id, stale: null, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
       }
       case "notSent": return { type: "review", key: id, line: notSentReview(content.count) };
     }

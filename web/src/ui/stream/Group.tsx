@@ -3,25 +3,34 @@
 // which says whether it is open, over its items' rows while it is. Its line
 // is core's (stream/screen.ts); the rows inside it are drawn by the screen
 // and handed in. It is shut until John opens it, and keeps nothing itself.
+//
+// A group of what was (core/stream/stable.ts; John's word of 2026-12-03:
+// what he sees does not change under him) is the same row with the line it
+// had, still his to open and shut, the rows inside it rows of what was; and
+// the line that says what became of it stands over the row's end and takes
+// no room (stream.css, .row-stale), as on an item's row of what was.
 import type { ComponentChildren, VNode } from "preact";
 import type { ScreenRow } from "../../core/stream/screen";
 import { Button } from "../look/Button";
 
 export interface GroupProps {
   group: Extract<ScreenRow, { type: "group" }>;
-  // Opens the group of this key, or shuts it.
+  // Opens the group whose opening is kept under this key (the group's `opens`), or shuts it.
   onToggle: (key: string) => void;
   // The group's rows, which are drawn while it is open.
   children?: ComponentChildren;
 }
 
 export function Group({ group, onToggle, children }: GroupProps): VNode {
-  const toggle = (): void => onToggle(group.key);
+  const toggle = (): void => onToggle(group.opens);
+  const lineId = "group-was-" + group.key;
   return (
-    <li class="stream-group">
-      <Button variants={["row"]} icon="disclose" expanded={group.open} testid="group" data={group.open ? { host: group.host, open: "true" } : { host: group.host }} onClick={toggle}>
+    <li class="stream-group" data-was={group.stale === null ? undefined : "true"}>
+      <Button variants={["row"]} icon="disclose" expanded={group.open} testid="group" data={group.open ? { host: group.host, open: "true" } : { host: group.host }} onClick={toggle}
+        describedBy={group.stale === null ? undefined : lineId}>
         {group.line}
       </Button>
+      {group.stale !== null && <span class="row-stale" id={lineId} data-testid="group-stale">{group.stale}</span>}
       {group.open && <ul class="stream-rows">{children}</ul>}
     </li>
   );
