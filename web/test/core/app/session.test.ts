@@ -41,6 +41,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ARRIVAL_MS } from "../../../src/core/app/arrival";
 import { copyId } from "../../../src/core/app/copyId";
 import type { InboxApp } from "../../../src/core/app/inboxApp";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
@@ -4194,5 +4195,74 @@ describe("a form's review with Submit answers alone", () => {
     await settle();
     expect([b.session.rowCopies.get().get(POSITRON)?.options?.map((one) => one.label), displayed(b).includes(POSITRON), b.session.stream.submits,
       bodiesTo(b.f, answerOf(POSITRON))]).toEqual([["Submit answers"], true, [], []]);
+  });
+});
+
+// A press made while the engine is on its way to hera (app/arrival.ts): the
+// session tells its record of the arrival each state of the engine, and
+// gives the answer flow what a press then waits for. The record's own cases
+// are test/core/app/arrival.test.ts, and what the flow makes of a press
+// that waited is held in test/core/item/answerFlow.test.ts; here the three
+// are one session, as a page has them.
+describe("a press made while the engine is on its way to hera", () => {
+  // stream-basic's risky yes or no, which is refused while hera is out of reach and never kept.
+  const YESNO = "qna:4a5b6c7d8e9f", RISKY_OFFLINE = "Offline: answer it when hera is reachable.";
+  // A session whose page is shown and whose engine has set out, with hera's 202 for the answer scripted.
+  async function settingOut(): Promise<Bench> {
+    const b = await bench();
+    b.session.setVisible(true);
+    b.f.on("POST", answerOf(YESNO), accepted(H, "answer", YESNO));
+    b.session.connectionChanged("syncing", CONNECTION);
+    return b;
+  }
+
+  it("waitsUntilTheEngineIsLiveAndIsSentThenAsAnyAnswer", async () => {
+    const b = await settingOut();
+    const answering = b.session.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await settle();
+    // The item is `sending` from the press, and nothing is said or sent: the sync is in, the stream is opening.
+    b.session.connectionChanged("connecting", CONNECTION);
+    await settle();
+    expect([sending(b), queued(b), b.session.flow.strip.get(), bodiesTo(b.f, answerOf(YESNO)), b.session.arriving]).toEqual([[YESNO], [], null, [], true]);
+    b.session.connectionChanged("live", CONNECTION);
+    expect(b.session.arriving).toBe(false);
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    expect([bodiesTo(b.f, answerOf(YESNO)).map((body) => body["choice"]), b.session.flow.strip.get()?.undoable]).toEqual([["1"], true]);
+  });
+
+  it("isTakenAsOneMadeOutOfReachWhereTheEngineFindsHeraSoOrSaysNothingInTime", async () => {
+    // The first sync fails: the press is refused then, with the line it always had.
+    const lost = await settingOut();
+    const refusedThen = lost.session.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await settle();
+    expect(lost.session.flow.strip.get()).toBeNull();
+    lost.session.connectionChanged("backoff", CONNECTION);
+    expect(await refusedThen).toEqual({ type: "refused", line: RISKY_OFFLINE });
+    // And each press from then on at once, the engine's next try among them: hera was found out of reach.
+    lost.session.connectionChanged("syncing", CONNECTION);
+    expect(await lost.session.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "refused", line: RISKY_OFFLINE });
+    expect([sending(lost), bodiesTo(lost.f, answerOf(YESNO))]).toEqual([[], []]);
+
+    // The engine says nothing for the whole bound: the press is taken at its end, and a later one at once.
+    const slow = await settingOut();
+    const bounded = slow.session.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await slow.clock.advance(ARRIVAL_MS - 1);
+    await settle();
+    const changes = slow.session.changes.get();
+    expect([sending(slow), slow.session.flow.strip.get(), slow.session.arriving]).toEqual([[YESNO], null, true]);
+    await slow.clock.advance(1);
+    expect(await bounded).toEqual({ type: "refused", line: RISKY_OFFLINE });
+    // No state of the engine changed at the bound's end: the session's own count tells its screens to look again.
+    expect([slow.session.arriving, slow.session.changes.get()]).toEqual([false, changes + 1]);
+    expect(await slow.session.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "refused", line: RISKY_OFFLINE });
+    expect(bodiesTo(slow.f, answerOf(YESNO))).toEqual([]);
+  });
+
+  it("goesOnWhenTheSessionEnds", async () => {
+    const b = await settingOut();
+    const answering = b.session.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await b.session.close();
+    expect(await answering).toEqual({ type: "refused", line: "This device was revoked." });
+    expect([b.clock.pending, bodiesTo(b.f, answerOf(YESNO))]).toEqual([0, []]);
   });
 });

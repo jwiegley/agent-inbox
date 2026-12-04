@@ -312,7 +312,10 @@ interface KeptText extends TextBack { positron: boolean }
 export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<string>; sendingLines: ReadonlyMap<string, string>;
   reviewLines: ReadonlyMap<string, string>; notSent: { blocking: number; rest: number } }
 
-// What the flow is given. `holdMs` and `offline` are read at every tap; `now`
+// What the flow is given. `holdMs` and `offline` are read at every tap;
+// `arriving` is asked before a tap is taken, and gives what the tap waits
+// for where the page is still on its way to hera, null where it waits for
+// nothing: a flow given none waits for nothing (`#arriving`); `now`
 // stamps `given_at` and times the strip; `timeZone` is the zone of the clock
 // times its lines show; `deviceId` is this device's, which a hold it placed
 // names, and with null the flow takes no hold a frame reports for a
@@ -336,7 +339,7 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // which an Undo's text put back here is told to the other windows and theirs
 // is heard: a flow given none tells no one and hears nothing.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
-  offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
+  offline: () => boolean; arriving?: () => Promise<void> | null; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
   onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void;
   heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort }
 
@@ -711,10 +714,22 @@ const NOTHING_WAITS: Waiting = { answers: [], review: [], notSent: { blocking: 0
 type Tap = { type: "done"; result: FlowResult } | { type: "entering"; entered: Promise<FlowResult> }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue; parts: AnswerParts };
 
+// A tap that is not taken yet: the device has nothing against it, hera is
+// not heard, and the page is on its way to her. It is taken once `until`
+// has ended, as it then stands (`#arrived`).
+interface Waits { type: "waits"; until: Promise<void> }
+
+// A tap that waits so, while it waits: the items its write would mark, and the line they are drawn with meanwhile.
+interface Arriving { marks: readonly string[]; line: string }
+
 // What the tap of a Reply or a held Chat came to before its first wait: an
 // outcome there and then; or a write begun, with the document its digest is
 // of and the hold its setting gave at the tap.
 type DialogTap = { type: "done"; result: FlowResult } | { type: "begun"; write: TrackedWrite; covered: JsonValue; holdMs: number };
+
+// What such a tap is asked with (`dialogTap`, which says what each is).
+interface DialogAsked { item: Item; op: "reply" | "chat"; kept: { text: string; form: SheetForm } | null; escape: string | null;
+  line: (of: Item) => string; unfit: string | null }
 
 // What a Reply's or a held Chat's call came to: the tap's result, hera's 202
 // when it took the write and holds it, and hera's `error.code` when it
@@ -727,6 +742,18 @@ interface DialogOutcome { result: FlowResult; accepted: HoldAccepted | null; cod
 // for a write that carries no digest.
 type WriteTap = { type: "done"; result: FlowResult }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue | null; call: (digest: string | null) => Endpoint<HoldAccepted> };
+
+// The items that the write `op` on `item` marks from its tap (`writeTap`):
+// the notices of a batch, the chat left, the item marked read or dropped;
+// none for any other, which marks none.
+function marksOf(op: WriteOp, item: Item | null): string[] {
+  switch (op.type) {
+    case "readBatch": return [...op.ids];
+    case "done": return [op.chat.id];
+    case "read": case "noise": case "drop": return item === null ? [] : [item.id];
+    default: return [];
+  }
+}
 
 // What sending one entry of the outbox came to: its outcome; whether a flush
 // may go on to the next entry; and the scope hera's refusal named, which the
@@ -845,6 +872,8 @@ export class AnswerFlow {
   #waiting: Waiting = NOTHING_WAITS;
   // The items whose answer, queued at the tap, is on its way into the outbox.
   readonly #entering = new Set<string>();
+  // The taps that wait for the page's arrival at hera (`#arrived`), in the order they were made.
+  readonly #arrivals = new Set<Arriving>();
   // The flow's writes to the outbox, each after the one before.
   #outboxTail: Promise<void> = Promise.resolve();
   // The answers John undid, by answer id: none of them ever goes from the
@@ -981,6 +1010,11 @@ export class AnswerFlow {
   // or that has a write on its way, with that answer's or that write's line
   // and no strip.
   //
+  // A tap made while hera is not heard yet and the page is on its way to
+  // her, as in a document's first moments, waits for the page's arrival
+  // once the device has nothing against it, and is then judged anew, as
+  // follows (`#arrived`).
+  //
   // While hera cannot be reached, a routine answer to an item that is not
   // Positron's goes to the outbox, with the same version, and the strip reads
   // `Queued: sends when hera answers` with Undo for 2 s; any other is refused
@@ -999,8 +1033,9 @@ export class AnswerFlow {
   // When John asked to undo it before a 202 that never came, it does not wait
   // in the outbox: hera may hold it, so the Undo waits for a sync.
   async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string): Promise<FlowResult> {
-    // Up to the strip nothing waits.
-    const tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId));
+    // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
+    let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true));
+    if (tap.type === "waits") tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false));
     if (tap.type === "done") return tap.result;
     if (tap.type === "entering") return tap.entered;
     const { write, covered, parts } = tap;
@@ -1094,7 +1129,7 @@ export class AnswerFlow {
     const item = shown.item;
     const kept = { text, form: "reply" } as const;
     const escape = replyAction(item) === "textSheet" ? null : notCarried(item, item.escapes.reply);
-    const tap = this.#changing(() => this.#dialogTap(item, "reply", kept, text, escape, (of) => L.replied(shownTitle(of)), replyRefusalOn(item, text)));
+    const tap = await this.#dialogArrived({ item, op: "reply", kept, escape, line: (of) => L.replied(shownTitle(of)), unfit: replyRefusalOn(item, text) });
     if (tap.type === "done") return tap.result;
     const { write, covered, holdMs } = tap;
     const digest = await this.#digest(covered);
@@ -1146,7 +1181,7 @@ export class AnswerFlow {
     const kept = text === null ? null : { text, form: "noThenChat" } as const;
     const line = (of: Item): string => (noThenChat ? L.noThenChatHeld(shownTitle(of)) : L.chatHeld(shownTitle(of)));
     const notHeld = (result: FlowResult): HeldChat => ({ result, chatId: null, asksCommand: false });
-    const tap = this.#changing(() => this.#dialogTap(item, "chat", kept, noThenChat ? text ?? "" : null, escape, line));
+    const tap = await this.#dialogArrived({ item, op: "chat", kept, escape, line, unfit: noThenChat ? replyRefusal(text ?? "") : null });
     if (tap.type === "done") return notHeld(tap.result);
     const { write, covered, holdMs } = tap;
     const digest = await this.#digest(covered);
@@ -1599,7 +1634,9 @@ export class AnswerFlow {
   // (`lostDigest`). A 2xx that cannot be read settles uncertain. A write
   // that was never sent is refused at once.
   async write(op: WriteOp, shown: Shown<Item> | null): Promise<FlowResult> {
-    const tap = this.#changing(() => this.#writeTap(op, shown?.item ?? null));
+    const item = shown?.item ?? null;
+    let tap = this.#changing(() => this.#writeTap(op, item, true));
+    if (tap.type === "waits") tap = await this.#arrived(tap.until, marksOf(op, item), L.sending(null), () => this.#writeTap(op, item, false));
     if (tap.type === "done") return tap.result;
     const { write, covered, call } = tap;
     const target = write.target;
@@ -2105,8 +2142,61 @@ export class AnswerFlow {
     });
   }
 
+  // What a tap made now waits for before it is taken, null where it waits
+  // for nothing, which is nearly always: hera is heard, or is known to be
+  // out of reach. In a document's first moments she is neither. The engine
+  // has not heard her yet, so `offline` is true; and until 2026-12-04 a tap
+  // made then was taken as one made with hera out of reach, an answer queued
+  // or refused with `Offline: answer it when hera is reachable.` a moment
+  // before hera answered (app/arrival.ts, with what was measured). A tap
+  // asks this only once the device has nothing of its own against it, where
+  // hera's reach alone is left to judge.
+  #arriving(): Promise<void> | null {
+    return this.#deps.offline() ? this.#deps.arriving?.() ?? null : null;
+  }
+
+  // The tap that waits for the page's arrival on the item `itemId`, if one does.
+  #arrivingAt(itemId: string): Arriving | undefined {
+    return [...this.#arrivals].find((one) => one.marks.includes(itemId));
+  }
+
+  // A tap waits `until` the page has arrived at hera or has given up, a
+  // bounded time, and is then taken by `again`, as it then stands: sent
+  // where hera is heard, and queued, refused or `Not sent` as a tap made
+  // with hera out of reach always was where she is not. Every check of the
+  // device's own is made anew, since the wait may have closed the flow or
+  // brought another write to the item.
+  //
+  // While it waits the items of `marks`, which its write would mark, are
+  // `sending` under `line`, from the caller's own turn, as a write's are
+  // from its tap: the screen that made the tap reads the marks straight
+  // after its call and goes on from the item as from any it answered, and
+  // no screen offers the item a second answer. The mark is taken away in
+  // the same change that takes the tap, so the item is never unmarked
+  // between the two. A second tap on the item meanwhile is refused with
+  // `line` and no strip, as one on an item with a write on its way is.
+  // Nothing is on the strip until the tap is taken: there is no write yet
+  // to undo.
+  async #arrived<T>(until: Promise<void>, marks: readonly string[], line: string, again: () => T): Promise<T> {
+    const arriving: Arriving = { marks, line };
+    this.#changing(() => void this.#arrivals.add(arriving));
+    await until;
+    return this.#changing(() => {
+      this.#arrivals.delete(arriving);
+      return again();
+    });
+  }
+
+  // A Reply's or a held Chat's tap, taken at once or, where it waits for the page's arrival, after it (`#arrived`).
+  async #dialogArrived(asked: DialogAsked): Promise<DialogTap> {
+    const tap = this.#changing(() => this.#dialogTap(asked, true));
+    return tap.type !== "waits" ? tap : this.#arrived(tap.until, [asked.item.id], L.sending(null), () => this.#dialogTap(asked, false));
+  }
+
   // The tap, up to its line on the strip: `answer` says in which order.
-  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined): Tap {
+  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: false): Tap;
+  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: true): Tap | Waits;
+  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: boolean): Tap | Waits {
     const item = shown.item;
     const done = (result: FlowResult): Tap => ({ type: "done", result });
     if (this.#closed) return done(refused(L.deviceRevoked));
@@ -2118,8 +2208,10 @@ export class AnswerFlow {
     if (unfit !== null) return done(this.#refuse(unfit, item.id));
     const waits = this.#queuedLine(item.id);
     if (waits !== null) return done(refused(waits));
-    const first = this.#onTheirWay.find((write) => write.marks.includes(item.id));
+    const first = this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
     if (first !== undefined) return done(refused(first.line));
+    const until = wait ? this.#arriving() : null;
+    if (until !== null) return { type: "waits", until };
 
     const nowMs = this.#deps.now();
     const parts: AnswerParts = { answer_id: answerId ?? this.#newId(), choice: key, condition, given_at: formatWireTime(nowMs),
@@ -2695,18 +2787,25 @@ export class AnswerFlow {
   // The tap of a Reply or a held Chat on `item`, up to its line on the strip:
   // `reply` says in which order it is refused. `kept` is the text a refusal
   // keeps in the item's sheet, with its form, null for Chat about this;
-  // `judged` the text `replyRefusal` judges, null for none; `escape` why the
-  // item's escape is not this call's, null when it is; `line` words the
-  // write's line on the strip for the item it is given. The write begun is of
-  // op `op`, with no message id yet: the digest it goes with decides it.
-  // `unfit` is what the text's own rule says of it where that is not a
-  // Reply's of 2,000, as a typed answer's is not; left out, `judged` is
-  // judged by `replyRefusal`.
-  #dialogTap(item: Item, op: "reply" | "chat", kept: { text: string; form: SheetForm } | null, judged: string | null, escape: string | null,
-    line: (of: Item) => string, unfit: string | null = judged === null ? null : replyRefusal(judged)): DialogTap {
+  // `escape` why the item's escape is not this call's, null when it is;
+  // `line` words the write's line on the strip for the item it is given;
+  // `unfit` is what the text's own rule says of the text, a Reply's of
+  // 2,000 or a typed answer's own, null for a text that may go and for
+  // none. The write begun is of op `op`, with no message id yet: the digest
+  // it goes with decides it. With `wait`, a tap that only hera's reach
+  // stands against is not refused where the page is on its way to her: it
+  // waits (`#arrived`).
+  #dialogTap(asked: DialogAsked, wait: false): DialogTap;
+  #dialogTap(asked: DialogAsked, wait: true): DialogTap | Waits;
+  #dialogTap(asked: DialogAsked, wait: boolean): DialogTap | Waits {
+    const { item, op, kept, escape, line, unfit } = asked;
     if (this.#closed) return { type: "done", result: refused(L.deviceRevoked) };
     const covered = digestDocument(item);
-    const why = this.#dialogRefusal(item, escape, unfit) ?? (covered === null ? L.answerInThePane : null);
+    const against = this.#dialogRefusal(item, escape, unfit);
+    // Nothing of the device's own stands against it, and hera is not heard: it waits where the page is on its way to her, and is `Not sent` where it is not.
+    const until = against === null && covered !== null && wait ? this.#arriving() : null;
+    if (until !== null) return { type: "waits", until };
+    const why = against ?? (this.#deps.offline() ? L.notSentSend : null) ?? (covered === null ? L.answerInThePane : null);
     if (why !== null || covered === null) {
       const refusal = why ?? L.answerInThePane;
       return { type: "done", result: kept === null ? refused(refusal) : this.#keepRefused(kept.text, item, kept.form, refusal) };
@@ -2720,7 +2819,8 @@ export class AnswerFlow {
   }
 
   // The line the device refuses a Reply or a held Chat on `item` with before
-  // anything is sent, in their order, null when it may go: `escape`, the
+  // anything is sent and whatever hera's reach, in their order, null when it
+  // has nothing against it (`dialogTap` then judges hera's reach): `escape`, the
   // item's escape's refusal, comes after an unknown value and before the
   // item's own checks, and `unfit`, what the text's rule says of the text,
   // null for a text that may go and for Chat about this, which takes none,
@@ -2732,9 +2832,8 @@ export class AnswerFlow {
     if (unfit !== null) return unfit;
     const waits = this.#queuedLine(item.id);
     if (waits !== null) return waits;
-    const first = this.#onTheirWay.find((write) => write.marks.includes(item.id));
-    if (first !== undefined) return first.line;
-    return this.#deps.offline() ? L.notSentSend : null;
+    const first = this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
+    return first === undefined ? null : first.line;
   }
 
   // The digest of `covered` could not be computed, so `write`, a Reply or a
@@ -3172,7 +3271,9 @@ export class AnswerFlow {
   }
 
   // The tap of the write `op` on `item`, up to its line on the strip: `write` says in which order it is refused.
-  #writeTap(op: WriteOp, item: Item | null): WriteTap {
+  #writeTap(op: WriteOp, item: Item | null, wait: false): WriteTap;
+  #writeTap(op: WriteOp, item: Item | null, wait: true): WriteTap | Waits;
+  #writeTap(op: WriteOp, item: Item | null, wait: boolean): WriteTap | Waits {
     const done = (result: FlowResult): WriteTap => ({ type: "done", result });
     if (this.#closed) return done(refused(L.deviceRevoked));
     // A steward's Digest is sent once: while one of this flow's is out for
@@ -3203,6 +3304,8 @@ export class AnswerFlow {
     // marked unread, or the item whose answer led to the decision undone.
     const target = op.type === "readBatch" ? op.ids[0] ?? "" : op.type === "done" ? op.chat.id : op.type === "digest" ? op.steward
       : op.type === "unread" ? op.item.id : op.type === "undoDecision" ? op.itemId : item?.id ?? "";
+    const until = wait ? this.#arriving() : null;
+    if (until !== null) return { type: "waits", until };
     if (this.#deps.offline()) return done(this.#refuse(OFFLINE_LINE, target));
     const holdMs = this.#deps.holdMs();
     if (op.type === "readBatch") {
@@ -3503,6 +3606,13 @@ export class AnswerFlow {
       for (const itemId of write.marks) {
         sending.add(itemId);
         if (!sendingLines.has(itemId)) sendingLines.set(itemId, write.byReceipt ? L.sending(write.key) : withoutUndo(write.line));
+      }
+    }
+    // And the taps that wait for the page's arrival, after them: each marks what its write would (`#arrived`).
+    for (const arriving of this.#arrivals) {
+      for (const itemId of arriving.marks) {
+        sending.add(itemId);
+        if (!sendingLines.has(itemId)) sendingLines.set(itemId, arriving.line);
       }
     }
     const queued = new Set(this.#entering), reviewLines = new Map<string, string>();

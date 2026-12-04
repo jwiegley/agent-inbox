@@ -18,6 +18,7 @@
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
+import { ARRIVAL_MS } from "../../../src/core/app/arrival";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import { ItemCopies } from "../../../src/core/item/copies";
@@ -2753,6 +2754,65 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     expect([readsOf(PERMISSION), session.line.get()]).toEqual([6, "Too many requests: wait 2 s."]);
     for (let second = 0; second < 30; second += 1) await later(m, 1_000);
     expect([readsOf(PERMISSION), m.view.get().screen?.item.context]).toEqual([6, null]);
+    m.close();
+  });
+});
+
+// A document's first moments, and a hidden page's return (app/arrival.ts):
+// the engine is on its way to hera, not live yet, and a press made then
+// waits for it. Until 2026-12-04 the screen said `Offline: sends within
+// 10 min of reconnecting` over the options from its first drawing until the
+// engine was live, at every load, and a risky answer pressed then was
+// refused as one made offline.
+describe("the item's screen while the page is on its way to hera", () => {
+  const SENDS_LATER = "Offline: sends within 10 min of reconnecting";
+  // The page was hidden and is shown again: the engine sets out, and is not live.
+  function setOut(): void {
+    live = false;
+    session.connectionChanged("hidden", CONNECTION);
+    session.connectionChanged("syncing", CONNECTION);
+  }
+
+  it("saysNothingOfOfflineUntilTheEngineFoundHeraOutOfReachOrTheBoundEnded", async () => {
+    setOut();
+    const m = await opened(POLL);
+    expect([m.view.get().screen?.bar.type, m.view.get().screen?.offlineLine]).toEqual(["options", null]);
+    session.connectionChanged("connecting", CONNECTION);
+    m.refresh();
+    expect(m.view.get().screen?.offlineLine).toBeNull();
+    // The engine found hera out of reach: the line stands, as it always did, and through the engine's next try.
+    session.connectionChanged("backoff", CONNECTION);
+    m.refresh();
+    expect(m.view.get().screen?.offlineLine).toBe(SENDS_LATER);
+    session.connectionChanged("syncing", CONNECTION);
+    m.refresh();
+    expect(m.view.get().screen?.offlineLine).toBe(SENDS_LATER);
+    // And where the engine says nothing for the whole bound, the line stands from the bound's end, at which the session's count moves and the screen looks again.
+    setOut();
+    m.refresh();
+    expect(m.view.get().screen?.offlineLine).toBeNull();
+    const looks: number[] = [];
+    const end = session.changes.subscribe((count) => {
+      looks.push(count);
+      m.refresh();
+    });
+    await clock.advance(ARRIVAL_MS);
+    expect([looks.length, m.view.get().screen?.offlineLine]).toEqual([1, SENDS_LATER]);
+    end();
+    m.close();
+  });
+
+  it("goesOnFromAnItemAnsweredThenAsFromAnyItAnsweredAndTheAnswerGoesWhenHeraIsHeard", async () => {
+    setOut();
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const m = await opened(POLL);
+    const answering = m.tapOption("1");
+    // At the press: the item is on its way, and the screen is on the next item of the pass; nothing is on the strip, and nothing was sent.
+    expect([[...session.local.get().sending], m.view.get().id, session.flow.strip.get(), posts()]).toEqual([[POLL], PERMISSION, null, []]);
+    live = true;
+    session.connectionChanged("live", CONNECTION);
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    expect([posts().map((request) => request.path), session.flow.strip.get()?.undoable, m.view.get().id]).toEqual([[ANSWER], true, PERMISSION]);
     m.close();
   });
 });

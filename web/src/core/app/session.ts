@@ -243,6 +243,7 @@ const OTHERS_WAIT_MS = 2_000;
 const OTHERS_SPREAD_MS = 1_500;
 import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
+import { Arrival } from "./arrival";
 import { ItemReads, herasWait, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
 import { reloadDrop } from "./update";
 import type { LoseInputs, ReloadDrop } from "./update";
@@ -496,6 +497,8 @@ export class InboxSession {
   #fed: { items: Item[]; counts: Counts | null; health: Health | null; local: LocalState } | null = null;
   // The engine's state by its name and its connection, as connectionChanged last said, and whether the page is visible.
   #state: SyncState["name"] = "hidden";
+  // The engine's arrival at hera, which a press made before it waits for (arrival.ts).
+  readonly #arrival: Arrival;
   #connection: Connection = NO_CONNECTION;
   #visible = false;
   // True from an idle purge until John's next input or the page's next coming to the front: no Positron text is fetched or kept meanwhile.
@@ -549,6 +552,8 @@ export class InboxSession {
     this.#setTimeout = (fn, ms) => setTimeout(fn, ms);
     this.#rowsAtOnce = deps.rowsAtOnce !== false;
     this.#clearTimeout = (id) => clearTimeout(id);
+    // At the bound's end no state of the engine changes: the screens are told to look again by the session's own count.
+    this.#arrival = new Arrival({ setTimeout: this.#setTimeout, clearTimeout: this.#clearTimeout, over: () => this.#guarded(() => this.changes.set(this.changes.get() + 1)) });
     this.#fault = (error) => onFault?.(error);
     const { checkDigests, onDigestMismatch } = deps;
     this.#digestsChecked = () => checkDigests !== undefined && checkDigests();
@@ -575,6 +580,8 @@ export class InboxSession {
       holdMs: () => holdMs(this.settings.get().hold_seconds, this.settings.get().double_hold),
       // Offline is every state of the engine but `live`.
       offline: () => this.#state !== "live",
+      // But a press made while the engine is on its way to hera, as in a document's first moments, waits for it to say where it stands (arrival.ts).
+      arriving: () => this.#arrival.wait(),
       now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
       onUndo: (answerId, target) => this.#undoTold(answerId, target),
       onItemChanged: (itemId) => this.#tellChanged(itemId),
@@ -752,6 +759,8 @@ export class InboxSession {
     const was = this.#state;
     this.#state = state;
     this.#connection = connection;
+    // A press that waited for the engine goes on now, where it is on its way no longer (arrival.ts).
+    this.#arrival.changed(state);
     // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
     if ((state === "live") !== (was === "live")) {
       this.#reads.forget();
@@ -1238,6 +1247,14 @@ export class InboxSession {
     return this.#state === "live";
   }
 
+  // Whether the engine is on its way to hera and a press made now waits for
+  // it (arrival.ts): hera is not heard yet, and is not known to be out of
+  // reach. A screen then says nothing of an answer made offline, which a
+  // press made now is not.
+  get arriving(): boolean {
+    return this.#arrival.open;
+  }
+
   // Answers the version `shown` with `key` from a swipe, through the flow, by
   // the path `swipe` and under an answer id made here. Unless the flow
   // refused it, or the session closed meanwhile, the answer is written to the
@@ -1472,6 +1489,7 @@ export class InboxSession {
     }
     this.#guarded(() => this.paneLease.stop());
     this.#voice.stop();
+    this.#arrival.end();
     const waits = this.#waits;
     this.#waits = [];
     for (const wait of waits) wait.go();
