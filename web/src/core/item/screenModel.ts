@@ -454,7 +454,14 @@ export class ItemScreenModel {
     this.#letGo();
     let walk = this.#walk();
     const move = this.#pager.due(walk);
-    if (move !== null && !(this.#ended !== null && move.type === "on")) {
+    // The stream's own move on, after a pass has ended, is taken only to the item he last wrote on here, which hera
+    // refused and gave back (S5.7, J100), and never where a form's steps ended the pass (`#ended`). It is not taken to
+    // any other item: a question that arrives while the pane stands clear is a row of the list, and its buttons do not
+    // come by themselves where he last pressed (John, 2026-12-03: nothing under his cursor changes but by his own
+    // act). Until that day's browser run the pane of an ended pass took whatever arrived next; beside a list at inbox
+    // zero the page left the item's route first, which hid it, until that was narrowed to a screen the Inbox emptied
+    // under (App.tsx), and an ended pass is no such screen.
+    if (move !== null && (move.type === "back" || (this.#ended === null && move.id === this.#written))) {
       const left = this.#pager.current;
       this.#go(move.id, move.type === "on", false);
       if (move.type === "back") this.#close(left, "left");

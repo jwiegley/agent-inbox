@@ -1167,6 +1167,28 @@ describe("the item screen's model: this client's own", () => {
       [POLL, "read", null, null], [PERMISSION, "skipped", null, null], [NOTICE, "left", null, null], [NOTICE, "left", null, null], [NOTICE, "left", null, null]]);
   });
 
+  // A pass that ended at his act leaves the pane clear, and a question that arrives afterwards is a row of the list: it does not
+  // take the pane by itself, its buttons where he last pressed (a browser, 2026-12-03: beside the list the pane of an ended pass
+  // showed the next arrival's options at once). The item hera refuses and gives back is the one the pass comes to (the case above).
+  it("aPassThatEndedTakesNoArrivalIntoThePane", async () => {
+    await synced([item("c17-poll", { context: null })]);
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect([m.view.get().id, m.view.get().closedOut]).toEqual([null, true]);
+    const held = mirrored(item("c17-poll", { context: null, rev: 2, stream: null, state: "held" }));
+    await session.changed(page([held, mirrored(item("permission-r8", { context: null }))]));
+    await settle(); m.refresh();
+    expect([session.stream.orderedIds, m.view.get().id, m.view.get().screen]).toEqual([[PERMISSION], null, null]);
+    await clock.advance(10 * SETTLE_MS);
+    m.refresh();
+    expect(m.view.get().id).toBeNull();
+    // His own move takes it, as from any pass that has ended.
+    m.previous();
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.close(); await settle();
+  });
+
   // J104 takes the screen on at a press that the flow took. A press the flow refuses at the tap makes no write: a risky item while hera
   // is not reachable is answered when it is (C11.1's `risky_outbox`). The item is in the list still, and the screen stays on it under
   // the strip's line, where it went on to the next item and left him to find his way back (outbox.spec's aRiskyAnswerOfflineIsRefusedAtTheTap).
