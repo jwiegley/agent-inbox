@@ -38,7 +38,7 @@ import { answerMenuInThePane, openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, refreshList, ROW_START, ROW_WAIT_MS, rowOf,
+  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, question, RECORDED_WAIT_MS, refreshList, ROW_START, ROW_WAIT_MS, rowOf,
   standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -179,9 +179,14 @@ test("markReadSaysWhyItCannotBePressedAndAPickMovesNothing", async ({ fresh }) =
   }
 });
 
+// The question the fixture fleet's steward asks.
+const STEWARD_QUESTION = "stq:dev-steward:dev-1";
+
 // The same, for the letter sheet of a steward's question, a wire sample joined to the page's syncs: its Send,
 // before a letter is chosen, names the line under the letters, `Choose a letter first.`; a letter chosen empties
-// it, and neither the options under it, nor the field, nor Send moves. Nothing is written to any item.
+// it, and neither the options under it, nor the field, nor Send moves. Nothing is written to any item. A steward's
+// question is no row of the Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward
+// messages altogether"), so the case opens it by the link to its tag, where it opened its row.
 test("theLetterSheetsSendSaysWhyItCannotBePressedAndALetterMovesNothing", async ({ fresh }) => {
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("unchosen"));
@@ -190,7 +195,11 @@ test("theLetterSheetsSendSaysWhyItCannotBePressedAndALetterMovesNothing", async 
   const end = await join(page, [{ ...steward, display_digest: await digestOf({ item: steward }) }]);
   try {
     await openStream(page);
-    await open(page, rowOf(page, stewardId));
+    await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox/, { timeout: ROW_WAIT_MS });
+    await expect(rowOf(page, stewardId), "the steward's question is no row").toHaveCount(0);
+    await page.goto("/item/" + String(steward["tag"]));
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", stewardId, { timeout: ROW_WAIT_MS });
+    await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
     const reply = page.getByTestId("escape-reply"), sheet = page.getByTestId("sheet"), send = page.getByTestId("sheet-send"), unchosen = page.getByTestId("sheet-letter-reason");
     await expect(reply).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await reply.click();
@@ -520,14 +529,15 @@ test("returnInTheReplysFieldSendsAndDoesWhatSendDoesWhereSendCannot", async ({ p
 // five typed operations at once). With a condition typed and no letter chosen, Send waits for a letter and says
 // so, and Return in the field does nothing: the sheet stands, the condition as it was typed, and nothing is sent.
 // With a letter chosen, Return in the field sends one answer, with the letter and the condition, by the screen's
-// path, and the sheet closes. The answer is undone inside its hold.
+// path, and the sheet closes. The answer is undone inside its hold. dev-steward's question is no row of the Inbox
+// since J125 (John's word of 2026-12-03), so the case opens it by the link to its tag.
 test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) => {
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("return"));
   await openStream(page, HOLD_S);
   const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text"), send = page.getByTestId("sheet-send");
   const answers = (): unknown[] => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "condition"), member(body, "path")]);
-  const id = await openItem(page, "dev-steward");
+  const id = await openByLink(page, seen, STEWARD_QUESTION);
   await expect(page.getByTestId("escape-reply")).toBeEnabled({ timeout: WRITE_WAIT_MS });
   await page.getByTestId("escape-reply").click();
   await expect(sheet).toHaveAttribute("data-sheet", "condition");
@@ -549,9 +559,13 @@ test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) =
   await field.press("Enter");
   await expect.poll(answers).toEqual([["A", CONDITION, "screen"]]);
   await expect(sheet).toHaveCount(0);
+  // His Undo takes the answer back at hera. Where the screen then stands is not held here: an Undo brings the screen back to an item of the pass, and
+  // a steward's question, which is no row, is none, so the screen stays on the item it went on to (put to the coordinator on 2026-12-03 as a fault of
+  // the item opened by its link; when the question was a row the screen came back to it, and this line held that).
   await page.getByTestId("strip-undo").click();
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
   await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect.poll(() => seen.responses("DELETE", "").filter((answer) => answer.status === 200).length, { message: "the hold of the answer, cancelled at hera", timeout: WRITE_WAIT_MS }).toBe(1);
+  expect(id).toBe(STEWARD_QUESTION);
   expect(answers(), "one answer was sent").toEqual([["A", CONDITION, "screen"]]);
 });
 
@@ -623,6 +637,11 @@ function afterItLeft(read: { frames: SlidFrame[]; top: number; height: number; s
   return frames.slice(first).map((frame) => ({ t: frame.t - since, left: (frame.top ?? Number.NaN) - end, moving: frame.moving, takes: frame.takes }));
 }
 
+// Each row of the list of `page` that is an item's, top to bottom: its item, and where it is drawn in the window.
+function placesOf(page: Page): Promise<[string, number][]> {
+  return page.locator('[data-testid="row"][data-item]').evaluateAll((rows) => rows.map((one): [string, number] => [one.getAttribute("data-item") ?? "", one.getBoundingClientRect().top]));
+}
+
 // John's J114 (2026-12-02; the polish wave's audit 1, rows 10 and 12; src/ui/look/slide.ts), on dev-menu's question,
 // answered from its row, with the hold at five seconds: by its first option's button, a click and on a phone a tap.
 //
@@ -631,7 +650,9 @@ function afterItLeft(read: { frames: SlidFrame[]; top: number; height: number; s
 // it, before the list's settle time is over, so that what the stillness judges of a press is as before. On its
 // way it takes no pointer: a press where it is drawn reaches nothing of it, so that the second press of a double
 // click cannot open it by the part of it that passes under the pointer; at its end a press reaches it. The answer
-// is undone, and the row stands where it stood.
+// is undone, and the row comes back at the list's end, after every row that stood, none of which moves for it (the
+// hard rule, J117, John's word of 2026-12-03: "Don't EVER insert new items above existing items"; until that day it
+// came back where it had stood, and the rows under it went down again); his Refresh sorts it into its place.
 //
 // The same answer for a reader who asked for less motion: the row under it is in two places only, where it stood
 // and where it ends, and no animation is made. Undone again.
@@ -667,11 +688,17 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
     await menu.hover();
     await option.click();
   };
-  // The answer taken back, and the row where it stood, taking a press again.
+  // The answer taken back: the row comes back at the list's end, after the rows that stood, which stand where they stood (J117); and his Refresh
+  // sorts it into its place, where it takes a press again.
   const undone = async (): Promise<void> => {
+    const stood = await placesOf(page);
     await undo.click();
     await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
     await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    const back = await placesOf(page);
+    expect(back.map(([id]) => id), "the rows after his Undo: those that stood, in their order, and the row he answered after them").toEqual([...stood.map(([id]) => id), gone]);
+    expect(back.slice(0, -1).filter(([, top], at) => Math.abs(top - (stood[at]?.[1] ?? Number.NaN)) > STILL_PX), "the rows his Undo moved").toEqual([]);
+    await refreshList(page);
     await expect(answersOf(menu).first()).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await waitedOut(page, LIST_SETTLE_MS);
   };
@@ -755,14 +782,15 @@ function offPlace(before: ListRead, now: ListRead, by = 0): string[] {
 //
 // His answer: the scroller stands where it stood, and was scrolled by nothing meanwhile; nothing over the answered row moves, the list's tools and each
 // row before it; the row under it slides up a row's height, as in a list at rest (J114), and ends there; the list is as long as it was, by the room at
-// its foot, in which nothing is drawn; and the foot band is where it was. His Undo: every row stands where it stood before the answer, and the room is
-// let go.
+// its foot, in which nothing is drawn; and the foot band is where it was. His Undo: the row comes back at the list's end and no row that stood moves for
+// it (the hard rule, J117, John's word of 2026-12-03; until then every row went back to where it stood before the answer); his Refresh then sorts the
+// list, and scrolled to its end again every row stands where it stood before the answer, with no room held.
 //
 // Answered again, and the list scrolled up by hand: every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list
 // ends at the foot of what is shown, so that it scrolls no further down than it stands. At its top the list fits its scroller. Undone again.
 //
 // And the question answered at its terminal, with the list at its end: nothing is held for a row the gateway takes, and the scroller is brought back, as before.
-test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack", async ({ fresh }, info) => {
+test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd", async ({ fresh }, info) => {
   test.setTimeout(240_000);
   const phone = info.project.name.endsWith("-phone");
   const seen = watch(fresh);
@@ -811,10 +839,17 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack", as
       await menu.hover();
       await option.click();
     };
+    // His Undo: the row is back at the list's end, after every row that stood, and none of those is drawn elsewhere than it was (J117). Then his
+    // Refresh, a fresh open, which sorts the row into its place; the list stands at its top after it.
     const undone = async (): Promise<void> => {
+      const was = await placesOf(page);
       await undo.click();
       await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
       await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+      const now = await placesOf(page);
+      expect(now.map(([id]) => id), "the rows after his Undo: those that stood, in their order, and the row he answered after them").toEqual([...was.map(([id]) => id), gone]);
+      expect(now.slice(0, -1).filter(([, top], at) => Math.abs(top - (was[at]?.[1] ?? Number.NaN)) > STILL_PX), "the rows his Undo moved").toEqual([]);
+      await refreshList(page);
       await expect(answersOf(menu).first()).toBeEnabled({ timeout: WRITE_WAIT_MS });
       await waitedOut(page, LIST_SETTLE_MS);
     };
@@ -845,8 +880,10 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack", as
     expect(held.band, "the foot band").toBe(stood.band);
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
 
-    // His Undo: every row where it stood before the answer, the scroller too, and the room let go.
+    // His Undo and his Refresh, and the list scrolled to its end again: every row where it stood before the answer, the scroller too, and the room let go.
     await undone();
+    await toTheEnd();
+    await scrolls();
     const back = await readList(page);
     expect(offPlace(stood, back), "the rows that stand elsewhere after his Undo than before his answer").toEqual([]);
     expect(Object.keys(back.tops).sort(), "the rows after his Undo").toEqual(Object.keys(stood.tops).sort());

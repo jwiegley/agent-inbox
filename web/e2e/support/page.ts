@@ -613,6 +613,29 @@ export function openItem(page: Page, title: string): Promise<string> {
   return open(page, question(page, title));
 }
 
+// An item the Inbox lists no row of, opened by the link to its tag, as a notification's link or a Fleet panel's
+// Open opens it, and awaited as `open` awaits a row's: a steward's or a conductor's item (J125, John's word of
+// 2026-12-03: "Just omit all conductor and steward messages altogether") and one that needs its terminal (J123).
+// The tag is read off what hera's syncs brought the page (`seen`, a `watch` that began before the page paired),
+// awaited until one names the item. The page is loaded anew by it. The item's id is given back.
+export async function openByLink(page: Page, seen: Watched, id: string, bar: string = "options"): Promise<string> {
+  const tagOf = (): string | null => {
+    for (const answer of seen.responses("GET", "/sync")) {
+      const events: unknown = member(answer.json, "events");
+      for (const event of Array.isArray(events) ? events as unknown[] : []) {
+        const data = member(event, "data");
+        if (member(data, "id") === id && typeof member(data, "tag") === "string") return String(member(data, "tag"));
+      }
+    }
+    return null;
+  };
+  await expect.poll(tagOf, { message: "a sync that brings the item " + id, timeout: ROW_WAIT_MS }).not.toBeNull();
+  await page.goto("/item/" + String(tagOf()));
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
+  return id;
+}
+
 // The option of the key `key` on the item's screen.
 export function option(page: Page, key: string): Locator {
   return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
