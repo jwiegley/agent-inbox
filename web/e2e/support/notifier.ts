@@ -18,6 +18,7 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { pairIn } from "../fixtures";
 import { envPath, readEnv, writeEnv } from "./env";
 import { freePort, inbox, repoRoot, revoke, uniqueName } from "./gateway";
@@ -243,8 +244,10 @@ export function haCalls(): Record<string, unknown>[] {
 // The phone: a Chromium profile of its own under the run's state directory, paired with no one at the terminal
 // under a name that no other pairing of the run has (`uniqueName("phone")`), its page then closed, so that
 // nothing of it is in front. `ha_iphone` names it by `name`. `close` closes the profile, removes its directory and
-// revokes the device, as the fixtures' profiles do at their end; a device revoked already stays so.
-export async function phoneProfile(): Promise<{ deviceId: string; name: string; close(): Promise<void> }> {
+// revokes the device, as the fixtures' profiles do at their end; a device revoked already stays so. With `first`,
+// the paired page is handed to it before it is closed: a look at what hera serves a paired device, for a caller
+// that has no other page yet.
+export async function phoneProfile(first?: (page: Page) => Promise<void>): Promise<{ deviceId: string; name: string; close(): Promise<void> }> {
   const env = readEnv();
   const profiles = join(env.stateDir, "e2e-browsers");
   mkdirSync(profiles, { recursive: true, mode: 0o700 });
@@ -255,6 +258,7 @@ export async function phoneProfile(): Promise<{ deviceId: string; name: string; 
     try {
       const name = uniqueName("phone");
       const { page, deviceId } = await pairIn(context, name);
+      if (first !== undefined) await first(page);
       await page.close();
       const close = async (): Promise<void> => {
         try {
