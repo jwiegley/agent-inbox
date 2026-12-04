@@ -43,7 +43,9 @@ carries, so its session's chat is the one place where such a question can reach 
 
 And a page under which the scanner itself wrote that a box or a form stands open in the session (BOX_NOTE:
 `(pi-ask-user's box: answer in the session.)`, `(Pi's input form: answer in the session.)`) is a closed ask
-whatever it reads: the session waits on John at that box.
+whatever it reads: the session waits on John at that box. What the gateway makes of that clause is rule 11's
+(`currency.asks_by`): no row, since only the session's terminal answers such a box, and Health's word that the
+session waits. `noted_box` says which of the two the note names.
 
 Nothing here reads a model, a file or the store; it reads the turn's text alone, in this process.
 """
@@ -119,6 +121,7 @@ _BOX_END = re.compile(r"(?:%s)\s*\Z" % "|".join(BOX_LINES))
 # The scanner's own note under a page whose session shows a box or a form: where to answer it.
 BOX_NOTE = r"\([^()\n]*\b(?:box|form): answer in the session\.\)"
 _BOX_NOTE = re.compile(r"(?:\A|\n)[ \t]*%s\s*\Z" % BOX_NOTE)
+_BOX_NOTED = re.compile(r"\b(box|form): answer in the session\.\)\s*\Z")  # which of the two the note names
 _POINTERS = "\u2192\u203a\u00bb"  # what a pane may draw after a question: an arrow, a prompt's mark
 
 
@@ -197,6 +200,14 @@ def closed_clause(text: str | None) -> str | None:
     if opening is None:
         return "page_yes_no"
     return "page_pick" if _picks(sentence, opening) else None
+
+
+def noted_box(text: str | None) -> str | None:
+    """Which of the two the scanner's own note under the page `text` names, `box` or `form`, the note's own word
+    and a code; None for a text that ends in no such note (`closed_clause`'s `page_box_note`)."""
+    if not text or _BOX_NOTE.search(text) is None:
+        return None
+    return _BOX_NOTED.search(text)[1]
 
 
 def closed_ask(text: str | None) -> bool:

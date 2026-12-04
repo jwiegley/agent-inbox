@@ -49,6 +49,9 @@ class Context:
     presence: dict[str, dict] = field(default_factory=dict)  # each device's latest report, by its id (CC-16)
     # Rule 11's clause last logged for each item, by its id (`currency.asks`): what `asks.decided` is held against
     asks_decided: dict[str, str] = field(default_factory=dict)
+    # The sessions that wait at a box which the scanner noted and no item carries, by their ids, each with when
+    # that was first seen and its host (`currency.Currency._note_boxes`): Health's, as `dialog_unread` (C10.1)
+    boxes_unread: dict[str, tuple[float, str]] = field(default_factory=dict)
     # C10.1's snapshot, for sync and the stream; `attach_health` gives the live one.
     health: Callable[[], dict] = lambda: {}
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often

@@ -59,8 +59,9 @@ def test_each_way_of_the_rule_has_its_code(tmp_path):
         assert asks_by(ctx, bound, turn) == (False, code), turn
     page = page_of(ctx, GONE)
     for turn, code in ((YES_NO, "page_yes_no"), (GO_AHEAD, "page_go_ahead"), (PICK, "page_pick"),
-                       (BOXED, "page_box"), (BOX_NOTE, "page_box_note")):
+                       (BOXED, "page_box")):
         assert asks_by(ctx, page, turn) == (True, code), turn
+    assert asks_by(ctx, page, BOX_NOTE) == (False, "page_box_note")  # only the session's terminal answers it (J123)
     assert asks_by(ctx, page, OPEN) == (True, "open_question")       # a page's open question: the fixed rule's
     assert asks_by(ctx, page, SIGN_OFF) == (False, "sign_off")
 

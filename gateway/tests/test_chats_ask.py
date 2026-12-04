@@ -23,6 +23,7 @@ SIGN_OFF = {**R.PROSE_PAGE, "question": "The synchronous path is the default now
 BOX = {**R.PROSE_PAGE, "question": "Which path should the fixture store keep? Context (4 lines) \u2014 ctrl+e expand\n"
                                    "Options: 1. The buffered one; 2. The synchronous one\n"
                                    "(pi-ask-user's box: answer in the session.)"}
+BOXED = {**R.PROSE_PAGE, "question": BOX["question"].rpartition("\n")[0]}   # the same box, with no note under it
 OTHER = {**R.PROSE_PAGE, "question": "Where should the fixture store keep its write-ahead log?"}
 
 
@@ -52,9 +53,10 @@ def test_a_page_that_asks_nothing_for_his_own_words_joins_its_chat_and_shows_no_
     assert C.stream_events(fleet.ctx) == [(CHAT, "open")]
 
 
-@pytest.mark.parametrize("page", [YES_NO, BOX])
+@pytest.mark.parametrize("page", [YES_NO, BOXED])
 def test_a_page_that_ends_in_a_yes_or_no_or_is_a_questions_box_shows_its_chat_as_before(tmp_path, page):
     # What the scanner pages, no card and no discussion carries: the chat is where such a question reaches him.
+    # (But not the page under the scanner's own note of a box, which only the terminal answers: `test_box_unread`.)
     fleet = R.ProseFleet(tmp_path)
     fleet.tick([page])
     assert lifecycle(fleet.ctx) == ("open", "rest", None)
