@@ -661,7 +661,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
       push={props.push} over={props.over} inspector={props.inspector} status={props.status}
-      onBack={back} onNext={() => current?.goOnFrom(screen.item.id)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
+      onBack={back} onNext={(late) => current?.goOnFrom(screen.item.id, late === true)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
   // A write that leaves its item on screen: the controls that start one wait from the press until it has its answer.

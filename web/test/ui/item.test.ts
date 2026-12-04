@@ -1536,7 +1536,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
     expect(text).toContain("const chatKeys = useRef<ChatTaker | null>(null);");
     expect(text.match(/chatKeys/g)).toHaveLength(3);
-    expect(text).toContain("onBack={back} onNext={() => current?.goOnFrom(screen.item.id)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;");
+    // The chat goes on through this screen's pass, late where hera's answer and not his press takes it on.
+    expect(text).toContain("onBack={back} onNext={(late) => current?.goOnFrom(screen.item.id, late === true)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;");
     expect(text).not.toContain("sheetOpen");
     // Escape shuts what the record holds. A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("shut: () => over.shut(),");
