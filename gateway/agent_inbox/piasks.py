@@ -84,6 +84,7 @@ pages that were a call's box, without which one pass begun before an answer may 
 """
 import copy
 import json
+import re
 
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import reopen
@@ -106,6 +107,18 @@ from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
 SETTLE_LOCAL_S, SETTLE_REMOTE_S = 25.0, 65.0
 SETTLE_PASS_S = 75.0
 _READ_TOOLS = ("pi", "claude")  # the tools whose sessions' own records the reader reads
+# Why no call's own item claims a card that is shown (`NativeAsks._unclaimed`), a code of this fixed list:
+# `not_read`, its session is none that a reader reads, no reader at all, a session that the catalog does not list,
+# or a tool whose record the reader does not read; `no_reading`, the reader has no reading of it; `none`, a reading
+# newer than the card's row that finds no call pending, and `none_old`, one no newer than it; `unknown`, a reading
+# that proves nothing, as `unknown.<cause>` with the reader's own cause where it is a code and `unknown.other`
+# where it is not; and of a reading that shows a call pending, `pending_old`, one no newer than the card's row,
+# `pending_over`, a call that is over though its file shows it, `pending_unshaped`, one that no item could be
+# made of, and `pending_card_is_row`, the card being the row of the box by the module's "One row, not two".
+CARD_WHY: tuple[str, ...] = ("not_read", "no_reading", "none", "none_old", "unknown", "unknown.<cause>",
+                             "unknown.other", "pending_old", "pending_over", "pending_unshaped",
+                             "pending_card_is_row")
+_CAUSE = re.compile(r"[a-z][a-z0-9-]{0,31}")  # a reader's cause that may stand in a code as it is
 # The causes of a reading `unknown` that say the reader finds no record of the session to read at all
 # (`readers.pinative`): no later reading will show a call of it, so nothing waits for one.
 _NO_RECORD = ("no-directory", "no-file", "not-a-session-id", "no-destination", "directory-unreadable",
@@ -302,6 +315,32 @@ class NativeAsks:
             return False
         native = self._calls_shaped(snap).get(session.id)
         return native is not None and not _card_is_row(native, [card])
+
+    def _unclaimed(self, card: dict, session: Session | None, since: float, snap: Snapshot) -> str:
+        """Why no call's own item claims the box of `card`, a new router card that the router made at `since` and
+        that is stored as an item of its own, in the stream: a code of CARD_WHY, read from this tick's reading of
+        its session as `_row_before` and `_call_claims` read it. For the log's line of such a card
+        (`card.unclaimed`, with the item's id and this code and nothing else; the coordinator's ruling of
+        2026-12-04): a card is often a question that John can meet only at the terminal, and nothing said
+        whether its session had no call, or had one that the reader did not read in time."""
+        if self.ctx.pinative is None or session is None or session.tool not in _READ_TOOLS:
+            return "not_read"
+        reading, at = self._native.get(session.id, (None, 0.0))
+        if reading is None:
+            return "no_reading"
+        if reading.state == "unknown":
+            if reading.cause is None:
+                return "unknown"
+            return "unknown." + reading.cause if _CAUSE.fullmatch(str(reading.cause)) else "unknown.other"
+        if reading.state != "pending":
+            return "none" if at > since else "none_old"
+        if at <= since:
+            return "pending_old"
+        if self._pending(session.id) is None:
+            return "pending_over"
+        if self._calls_shaped(snap).get(session.id) is None:
+            return "pending_unshaped"
+        return "pending_card_is_row"
 
     def _stands(self, item_id: str) -> bool:
         """Whether the call's item `item_id` stands: in the stream, or with John's answer on its way."""
