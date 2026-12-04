@@ -315,12 +315,19 @@ test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ 
   expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
 });
 
+// A steward's question is no row of the Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward messages
+// altogether"): the case opens the sample by the link to its tag, where it opened its row.
 test("aStewardThatHasNotReadItsLabelsOffersMoreAndThePane", async ({ fresh }) => {
   const page = await paired(fresh, "steward");
-  await join(page, [await digested(sample("c17-steward"))]);
+  const steward = sample("c17-steward");
+  await join(page, [await digested(steward)]);
   await openStream(page);
+  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox/, { timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, STEWARD), "the steward's question is no row").toHaveCount(0);
   const options = page.getByTestId("option");
-  await open(page, rowOf(page, STEWARD), "stewardNotReady");
+  await page.goto("/item/" + String(steward["tag"]));
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", STEWARD, { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "stewardNotReady");
   await expect(page.getByTestId("bar-reason")).toHaveText(NOT_READ);
   // Both options stand under the reason, and neither takes a tap.
   await expect(options).toHaveCount(2);
@@ -591,9 +598,13 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
 // `Submit these answers?` with one option. Its row says that it is the review; its screen says the question once,
 // offers the one button that submits, filled, under the word `Review`, and under the button lists every question
 // with its answer under it, plainly (J124, John's word of 2026-12-03: "Title, Metadata, Buttons, Description"; the
-// answers stood over the button until then). hera holds no such item, so nothing is pressed. With INBOX_E2E_SHOTS
-// it is pictured.
+// answers stood over the button until then). Since his word of the same day, "I never want to see an Inbox entry
+// whose only button is "Submit answers"" (3aa75d6e), the session submits such a review for him and lists no row of
+// it; one whose submit hera refuses is listed after all, with its button, and that is the review read here: hera
+// holds no such item and answers the session's one submit with 404. Nothing is pressed. With INBOX_E2E_SHOTS it is
+// pictured.
 test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }, info) => {
+  const seen = watch(fresh);
   const page = await paired(fresh, "review");
   const poll = sample("c17-poll");
   const context = ["**All 2 questions**", "1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**"].join("\n\n");
@@ -625,6 +636,12 @@ test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }, info)
     const scroller = root.querySelector(".item-scroll")?.getBoundingClientRect(), last = root.querySelector('[data-testid="item-context"]')?.getBoundingClientRect();
     return scroller !== undefined && last !== undefined && last.bottom <= scroller.bottom;
   }), "the answers are in view under the button").toBe(true);
+  // The session's own submit, once, which hera refused; and nothing of his. The browser's own line for hera's 404 is the test's doing.
+  expect(seen.responses("POST", "/answer").map((answer) => answer.status), "the session's one submit of the review, refused").toEqual([404]);
+  expect(seen.bodies("POST", "/answer").map((body) => member(body, "choice"))).toEqual(["1"]);
+  const refused = guard.console.filter((written) => /status of 404/.test(written)).length;
+  expect(refused).toBeLessThanOrEqual(1);
+  guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 404/.test(written)));
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
   if (shots !== "") {
     await page.screenshot({ path: shots + "/" + info.project.name + "-review.png", caret: "initial" });
