@@ -462,7 +462,7 @@ describe("hera's Auto-approve, in Settings", () => {
     const label = all(nodes, (el) => el.tag === "label")[0]!;
     expect([label.props.class, textOf(label), box(nodes).props.type, box(nodes).props.class]).toEqual(["settings-check", "Auto-approve", "checkbox", "check"]);
     expect(textOf(byTestId(nodes, "auto-approve-says")))
-      .toBe("Approves by itself a session's question that only asks for approval: two options, one of them a yes. Never a protected one. Each is listed under Read.");
+      .toBe("Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read.");
     // The box is described by both lines under it: what it does, and why it cannot be pressed or what hera said.
     const said = all(nodes, (el) => el.props.class === "settings-said")[0]!;
     expect(box(nodes).props["aria-describedby"]).toBe(String(byTestId(nodes, "auto-approve-says").props.id) + " " + String(said.props.id));

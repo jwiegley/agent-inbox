@@ -26,7 +26,7 @@ import { goOffline, goOnline, live, openStream, takeCutLines, WRITE_ID } from ".
 
 // The block's own words (src/core/lines.ts).
 const LABEL = "Auto-approve";
-const SAYS = "Approves by itself a session's question that only asks for approval: two options, one of them a yes. Never a protected one. Each is listed under Read.";
+const SAYS = "Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read.";
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
 // How far two measures of one place may differ, in CSS pixels.

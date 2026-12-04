@@ -26,6 +26,12 @@ export interface Health {
   executors: { [path: string]: number } | null;
   builds: BuildHealth[] | null;
   reconciliation: Reconciliation | null;
+  // Whether hera approves by herself a question that only asks for approval,
+  // and who last said so (C10.1 `auto_approve`, C3.9, CC-120;
+  // wire/settings.ts): with every sync's health, and in a `health` frame
+  // whenever it changes. It stands before `web`, as C10.1 has it. Null from
+  // a gateway that has no such setting.
+  auto_approve: AutoApprove | null;
   // The bundle the gateway serves and the origin it serves it at; null from a
   // gateway that serves no web client (C10.1 `web`, CC-81; the design's 5.6, row 11).
   web: WebInfo | null;
@@ -33,11 +39,6 @@ export interface Health {
   // CC-81): `ok` or `no_forwarded_address`, kept as sent; null from a gateway
   // that serves no web client.
   proxy: string | null;
-  // Whether hera approves by herself a question that only asks for approval,
-  // and who last said so (C10.1 `auto_approve`; wire/settings.ts): with every
-  // sync's health, and in a `health` frame whenever it changes. Null from a
-  // gateway that has no such setting.
-  auto_approve: AutoApprove | null;
 }
 
 // The gateway itself (C10.1 `gateway`).
@@ -338,8 +339,8 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     executors: partOrNull(health, "executors", path, (executors, at) => dict(executors, at, int)),
     builds: partsOrNull(health, "builds", path, decodeBuild),
     reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
+    auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
     web: partOrNull(health, "web", path, decodeWeb),
     proxy: strOrNull(health, "proxy", path),
-    auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
   };
 }

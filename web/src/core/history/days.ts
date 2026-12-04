@@ -38,6 +38,18 @@ export type HistoryAction = { type: "markUnread" } | { type: "chat" } | { type: 
 
 // What John answered himself, in the app or from a notification (C1.5).
 const ANSWERED: ReadonlySet<string> = new Set(["answered", "answered_text", "answered_chat"]);
+
+// Whether hera approved `item` by herself (C8.22; John's Auto-approve of
+// 2026-12-03): its answer is hers, `by` `policy`, and it is no form. Such an
+// item closes under the code `answered`, as his own answers do, with her
+// text `Auto-approved {key} \u00B7 {time}`, which its row of Read shows as it
+// was sent; but no answer of his is in it, so it is none of the answers the
+// day's line counts and none of Recently Answered. The review of a form that
+// the gateway submits is `by` `policy` too, and is his: it submits what his
+// own taps chose, and is a form.
+export function autoApproved(item: Item): boolean {
+  return item.answer !== null && item.answer.by === "policy" && item.form === null;
+}
 // What resolved elsewhere or by itself: the question or the notice no longer
 // needed John (C1.5). The codes of an item the Inbox let go as no longer
 // current (J82: `moved_on`, `nothing_asked`, `expired`) are not among them
@@ -187,7 +199,11 @@ export function medianSeconds(durationsMs: readonly number[]): string | null {
 //   the standing policy answered, a code of an item on its way to an outcome
 //   (`not_sent_restart`, `uncertain`, `refused`, `not_applied`,
 //   `awaiting_confirmation`), or one a later build adds, is listed in its
-//   day and counted in none.
+//   day and counted in none. So is an item hera approved by herself
+//   (`autoApproved`), whose code is `answered`: he answered nothing, and a
+//   morning of approvals she made must not read as his day's work, nor
+//   move his median.
+
 // - So are the three codes of an item the Inbox let go by itself, since it
 //   was no longer current (J82): `moved_on` (`Session moved on`) and
 //   `nothing_asked` (`Nothing asked`), under which a question or a chat
@@ -207,6 +223,7 @@ export function todayLine(items: readonly Item[], answerDurationsMs: readonly nu
   for (const item of items) {
     const atMs = leftAtMs(item), code = item.reason?.code;
     if (atMs === null || code === undefined || dayOf(atMs) !== today) continue;
+    if (autoApproved(item)) continue;
     if (ANSWERED.has(code)) answered += 1;
     else if (ELSEWHERE.has(code)) elsewhere += 1;
     else if (READ.has(code)) read += 1;
@@ -245,7 +262,7 @@ export function historyActions(item: Item): HistoryAction[] {
 // (S5.4): the items whose reason is `answered`, `answered_text` or
 // `answered_chat`, in the history's order, with no limit of age.
 export function recentlyAnswered(items: readonly Item[]): Item[] {
-  return newestFirst(items).map((left) => left.item).filter((item) => item.reason !== null && ANSWERED.has(item.reason.code));
+  return newestFirst(items).map((left) => left.item).filter((item) => item.reason !== null && ANSWERED.has(item.reason.code) && !autoApproved(item));
 }
 
 // The question asked before `D-n undo` of a steward's decision goes (S5.4, C11.6): `Confirm: undo decision D-3.`

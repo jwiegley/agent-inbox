@@ -179,6 +179,6 @@ describe("what the box draws", () => {
 
   it("isNamedAsJohnNamedIt", () => {
     expect(L.autoApprove).toBe("Auto-approve");
-    expect(L.autoApproveSays).toBe("Approves by itself a session's question that only asks for approval: two options, one of them a yes. Never a protected one. Each is listed under Read.");
+    expect(L.autoApproveSays).toBe("Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read.");
   });
 });
