@@ -60,6 +60,7 @@ import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { passingTone } from "../core/app/copyId";
+import { EmptiedUnder } from "../core/app/emptied";
 import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
@@ -617,16 +618,23 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const frontId = inFront.value?.id ?? null;
   // Only a screen the Inbox emptied under: one that stood while the Inbox still listed something. A screen he opened
   // when it was already empty, a row of Read, a chat or an item from the Fleet, a link's item, is his to keep (found
-  // in a browser by polish-b, 2026-12-03: such a screen was replaced by the stream 1.5 s after he opened it).
-  const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });
-  if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };
+  // in a browser by polish-b, 2026-12-03: such a screen was replaced by the stream 1.5 s after he opened it). The
+  // mark is the item's route's, and passes to the screen that takes the front's place there; and a chat he opened
+  // from an item, by Chat about this or Chat with the session, is his until he has sent in it and that message is
+  // through. Both are core's to say (core/app/emptied.ts), drawing by drawing.
   // It is the list as it shows that counts, here and below: under a filter that hides every row the list reads empty
   // beside the pane as at an empty Inbox, and the pane is cleared alike (the lead's ruling of 2026-12-03). The title
   // and the badge keep the whole number, and the filter's bar says how many it hides.
-  if (frontId !== null && (streamShowing ?? 0) > 0) stoodOverRows.current.had = true;
+  const emptied = useRef<EmptiedUnder | null>(null);
+  emptied.current ??= new EmptiedUnder();
+  const stripNow = session === null ? null : signalOf(session.flow.strip).value;
+  const under = emptied.current.drawn({
+    onItemRoute: route.value.name === "item", id: frontId, showing: streamShowing, pushedOverAnItem: entry.value.from === "item", strip: stripNow,
+    messageWaits: session !== null && frontId !== null && session.flow.messageWaitsFor(frontId),
+  });
   useEffect(() => {
     if (session === null || onItsWay === null || layout.value === "one" || route.value.name !== "item" || streamShowing !== 0) return undefined;
-    if (!stoodOverRows.current.had) return undefined;
+    if (!under.had || under.unsent) return undefined;
     // A write on its way may yet be refused and its item given back to this pane (S5.7), so it is waited for. One that
     // waits in the outbox is not: hera may be out of reach for hours, and the entry stood for as long.
     if (onItsWay) return undefined;
@@ -646,7 +654,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     };
     timer = setTimeout(clear, wait);
     return () => clearTimeout(timer);
-  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId]);
+  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, under.had, under.unsent]);
   const passCount = walked.value.count;
   // The entry follows the pass (the parity plan's decision 7; John's J56).
   // What the item's screen has said of this pass tells which item is in
