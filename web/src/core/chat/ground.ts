@@ -37,8 +37,21 @@
 // that part at once, and what his typing does to the chips, the replies and
 // the control under the composer, is drawn where it stands (`acted`): for
 // HIS_MS after the act, the page's own work between a press and its drawing.
-// What hera says of it later came by her word, and is held as any change is
-// (as a list that her answer brings is held, stream/stillness.ts).
+//
+// Nor is what his own answer brings, whenever hera brings it (the lead's
+// ruling of 2026-12-04 on J129 and J139): the line a pinned question
+// resolves on, with its Next, after the hold of the answer he gave on it;
+// what becomes of the chips at the session's next message after he sent a
+// word by one. He answered, and waits for exactly that: it comes where it
+// comes, under a mouse that rests where he pressed too, and is not held
+// until the mouse has gone away and come back. His guard there is the
+// bottom's wait, the rest time from its coming, as for a form's next step
+// (still.ts). So a part he answered by is awaited (`answered`) for as long
+// as the screen says that the answer is on its way still (`pending` of
+// `draw`), and every change of it meanwhile is his own, the one that ends
+// the waiting among them. An answer that set nothing on its way is awaited
+// no longer than HIS_MS, and a part awaited no more is held as any other:
+// only what comes by no act of his is held back by a resting pointer.
 import { SETTLE_MS } from "../settle";
 
 // A box of the page, in CSS pixels of the window.
@@ -161,6 +174,8 @@ export class BottomHeld<T> {
   readonly #held = new Map<string, Rect[]>();
   // When he last acted on each part.
   readonly #acts = new Map<string, number>();
+  // The parts he answered by, whose answer may be on its way still, each with whether the screen has said so of it yet.
+  readonly #awaited = new Map<string, boolean>();
   // The keys last drawn as they stood.
   #inert: ReadonlySet<string> = NONE;
 
@@ -175,10 +190,18 @@ export class BottomHeld<T> {
     this.#acts.set(key, this.#now());
   }
 
-  // Whether a change of `key` now is his own: he acted on it less than
-  // HIS_MS ago. A clock that reads before the act was set back, and the act
-  // is then forgotten, so that it never lasts longer than its time.
-  #his(key: string): boolean {
+  // He answered by the part `key`, or by a part whose answer changes it: an
+  // act on it as any (`acted`), and what hera brings of it is his own for
+  // as long as `draw` is told that the answer is on its way still.
+  answered(key: string): void {
+    this.acted(key);
+    this.#awaited.set(key, false);
+  }
+
+  // Whether he acted on `key` less than HIS_MS ago. A clock that reads
+  // before the act was set back, and the act is then forgotten, so that it
+  // never lasts longer than its time.
+  #fresh(key: string): boolean {
     const at = this.#acts.get(key);
     if (at === undefined) return false;
     const passed = this.#now() - at;
@@ -187,13 +210,21 @@ export class BottomHeld<T> {
     return false;
   }
 
+  // Whether a change of `key` now is his own: he acted on it less than
+  // HIS_MS ago; or he answered by it, and the screen has said since that the
+  // answer is on its way, or says so now, with the keys of `pending`.
+  #his(key: string, pending: ReadonlySet<string>): boolean {
+    return this.#fresh(key) || this.#awaited.get(key) === true || (this.#awaited.has(key) && pending.has(key));
+  }
+
   // Whether the part `key` was last drawn as it stood, and so takes no press.
   holds(key: string): boolean {
     return this.#inert.has(key);
   }
 
   // What to draw of `wanted`, the parts as the chat has them now, with the
-  // pointer at `pointer`.
+  // pointer at `pointer`; `pending` holds the keys of the parts of which the
+  // screen says that an answer of his is on its way still.
   //
   // His own changes are taken first, each where it stands. With nothing else
   // changed, before the bottom was first laid out, and with no pointer at
@@ -203,9 +234,29 @@ export class BottomHeld<T> {
   // it stood, inert, and no part that would come. Where none is held, or the
   // pointer has left, its parts are drawn as `wanted` has them, to be
   // measured, and `committed` says whether that stays.
-  draw(wanted: readonly Part<T>[], pointer: At): Drawn<T> {
+  //
+  // A part is awaited no more once this drawing is judged, where nothing of
+  // it is on its way: one whose answer was on its way, from this drawing,
+  // the change that ended the waiting having been his, and so being what the
+  // page draws of that end in the HIS_MS after it, the mark of the answer
+  // and hera's word of the question reaching a screen in two drawings, in
+  // either order; one of which the screen never said so, once his act on it
+  // is older than HIS_MS, with no time after.
+  draw(wanted: readonly Part<T>[], pointer: At, pending: ReadonlySet<string> = NONE): Drawn<T> {
+    const drawn = this.#draw(wanted, pointer, pending);
+    for (const [key, wasPending] of [...this.#awaited]) {
+      if (pending.has(key)) this.#awaited.set(key, true);
+      else if (wasPending) {
+        this.#awaited.delete(key);
+        this.acted(key);
+      } else if (!this.#fresh(key)) this.#awaited.delete(key);
+    }
+    return drawn;
+  }
+
+  #draw(wanted: readonly Part<T>[], pointer: At, pending: ReadonlySet<string>): Drawn<T> {
     let changed = changedParts(this.#shown, wanted, this.#same);
-    const his = new Set(changed.filter((key) => this.#his(key)));
+    const his = new Set(changed.filter((key) => this.#his(key, pending)));
     if (his.size > 0) {
       this.#shown = accepted(this.#shown, wanted, his);
       changed = changedParts(this.#shown, wanted, this.#same);

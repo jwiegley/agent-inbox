@@ -4096,13 +4096,24 @@ number of its own:
   changed; for the control under the composer, its own box. While a mouse
   rests there the parts stand as they stood, and one that is no longer
   what it shows takes no press. A test's `click()` leaves the mouse at
-  rest where it clicked: in a desktop project, a spec that clicks a pinned
-  option or a chip and then waits for hera's later word to show, a
-  question resolved after its hold, chips gone at the session's next
-  message, moves the mouse off the bottom first (`mouseLeavesTheBottom` of
-  `e2e/chat.spec.ts`). His own act is no such change: what a press brings
-  at once to the part pressed, and what his typing does to the chips, the
-  replies and that control, is drawn where it stands. A finger is no
+  rest where it clicked: in a desktop project, a spec that clicks on the
+  bottom and then waits for a word of hera's that no act of his brought,
+  as a declared question that ends by hera's own rule, moves the mouse off
+  the bottom first (`mouseLeavesTheBottom` of `e2e/chat.spec.ts`). His own
+  act is no such change: what a press brings at once to the part pressed,
+  and what his typing does to the chips, the replies and that control, is
+  drawn where it stands. Nor is what his own answer brings, whenever hera
+  brings it (the lead's ruling of 2026-12-04; `answered`): the line a
+  pinned question resolves on, with its Next, after he answered by it, and
+  what becomes of the chips and of his replies at the session's next
+  message after he sent a word by one, come under the mouse left where it
+  pressed, and wait the rest time from their coming. The screen says in
+  each drawing which answers are on their way still (`bottomPending` of
+  `src/core/chat/held.ts`); an answer that set nothing on its way is
+  awaited no longer than the settle time. The control under the composer
+  is not awaited: Next takes Done for now's place under no resting mouse.
+  Held by `whatHisAnswerOnAPinnedOptionBringsComesUnderThePointerLeftThereAndWaitsTheRestTime`,
+  row 10 and `aChipSendsItsWord` of `e2e/chat.spec.ts`. A finger is no
   resting pointer, and on a device that says nothing of it hovers and its
   one pointer is coarse (`pointerCanRest` of `src/ports.ts`), as the phone
   projects' say, no pointer rests at all, a test's click among them, which

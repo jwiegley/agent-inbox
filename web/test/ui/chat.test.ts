@@ -1016,7 +1016,7 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toContain("const send = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n    void writes.run(() => model.send(tap));\n  });");
     expect(screen).toContain("void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOnLate));");
     // A word's tap is his act on the chips, the replies and the control under the composer, said to the record of the resting pointer before the write (core/chat/ground.ts).
-    expect(screen).toContain("const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    for (const key of [CHIPS, REPLIES, LEAVE]) rests.acted(key);\n"
+    expect(screen).toContain("const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    rests.acted(LEAVE);\n    for (const key of [CHIPS, REPLIES]) rests.answered(key);\n"
       + "    toEnd();\n    void writes.run(() => model.sendQuickReply(word, tap));\n  });");
     expect(screen.match(/atTap\(drawn, /g)).toHaveLength(3);
     // No send is made but in such an act: the model's three sends are named once each, and the key's hands are the buttons' own listeners.
@@ -1346,7 +1346,8 @@ describe("the questions pinned over a chat's composer", () => {
     // One record for a session's chat, on the page's clock, by core's own rule of what is the same to a press.
     expect(screen).toContain("const rests = useMemo(() => new BottomHeld<BottomValue>(now, sameBottomPart), [session, id, now]);");
     // Asked in each drawing, of the parts as the chat wants them and of where the mouse last stood; and what it gives back is what is drawn.
-    expect(screen).toContain("const parts = bottomDrawn(rests.draw(view === null ? [] : bottomParts(questions, chipsDrawn(view), replies, view.bottom.type), pointer.current));");
+    expect(screen).toContain("const parts = bottomDrawn(rests.draw(view === null ? [] : bottomParts(questions, chipsDrawn(view), replies, view.bottom.type), pointer.current,\n"
+      + "    bottomPending(questions, view)));");
     expect(screen).toContain("pinned={<PinnedQuestions questions={parts.questions} sending={sending} hands={hands} inert={parts.inertQuestions} />}");
     expect(screen).toContain("chips={parts.chips} leave={parts.leave} inert={parts.inert} composerRef={composer}");
     expect(screen).toContain("<ChatBottom view={view} replies={parts.replies} sending={sending}");
@@ -1367,7 +1368,9 @@ describe("the questions pinned over a chat's composer", () => {
     // His typing is his act on the chips, the replies and the control under the composer: said as the composer comes to hold text, and to hold none.
     expect(screen).toContain("  if (wasEmpty.current !== empty) {\n    wasEmpty.current = empty;\n    for (const key of [CHIPS, REPLIES, LEAVE]) rests.acted(key);\n  }");
     // And a sheet's Send is his act on its question.
-    expect(screen).toContain("  const sendOpen = (open: OpenSheet): boolean => {\n    rests.acted(questionKey(open.itemId));");
+    expect(screen).toContain("  const sendOpen = (open: OpenSheet): boolean => {\n    answeredBy(open.itemId);");
+    // An answer by a question: the question is awaited, and his own replies with it, which stand or not by the questions.
+    expect(screen).toContain("  const answeredBy = (questionId: string): void => {\n    rests.answered(questionKey(questionId));\n    rests.answered(REPLIES);\n  };");
     // What the model, the pinned list and the sheets are asked is of the chat as it is, never of what is drawn as it stood.
     expect(screen).toContain("const stood = over.drawn(questions, props.hidden);");
     expect(screen).toContain("const replies = view === null ? NO_REPLIES : ownReplies(view, offersOptions(questions), ownList, sending);");
@@ -1401,9 +1404,9 @@ describe("the questions pinned over a chat's composer", () => {
     expect(screen).toContain("const pinned = usePinnedQuestions({ app: props.app, session, model, writing: johnWrites, now, timeZone, size: props.size });");
     // An option's tap and Chat about this are writes of the bottom's, begun through its record inside the press; the list answers, and holds the Chat.
     // Each is his act on that question, said to the record of the resting pointer before the write (core/chat/ground.ts).
-    expect(screen).toContain("const answer = (questionId: string, key: string): void => {\n    if (pins === null) return;\n    rests.acted(questionKey(questionId));\n"
+    expect(screen).toContain("const answer = (questionId: string, key: string): void => {\n    if (pins === null) return;\n    answeredBy(questionId);\n"
       + "    void writes.run(() => pins.tapOption(questionId, key));\n  };");
-    expect(screen).toContain("          rests.acted(questionKey(question.id));\n          void writes.run(() => pins.chatAbout(question.id));");
+    expect(screen).toContain("          answeredBy(question.id);\n          void writes.run(() => pins.chatAbout(question.id));");
     expect(screen).toMatch(/const hands: PinnedHands = \{\n\s+answer,\n/);
     expect(screen).toContain("void writes.run(() => pins.chatAbout(question.id));");
     expect(screen).toContain("showNewVersion: (questionId) => {\n      rests.acted(questionKey(questionId));\n      pins?.takeNewVersion(questionId);\n    },");

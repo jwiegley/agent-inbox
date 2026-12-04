@@ -20,6 +20,7 @@
 // The order is the bottom's own, from its top: the questions, the chips,
 // the replies, the control under the composer.
 import { sameServedDigest } from "../digest";
+import type { ChatEntry } from "./entries";
 import { LEAVE } from "./ground";
 import type { Drawn, Part } from "./ground";
 import { barFace, pinnedBar } from "./questions";
@@ -52,6 +53,31 @@ export function bottomParts(questions: readonly PinnedQuestion[], chips: readonl
   if (replies.words.length > 0) parts.push({ key: REPLIES, sig: JSON.stringify(replies.words), value: { kind: "replies", replies } });
   if (bottom === "next" || bottom === "doneForNow") parts.push({ key: LEAVE, sig: bottom, value: { kind: "leave", leave: bottom } });
   return parts;
+}
+
+// The keys of the parts of which an answer of his is on its way still
+// (`BottomHeld.draw`), by what a drawing shows: a question whose bar is the
+// line that stands in its answers' place, its answer sent, held, queued or
+// settled where he must look; and the chips and his own replies, which
+// stand or not by them, while a message of his waits in the outbox and
+// while the chat's newest message is his own, the session's next message
+// being the answer to it. His replies stand or not by the questions too,
+// and are awaited with any of them. The record heeds these only of a part
+// he answered by on this screen (`answered`).
+export function bottomPending(questions: readonly PinnedQuestion[], view: { entries: readonly ChatEntry[]; queued: boolean } | null): Set<string> {
+  const pending = new Set(questions.filter((question) => question.screen.bar.type === "settled").map((question) => questionKey(question.id)));
+  if (view !== null && (view.queued || hisWordIsNewest(view.entries))) pending.add(CHIPS);
+  if (pending.size > 0) pending.add(REPLIES);
+  return pending;
+}
+
+// Whether the newest message of `entries`, a chat's list, is John's own. A divider and a line of other input are passed over.
+export function hisWordIsNewest(entries: readonly ChatEntry[]): boolean {
+  for (let at = entries.length - 1; at >= 0; at -= 1) {
+    const entry = entries[at];
+    if (entry !== undefined && entry.type === "message") return entry.message.from === "john";
+  }
+  return false;
 }
 
 // Whether two drawings of one part are the same to a press: the same

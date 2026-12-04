@@ -57,11 +57,12 @@
 // and no declared question of its own, the held chip's poll having ended
 // with the session's reply.
 import type { Locator, Page, Request } from "@playwright/test";
+import { REST_MS } from "../src/core/stream/stillness";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
-import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support/appPage";
 import { agentIds, agentsAfter, box, chatRow, message, ON_ITS_WAY, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
@@ -70,7 +71,7 @@ import {
 } from "./support/fleet";
 import {
   ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, setVisibility, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -152,11 +153,14 @@ function listed(page: Page): Locator {
 
 // The question pinned over the composer for the item `id`, and its option of the key `key`.
 // The mouse leaves the chat's bottom, for the head of its list. Since 2026-12-04 the bottom takes the rule of the
-// resting pointer (src/core/chat/ground.ts, held by e2e/chat-rests.spec.ts): what hera's word changes there, a
-// question that resolves after its hold, chips that go at the session's next message, is held back while a mouse
-// rests on the ground of that change, as it does where a test has just clicked. A test that then waits for hera's
-// word to show moves the mouse off that ground first, as a man does who looks for what comes next. Nothing in a
-// phone project: on a device that says nothing of it hovers, no pointer rests, whatever a test's click is made of.
+// resting pointer (src/core/chat/ground.ts, held by e2e/chat-rests.spec.ts): what hera's word changes there by no
+// act of his, as a declared question that ends by hera's own rule, is held back while a mouse rests on the ground
+// of that change, as it may where a test has just clicked. A test that then waits for such a word to show moves
+// the mouse off that ground first, as a man does who looks for what comes next. What his own answer brings needs
+// none of it: the line a question resolves on after he answered by it, and what becomes of the chips after he sent
+// a word by one, come under the mouse left where it pressed (row 10, the chip's case, and the case after row 10).
+// Nothing in a phone project: on a device that says nothing of it hovers, no pointer rests, whatever a test's
+// click is made of.
 async function mouseLeavesTheBottom(page: Page): Promise<void> {
   if (test.info().project.name.endsWith("-phone")) return;
   const list = await box(page.getByTestId("chat-list"));
@@ -478,7 +482,7 @@ test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + said + " \u00B7 " + MENU);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
-  await mouseLeavesTheBottom(page);
+  // The mouse is left where it pressed: what his own answer brings comes under it (src/core/chat/ground.ts, `answered`).
   await expect.poll(() => pinnedOf(page, menu).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
     { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
   // The session has taken the answer, and is at its prompt.
@@ -503,6 +507,104 @@ test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   expect(resent(seen)).toHaveLength(1);
   // The session's pane was typed the message, once.
   await typedOnce(MENU, typed, "> " + ROW9_TEXT);
+});
+
+// What his own answer brings comes where it comes, and waits the rest time from its coming (the lead's ruling of
+// 2026-12-04 on J129 and J139; src/core/chat/ground.ts, `answered`; src/core/chat/still.ts). dev-menu's menu is
+// answered by its first option, pinned over the composer of the session's chat, and the pointer is left where it
+// pressed: a mouse in the desktop projects, which rests there on the panel's own ground, and a finger's tap in the
+// phone ones.
+//
+// hera's word that the question is resolved comes seconds later, by the stream, at a time of her own. So that the
+// time of its coming is known, the page is told that it is hidden, which ends its stream, until the session has
+// taken the answer and a pass has read its pane; shown again it asks for a sync, whose answer carries that word and
+// is kept back until the page's clock stands (the seam of e2e/chat-rests.spec.ts). A hidden page lays its cover
+// over everything, which an engine may tell as the mouse's leaving: a hand that rests leaves nothing, so the mouse
+// is moved a pixel and back where it rests, inside the panel, before the word is given. Then, with nothing else
+// moved: the line the question resolved on stands in the panel with its Next, drawn waiting. A press on Next 300 ms
+// after its coming is not taken, the chat standing as it stood; a millisecond short of the rest time Next waits
+// still; at 600 ms it is ready; and a press at 700 ms is taken, the chat being left. Before the ruling the desktop
+// projects failed at the line's coming: it was held back until the mouse had left the panel.
+test("whatHisAnswerOnAPinnedOptionBringsComesUnderThePointerLeftThereAndWaitsTheRestTime", async ({ fresh }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, 0);
+  const menu = await openMenusChat(page);
+  const chat = page.getByTestId("chat"), panel = pinnedOf(page, menu), next = panel.getByTestId("bar-next"), line = page.getByTestId("freshness");
+  const chatId = (await chat.getAttribute("data-item")) ?? "";
+  const finger = info.project.name.endsWith("-phone");
+  const press = async (at: { x: number; y: number }): Promise<void> => {
+    if (finger) await page.touchscreen.tap(at.x, at.y);
+    else await page.mouse.click(at.x, at.y);
+  };
+  // The syncs from here on: one that lists the menu out of the stream is kept back until `give`.
+  let give: () => void = () => undefined, asked = 0, carried = false;
+  const given = new Promise<void>((go) => { give = go; });
+  const endSyncs = await alter(page, SYNCS, async (answer) => {
+    asked += 1;
+    const events = member(answer, "events");
+    const lists = Array.isArray(events) && events.some((event: unknown) => {
+      const data = member(event, "data");
+      return member(event, "type") === "item" && member(data, "id") === menu && member(data, "stream") === null;
+    });
+    if (lists) {
+      carried = true;
+      await given;
+    }
+    return answer;
+  });
+  try {
+    expect([SETTLE_MS, REST_MS]).toEqual([300, 600]);
+    await expect(pinnedOption(page, menu, "1")).toBeEnabled({ timeout: ACT_WAIT_MS });
+    const pressed = await middleOf(pinnedOption(page, menu, "1"));
+    await press(pressed);
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect(panel, "the line of his answer on its way stands in the options' place").toHaveAttribute("data-bar", "settled");
+    // The page hears nothing of hera until the session has taken the answer and a pass has read that.
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await expect.poll(() => paneText(MENU), { message: "dev-menu's pane has left its menu", timeout: RECORDED_WAIT_MS }).not.toContain(MENU_OPEN);
+    await paneHolds(MENU, STRICT_TAKEN);
+    scan();
+    const before = asked;
+    await setVisibility(page, "visible");
+    await expect.poll(() => asked, { message: "the page asked for its sync", timeout: LIVE_WAIT_MS }).toBeGreaterThan(before);
+    await expect.poll(() => carried, { message: "the sync lists the menu out of the stream", timeout: LIVE_WAIT_MS }).toBe(true);
+    await expect(panel, "her word is kept back still").toHaveAttribute("data-bar", "settled");
+    // The mouse rests where it pressed, and the page hears so; the clock stands; and her word comes.
+    if (!finger) {
+      await page.mouse.move(pressed.x + 1, pressed.y);
+      await page.mouse.move(pressed.x, pressed.y);
+    }
+    await stopClock(page);
+    give();
+    await expect(panel, "the line it resolved on comes by itself, under the pointer left where it pressed").toHaveAttribute("data-bar", "resolved", { timeout: ACT_WAIT_MS });
+    await expect(next, "with its Next").toBeVisible();
+    await expect(next, "drawn waiting as it comes").toBeDisabled();
+    await expect(next).toHaveAttribute("aria-busy", "true");
+    // 300 ms after its coming a press on Next is not taken.
+    await page.clock.runFor(SETTLE_MS);
+    await expect(next, "waiting still at the settle time's end").toBeDisabled();
+    await press(await middleOf(next));
+    await page.clock.runFor(REST_MS - SETTLE_MS - 1);
+    await expect(next, "waiting a millisecond short of the rest time").toBeDisabled();
+    await expect(chat, "the press at 300 ms left the chat where it stood").toHaveAttribute("data-item", chatId);
+    await expect(panel).toHaveAttribute("data-bar", "resolved");
+    await page.clock.runFor(1);
+    await expect(next, "at the rest time's end Next takes a press").toBeEnabled();
+    // And one at 700 ms is taken: the chat is left.
+    await page.clock.runFor(100);
+    await press(await middleOf(next));
+    await page.clock.resume();
+    await expect(page.locator('[data-testid="chat"][data-item="' + chatId + '"]'), "Next was taken").toHaveCount(0, { timeout: ACT_WAIT_MS });
+    expect(seen.responses("POST", "/answer"), "one answer in all").toHaveLength(1);
+  } finally {
+    await page.clock.resume();
+    give();
+    await endSyncs();
+  }
 });
 
 test("row11ChatWithTheSessionOpensAChatWithNextAndLeavingWritesNothing", async ({ fresh }) => {
@@ -578,7 +680,7 @@ test("aChipSendsItsWord", async ({ fresh }, info) => {
   expect(posted(seen)).toEqual([expect.objectContaining({ text: "Yes", shown_message_id: tapped[0] })]);
   // The word is typed into the session, whose reply asks nothing with a yes or a no: the chips are gone.
   await typedOnce(PROSE, typed, "> Yes");
-  await mouseLeavesTheBottom(page);
+  // The mouse is left on the chip it pressed: what becomes of the chips at the session's next message is what his word brought.
   await expect(chips).toHaveCount(0, { timeout: REPLY_WAIT_MS });
 });
 

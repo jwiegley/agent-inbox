@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { LEAVE } from "../../../src/core/chat/ground";
 import type { Drawn, Part } from "../../../src/core/chat/ground";
-import { CHIPS, REPLIES, bottomDrawn, bottomParts, questionKey, sameBottomPart } from "../../../src/core/chat/held";
+import { chatEntries } from "../../../src/core/chat/entries";
+import { CHIPS, REPLIES, bottomDrawn, bottomParts, bottomPending, hisWordIsNewest, questionKey, sameBottomPart } from "../../../src/core/chat/held";
 import type { BottomValue } from "../../../src/core/chat/held";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import type { OwnReplies } from "../../../src/core/chat/replies";
@@ -15,6 +16,7 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import { handover } from "../../support/chat";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 
@@ -78,6 +80,39 @@ describe("whether two drawings of one part are the same to a press (sameBottomPa
   it("anyOtherPartIsItsSignature", () => {
     const chips = (words: string[]): Part<BottomValue> => bottomParts([], words, NO_REPLIES, "send")[0]!;
     expect([sameBottomPart(chips(["Yes"]), chips(["Yes"])), sameBottomPart(chips(["Yes"]), chips(["No"]))]).toEqual([true, false]);
+  });
+});
+
+describe("the parts of which an answer of his is on its way still (bottomPending)", () => {
+  // The handover chat's list: two messages of the agent's, then John's.
+  const agents = chatEntries(handover.slice(0, 2), "UTC"), his = chatEntries(handover.slice(0, 3), "UTC");
+  // `of` with the device's own mark that a write to it is on its way.
+  function sending(of: Item): PinnedQuestion {
+    const screen = shownScreen({ item: of, version: of, nowMs: T0, timeZone: "UTC", size: "standard", local: { ...NO_MARKS, sending: new Set([of.id]) }, offline: false });
+    return { ...pinned(of), screen };
+  }
+
+  it("aQuestionWhoseBarIsTheLineInItsAnswersPlaceAndHisRepliesWithIt", () => {
+    const card = item("c17-poll-r6"), dialog = item("permission-r8");
+    expect(handover.slice(0, 3).map((message) => message.from)).toEqual(["agent", "agent", "john"]);
+    expect(sending(card).screen.bar.type).toBe("settled");
+    expect([...bottomPending([pinned(card), pinned(dialog)], { entries: agents, queued: false })]).toEqual([]);
+    expect([...bottomPending([sending(card), pinned(dialog)], { entries: agents, queued: false })]).toEqual([questionKey(POLL), REPLIES]);
+    // Resolved, answered here or elsewhere: nothing of it is on its way.
+    expect([...bottomPending([pinned(item("answered", { id: card.id }))], { entries: agents, queued: false })]).toEqual([]);
+    // No drawing of the chat yet: the questions alone.
+    expect([...bottomPending([sending(card)], null)]).toEqual([questionKey(POLL), REPLIES]);
+  });
+
+  it("theChipsAndHisRepliesWhileHisWordIsTheChatsNewestOrWaitsInTheOutbox", () => {
+    expect([hisWordIsNewest(agents), hisWordIsNewest(his), hisWordIsNewest([])]).toEqual([false, true, false]);
+    // A divider and a line of other input after his message are passed over.
+    expect(hisWordIsNewest([...his, { type: "divider", id: "d-1", text: "A break" }, { type: "muted", id: "o-1", text: "typed at the pane" }])).toBe(true);
+    expect(hisWordIsNewest([...agents, { type: "divider", id: "d-1", text: "A break" }])).toBe(false);
+    expect([...bottomPending([], { entries: his, queued: false })]).toEqual([CHIPS, REPLIES]);
+    expect([...bottomPending([], { entries: agents, queued: true })]).toEqual([CHIPS, REPLIES]);
+    expect([...bottomPending([], { entries: agents, queued: false })]).toEqual([]);
+    expect([...bottomPending([], null)]).toEqual([]);
   });
 });
 

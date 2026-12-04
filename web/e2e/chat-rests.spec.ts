@@ -46,6 +46,10 @@
 // tells of one, the panel comes at once: a device that says nothing of it
 // hovers has no pointer at rest.
 //
+// What his own answer brings is no such change, whenever hera brings it, and comes under a mouse left where it
+// pressed: held by e2e/chat.spec.ts, where a menu of the fleet's own is answered in earnest (the case after row 10;
+// row 10 itself; and the chip's case), since hera holds no poll of this file's.
+//
 // And the bottom's wait on a phone (J139): hera's chips take no tap for the
 // rest time, 600 ms, where they took one from the settle time's end, 300 ms.
 //

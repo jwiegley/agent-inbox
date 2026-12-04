@@ -274,6 +274,104 @@ describe("what is drawn of the bottom, drawing by drawing (BottomHeld)", () => {
     expect([mixed.parts.map((one) => one.sig), [...mixed.inert]]).toEqual([["q:1"], ["q:1"]]);
   });
 
+  // The lead's ruling of 2026-12-04: what his own answer brings comes where it comes, whenever hera brings it.
+  it("whatHisAnswerBringsIsDrawnWhereItComesWheneverHeraBringsItAndWhatComesAfterIsHeld", () => {
+    const LOW_ON_THE_PANEL: At = { x: 300, y: 540 };
+    const on = new Set(["q:1"]), off = new Set<string>();
+    const sigs = (drawn: { parts: readonly Part<string>[]; inert: ReadonlySet<string> }): unknown => [drawn.parts.map((one) => one.sig), [...drawn.inert]];
+    const { held, pass } = standing(LOW_ON_THE_PANEL);
+    // He answers by the question: the line of his answer on its way stands in the options' place at once.
+    held.answered("q:1");
+    expect(sigs(held.draw([part("q:1", "sending"), part("chips")], LOW_ON_THE_PANEL, on))).toEqual([["sending", "chips"], []]);
+    expect(held.committed(laid([["q:1", 40], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(false);
+    // A minute on, far past the settle time, hera serves another version of it, the answer on its way still: his own.
+    pass(60_000);
+    expect(sigs(held.draw([part("q:1", "sending", "held by hera"), part("chips")], LOW_ON_THE_PANEL, on))).toEqual([["sending", "chips"], []]);
+    expect(held.committed(laid([["q:1", 40], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(false);
+    // And a minute after that the line it resolved on, with its Next: under the mouse that rests where he pressed, drawn, and live.
+    pass(60_000);
+    const resolved = [part("q:1", "resolved"), part("chips")];
+    expect(sigs(held.draw(resolved, LOW_ON_THE_PANEL, off))).toEqual([["resolved", "chips"], []]);
+    expect([held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL), held.holds("q:1")]).toEqual([false, false]);
+    // What the page draws of that end within the settle time is his still: the mark and the word come in two drawings.
+    pass(HIS_MS - 1);
+    expect(sigs(held.draw([part("q:1", "resolved again"), part("chips")], LOW_ON_THE_PANEL, off))).toEqual([["resolved again", "chips"], []]);
+    expect(held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(false);
+    // From then on the question is awaited no more: what hera changes of it is held under the mouse.
+    pass(1);
+    const gone = [part("chips")];
+    held.draw(gone, LOW_ON_THE_PANEL, off);
+    expect(held.committed(laid([["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(true);
+    expect(sigs(held.draw(gone, LOW_ON_THE_PANEL, off))).toEqual([["resolved again", "chips"], ["q:1"]]);
+  });
+
+  it("anAnswerThatSetNothingOnItsWayIsAwaitedNoLongerThanTheSettleTime", () => {
+    const LOW_ON_THE_PANEL: At = { x: 300, y: 540 };
+    const resolved = [part("q:1", "resolved"), part("chips")], short = laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX });
+    // A press that hera refused, or that the bottom's wait did not take: a millisecond short of the settle time a change of the part is his.
+    const within = standing(LOW_ON_THE_PANEL);
+    within.held.answered("q:1");
+    within.pass(HIS_MS - 1);
+    expect(within.held.draw(resolved, LOW_ON_THE_PANEL).parts.map((one) => one.sig)).toEqual(["resolved", "chips"]);
+    expect(within.held.committed(short, LOW_ON_THE_PANEL)).toBe(false);
+    // At the settle time's end it is not, and it gets no time more: a drawing that changes nothing lets the waiting go.
+    const after = standing(LOW_ON_THE_PANEL);
+    after.held.answered("q:1");
+    after.pass(HIS_MS);
+    after.held.draw(one, LOW_ON_THE_PANEL);
+    after.held.draw(resolved, LOW_ON_THE_PANEL);
+    expect(after.held.committed(short, LOW_ON_THE_PANEL)).toBe(true);
+    // And so where the change itself is the first drawing after it.
+    const first = standing(LOW_ON_THE_PANEL);
+    first.held.answered("q:1");
+    first.pass(HIS_MS);
+    first.held.draw(resolved, LOW_ON_THE_PANEL);
+    expect(first.held.committed(short, LOW_ON_THE_PANEL)).toBe(true);
+    // But a first drawing that comes as late and says that his answer is on its way is his: the page was slow, and no word of hera's came between.
+    const late = standing(LOW_ON_THE_PANEL);
+    late.held.answered("q:1");
+    late.pass(HIS_MS);
+    expect(late.held.draw([part("q:1", "sending"), part("chips")], LOW_ON_THE_PANEL, new Set(["q:1"])).parts.map((one) => one.sig)).toEqual(["sending", "chips"]);
+    expect(late.held.committed(laid([["q:1", 40], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(false);
+  });
+
+  it("anAnswerThatHeraRefusedAtOnceIsAwaitedNoLongerThanTheSettleTimeAfterItsLineWent", () => {
+    const LOW_ON_THE_PANEL: At = { x: 300, y: 540 };
+    const { held, pass } = standing(LOW_ON_THE_PANEL);
+    // The line of his answer on its way stood for 100 ms, and the options stand again: hera refused it.
+    held.answered("q:1");
+    held.draw([part("q:1", "sending"), part("chips")], LOW_ON_THE_PANEL, new Set(["q:1"]));
+    held.committed(laid([["q:1", 40], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL);
+    pass(100);
+    expect(held.draw(one, LOW_ON_THE_PANEL, new Set()).parts.map((part) => part.sig)).toEqual(["q:1", "chips"]);
+    expect(held.committed(oneLaid, LOW_ON_THE_PANEL)).toBe(false);
+    // The settle time after that drawing, with no drawing between, a word of hera's on the question is no answer to him: held.
+    pass(HIS_MS);
+    held.draw([part("q:1", "resolved"), part("chips")], LOW_ON_THE_PANEL, new Set());
+    expect(held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(true);
+  });
+
+  it("onlyAPartHeAnsweredByIsAwaitedWhateverIsSaidToBeOnItsWay", () => {
+    const LOW_ON_THE_PANEL: At = { x: 300, y: 540 };
+    // The screen says the question's answer is on its way, as for one given on another screen of this device; he pressed nothing here: held.
+    const elsewhere = standing(LOW_ON_THE_PANEL);
+    elsewhere.held.draw(one, LOW_ON_THE_PANEL, new Set(["q:1"]));
+    elsewhere.pass(1_000);
+    elsewhere.held.draw([part("q:1", "resolved"), part("chips")], LOW_ON_THE_PANEL, new Set());
+    expect(elsewhere.held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(true);
+    // He answered by the question, and hera changed the chips with the same word, on which the mouse rests: the question is drawn, the chips are held.
+    const both = standing(ON_THE_CHIPS);
+    both.held.answered("q:1");
+    both.held.draw([part("q:1", "sending"), part("chips")], ON_THE_CHIPS, new Set(["q:1"]));
+    both.held.committed(laid([["q:1", 40], ["chips", 50]], { leave: LEAVE_BOX }), ON_THE_CHIPS);
+    both.pass(5_000);
+    const wanted = [part("q:1", "resolved"), part("chips", "other words")];
+    both.held.draw(wanted, ON_THE_CHIPS, new Set());
+    expect(both.held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), ON_THE_CHIPS)).toBe(true);
+    const drawn = both.held.draw(wanted, ON_THE_CHIPS, new Set());
+    expect([drawn.parts.map((part) => part.sig), [...drawn.inert]]).toEqual([["resolved", "chips"], ["chips"]]);
+  });
+
   it("aClockSetBackForgetsHisAct", () => {
     const { held, pass } = standing(ON_THE_PANEL);
     held.acted("q:1");

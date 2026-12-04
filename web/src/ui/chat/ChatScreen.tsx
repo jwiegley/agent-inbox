@@ -85,8 +85,11 @@
 //   drawing; this screen tells it where the mouse stands, as its root hears
 //   it, and how each drawing was laid out (bottomLaid.ts), before the page
 //   is painted, and draws again at once where the record says so. A part
-//   that is drawn as it stood takes no press. What the model, the pinned
-//   list and the sheets are asked is always of the chat as it is;
+//   that is drawn as it stood takes no press. What his own answer brings,
+//   by a pinned question or by a chip, is no such change, whenever hera
+//   brings it: the screen tells the record of each answer at its press, and
+//   in each drawing which of them is on its way still. What the model, the
+//   pinned list and the sheets are asked is always of the chat as it is;
 // - whether John writes (chat/writing.ts): core's record decides, one for a
 //   session's chat, asked in each drawing with whether the chat takes text.
 //   The screen tells it where the focus went and where a pointer came down,
@@ -145,7 +148,7 @@ import type { ChatEntry } from "../../core/chat/entries";
 import { goesOn, leaveAndGoOn, thenIfStillShown } from "../../core/chat/goOn";
 import { BottomHeld, LEAVE } from "../../core/chat/ground";
 import type { At } from "../../core/chat/ground";
-import { CHIPS, REPLIES, bottomDrawn, bottomParts, questionKey, sameBottomPart } from "../../core/chat/held";
+import { CHIPS, REPLIES, bottomDrawn, bottomParts, bottomPending, questionKey, sameBottomPart } from "../../core/chat/held";
 import type { BottomValue } from "../../core/chat/held";
 import { ListControls } from "../../core/chat/listControls";
 import type { ChatModel } from "../../core/chat/model";
@@ -535,7 +538,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // resting pointer: the root keeps no place for one, nor any place at all
   // on a device that says nothing of it hovers. What his own typing
   // does to the chips, the replies and that control is his own, and so is
-  // what a press of his brings at once to the part he pressed.
+  // what a press of his brings at once to the part he pressed, and what his
+  // answer by a question or by a chip brings, whenever hera brings it: that
+  // comes where it comes, and waits the bottom's rest time from its coming.
   const rests = useMemo(() => new BottomHeld<BottomValue>(now, sameBottomPart), [session, id, now]);
   const pointer = useRef<At>(null);
   // On a device where nothing hovers and the one pointer is a finger, no pointer rests, whatever kind an event says it is of (ports.ts).
@@ -548,7 +553,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     wasEmpty.current = empty;
     for (const key of [CHIPS, REPLIES, LEAVE]) rests.acted(key);
   }
-  const parts = bottomDrawn(rests.draw(view === null ? [] : bottomParts(questions, chipsDrawn(view), replies, view.bottom.type), pointer.current));
+  const parts = bottomDrawn(rests.draw(view === null ? [] : bottomParts(questions, chipsDrawn(view), replies, view.bottom.type), pointer.current,
+    bottomPending(questions, view)));
   useLayoutEffect(() => {
     const laid = root.current === null ? null : laidOf(root.current);
     if (laid !== null && rests.committed(laid, pointer.current)) again.value += 1;
@@ -612,7 +618,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // A chip of the chat's own, and a quick reply of John's: the word goes as his message, with what the list had drawn at the tap.
   const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {
     if (model === null) return;
-    for (const key of [CHIPS, REPLIES, LEAVE]) rests.acted(key);
+    rests.acted(LEAVE);
+    for (const key of [CHIPS, REPLIES]) rests.answered(key);
     toEnd();
     void writes.run(() => model.sendQuickReply(word, tap));
   });
@@ -648,9 +655,14 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // is the list's answer with a condition. After a Chat about this the chat
   // stays as it is.
   const pins = pinned.list;
+  // He answers by the question `questionId`: what hera brings of it, and of his own replies, which stand or not by the questions, is his own (ground.ts).
+  const answeredBy = (questionId: string): void => {
+    rests.answered(questionKey(questionId));
+    rests.answered(REPLIES);
+  };
   const answer = (questionId: string, key: string): void => {
     if (pins === null) return;
-    rests.acted(questionKey(questionId));
+    answeredBy(questionId);
     void writes.run(() => pins.tapOption(questionId, key));
   };
   const hands: PinnedHands = {
@@ -687,7 +699,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           over.open(question, { kind: "no-then-chat", text: new TextSheet(session.flow, "noThenChat", () => pins.version(question.id)) }, pressed(event));
           return;
         case "chatAbout":
-          rests.acted(questionKey(question.id));
+          answeredBy(question.id);
           void writes.run(() => pins.chatAbout(question.id));
           return;
         default:
@@ -718,7 +730,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // (section 8), which sends the sheet that is open and drawn, and says
   // whether one with a Send stood.
   const sendOpen = (open: OpenSheet): boolean => {
-    rests.acted(questionKey(open.itemId));
+    answeredBy(open.itemId);
     switch (open.kind) {
       case "reply":
       case "no-then-chat":
