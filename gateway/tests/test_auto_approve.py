@@ -1,9 +1,9 @@
 """Auto-approve (John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve' which, when checked, will
 cause all questions that simply ask for Approval to be automatically approved without presenting them to me"; and
 his choice of its scope, "All but protected"; the contracts' C8.22). The setting is the gateway's, one value for
-every device, off until a device sets it; while it is on, a session's own question of two options, one that
-approves and one that declines, is answered by the gateway itself with the approving one, in the write that would
-have opened it, so that it is never in the stream. The terminals are scripted, as `test_claude_answer`'s and
+every device, off until a device sets it; while it is on, a session's own question of two options, exactly one
+of which declines, is answered by the gateway itself with the other one, in the write that would have opened it,
+so that it is never in the stream. The terminals are scripted, as `test_claude_answer`'s and
 `test_native_answer`'s are; no label of a real question is in this file."""
 import dataclasses
 import json
@@ -240,12 +240,12 @@ DECLINES = ("No", "Deny", "Reject", "Cancel", "Hold", "Wait", "Not yet", "Declin
             "Pause")
 
 
-def test_the_predicate_takes_a_question_of_two_one_that_approves_and_one_that_declines():
+def test_the_predicate_takes_a_question_of_two_one_that_declines_and_one_that_does_not():
     item = asked()
     assert [(one["key"], one["enabled"]) for one in item["options"]] == [("1", True), ("2", True)]
     assert (item["form"], item["risk"]["level"], item["marks"]["needs_pane"]) == (None, "routine", None)
     assert approve_only(item) == "1"
-    assert approve_only(asked(REVERSED)) == "2"                      # in either order: the key of the one that approves
+    assert approve_only(asked(REVERSED)) == "2"                      # in either order: the key of the other one
     assert approve_only({**item, "positron": True}) == "1"
     assert approve_only({**item, "risk": {**item["risk"], "level": "risky", "rule": "prose-yesno"}}) == "1"
 
@@ -257,18 +257,24 @@ def test_every_word_of_the_two_lists_is_read_at_a_labels_start_whatever_its_case
     assert approve_only(labelled(decline.upper() + ", for now", affirm.lower() + " as written")) == "2"
 
 
-def test_no_word_is_of_both_lists_and_a_label_that_read_as_both_would_be_no_ones(monkeypatch):
-    assert not any(ownsubmit._DECLINES.match(word) for word in ownsubmit.APPROVING)
-    assert not any(ownsubmit._APPROVES.match(word) for word in ownsubmit.DECLINING)
-    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (9, 13)
-    assert approve_only(labelled("Yes", "Something else")) is None
-    monkeypatch.setattr(ownsubmit, "_DECLINES", ownsubmit._begins(("yes",)))   # were a word ever in both lists
-    assert approve_only(labelled("Yes", "Something else")) is None
-    monkeypatch.setattr(ownsubmit, "_DECLINES", ownsubmit._begins(("no", "yes")))
-    assert approve_only(labelled("No", "Yes")) is None               # two that decline, one of which approves too
-    monkeypatch.setattr(ownsubmit, "_DECLINES", ownsubmit._begins(ownsubmit.DECLINING))
-    monkeypatch.setattr(ownsubmit, "_APPROVES", ownsubmit._begins(("yes", "no")))
-    assert approve_only(labelled("Yes", "No")) is None               # two that approve, one of which declines too
+# The wider rule (the coordinator's brief of 2026-12-04, for John's word): the other option need begin with no
+# word of any list. Whatever it says, it is the one that does not decline, and it is taken.
+
+OTHERS = ("Ship it", "Use the cache", "Red", "Approved already", "Okay", "Yesterday's plan", "I approve",
+          " Approve", "Goahead", "Maybe no", "Nothing", "No_thanks", "Notable", "Holding pattern", "Waiter")
+
+
+@pytest.mark.parametrize("other", OTHERS)
+def test_the_other_option_is_taken_whatever_it_says_so_long_as_it_does_not_decline(other):
+    assert approve_only(labelled(other, "No")) == "1"
+    assert approve_only(labelled("Cancel", other)) == "2"
+    assert approve_only(labelled(other, other + " too")) is None     # and with no option that declines, neither
+
+
+def test_the_words_that_decline_are_the_thirteen_and_there_is_no_list_of_words_that_approve():
+    assert ownsubmit.DECLINING == tuple(word.lower() for word in DECLINES) and len(DECLINES) == 13
+    assert not hasattr(ownsubmit, "APPROVING") and not hasattr(ownsubmit, "_APPROVES")
+    assert not any(ownsubmit._DECLINES.match(word) for word in AFFIRMS)
 
 
 NEAR = {
@@ -277,19 +283,16 @@ NEAR = {
     "no option": lambda item: {**item, "options": []},
     "two that approve": lambda item: labelled("Approve", "Yes, proceed"),
     "two that decline": lambda item: labelled("No", "Cancel"),
-    "one that approves and one that begins with neither list": lambda item: labelled("Approve", "Something else"),
-    "one that declines and one that begins with neither list": lambda item: labelled("Ship it", "No"),
-    "neither begins with a word of a list": lambda item: labelled("Red", "Green"),
-    "a word that only begins like one: Approved": lambda item: labelled("Approved already", "No"),
-    "a word that only begins like one: Okay": lambda item: labelled("Okay", "No"),
-    "a word that only begins like one: Yesterday": lambda item: labelled("Yesterday's plan", "No"),
-    "a word that only begins like one: Nothing": lambda item: labelled("Approve", "Nothing"),
-    "a word of a list that is not the label's first": lambda item: labelled("I approve", "No"),
+    "one that approves and none that declines": lambda item: labelled("Approve", "Something else"),
+    "neither declines": lambda item: labelled("Red", "Green"),
+    "a word that only begins like one that declines: Nothing": lambda item: labelled("Approve", "Nothing"),
     "a declining word that is not the label's first": lambda item: labelled("Approve", "Maybe no"),
-    "an empty label": lambda item: labelled("Approve", ""),
-    "a label that begins with a space": lambda item: labelled(" Approve", "No"),
-    "a label whose word runs on into another": lambda item: labelled("Yes", "No_thanks"),
-    "a label whose two words run together": lambda item: labelled("Goahead", "No"),
+    "a declining word after a space": lambda item: labelled("Approve", " No"),
+    "a declining word that runs on into another": lambda item: labelled("Yes", "No_thanks"),
+    "two declining words run together": lambda item: labelled("Yes", "Notyet"),
+    "an empty label beside one that declines": lambda item: labelled("", "No"),
+    "a blank label beside one that declines": lambda item: labelled("   ", "No"),
+    "an empty label beside one that does not": lambda item: labelled("Approve", ""),
     "a disabled option": lambda item: {**item, "options": [item["options"][0],
                                                             {**item["options"][1], "enabled": False}]},
     "a disabled approving option": lambda item: {**item, "options": [{**item["options"][0], "enabled": False},
@@ -331,7 +334,8 @@ NEAR = {
     "the options in another order than their keys": lambda item: {**item, "options": item["options"][::-1]},
     "a label that is no text": lambda item: {**item, "options": [{**item["options"][0], "label": None},
                                                                  item["options"][1]]},
-    "a label that both approves and is the other's too": lambda item: labelled("Yes", "Yes"),
+    "the same label twice": lambda item: labelled("Yes", "Yes"),
+    "the same declining label twice": lambda item: labelled("No", "No"),
     "an empty call id": lambda item: {**item, "native": {**item["native"], "tool_use_id": ""}},
     "a call id that is no text": lambda item: {**item, "native": {**item["native"], "tool_use_id": 7}},
     "no native part": lambda item: {**item, "native": None},

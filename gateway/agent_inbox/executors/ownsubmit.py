@@ -70,10 +70,13 @@ so that the History lists what went through.
   from a terminal's screen (a Code Mode session's, C8.20), whose words are what a screen drew and no record's;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
 - with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them;
-- of which exactly one approves and the other declines, in either order: each by its label's first word or
-  words, whatever their case (APPROVING, DECLINING), ended there (`Approved` and `Okay` begin with no word of
-  either list). Two that approve, two that decline, a label that begins with neither list: never. The answer is
-  the approving option's key;
+- of which exactly one declines or puts off, by its label's first word or words, whatever their case
+  (DECLINING), ended there (`Nothing` and `Notable` begin with no word of the list), and the other does not, and
+  is not blank. The answer is the other option's key, whatever its label says: a question of two whose one
+  choice is to decline asks for a yes or a no, and the other choice is its yes. Two that decline, and none that
+  does: never. (The rule as first built, on 2026-12-03, asked that the other begin with a word of a list of
+  its own, `approve`, `yes` and seven more; a month of the fleet's questions showed that it took few of those
+  that have exactly one declining choice, and this wider rule was prepared for John's word on it.)
 - `routine` or `risky`, by name: never `protected`, and never a level that this build does not know;
 - with no `marks.needs_pane`, and not a conductor's or a steward's, as above;
 - and untouched: with no answer on it, his or the gateway's, however that answer ended, and not one that came
@@ -81,9 +84,9 @@ so that the History lists what went through.
   A question that he answered, held, took back or put off has had his eye, and is his.
 
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
-one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
-does not know is asked of John as it always was, and that is the safe side to err on: the rule approves nothing
-that it cannot name.
+one, a Positron item's or any other's. The list is short on purpose. A question of two in which the rule knows
+no declining choice is asked of John as it always was, and what it takes is held by the level above all: a
+question that names a protected act (`shape.risk`) is never taken, whatever its choices say.
 
 **Off at once.** `take` reads the setting, and `_carry` reads it once more before it hands the answer to the
 executor: an approval taken while the setting was on, whose task begins after it was turned off, is `Not sent`
@@ -121,9 +124,8 @@ CAME_TO_NOTHING = ("cancelled", "dropped", "refused", "uncertain", "not_applied"
 _SUBMIT_KEY = "1"  # the review's one option, as its shaper keys it
 
 APPROVE_OP = "auto-approve"  # the audit's record of a question that the gateway took to approve by itself (C8.22)
-# The words that a label begins with where its option approves, and where it declines or puts off (C8.22): each
-# read at the label's start, whatever its case, and ended there. The second holds `shape.cards`' `_REFUSING`.
-APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "continue", "ok", "accept")
+# The words that a label begins with where its option declines or puts off (C8.22): each read at the label's
+# start, whatever its case, and ended there. They hold `shape.cards`' `_REFUSING`.
 DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decline", "stop", "skip", "abort",
              "defer", "pause")
 _LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know
@@ -136,7 +138,7 @@ def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
                       re.IGNORECASE)
 
 
-_APPROVES, _DECLINES = _begins(APPROVING), _begins(DECLINING)
+_DECLINES = _begins(DECLINING)
 
 
 def submit_only(item: dict) -> str | None:
@@ -164,8 +166,9 @@ def submit_only(item: dict) -> str | None:
 
 
 def approve_only(item: dict) -> str | None:
-    """The key of the option of `item` that approves, where `item` is a question that Auto-approve answers (the
-    module's "Which question"); None for any other item. It says nothing of the setting, which `take` asks."""
+    """The key of the option of `item` that does not decline, where `item` is a question that Auto-approve
+    answers (the module's "Which question"); None for any other item. It says nothing of the setting, which
+    `take` asks."""
     call_id = (item.get("native") or {}).get("tool_use_id")
     if not item["id"].startswith("page:") or not isinstance(call_id, str) or not call_id:
         return None
@@ -183,11 +186,11 @@ def approve_only(item: dict) -> str | None:
         return None
     if not all(one["enabled"] is True and isinstance(one["label"], str) for one in options):
         return None
-    approving = [one for one in options if _APPROVES.match(one["label"])]
     declining = [one for one in options if _DECLINES.match(one["label"])]
-    if len(approving) != 1 or len(declining) != 1 or approving[0] is declining[0]:
+    if len(declining) != 1:
         return None
-    return approving[0]["key"]
+    (other,) = [one for one in options if one is not declining[0]]
+    return other["key"] if other["label"].strip() else None
 
 
 def _tried(db: sqlite3.Connection) -> dict[str, dict]:
