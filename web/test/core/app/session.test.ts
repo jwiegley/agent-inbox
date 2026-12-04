@@ -4163,8 +4163,10 @@ describe("a form's review with Submit answers alone", () => {
   // copy read of it says so, and is a row until then.
   it("aPositronReviewIsSubmittedOnceItsTextHasCome", async () => {
     const b = await bench({ rowsAtOnce: true });
-    const kept = sample(POSITRON, { form: REVIEW });
-    const read = { ...fetchedPositron(), form: REVIEW, options: [SUBMIT] };
+    // The sample is a protected poll; hera classes this review routine, as the session submits no other (stream/submits.ts).
+    const routine = { level: "routine", rule: null, context_word: null };
+    const kept = sample(POSITRON, { form: REVIEW, risk: routine });
+    const read = { ...fetchedPositron(), form: REVIEW, options: [SUBMIT], risk: routine };
     const reading = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [read] } });
     b.f.on("POST", answerOf(POSITRON), accepted(H, "answer", POSITRON));
     await live(b);
@@ -4178,5 +4180,19 @@ describe("a form's review with Submit answers alone", () => {
     await b.clock.advance(3_600);
     await settle();
     expect(bodiesTo(b.f, answerOf(POSITRON)).map((body) => [body.choice, body.path])).toEqual([["1", "screen"]]);
+  });
+
+  // One that hera classes protected, as the sample is, stays a row once its text has come, with its button, and nothing answers it.
+  it("aProtectedPositronReviewStaysARowWithItsButton", async () => {
+    const b = await bench({ rowsAtOnce: true });
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), form: REVIEW, options: [SUBMIT] }] } });
+    b.f.on("POST", answerOf(POSITRON), accepted(H, "answer", POSITRON));
+    await live(b);
+    await b.session.changed(page([sample(POSITRON, { form: REVIEW }), sample(PERMISSION)]));
+    await settle();
+    await b.clock.advance(5_000);
+    await settle();
+    expect([b.session.rowCopies.get().get(POSITRON)?.options?.map((one) => one.label), displayed(b).includes(POSITRON), b.session.stream.submits,
+      bodiesTo(b.f, answerOf(POSITRON))]).toEqual([["Submit answers"], true, [], []]);
   });
 });

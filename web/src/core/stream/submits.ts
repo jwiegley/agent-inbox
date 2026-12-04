@@ -9,15 +9,27 @@
 // button, so that it is never lost unseen.
 import type { Item } from "../wire/item";
 
+// The one option a review is submitted by, as hera's shaper alone writes it
+// (the gateway's vocab.SUBMIT_ANSWERS and the key of executors/ownsubmit.py).
+const SUBMIT_KEY = "1", SUBMIT_LABEL = "Submit answers";
+
 // The key of the one option of `item` that submits its form, where the item
-// is an open review of a form with that option alone, enabled; null for any
-// other item.
+// is an open, routine review of a form with that option alone, enabled,
+// keyed `1` and labelled `Submit answers` exactly; null for any other item.
+//
+// It takes what the gateway's own `submit_only` takes of an item's words
+// (executors/ownsubmit.py; the lead's ruling of 2026-12-03), so that the
+// page submits nothing the gateway would not: a review whose one option has
+// another key or another label, a Pi review's `Submit these answers` among
+// them, is an ordinary row with its button, and so is one hera classes risky
+// or protected, whose answer is his to give with its question before him.
 export function submitOnly(item: Item): string | null {
   if (item.kind !== "poll" && item.kind !== "yesno") return null;
-  if (item.form === null || !item.form.review || item.state !== "open") return null;
+  if (item.form === null || !item.form.review || item.state !== "open" || item.risk.level !== "routine") return null;
   const options = item.options ?? [];
   const only = options[0];
-  return options.length === 1 && only !== undefined && only.enabled ? only.key : null;
+  if (options.length !== 1 || only === undefined || !only.enabled) return null;
+  return only.key === SUBMIT_KEY && only.label === SUBMIT_LABEL ? only.key : null;
 }
 
 // Where an answer stands once it has come to nothing (C1.2's receipt.state):
