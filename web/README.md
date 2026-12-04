@@ -2399,6 +2399,36 @@ not be read`, which a limit's menu is not. The cause is one for both
 dialog could not be read: answer at the terminal` (`unreadCause` of
 `src/core/lines.ts`).
 
+**A call that pi-warden held, in the browser** (`e2e/warden-hold.spec.ts`;
+John's word of 2026-12-04: "Another class of yes/no question I'm not seeing
+in the Inbox are when pi-warden asks me for approval to run a risky
+command."). On hera pi-warden opens no dialog: it fails the call, the agent
+asks in prose, and the user's next message approves. The gateway makes an
+item of that from the Pi session's own record and answers it by one message
+into the session's chat (agent-inbox 7b9271ba); the page draws it with what
+it had. The spec holds that on `dev-warden`, a Pi session that the suite
+itself adds to the fixture fleet (`wardenHold` and `endWardenHold` of
+`e2e/support/warden.ts`; its pane is `e2e/support/wardenPane.mjs`, which
+records a typed line as the user's message), in `chromium-desktop`,
+`webkit-phone` and Firefox, where it was run; nothing of it is a project's
+own. The run's gateway has an approved copy, so the message goes by the
+direct route's copy; the gateway's own way is its pytest's. The gateway's
+own fixture of the session, `dev-fleet warden --steer`, is not used: it
+holds one fixed command, and the approved copy refuses its session (its
+row names no `pi_session_id` and `pi_session_path`, and its pane's foot no
+conversation), so an answer to it is `not delivered yet: the session is
+not as it was listed`.
+
+| Test | Holds |
+|---|---|
+| `aHeldCallIsOneProtectedRowAndAScreenThatSaysWhatEachAnswerSendsAndApproveIsRecorded` | the hold is the session's one row, a poll under the protected `!`, its line the command, its buttons `Approve` and `Decline` in the danger's outline, inside the row, the page no wider than its window; its screen: `pi-warden held a bash call` as the question, the command whole in the command's block, each answer with `Sends:` and its message under its label, none recommended, a Reply, no Chat, More, More options or confirm step, the context under them with `Why pi-warden held it:` and the agent's words, and no control of the item's own disabled (the bar's chevrons are the pass's); one press of Approve goes under its hold, `Answered Approve \u00B7 dev-warden` with Undo, the receipt is `\u2713 Recorded` in the success tone, the session's record gains Approve's one message, one answer was written, the row is gone and no row of the session's comes in eight seconds, and Read says `Answered: Approve \u00B7 N s` |
+| `declineOnTheRowsOwnButtonGoesInOnePressAndIsRecordedAndTheRowLeavesAtOnce` | Decline pressed on the row, a tap in the phone projects: `Answered Decline \u00B7 dev-warden`, the row leaves at once, `\u2713 Recorded`, the record gains Decline's one message, and no row of the session's comes after |
+| `aReplyThatBeginsWithASlashIsNeverTypedAndTheNoticeBringsTheHoldBackAndHisOwnWordsGo` | a Reply `/compact first` goes under its hold and hera then says `Not delivered: answer at the terminal`, a warning, with nothing typed into the session; the hold's row is gone and a notice of the Inbox says `Your answer (text) to dev-warden was not delivered: answer at the terminal`, whose screen names the hold's question and offers `Answer differently`; pressed, the hold is a row again with its screen as before, and a Reply of his own words is `\u2713 Recorded`, the record holding those words alone |
+| `aMessageTypedAtTheTerminalClosesTheOpenItemAndItsRowWithNothingSent` | with the hold's screen open, a line typed into the session's pane: the bar is `resolved` and says `Answered at the terminal`, the two answers stand there disabled and a press on one writes nothing, the record holds the typed line alone, the row goes, and no answer was written |
+| `aLongCommandAThreeLineOneAndACutOneAreWholeInTheirBlockWithTheAnswersInReach` | four holds in turn: a command of 500 characters, whole in its block, wrapped inside it on two lines or more, no cut said; one of three lines, on three lines or more; one past pi-warden's 500, its first 500 characters and `\u2026` with `command clipped` under it; for each the page scrolls nowhere sideways and each answer and the Reply, brought into the window, stands whole inside it under no other part; and two calls of which one is the long command: each command whole in a block of the context that stands inside the window |
+| `twoHeldCallsAreOneRowWhoseContextListsBothUnderTheAnswersAndApproveSendsTheOneMessage` | two calls held in one turn: one row whose line is `pi-warden held 2 calls`, no command's block, the answers saying the messages for both; the context under the answers and the Reply: `1. bash`, its command, its reasons, `2. bash`, its command, its reasons, `The agent asks:` and the agent's words; Approve is `\u2713 Recorded` and the record gains the one message for both |
+| `withAutoApproveOnAHoldIsARowAsBeforeAndIsNeverApproved` | hera's Auto-approve ticked in Settings: the hold is a row with its two answers, stands twenty seconds, and nothing is typed into the session; the setting is left off |
+
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
 `gateway/README.md`, "Phase 2C's notifier run" and "In the web mode"; the
 design's 5.6, 10.1 and D14). The gateway's sixteen rows were run by hand

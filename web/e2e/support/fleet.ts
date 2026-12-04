@@ -35,6 +35,8 @@ const SESSIONS: Readonly<Record<string, string>> = {
   "dev-goal": "agentdeck_dev-goal_de0e0007",
   // The limit-menu session, which is there only between `limitMenu` and `endLimitMenu`.
   "dev-limit": "agentdeck_dev-limit_de0e0008",
+  // The session that pi-warden stopped, which is the suite's own and there only between `wardenHold` and `endWardenHold` (support/warden.ts).
+  "dev-warden": "agentdeck_dev-warden_de0e0009",
 };
 
 const TMUX_WAIT_MS = 10_000;
