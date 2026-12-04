@@ -20,8 +20,16 @@ pane. So the review is never in a run of the stream, never counted and never not
   assesses one, since a word of the context protects nothing; the rule stands all the same);
 - with no `marks.needs_pane`: the route is open (`route.routed` disables the option and sets the mark while the
   kill switch, the breaker, the session's pause or its host's reach closes it);
-- and not one that a conductor or a steward asks (`lifecycle.said`): theirs are left as they are, served on their
-  own screens and answered there.
+- not one that a conductor or a steward asks (`lifecycle.said`): theirs are left as they are, served on their
+  own screens and answered there;
+- and not one whose own answer came to nothing (CAME_TO_NOTHING): an answer on the item, his or the gateway's,
+  whose receipt is `cancelled`, `dropped`, `refused`, `uncertain`, `not_applied`, `unconfirmed` or `undelivered`.
+  Such a review is no one's to submit by itself, and the page reads the same off the item
+  (web/src/core/stream/submits.ts, `cameBack`): he took a submit back, or it was not delivered, or a step found
+  the dialog at its review and the item was put there with the dialog's own answers (`nativeform`'s `other_step`,
+  whose receipt is `refused`), which are not the ones he chose in the Inbox. It is an ordinary question with its
+  button, for his eye. So the gateway's own look that finds the review showing other answers is its last: the
+  item is put where the dialog is, with the gateway's `refused` answer on it, and is not taken again.
 
 **The answer** (`take`) is the gateway's own act and says so. The item's `answer` is `by` `policy`, the one of
 C1.2's values for an answer given on John's standing word, with no device, no via, no path and no hold. A hold is
@@ -31,14 +39,14 @@ executor's own `native-answer` records, the `calling` one and its outcome, all u
 (`receipts.GATEWAY_DEVICE`), which is no device of the roster and has no row of `answers`. The switches are asked
 as the answer call asks them (`api.writes._check_switches`), so nothing is typed while answers are off.
 
-**Once.** A review is tried once as it reads: what was tried is kept in the store (`meta.own_submits`: by item id,
-a hash of the review as it stood and the tries so far), and a review that reads the same is not tried again,
-whatever became of the item's answer since, his own Undo of a later tap among it. How it reads is what it shows
-him, its display document (C5.1) and its context, which lists each question's answer; the display digest alone
-would not do, since every review of one call has the same ask and the same option. A review that reads otherwise,
-as where the dialog showed other answers than the item did and the item was put there (`nativeform`'s
-`other_step`), is a new one; and no call is tried more than TRIES_MOST times. The hash is of the gateway's own
-making and names no word.
+**Once.** The answer that came to nothing is the first guard against a second try: every try that fails leaves
+one on the item. A second guard stands beside it, whatever the item's answer says: what was tried is kept in the
+store (`meta.own_submits`: by item id, a hash of the review as it stood and the tries so far), a review that reads
+the same is not tried again, and no call is tried more than TRIES_MOST times. How it reads is what it shows him,
+its display document (C5.1) and its context, which lists each question's answer; the display digest alone would
+not do, since every review of one call has the same ask and the same option. A review that reads otherwise can
+only be one that a new answer of his own brought, as where he went back at the terminal and answered the form's
+last question in the Inbox again. The hash is of the gateway's own making and names no word.
 
 **Where the delivery fails** the item is an ordinary question, `open` in its run with its button: the gateway's
 answer is not kept for another try (C8.21 is for an answer of John's; `native._write`), the receipt on the item says
@@ -69,6 +77,9 @@ TRIED = "own_submits"  # meta's key: by item id, `{"reading": <the review's hash
 TRIED_MOST = 200  # and no more of them than this: the oldest are dropped
 TRIES_MOST = 3  # the tries of one call at the most, however often its review comes to read otherwise
 _KINDS = ("poll", "yesno")
+# C1.2's receipt states of an answer that came to nothing, as the page reads them (`cameBack`): a review that
+# carries such an answer is left for John.
+CAME_TO_NOTHING = ("cancelled", "dropped", "refused", "uncertain", "not_applied", "unconfirmed", "undelivered")
 _SUBMIT_KEY = "1"  # the review's one option, as its shaper keys it
 
 
@@ -89,6 +100,9 @@ def submit_only(item: dict) -> str | None:
         return None
     only = options[0]
     if only["enabled"] is not True or only["key"] != _SUBMIT_KEY or only["label"] != SUBMIT_ANSWERS:
+        return None
+    answer = item["answer"]
+    if answer is not None and answer["receipt"]["state"] in CAME_TO_NOTHING:
         return None
     return only["key"]
 

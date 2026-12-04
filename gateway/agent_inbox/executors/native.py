@@ -886,7 +886,9 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     Where the outcome leaves the item `open` at a review that the gateway submits by itself (`ownsubmit`; John's
     word of 2026-12-03), as the last question's `chosen` does, the item is written `sending` with the gateway's own
     answer instead, in this transaction, and that answer handed on once it is over: the review is never stored
-    in its run. And an answer of the gateway's own that was not sent is not kept for another try, which C8.21
+    in its run. Not where the outcome is a refusal, an `other_step` that puts the item at the review among them:
+    the answer's receipt is on the item before it is judged, and a review whose own answer came to nothing is
+    left for John. And an answer of the gateway's own that was not sent is not kept for another try, which C8.21
     gives to an answer of John's: its item goes back `open` with its button, an ordinary question."""
     from agent_inbox.executors import ownsubmit  # which builds on this module
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
