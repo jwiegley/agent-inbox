@@ -942,8 +942,8 @@ async function endTheStream(page: Page): Promise<void> {
 //
 // After the first update the bar needs the pane; the read is let go, and the options are back: a whole copy,
 // above the marked snapshot. After the second the bar needs the pane again, though that copy was held and nothing
-// purged it: no option is drawn, a tap where the first option stood writes nothing, and on a keyboard a digit
-// writes nothing either. The read that followed the second update is let go, and the item takes an answer again,
+// purged it: the options he saw stand, none to be pressed, a tap where the first option stood writes nothing, and
+// on a keyboard a digit writes nothing either. The read that followed the second update is let go, and the item takes an answer again,
 // as hera holds it. Nothing was written to any item.
 test("anItemWhoseUpdateCannotBeReadTwiceNeedsThePane", async ({ fresh }, info) => {
   test.setTimeout(PANE_TEST_MS);
@@ -961,6 +961,7 @@ test("anItemWhoseUpdateCannotBeReadTwiceNeedsThePane", async ({ fresh }, info) =
   const rev = heras["rev"];
   if (typeof rev !== "number") throw new Error("hera's item has no rev");
   const at = await middleOf(option(page, "1"));
+  const shown = await options.count();
 
   // The next sync brings one update of the item that cannot be read, where `owed` says so; and a whole read waits with the test where `gate` is set.
   let owed = false;
@@ -992,7 +993,13 @@ test("anItemWhoseUpdateCannotBeReadTwiceNeedsThePane", async ({ fresh }, info) =
     await expect(item, "after the " + count + " update that cannot be read").toHaveAttribute("data-bar", "needsPane", { timeout: ROW_WAIT_MS });
     await expect(item).toHaveAttribute("data-item", id);
     await expect(reason).toHaveText(IN_THE_PANE);
-    await expect(options).toHaveCount(0);
+    // The options he saw stand where they stood, and none takes a press (John's word of 2026-12-03: nothing under his pointer changes but by
+    // his own act); the bar the item has now, with its reason, its Pane and its Not a question, is laid over the screen's head. Until that
+    // day's run of this case the options went, and on a phone that bar's Not a question stood where the first option had been: the tap below
+    // marked the item so.
+    await optionsStandInert(page);
+    await expect(page.getByTestId("item-was").getByTestId("bar-reason")).toHaveText(IN_THE_PANE);
+    expect(await options.count(), "the options that stand, as many as he saw").toBe(shown);
     await expect.poll(() => reads, "the item is read whole once more after the " + count + " update").toBeGreaterThan(before);
     await expect(page.getByTestId("cover"), "the page was not hidden").toBeHidden();
     return () => {

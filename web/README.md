@@ -6169,7 +6169,14 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   freshness line's room and the top of what scrolls, where no option
   stands and nothing is moved by its coming. The options are his again
   where they stood once hera has read the same question, and the new ones
-  come at his own press on Show new version. A purge takes the kept bar of
+  come at his own press on Show new version. The options are kept the same
+  way where the item's bar becomes another bar with controls by no press
+  of his, the one that needs its terminal or whose steward has not read its
+  labels: that bar's Pane and Not a question would stand where the options
+  stood (on a phone a tap where the first option had been marked the item
+  `Not a question`; `anItemWhoseUpdateCannotBeReadTwiceNeedsThePane` of
+  `e2e/states.spec.ts`), and are laid over the screen's head with its
+  reason. A purge takes the kept bar of
   a Positron item, since its words are that item's text (C1.6): such an
   item's page is still laid out anew when its text goes and comes back.
   Held by `theBarHeSawIsKeptSeenWhileTheItemOffersItNoLongerByNoPressOfHis`

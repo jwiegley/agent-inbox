@@ -1333,10 +1333,14 @@ describe("the item screen's model: the coordinator's rulings", () => {
     const m = await opened(POLL);
     expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.context, readsOf(POLL)]).toEqual(["options", "THE POLL'S CONTEXT", 1]);
     // The change names the item, brings no snapshot of it, and says that its latest word could not be read.
+    const options = m.view.get().screen!.bar;
     await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
     expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
     expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect([m.view.get().id, m.view.get().screen!.content.question, m.view.get().shown!.item.superseded]).toEqual([POLL, POLL_ASK, true]);
+    // The options he saw stand where they stood, seen and inert (John's word of 2026-12-03: nothing under his pointer changes but by his own act): the
+    // bar the item has now, with its Pane and its Not a question, is the screen's to lay over its head, and no button of it comes where an option was.
+    expect(m.view.get().kept).toEqual({ bar: options, armedKey: null, offlineLine: null, seen: true, step: false });
     // Nothing answers it, the wait over or not: no tap, no key, and not the flow, given the version on screen.
     await clock.advance(SETTLE_MS);
     expect(m.view.get().waits).toBe(false);
