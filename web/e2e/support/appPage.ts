@@ -107,7 +107,8 @@ export async function syncNow(page: Page): Promise<void> {
 export const PROSE = "dev-prose";
 export const LIMITED = "dev-limited";
 // The poll an answering test declares for dev-prose: two options, of which A is taken, and what the pane then shows.
-const KEEP = "Keep", LET_GO = "Let go";
+// The labels of a declared poll's options (`declaredPoll`): A and B.
+export const KEEP = "Keep", LET_GO = "Let go";
 const KEEP_TYPED = "> " + KEEP;
 // hera's line for an answer that it recorded (C11).
 const RECORDED = "\u2713 Recorded";

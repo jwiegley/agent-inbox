@@ -668,7 +668,7 @@ describe("the questions pinned over a chat's composer: what a tap answers", () =
       { rev: 4, seq: 1052, state: "answered", reason })));
     questions.refresh(chat, false);
     expect([session.local.get().sending.has(POLL), questions.view.get().map((q) => [q.id, q.screen.bar])]).toEqual(
-      [false, [[POLL, { type: "resolved", line: "Answered 2 \u00B7 9 s" }]]]);
+      [false, [[POLL, { type: "resolved", line: "Answered: Both files \u2014 one migration \u00B7 9 s" }]]]);
     await settle();
   });
 

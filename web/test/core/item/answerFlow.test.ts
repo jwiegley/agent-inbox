@@ -1760,7 +1760,8 @@ describe("SettledAnswerContractTests.swift", () => {
     const closed = applied(id, "Answered A \u00B7 10 s");
     w.flow.itemsChanged([closed], syncedAfter(w, 0));
     expect(w.flow.strip.get()).toEqual(outcome(w, "\u2713 Applied", QUESTION, "success"));
-    expect(bar(w, closed, read)).toEqual({ type: "resolved", line: "Answered A \u00B7 10 s" });
+    // The closed item's bar names the letter he answered by its label, in the key's place of hera's line.
+    expect(bar(w, closed, read)).toEqual({ type: "resolved", line: "Answered: pin \u00B7 10 s" });
 
     // The line goes after its 2 s and does not come back with a later sync of the same item.
     await w.clock.advance(2000); w.flow.tick(w.clock.now());
@@ -1811,9 +1812,11 @@ describe("SettledAnswerContractTests.swift", () => {
   // Task 15, M32).
   it("anAnswerGivenElsewhereShowsItsWinnersLineAndNoReceipt", async () => {
     const theirs = "0d1e2f3a-4b5c-4d6e-8f70-112233445566";
-    const rows: { by: string; device: string | null; via: string | null; path: string; closed: string }[] = [
-      { by: "ha", device: "ha", via: "iphone", path: "notification", closed: "Answered A from the iPhone" },
-      { by: "app", device: "aa11bb22cc33", via: null, path: "screen", closed: "Answered A \u00B7 9 s" },
+    // `shown` is the closed item's line as its bar says it: hera's as sent for an answer from a notification, whose line is of another form, and with the
+    // letter's label in the key's place for one from the app.
+    const rows: { by: string; device: string | null; via: string | null; path: string; closed: string; shown: string }[] = [
+      { by: "ha", device: "ha", via: "iphone", path: "notification", closed: "Answered A from the iPhone", shown: "Answered A from the iPhone" },
+      { by: "app", device: "aa11bb22cc33", via: null, path: "screen", closed: "Answered A \u00B7 9 s", shown: "Answered: pin \u00B7 9 s" },
     ];
     for (const row of rows) {
       const w = await world();
@@ -1825,7 +1828,7 @@ describe("SettledAnswerContractTests.swift", () => {
       const closed = applied(theirs, row.closed, given);
       w.flow.itemsChanged([closed], syncedAfter(w, 0));
       expect(w.flow.strip.get(), row.by).toBeNull();
-      expect(bar(w, closed, read), row.by).toEqual({ type: "resolved", line: row.closed });
+      expect(bar(w, closed, read), row.by).toEqual({ type: "resolved", line: row.shown });
     }
   });
 });

@@ -466,6 +466,15 @@ describe("the lines this client composes", () => {
     for (const [served, key, label] of [["Auto-approved 1 \u00B7 14:02", "1", null], ["Auto-approved 1 \u00B7 14:02", "1", " "], ["Auto-approved 1 \u00B7 14:02", "2", "Reject"],
       ["Auto-approved 12 \u00B7 14:02", "1", "Approve"], ["Auto-approved 1", "1", "Approve"], ["Answered 1 \u00B7 9 s", "1", "Approve"]] as const)
       expect(L.autoApprovedSaid(served, key, label), served + " " + key).toBe(served);
+    // Her line of his own answer from the app, the same way and under the same fall-backs (the lead's word of 2026-12-04): her time, the seconds it took, stands
+    // after the label; and her line as sent with no label, another key, a longer key, no time, her other lines of an answer, and an approval's.
+    expect([L.answeredSaid("Answered 3 \u00B7 9 s", "3", "Cancel \u2014 discard this draft"), L.answeredSaid("Answered 1 \u00B7 4317 s", "1", "Confirm \u2014 create this goal now"),
+      L.answeredSaid("Answered A \u00B7 10 s", "A", "pin"), L.answeredSaid("Answered 2 \u00B7 0 s", "2", "Keep\nand say why")])
+      .toEqual(["Answered: Cancel \u2014 discard this draft \u00B7 9 s", "Answered: Confirm \u2014 create this goal\u2026 \u00B7 4317 s", "Answered: pin \u00B7 10 s", "Answered: Keep \u00B7 0 s"]);
+    for (const [served, key, label] of [["Answered 1 \u00B7 9 s", "1", null], ["Answered 1 \u00B7 9 s", "1", " "], ["Answered 1 \u00B7 9 s", "2", "Drop"], ["Answered 12 \u00B7 9 s", "1", "Keep"],
+      ["Answered 1", "1", "Keep"], ["Answered 1 from the watch", "1", "Keep"], ["Answered 1, then chat", "1", "Keep"], ["Answered at the terminal: 1", "1", "Keep"],
+      ["Answered (text)", "1", "Keep"], ["Auto-approved 1 \u00B7 14:02", "1", "Keep"]] as const)
+      expect(L.answeredSaid(served, key, label), served + " " + key).toBe(served);
     // A form's steps in their hold (C8.18; John's word of 2026-11-30): a question's choice says which question it is of, and the review that it submits.
     expect([L.chosenStep("2", 1, 2, "ares-pipeline"), L.submittingAnswers("ares-pipeline")])
       .toEqual(["Chosen 2 \u00B7 question 1 of 2 \u00B7 ares-pipeline \u00B7 Undo", "Submitting answers \u00B7 ares-pipeline \u00B7 Undo"]);

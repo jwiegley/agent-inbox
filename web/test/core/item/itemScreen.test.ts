@@ -501,7 +501,8 @@ describe("ItemScreenContractTests.swift", () => {
   });
 
   it("outOfTheStreamTheBarResolvesOnTheReasonElseTheReceipt", () => {
-    expect(bar(sample(ANSWERED))).toEqual({ type: "resolved", line: "Answered 2 \u00B7 9 s" });
+    // hera's reason of his own answer names the option by its key, `Answered 2 \u00B7 9 s`; the bar names it by its label, as its row of Read does (`answerSaid`).
+    expect([sample(ANSWERED).reason?.text, bar(sample(ANSWERED))]).toEqual(["Answered 2 \u00B7 9 s", { type: "resolved", line: "Answered: Changed tests only \u00B7 9 s" }]);
     const receiptOnly = poll({ stream: null, state: "held", answer: answer("held", "Answered 1 \u00B7 ares-pipeline \u00B7 Undo") });
     expect(bar(receiptOnly)).toEqual({ type: "resolved", line: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo" });
     expect(bar(poll({ stream: null })), "neither a reason nor an answer").toEqual({ type: "resolved", line: "" });
@@ -535,6 +536,29 @@ describe("ItemScreenContractTests.swift", () => {
       expect(historyActions(item).filter((action) => action.type !== "chat")).toEqual([]);
       expect(historyRow(item, T0, LA).actions.filter((action) => action.code !== "chat")).toEqual([]);
     }
+  });
+
+  // The lead's word of 2026-12-04: so it is for his own answer from the app, which hera closes under `Answered <key> \u00B7 <secs> s`. The bar of the screen a row
+  // of Read opens names the option by its label, as that row does and by its function, and says her line as sent wherever the row does.
+  it("anItemHeAnsweredSaysInItsBarWhatItsRowOfReadSays", () => {
+    const text = "Answered 1 \u00B7 9 s", reason = { code: "answered", text, at: "2026-11-07T22:02:00.000Z" };
+    const his: Answer = answer("recorded", null);
+    const closed = (over: Partial<Item> = {}): Item => withOptions(poll({ stream: null, state: "answered", reason, answer: his, ...over }),
+      (option, place) => ({ ...option, label: ["Cancel \u2014 discard this draft", "Continue chatting \u2014 keep refining"][place] ?? option.label }));
+    const one = closed();
+    expect([his.by, his.choice, his.text]).toEqual(["app", "1", null]);
+    expect([bar(one), historyRow(one, T0, LA).reason]).toEqual([{ type: "resolved", line: "Answered: Cancel \u2014 discard this draft \u00B7 9 s" }, "Answered: Cancel \u2014 discard this draft \u00B7 9 s"]);
+    // The other option, past 28 characters: cut at a word, her time after it.
+    const two = closed({ answer: { ...his, choice: "2" }, reason: { ...reason, text: "Answered 2 \u00B7 31 s" } });
+    expect([bar(two), historyRow(two, T0, LA).reason]).toEqual([{ type: "resolved", line: "Answered: Continue chatting \u2014 keep\u2026 \u00B7 31 s" }, "Answered: Continue chatting \u2014 keep\u2026 \u00B7 31 s"]);
+    expect(bar(one, { version: another(one) })).toEqual(bar(one));
+    // Her line as sent, in the bar as on the row: a Positron item withheld, an option with no label, no options; a line of another form; an answer in his own
+    // words; and a form's review.
+    const asSent: [Item, string][] = [[withheldForm(closed({ positron: true })), text], [withOptions(closed(), (option) => ({ ...option, label: null })), text], [closed({ options: null }), text],
+      [closed({ reason: { ...reason, text: "Answered 1 from the iPhone" } }), "Answered 1 from the iPhone"],
+      [closed({ reason: { ...reason, code: "answered_text", text: "Answered (text)" }, answer: { ...his, choice: null, text: "Neither of them" } }), "Answered (text)"],
+      [closed({ answer: { ...his, text: "The first, and say why" } }), text], [closed({ form: { step: 3, steps: 3, review: true } }), text]];
+    for (const [item, line] of asSent) expect([bar(item), historyRow(item, T0, LA).reason], line).toEqual([{ type: "resolved", line }, line]);
   });
 
   it("aShownVersionChangesTheBarOnlyWhenItsDigestDiffers", () => {

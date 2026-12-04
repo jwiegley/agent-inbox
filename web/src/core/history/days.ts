@@ -52,21 +52,27 @@ export function autoApproved(item: Item): boolean {
 }
 
 // hera's line `served` of `item` as the page says it, on the item's row of
-// Read and in the bar of its own screen alike: for an item she approved by
-// herself (`autoApproved`) her text names the option by its key,
-// `Auto-approved 1 \u00B7 14:02`, and the page names it by its label where it
-// holds that option's label, `Auto-approved: Approve \u00B7 14:02`
-// (`L.autoApprovedSaid`; the lead's word of 2026-12-04: a key tells John
-// nothing of what was approved, and his trust in the checkbox rests on that
-// line). The page holds the label for an item hera serves whole, as she
+// Read and in the bar of its own screen alike. Where an answer of one option
+// closed the item her text names that option by its key, `Answered 1 \u00B7
+// 9 s` for his own answer from the app and `Auto-approved 1 \u00B7 14:02` for an
+// approval of her own (`autoApproved`), and the page names it by its label
+// where it holds that option's label: `Answered: Cancel \u00B7 9 s`,
+// `Auto-approved: Approve \u00B7 14:02` (`L.answeredSaid`, `L.autoApprovedSaid`;
+// the lead's word of 2026-12-04: a key tells John nothing of what was
+// answered). The page holds the label for an item hera serves whole, as she
 // serves a closed personal item; it holds none for a Positron item, whose
 // snapshot is withheld (C1.6), nor for an option she served with no label,
-// and the line is then hers as sent. So it is for every other item.
-export function approvalSaid(item: Item, served: string): string {
-  const key = item.answer?.choice ?? null;
-  if (!autoApproved(item) || key === null) return served;
-  return L.autoApprovedSaid(served, key, item.options?.find((option) => option.key === key)?.label ?? null);
+// and the line is then hers as sent. So it is for an answer in his own
+// words, which took no option, and for a form: a step's answer and the
+// review that submits them are no one option's of the item as it closed.
+export function answerSaid(item: Item, served: string): string {
+  const answer = item.answer, key = answer?.choice ?? null;
+  if (answer === null || key === null || item.form !== null) return served;
+  const label = item.options?.find((option) => option.key === key)?.label ?? null;
+  if (answer.by === "policy") return L.autoApprovedSaid(served, key, label);
+  return answer.text === null ? L.answeredSaid(served, key, label) : served;
 }
+
 // What resolved elsewhere or by itself: the question or the notice no longer
 // needed John (C1.5). The codes of an item the Inbox let go as no longer
 // current (J82: `moved_on`, `nothing_asked`, `expired`) are not among them

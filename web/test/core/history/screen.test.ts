@@ -68,8 +68,10 @@ function found(items: Item[], more: Partial<{ unreadable: number; next: string |
 
 describe("a row of the history: the plan's own cases", () => {
   it("aRowReadsItsKindItsAskerItsHostAndHerasReasonAsSent", () => {
+    // hera's reason of his own answer, `Answered 2 \u00B7 9 s`, names the option by its label where the page holds it (below, "his own answer of an option").
+    expect(sample("answered").reason?.text).toBe("Answered 2 \u00B7 9 s");
     expect(historyRow(sample("answered"), T0, LA)).toEqual({
-      id: ANSWERED, tag: "67c00ae649a44b04", kind: "poll", positron: false, kindLabel: "POLL", title: "mail-dev", host: "\u00B7 hera", reason: "Answered 2 \u00B7 9 s",
+      id: ANSWERED, tag: "67c00ae649a44b04", kind: "poll", positron: false, kindLabel: "POLL", title: "mail-dev", host: "\u00B7 hera", reason: "Answered: Changed tests only \u00B7 9 s",
       actions: [],
     });
     const read = historyRow(sample("history-read"), T0, LA);
@@ -80,10 +82,11 @@ describe("a row of the history: the plan's own cases", () => {
     expect([historyRow(own, T0, LA).kindLabel, historyRow(own, T0, LA).title]).toEqual(["DIGEST", "gateway"]);
     // An item with no reason has no reason's line.
     expect(historyRow(sample("answered", { reason: null }), T0, LA).reason).toBeNull();
-    // The owner's ruling of 2026-11-30: a reason hera stored before it said `the terminal` reads in its words of now, and every other reason as it was sent.
+    // The owner's ruling of 2026-11-30: a reason hera stored before it said `the terminal` reads in its words of now, and every other reason with its words as
+    // they were sent (the one of his own answer of an option with that option's label, as above).
     for (const [stored, shown] of [["Answered in the pane", "Answered at the terminal"], ["Answered in the pane: 2", "Answered at the terminal: 2"],
       ["Changed or answered in the pane; nothing sent", "Changed or answered at the terminal; nothing sent"], ["Answered at the terminal: B", "Answered at the terminal: B"],
-      ["Answered 2 \u00B7 9 s", "Answered 2 \u00B7 9 s"], ["Windowpane cleaned in the panes", "Windowpane cleaned in the panes"]] as const)
+      ["Answered 2 \u00B7 9 s", "Answered: Changed tests only \u00B7 9 s"], ["Windowpane cleaned in the panes", "Windowpane cleaned in the panes"]] as const)
       expect(historyRow(sample("answered", { reason: { code: "answered_in_pane", text: stored, at: "2026-11-07T22:02:00.000Z" } }), T0, LA).reason, stored).toBe(shown);
     // J82: the reasons of an item the Inbox let go by itself read as hera wrote them, as every reason does; no text of them is kept here.
     for (const [code, text] of [["moved_on", "Session moved on"], ["nothing_asked", "Nothing asked"], ["expired", "Expired 14:02"], ["session_ended", "Session ended"]] as const)
@@ -135,6 +138,64 @@ describe("a row of the history: the plan's own cases", () => {
       expect(historyRow(his, T0, LA).reason).toBe(text);
       const submitted = approved(["Submit answers"], { form: { step: 3, steps: 3, review: true } });
       expect(historyRow(submitted, T0, LA).reason).toBe(text);
+    });
+  });
+
+  // The lead's word of 2026-12-04: hera's line of his own answer from the app, `Answered <key> \u00B7 <time>`, names the option by its key, and a key tells him
+  // nothing of what he answered (of a goal draft's three rows, 1 makes the goal and 3 discards the draft). Where the page holds the option's label the row
+  // names it in the key's place, by the function and under the fall-backs of the approval's line above, her time always after it.
+  describe("his own answer of an option", () => {
+    const at = "2026-11-07T22:02:00.000Z";
+    const sent = sample("answered");
+    // The item as an answer of his from the app closes it: the option `key` taken, hera's line `text`, and the options `labels` gives their labels (keys 1, 2, ...).
+    const his = (key: string | null, text: string, labels: (string | null)[] | null, over: Partial<Item> = {}): Item => sample("answered", {
+      reason: { code: "answered", text, at }, answer: { ...sent.answer!, choice: key },
+      options: labels === null ? null : labels.map((label, place) => ({ ...sent.options![0]!, key: String(place + 1), label })), ...over });
+    const DRAFT = ["Confirm \u2014 create this goal now", "Continue chatting \u2014 keep refining", "Cancel \u2014 discard this draft"];
+
+    it("namesTheOptionByItsLabelInTheKeysPlaceWithHerTimeAfterIt", () => {
+      // Her time is the seconds his answer took (the gateway's `Answered {key} \u00B7 {secs} s`), and stands after the label as she sent it, however long it is; a
+      // label is whole up to 28 characters and cut at a word past that, as the strip cuts it.
+      for (const [key, time, said] of [["3", "9 s", "Cancel \u2014 discard this draft"], ["1", "9 s", "Confirm \u2014 create this goal\u2026"], ["2", "0 s", "Continue chatting \u2014 keep\u2026"],
+        ["3", "4317 s", "Cancel \u2014 discard this draft"]] as const)
+        expect(historyRow(his(key, "Answered " + key + " \u00B7 " + time, DRAFT), T0, LA).reason, key + " " + time).toBe("Answered: " + said + " \u00B7 " + time);
+      // The sample's own row, whose options hera served: the row is the answered item's in every other part.
+      const row = historyRow(sent, T0, LA);
+      expect([sent.reason?.text, row.kindLabel, row.title, row.host, row.reason]).toEqual(["Answered 2 \u00B7 9 s", "POLL", "mail-dev", "\u00B7 hera", "Answered: Changed tests only \u00B7 9 s"]);
+      // A label of several lines is said by its first, as the strip says it.
+      expect(historyRow(his("1", "Answered 1 \u00B7 9 s", ["Keep\nand say why"]), T0, LA).reason).toBe("Answered: Keep \u00B7 9 s");
+      // A steward's question is answered by its letter: the option of that key, wherever it stands.
+      const lettered = his("B", "Answered B \u00B7 12 s", null, { options: [{ ...sent.options![0]!, key: "A", label: "pin" }, { ...sent.options![0]!, key: "B", label: "bump" }] });
+      expect(historyRow(lettered, T0, LA).reason).toBe("Answered: bump \u00B7 12 s");
+    });
+
+    it("readsHerLineAsSentWhereThePageHoldsNoLabelOrTheLineIsOfAnotherForm", () => {
+      const text = "Answered 1 \u00B7 9 s";
+      // No options at all; an option with no label, an empty one or one of blanks; no option at all in the list; and no option of the answer's key.
+      for (const labels of [null, [null, "Reject"], ["", "Reject"], ["   ", "Reject"], []]) expect(historyRow(his("1", text, labels), T0, LA).reason, JSON.stringify(labels)).toBe(text);
+      expect(historyRow(his("7", text, ["Keep"]), T0, LA).reason).toBe(text);
+      // A Positron item, withheld: `Positron item`, and her line as sent.
+      const positron = historyRow(withheldForm(his("1", text, ["Keep", "Drop"], { positron: true })), T0, LA);
+      expect([positron.title, positron.reason]).toEqual(["Positron item", text]);
+      // A line of another form, or one that names another key than his answer took: the gateway's other lines of an answer (from a notification, then chat, at
+      // the terminal, on Discord), the bare words, a longer key that begins with his, an approval's line under his own answer, and lines a later build may send.
+      for (const other of ["Answered 1 from the iPhone", "Answered 1 from the watch", "Answered 1, then chat", "Continued in the chat", "Answered at the terminal: 1",
+        "Answered at the terminal", "Answered on Discord", "Answered 1", "Answered", "Answered 2 \u00B7 9 s", "Answered 12 \u00B7 9 s", "Auto-approved 1 \u00B7 14:02", "Answered: 1 \u00B7 9 s",
+        "Chosen 1 \u00B7 9 s", "answered 1 \u00B7 9 s"])
+        expect(historyRow(his("1", other, ["Keep", "Drop"]), T0, LA).reason, other).toBe(other);
+    });
+
+    it("leavesATypedAnswerAndAFormsReviewAsHeraSentThem", () => {
+      // An answer in his own words took no option: the gateway's `Answered (text)`; and the same were a key to stand beside the words.
+      const typed = his(null, "Answered (text)", ["Keep", "Drop"], { answer: { ...sent.answer!, choice: null, text: "Neither: ask the steward first" } });
+      expect(historyRow(typed, T0, LA).reason).toBe("Answered (text)");
+      const both = his("1", "Answered 1 \u00B7 9 s", ["Keep", "Drop"], { answer: { ...sent.answer!, choice: "1", text: "Keep, and say why" } });
+      expect(historyRow(both, T0, LA).reason).toBe("Answered 1 \u00B7 9 s");
+      // A form: a question's step and the review that submits its answers are no one option's of the item as it closed.
+      for (const form of [{ step: 1, steps: 3, review: false }, { step: 3, steps: 3, review: true }])
+        expect(historyRow(his("1", "Answered 1 \u00B7 9 s", ["Submit answers", "Cancel"], { form }), T0, LA).reason, JSON.stringify(form)).toBe("Answered 1 \u00B7 9 s");
+      // An item with no answer of his at all, closed under a line of that form: as sent.
+      expect(historyRow(his("1", "Answered 1 \u00B7 9 s", ["Keep"], { answer: null }), T0, LA).reason).toBe("Answered 1 \u00B7 9 s");
     });
   });
 

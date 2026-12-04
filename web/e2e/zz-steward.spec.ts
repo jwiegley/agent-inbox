@@ -78,9 +78,11 @@ const UNDO_NAMED = /^Undo (D-\d+)$/;
 const KEPT_CONDITION = "only until the fixture lands";
 // What a question that changed under its item asks, in the test's own words, which no question of the fleet's holds.
 const OTHER_ASK = "Shall the fixture lock stand until the lanes are counted again?";
-// What a panel reads of an answer on its way (`Sending A`), and hera's reason of a question that was answered (C1.5).
+// What a panel reads of an answer on its way (`Sending A`), and hera's reason of a question that was answered (C1.5),
+// `Answered A \u00B7 3 s`, as the page says it: with the label of the fixture steward's A in the letter's place (the lead's
+// word of 2026-12-04; `answerSaid` of src/core/history/days.ts).
 const SENDING_A = "Sending A";
-const ANSWERED_A = /^Answered A \u00B7 \d+ s$/;
+const ANSWERED_A = /^Answered: pin 24\.11 \u00B7 \d+ s$/;
 // The name, on a page's `window`, of what the recorder of a panel's lines keeps.
 const PANEL_LINES = "e2ePanelLines";
 

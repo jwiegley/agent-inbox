@@ -50,7 +50,7 @@ import { SEARCH_DEBOUNCE_MS } from "../src/core/history/search";
 import { STREAM_IDLE_MS } from "../src/core/net/stream";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
-import { answered, declaredPoll, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, syncNow, toTheStream } from "./support/appPage";
+import { answered, declaredPoll, KEEP, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, syncNow, toTheStream } from "./support/appPage";
 import { chatRow, openChat, ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
@@ -224,14 +224,23 @@ function served(seen: Watched, id: string): unknown {
   return undefined;
 }
 
+// hera's line `text` of an answer of John's own from the app, `Answered <key> \u00B7 <secs> s`, as a row of Read says it
+// (the lead's word of 2026-12-04; `answerSaid` of src/core/history/days.ts): the option by its label `said`, in the
+// key's place, and her time after it as she sent it. A line that is not of that form is given back as it is.
+function withTheLabel(text: string, said: string): string {
+  return text.replace(/^Answered \S+ \u00B7 (?=\d+ s$)/, () => "Answered: " + said + " \u00B7 ");
+}
+
 // The row of the item `id`, once a page of the history that hera served holds the item: the row's reason is the
-// served `reason.text`, byte for byte, which is given back.
-async function reasonAsServed(row: Locator, seen: Watched, id: string): Promise<string> {
+// served `reason.text`, byte for byte, which is given back; and, where `said` is the label of the option that an
+// answer of John's own took, that text with the label in its key's place (`withTheLabel`).
+async function reasonAsServed(row: Locator, seen: Watched, id: string, said: string | null = null): Promise<string> {
   await expect(row, "the row of " + id).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect.poll(() => served(seen, id) !== undefined, { message: "a page of the history that hera served holds " + id, timeout: ACT_WAIT_MS }).toBe(true);
   const text = member(member(served(seen, id), "reason"), "text");
   expect(typeof text, "the served reason's text").toBe("string");
-  expect(await row.getByTestId("history-reason").textContent(), "the row's reason is the served one").toBe(text);
+  expect(await row.getByTestId("history-reason").textContent(), "the row's reason is the served one" + (said === null ? "" : ", with the label of what he answered"))
+    .toBe(said === null ? text : withTheLabel(String(text), said));
   return String(text);
 }
 
@@ -381,9 +390,12 @@ test("whatLeftTheStreamIsListedByDayWithHerasReason", async ({ fresh }, info) =>
     await toTheStream(page);
     await answered(page, poll, typed, RECEIPT_WAIT_MS);
 
-    // Under Today, each with the reason that hera's page served for it.
+    // Under Today, each with the reason that hera's page served for it: the notice's as she sent it, and the poll's, which she sent as `Answered A \u00B7 3 s`,
+    // with the label of A in the letter's place and her time after it, `Answered: Keep \u00B7 3 s`.
     await openHistory(page);
-    expect(await reasonAsServed(today(page).locator(listed(page, poll)), seen, poll)).toMatch(/^Answered A \u00B7 \d+ s$/);
+    const pollRow = today(page).locator(listed(page, poll));
+    expect(await reasonAsServed(pollRow, seen, poll, KEEP)).toMatch(/^Answered A \u00B7 \d+ s$/);
+    await expect(pollRow.getByTestId("history-reason")).toHaveText(/^Answered: Keep \u00B7 \d+ s$/);
     await reasonAsServed(today(page).locator(listed(page, notice)), seen, notice);
     // And the day so far, once the pages reach its start.
     await untilTheDayIsWhole(page);
@@ -415,7 +427,7 @@ test("anItemThatLeavesWhileTheHistoryIsOpenJoinsIt", async ({ fresh }, info) => 
   // Its row joins the History, under Today, by what the page's own stream brought: no page of the history was asked for.
   const row = today(page).locator(listed(page, poll));
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(row.getByTestId("history-reason")).toHaveText(/^Answered A \u00B7 \d+ s$/);
+  await expect(row.getByTestId("history-reason")).toHaveText(/^Answered: Keep \u00B7 \d+ s$/);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(pagesAsked(seen), "the pages of the history asked for, as before the answer").toBe(pages);
   await expect(page.getByTestId("history")).toBeVisible();

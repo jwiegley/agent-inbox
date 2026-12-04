@@ -227,14 +227,17 @@ function servedReason(seen: Watched, id: string): string | null {
 }
 
 // The History, opened by its entry of the navigation, and the row of the item `id` in it: the row's reason is the
-// text that hera's page of the history served for that item, byte for byte, and is given back.
-async function historyReason(page: Page, seen: Watched, id: string): Promise<string> {
+// text that hera's page of the history served for that item, byte for byte, and is given back. Where `said` is the
+// label of the option that an answer of John's own took, the row says her `Answered <key> \u00B7 <secs> s` with that
+// label in the key's place and her time after it (the lead's word of 2026-12-04; `answerSaid` of src/core/history/days.ts).
+async function historyReason(page: Page, seen: Watched, id: string, said: string | null = null): Promise<string> {
   await openHistory(page);
   const row = page.locator('[data-testid="history-row"][data-item="' + id + '"]');
   await expect(row, "the item's row of the History").toBeVisible({ timeout: ROW_WAIT_MS });
   await expect.poll(() => servedReason(seen, id), { message: "a page of the history that hera served holds the item", timeout: ACT_WAIT_MS }).not.toBeNull();
   const served = servedReason(seen, id) ?? "";
-  expect(await row.getByTestId("history-reason").textContent(), "the row's reason is the served one").toBe(served);
+  expect(await row.getByTestId("history-reason").textContent(), "the row's reason is the served one" + (said === null ? "" : ", with the label of what he answered"))
+    .toBe(said === null ? served : served.replace(/^Answered \S+ \u00B7 (?=\d+ s$)/, () => "Answered: " + said + " \u00B7 "));
   return served;
 }
 
@@ -413,8 +416,9 @@ test("row2AnAnswerIsRecordedAndReadsInTheHistory", async ({ fresh }, info) => {
   await typedOnce(PROSE, typed, HOLD_TYPED);
   expect(answers(seen)).toEqual([["B", "screen"]]);
 
-  // The History reads the answer, and how long it took.
-  expect(await historyReason(page, seen, id)).toMatch(ANSWERED_B);
+  // The History reads the answer, by B's label, and how long it took.
+  expect(await historyReason(page, seen, id, saidB)).toMatch(ANSWERED_B);
+  await expect(page.locator('[data-testid="history-row"][data-item="' + id + '"]').getByTestId("history-reason")).toHaveText(/^Answered: Hold \u00B7 \d+ s$/);
 });
 
 test("row3UndoInsideTheHoldSendsNothing", async ({ fresh }, info) => {

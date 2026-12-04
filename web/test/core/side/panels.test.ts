@@ -325,7 +325,7 @@ describe("a detail's open items as panels: the plan's own cases", () => {
     expect(b.session.flow.strip.get()).toMatchObject({ text: "\u2713 Applied", tone: "success", undoable: false });
     panels.refresh();
     const settled = only(panels);
-    expect([settled.screen.bar, panelNext(settled.screen.bar), settled.next]).toEqual([{ type: "resolved", line: "Answered A \u00B7 8 s" }, null, null]);
+    expect([settled.screen.bar, panelNext(settled.screen.bar), settled.next]).toEqual([{ type: "resolved", line: "Answered: pin \u00B7 8 s" }, null, null]);
     expect(await panels.questions.tapOption(QUESTION, letter)).toBeNull();
     expect(posts(b)).toEqual([answerOf(QUESTION)]);
     panels.close();

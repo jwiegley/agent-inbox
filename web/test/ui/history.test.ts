@@ -99,7 +99,7 @@ describe("a row of the history (S5.4; the addendum, 4.3)", () => {
     const open = byTestId([row], "row-open");
     expect([open.tag, open.props.type, open.props.class, "aria-current" in open.props]).toEqual(["button", "button", "btn btn--row", false]);
     expect([textOf(byTestId([open], "history-kind")), textOf(byTestId([open], "history-row-title")), textOf(byTestId([open], "history-row-host")),
-      textOf(byTestId([open], "history-reason"))]).toEqual(["POLL", "mail-dev", "\u00B7 hera", "Answered 2 \u00B7 9 s"]);
+      textOf(byTestId([open], "history-reason"))]).toEqual(["POLL", "mail-dev", "\u00B7 hera", "Answered: Changed tests only \u00B7 9 s"]);
     // The parts are the look's: the kind's tag, the name, the host, and the reason as a row's line, which the sheet cuts to two lines.
     expect(["history-kind", "history-row-title", "history-row-host", "history-reason"].map((id) => byTestId([open], id).props.class))
       .toEqual(["tag tag--kind", "row-name", "row-host", "row-line"]);

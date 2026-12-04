@@ -32,7 +32,7 @@ import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { formatWireTime } from "../wire/time";
-import { approvalSaid, historyActions, undoConfirmation } from "./days";
+import { answerSaid, historyActions, undoConfirmation } from "./days";
 import type { HistoryAction } from "./days";
 import { HistoryRows } from "./model";
 import type { HistoryView } from "./model";
@@ -74,12 +74,12 @@ function rowAction(action: HistoryAction): HistoryRowAction {
   }
 }
 
-// The one line of `item`'s row: hera's `reason.text`, in her words of now (`inTodaysWords`), and an approval of her
-// own by the label of what it took where the page holds one (`approvalSaid`, which says when it does); null for an
-// item with none. A purge empties Read whole, rows and all, and what is read again afterwards is served as before:
+// The one line of `item`'s row: hera's `reason.text`, in her words of now (`inTodaysWords`), and an answer of one
+// option, his own from the app or an approval of hers, by the label of what it took where the page holds one
+// (`answerSaid`, which says when it does); null for an item with none. A purge empties Read whole, rows and all, and what is read again afterwards is served as before:
 // no row stands without its options for that.
 function reasonOf(item: Item): string | null {
-  return item.reason === null ? null : approvalSaid(item, L.inTodaysWords(item.reason.text));
+  return item.reason === null ? null : answerSaid(item, L.inTodaysWords(item.reason.text));
 }
 
 // The row of `item` at `nowMs`. Its kind, its title and its host read as

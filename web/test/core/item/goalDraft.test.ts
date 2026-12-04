@@ -107,12 +107,16 @@ describe("a Pi session's goal draft (C8.23), as the page stands", () => {
   // Read say hera's reason as she sent it. The day's line counts his answer as his, and a Confirm that came to nothing as nothing.
   it("readsOnceItIsClosedAsHeraClosedItAndCountsOnlyAnAnswerThatWasOne", () => {
     const at = "2026-11-07T22:19:09.000Z";
-    const done: [string, string, string][] = [["1", "goal_created", "\u2713 Goal created"], ["1", "goal_changed", "\u2713 Goal changed"],
-      ["2", "draft_kept", "\u2713 Draft kept for refining"], ["3", "draft_discarded", "\u2713 Draft discarded"]];
-    for (const [choice, code, receipt] of done) {
-      const reason = "Answered " + choice + " \u00B7 9 s";
-      const closed = draft("goal", { stream: null, state: "answered", reason: { code: "answered", text: reason, at }, answer: answered(choice, "recorded", code, receipt) });
+    // hera's line names the row by its key, and the three keys mean three different things: the bar and the row of Read name it by the dialog's own label, said
+    // as the strip says an option (cut at a word past 28 characters), with her time after it.
+    const done: [string, string, string, string][] = [["1", "goal_created", "\u2713 Goal created", "Confirm \u2014 create this goal\u2026"],
+      ["1", "goal_changed", "\u2713 Goal changed", "Confirm \u2014 create this goal\u2026"], ["2", "draft_kept", "\u2713 Draft kept for refining", "Continue chatting \u2014 keep\u2026"],
+      ["3", "draft_discarded", "\u2713 Draft discarded", "Cancel \u2014 discard this draft"]];
+    for (const [choice, code, receipt, said] of done) {
+      const closed = draft("goal", { stream: null, state: "answered", reason: { code: "answered", text: "Answered " + choice + " \u00B7 9 s", at },
+        answer: answered(choice, "recorded", code, receipt) });
       const screen = itemScreen({ item: closed, shownVersion: null, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS });
+      const reason = "Answered: " + said + " \u00B7 9 s";
       expect([screen.bar, historyRow(closed, T0, LA).reason, historyActions(closed)], code).toEqual([{ type: "resolved", line: reason }, reason, []]);
       expect([todayLine([closed], [], T0, LA), recentlyAnswered([closed]).map((one) => one.id)], code)
         .toEqual(["Today: 1 handled \u00B7 1 answered \u00B7 0 elsewhere \u00B7 0 read", [closed.id]]);
