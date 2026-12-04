@@ -190,8 +190,8 @@ export interface ChatScreenProps {
   over: (state: JsonValue) => void;
   // The way back: the browser's own Back, or the stream where this entry is the page's first.
   onBack: () => void;
-  // Goes on from the chat, through the pass the item's screen walks.
-  onNext: () => void;
+  // Goes on from the chat, through the pass the item's screen walks; with `late`, once hera has answered a write of his and not in the turn of his press.
+  onNext: (late?: boolean) => void;
   // Opens the pane of the chat's session, pushed over the chat; null for a chat with no pane session.
   onPane: (() => void) | null;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector, for the chat's bar; nothing elsewhere.
@@ -517,6 +517,16 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     if (goesOn(page.current.state) === "back") page.current.onBack();
     else page.current.onNext();
   };
+  // The same going on once hera has answered his Send and next, some time after his press: what comes then was brought
+  // by her word and by no press of his at that moment. The pass is told so (`onNext`'s `late`), and where it ends
+  // there, in one column, the list that comes holds its rows for the rest time, as one that came by itself
+  // (stream/stillness.ts, `cameUnasked`; the lead's ruling of 2026-12-03). His Done for now, Not a question and
+  // Next go on in the turn of his press (`goOn`), and a list that comes keeps its settle time. The way back, here and
+  // after an Undo, leads to the item's page beneath this chat and to no list (`goesOn`; the session's `undoInChat`).
+  const goOnLate = (): void => {
+    if (goesOn(page.current.state) === "back") page.current.onBack();
+    else page.current.onNext(true);
+  };
   // Send, and send and next: what the list had drawn is taken first, and the
   // write is begun through the bottom's record, inside the act. After the
   // second the screen goes on where the model says so.
@@ -528,7 +538,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const sendAndNext = atTap(drawn, (tap) => {
     if (model === null) return;
     toEnd();
-    void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOn));
+    void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOnLate));
   });
   // A chip of the chat's own, and a quick reply of John's: the word goes as his message, with what the list had drawn at the tap.
   const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {
