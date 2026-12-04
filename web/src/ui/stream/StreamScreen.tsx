@@ -922,7 +922,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       {/* The room the list holds at its foot, of no height until a row he dealt with leaves a scrolled list (look/extent.ts). It has a key: a
           `div` without one takes the place of any other such among its siblings, and the room made anew would hold nothing. */}
       <div key="held" class="stream-held" />
-      {reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}
+      {reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} onLateClose={() => writes.still.cameUnasked(now())} />}
     </div>
   );
 }

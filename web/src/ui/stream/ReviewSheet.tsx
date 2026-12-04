@@ -74,18 +74,26 @@ export interface ReviewSheetProps {
   // Each waiting answer's line, by its item's id: the device's marks' `reviewLines`.
   lines: ReadonlyMap<string, string>;
   onClose: () => void;
+  // The sheet is about to close itself by hera's word, once she has answered the Send of the last answer, some time after his press: said
+  // before `onClose` is asked for, so that the list it uncovers holds its rows as one that came by no press of his (stream/stillness.ts).
+  onLateClose?: () => void;
 }
 
-export function ReviewSheet({ flow, lines, onClose }: ReviewSheetProps): VNode {
+export function ReviewSheet({ flow, lines, onClose, onLateClose }: ReviewSheetProps): VNode {
   const dialog = useRef<HTMLDialogElement>(null);
   useModal(dialog, onClose);
-  // The newest `onClose`, which the review asks once nothing is left in it.
+  // The newest `onClose`, which the review asks once nothing is left in it; and the newest `onLateClose`, told first where that close follows hera's answer.
   const close = useRef(onClose);
   close.current = onClose;
+  const late = useRef(onLateClose);
+  late.current = onLateClose;
   const review = useMemo(() => new Review({
     flow, setTimeout: (fn, ms) => window.setTimeout(fn, ms), clearTimeout: (id) => {
       if (typeof id === "number") window.clearTimeout(id);
-    }, onEmpty: () => close.current(),
+    }, onEmpty: (byHera) => {
+      if (byHera) late.current?.();
+      close.current();
+    },
   }), [flow]);
   // As it opens it lists what there is; and a sheet that goes draws nothing more, leaves no timer and closes nothing.
   useEffect(() => {

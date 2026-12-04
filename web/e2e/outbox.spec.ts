@@ -33,7 +33,7 @@ import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answeredLongAgo, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  answeredLongAgo, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
   question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -578,4 +578,97 @@ test("aLateReadingClosesNothing", async ({ fresh, guard, browserName }) => {
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   takeCutLines(guard);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// The review that closes itself by hera's word (the lead's ruling of 2026-12-03, for a list that comes under his
+// finger by no press of his at that moment). The Send of the last answer under the review waits for hera, the whole
+// sheet waiting with it, and once she has answered the sheet closes itself: the list stands where the sheet's Send
+// was pressed, some time after his press. The list's settle time alone held its rows then, 300 ms for a tap. It
+// holds every row now for the rest time, 600 ms from the close (REST_MS of src/core/stream/stillness.ts,
+// `cameUnasked`), as it holds a list that an item's page gives way to by itself: a tap, or a click, at a row's
+// answer inside that time finds it drawn waiting and sends nothing, and one after it answers the row. Here the
+// Send's POST is held back on its way to hera for a second and a half, so that the close is hers and not his press's.
+test("theListAReviewUncoversByHerasWordTakesNoPressForTheRestTime", async ({ fresh, guard }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  const REST_MS = 600;
+  const finger = info.project.name.endsWith("-phone");
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page } = await pairIn(fresh, uniqueName("uncovers"));
+  const seen = watch(fresh);
+  const review = page.getByTestId("review-row"), sheet = page.getByTestId("review-sheet"), entries = sheet.getByTestId("review-entry");
+  const press = (x: number, y: number): Promise<void> => (finger ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+
+  openForm("dev-menu");
+  // A routine poll of another session's, which stands in the list when the review closes.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Is this the row under his finger when the review closes?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await open(page, menu);
+  const old = await answeredLongAgo(page, "1");
+  await backToTheStream(page);
+  await goOnline(page);
+  await expect(review).toHaveText("Not sent (1) \u00B7 Review");
+  await review.click();
+  await expect(entries).toHaveCount(1);
+  const send = entries.getByTestId("review-send");
+  await expect(send, "the sheet waits no more after its opening").toBeEnabled();
+  // In the page: each press as it comes down, with its time and the row and control under it.
+  await page.evaluate(() => {
+    const kept: [number, string][] = [];
+    Reflect.set(window, "__uncovered", kept);
+    window.addEventListener("pointerdown", (event) => {
+      const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button") ?? null, row = control?.closest('[data-testid="row"]') ?? null;
+      kept.push([performance.now(), (row?.getAttribute("data-item") ?? "no row") + " " + (control?.getAttribute("data-action") ?? control?.getAttribute("data-testid") ?? "no control") + (control !== null && control.disabled ? " disabled" : "")]);
+    }, { capture: true });
+  });
+
+  // Send, its POST held back: the sheet stands, waiting, for as long.
+  const held = await holdBack(page, "POST", "/answer");
+  let closed: Promise<{ at: number; x: number; y: number } | null>;
+  try {
+    await send.click();
+    await held.asked;
+    await page.waitForTimeout(1_500);
+    await expect(sheet, "the sheet stands while its Send is out").toBeVisible();
+    // The first frame without the sheet: when, and where the poll's first answer stands.
+    closed = page.evaluate((id) => new Promise<{ at: number; x: number; y: number } | null>((done) => {
+      const began = performance.now();
+      const read = (): void => {
+        const box = document.querySelector('[data-testid="row"][data-item="' + id + '"] [data-action="answer:A"]')?.getBoundingClientRect() ?? null;
+        if (document.querySelector('[data-testid="review-sheet"]') === null && box !== null && box.width > 0) done({ at: performance.now(), x: box.left + box.width / 2, y: box.top + box.height / 2 });
+        else if (performance.now() - began > 30_000) done(null);
+        else requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }), asked);
+  } finally {
+    await held.release();
+  }
+  const came = await closed;
+  if (came === null) throw new Error("the review stood 30 s after its Send was let go");
+  // A press at the poll's first answer inside the rest time, and one after it.
+  await page.waitForTimeout(REST_MS - 190);
+  await press(came.x, came.y);
+  await page.waitForTimeout(250);
+  await press(came.x, came.y);
+  await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const taps = (await page.evaluate(() => Reflect.get(window, "__uncovered") as [number, string][])).slice(-2).map(([at, what]) => [Math.round(at - came.at), what] as const);
+  const early = taps[0] ?? [0, ""], late = taps[1] ?? [0, ""];
+  test.skip(early[0] >= REST_MS - 40, "the first press came " + String(early[0]) + " ms after the review closed: this machine cannot press inside the rest time now");
+  // Past the list's settle time and inside the rest time: the press finds the answer waiting.
+  expect(early[0], "the first press's time after the review closed").toBeGreaterThanOrEqual(LIST_SETTLE_MS);
+  expect(early[1], "what a press " + String(early[0]) + " ms after the review closed landed on").toBe(asked + " answer:A disabled");
+  expect(late[0], "the second press's time after the review closed").toBeGreaterThanOrEqual(REST_MS);
+  expect(late[1], "what a press " + String(late[0]) + " ms after the review closed landed on").toBe(asked + " answer:A");
+  // hera was sent two answers over the whole test: the one under the review, and the poll's, once.
+  expect(seen.bodies("POST", "/answer")).toEqual([
+    expect.objectContaining({ answer_id: member(old, "id"), choice: "1", outbox: true }),
+    expect.objectContaining({ choice: "A" }),
+  ]);
+  await expect(review).toHaveCount(0);
+  takeCutLines(guard);
 });

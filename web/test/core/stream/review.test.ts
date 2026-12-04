@@ -36,6 +36,8 @@ function bench(held: OutboxEntry[]) {
   const outbox = [...held];
   const calls: string[] = [], states: ReviewState[] = [];
   let closed = 0;
+  // Each close as the review asked for it: whether it followed hera's answer to a Send (`late`).
+  const lates: boolean[] = [];
   const gates: { send: Gate<FlowResult> | null; discard: Gate<void> | null; review: Gate<OutboxEntry[]> | null } = { send: null, discard: null, review: null };
   const review = new Review({
     flow: {
@@ -53,8 +55,9 @@ function bench(held: OutboxEntry[]) {
       },
     },
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
-    onEmpty: () => {
+    onEmpty: (late) => {
       closed += 1;
+      lates.push(late);
     },
   });
   review.state.subscribe((state) => states.push(state));
@@ -62,7 +65,7 @@ function bench(held: OutboxEntry[]) {
   const leave = (id: string): void => {
     outbox.splice(outbox.findIndex((one) => one.id === id), 1);
   };
-  return { clock, review, calls, states, gates, leave, closed: () => closed, ids: () => review.state.get().entries.map((one) => one.id) };
+  return { clock, review, calls, states, gates, leave, closed: () => closed, lates, ids: () => review.state.get().entries.map((one) => one.id) };
 }
 
 // A review opened on `held`, its first listing settled.
@@ -199,6 +202,19 @@ describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", 
     b.leave(FIRST);
     await b.review.discard(FIRST);
     expect([b.ids(), b.closed(), b.review.state.get().waiting]).toEqual([[], 1, true]);
+    // A Discard asks nothing of the network, and its close comes in the turn of his press: it is not late. A Send waits for hera's answer, and
+    // the sheet closes by her word, some time after his press: the close says so, for the list it uncovers to hold its rows as one that came by
+    // no press of his (stream/stillness.ts, `cameUnasked`; the lead's ruling of 2026-12-03).
+    expect(b.lates).toEqual([false]);
+    const sent = await opened([entry(FIRST, POLL)]);
+    sent.gates.send = gate<FlowResult>();
+    const sending = sent.review.send(FIRST);
+    await settle();
+    expect(sent.closed()).toBe(0);
+    sent.leave(FIRST);
+    sent.gates.send.resolve({ type: "held", holdId: "h" });
+    await sending;
+    expect([sent.ids(), sent.closed(), sent.lates]).toEqual([[], 1, [true]]);
     // N4: the sheet was closed while its act was out, and the filter or a row's menu opened since: the late reading closes nothing, and draws nothing.
     const late = await opened([entry(FIRST, POLL)]);
     late.gates.send = gate<FlowResult>();

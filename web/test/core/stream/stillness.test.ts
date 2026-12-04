@@ -679,6 +679,20 @@ describe("the list's stillness after its own rows move (U13)", () => {
     list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
     list.pass(LIST_SETTLE_MS);
     expect([list.still.holds(list.now), tap(list, SECOND)]).toEqual([false, true]);
+    // A list that is drawn already, which a sheet over it uncovers by hera's word (the review of the answers not sent, closed once she has
+    // answered its last Send): the hold runs from that close, on every row, and for the rest time.
+    const under = came(false);
+    under.pass(5_000);
+    under.draw();
+    expect([under.still.holds(under.now), tap(under, POLL), under.takes(THIRD, KEY)]).toEqual([false, true, true]);
+    under.still.cameUnasked(under.now);
+    under.draw();
+    for (const [ms, taken] of [[0, false], [384, false], [REST_MS - 1, false], [REST_MS, true]] as const) {
+      const at = under.now;
+      under.pass(ms);
+      expect([under.waiting(SECOND), tap(under, SECOND), under.takes(THIRD, KEY)], String(ms)).toEqual([!taken, taken, taken]);
+      under.now = at;
+    }
     // A clock set back holds the list no longer than the rest time from where it now reads.
     const back = came(true);
     back.pass(-60_000);

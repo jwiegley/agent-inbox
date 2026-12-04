@@ -3952,7 +3952,12 @@ number of its own:
   `ReturnPlace`). Measured on a phone before it: a tap 384 ms after such a
   list's first frame answered the row that stood where he had pressed. The
   list his own press brings, his Back or his answer to a pass's last item,
-  keeps its settle time (J139; `e2e/still.spec.ts` holds both).
+  keeps its settle time (J139; `e2e/still.spec.ts` holds both). The list
+  that the review of the answers not sent uncovers is held the same way
+  where the sheet closes itself by hera's word, once she has answered the
+  Send of its last answer (`Review`'s `onEmpty`, late; `e2e/outbox.spec.ts`):
+  before, a tap 414 ms after such a close found a row's answer live. A
+  Discard asks nothing of the network, and the close after it is his press's.
 - **The focus a stream key needs.** A digit, Y, N and E write from the
   stream only while the focus is inside the selected row and that row is
   within the scroller's box; otherwise the key selects the row and writes

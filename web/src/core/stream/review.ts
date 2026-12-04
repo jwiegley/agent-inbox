@@ -37,12 +37,17 @@ import type { OutboxEntry } from "../store/outbox";
 export interface ReviewState { entries: readonly OutboxEntry[]; waiting: boolean; line: string | null }
 
 // What the review asks for: the flow of the pairing in force, the browser's
-// timers, and the sheet's close, asked once nothing is left to review.
+// timers, and the sheet's close, asked once nothing is left to review. The
+// close is told whether it is `late`: the last act was a Send, which waited
+// for hera's answer, and so the sheet goes by her word, some time after his
+// press, and not in the turn of it as after a Discard, which asks nothing
+// of the network. What the sheet uncovers then came under his finger by no
+// press of his at that moment (stream/stillness.ts, `cameUnasked`).
 export interface ReviewDeps {
   flow: Pick<AnswerFlow, "review" | "sendReviewed" | "discardReviewed">;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
-  onEmpty: () => void;
+  onEmpty: (late: boolean) => void;
 }
 
 // The line of what a Send came to: none where hera took the answer.
@@ -69,13 +74,13 @@ export class Review {
   // settles. An outbox with nothing to review closes nothing here: the sheet
   // was asked for.
   open(): Promise<void> {
-    return this.#during(null, false);
+    return this.#during(null, null);
   }
 
   // John's Send on the answer `id`: it goes as an outbox answer goes, and
   // what that came to, where it is not hera's taking it, is the sheet's line.
   send(id: string): Promise<void> {
-    return this.#during(async () => outcome(await this.#deps.flow.sendReviewed(id)), true);
+    return this.#during(async () => outcome(await this.#deps.flow.sendReviewed(id)), "late");
   }
 
   // John's Discard on the answer `id`: it leaves the outbox unsent, and the line stays as it stands.
@@ -83,7 +88,7 @@ export class Review {
     return this.#during(async () => {
       await this.#deps.flow.discardReviewed(id);
       return this.state.get().line;
-    }, true);
+    }, "atOnce");
   }
 
   // The sheet went: nothing more is drawn, no timer is left, and nothing is closed.
@@ -95,8 +100,10 @@ export class Review {
   // One act, or with none the first listing. The sheet waits from before
   // anything is asked of the flow; the outbox is read once the act is over,
   // whatever it came to; the list read, the line and the wait are set in one
-  // change; and the wait ends SETTLE_MS after it. It never rejects.
-  async #during(act: (() => Promise<string | null>) | null, closeWhenEmpty: boolean): Promise<void> {
+  // change; and the wait ends SETTLE_MS after it. It never rejects. With
+  // `closes`, an act of his, the sheet is closed where nothing is left, and
+  // the close is told whether hera was waited for (`late`).
+  async #during(act: (() => Promise<string | null>) | null, closes: "late" | "atOnce" | null): Promise<void> {
     if (this.#gone || this.#acting || (act !== null && this.state.get().waiting)) return;
     this.#acting = true;
     this.#clear();
@@ -120,7 +127,7 @@ export class Review {
       this.#timer = null;
       this.state.set({ ...this.state.get(), waiting: false });
     }, SETTLE_MS) };
-    if (closeWhenEmpty && entries.length === 0) this.#deps.onEmpty();
+    if (closes !== null && entries.length === 0) this.#deps.onEmpty(closes === "late");
   }
 
   #clear(): void {
