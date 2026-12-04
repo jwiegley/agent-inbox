@@ -25,7 +25,7 @@ from agent_inbox.limits import make_kill_switch
 from agent_inbox.readers import claudenative
 from agent_inbox.receipts import GATEWAY_DEVICE, as_write, holds_answer, writer_of
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import REVIEW_ASK, SUBMIT_ANSWERS
+from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed, until
 from tests.test_claude_answer import NAME, Reader
@@ -202,6 +202,15 @@ def test_the_predicate_is_the_shapers_own_review_and_nothing_else():
 
 CANCEL = {"key": "2", "label": "Cancel", "description": None, "recommended": False, "enabled": True,
           "disabled_reason": None}
+CAME_TO_NOTHING = ("cancelled", "dropped", "refused", "uncertain", "not_applied", "unconfirmed", "undelivered")
+
+
+def came_to(state, by="app"):
+    """An answer on an item, `by`, whose receipt stands in `state`."""
+    return {"answer_id": "a-1", "by": by, "device_id": "7c1e2b9a40d3" if by == "app" else None, "via": None,
+            "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW),
+            "hold_id": None, "due_at": None, "decision": None,
+            "receipt": {"state": state, "code": None, "text": None, "at": ts(CTX_NOW)}}
 NEAR = {
     "two options": lambda item: {**item, "options": [*item["options"], CANCEL]},
     "two options, the second disabled": lambda item: {**item, "options": [*item["options"],
@@ -230,7 +239,17 @@ NEAR = {
                      "marked_read")},
     **{f"an item {state} in its run": (lambda state: lambda item: {**item, "state": state})(state)
        for state in ("uncertain", "refused", "not_applied")},
+    # A review whose own answer came to nothing, his or the gateway's: taken back, dropped, refused (as where a
+    # step found the dialog at its review and hera put the item there), unknown or not delivered.
+    **{f"an answer on it that is {state}": (lambda state: lambda item: {**item, "answer": came_to(state)})(state)
+       for state in CAME_TO_NOTHING},
 }
+
+
+def test_a_review_whose_answer_stands_is_still_the_gateways():
+    for state in ("sent", "recorded"):                               # the last question's `chosen` is `sent`
+        assert submit_only({**review(), "answer": came_to(state)}) == "1"
+    assert submit_only({**review(), "answer": None}) == "1"
 
 
 @pytest.mark.parametrize("near", NEAR.values(), ids=NEAR.keys())
@@ -322,22 +341,27 @@ def test_a_review_that_stands_open_is_submitted_at_the_next_tick(tmp_path, monke
         (GATEWAY_DEVICE, "calling"), (GATEWAY_DEVICE, "answered")]
 
 
-def test_a_review_that_shows_other_answers_is_shown_as_it_reads_and_then_submitted(tmp_path, monkeypatch):
+def test_a_review_that_shows_other_answers_than_he_chose_is_left_for_his_eye(tmp_path, monkeypatch):
     ctx, pane = standing(tmp_path, monkeypatch)
     pane.answers[0] = "Red"                                          # changed at the terminal since his taps
     tick(ctx)
-    assert not pane.open
-    assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Red", SIZE["question"]: "Small"}
+    assert pane.open and pane.keys == []                             # the gateway's one look sent no key
     item = get_item(ctx.db, ID)
-    assert item["state"] == "answered" and "1. Which colour for the self-test? **Red**" in item["context"]
-    assert [one["tries"] for one in records(ctx, AUDIT_OP)] == [1, 2]   # the second for the review as it then read
-    # Between the two tries the review was never back in its run: taken again in the write that put it there.
-    assert versions(ctx)[-4:] == [("open", "blocking", True), ("sending", None, True), ("sending", None, True),
-                                  ("answered", None, True)]
+    assert shape(ctx) == OPEN_REVIEW and item["options"][0]["enabled"]
+    assert "1. Which colour for the self-test? **Red**" in item["context"]   # as the dialog reads, for his eye
+    receipt = item["answer"]["receipt"]
+    assert (item["answer"]["by"], receipt["state"], receipt["code"], receipt["text"]) == (
+        "policy", "refused", "not_sent", NATIVE_NOT_SENT["other_step"])
     assert read_forms(ctx.db)[ID] == Progress(3, ("Red", "Small"))
+    assert current_counts(ctx)["unread"] == 1 and submit_only(item) is None
+    tick(ctx); tick(ctx)
+    assert pane.keys == [] and [one["tries"] for one in records(ctx, AUDIT_OP)] == [1]   # and no second try
+    assert tap(ctx, "1") == 202                                      # his own tap on its button submits what he saw
+    assert not pane.open and his_receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Red", SIZE["question"]: "Small"}
 
 
-def test_a_dialog_that_never_reads_the_same_twice_is_tried_no_more_than_the_bound(tmp_path, monkeypatch):
+def test_a_dialog_that_never_reads_the_same_twice_is_looked_at_once(tmp_path, monkeypatch):
     ctx, pane = standing(tmp_path, monkeypatch)
     drawn, colours = pane.shown, iter(["Red", "Blue", "Green"] * 9)
 
@@ -346,12 +370,55 @@ def test_a_dialog_that_never_reads_the_same_twice_is_tried_no_more_than_the_boun
             pane.answers[0] = next(colours)
         return drawn()
     pane.shown = flapping
-    tick(ctx)
+    tick(ctx); tick(ctx); tick(ctx)
     assert pane.open and pane.keys == []                             # no key was ever sent
-    assert [one["tries"] for one in records(ctx, AUDIT_OP)] == list(range(1, TRIES_MOST + 1))
+    assert [one["tries"] for one in records(ctx, AUDIT_OP)] == [1]
     assert shape(ctx) == OPEN_REVIEW and get_item(ctx.db, ID)["options"][0]["enabled"]
+
+
+def test_a_step_of_his_that_finds_the_dialog_at_its_review_leaves_that_review_for_his_eye(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.pick(3); pane.pick(2)                                       # Blue and Large, chosen at the terminal
+    assert pane.tab == len(pane.questions) and shape(ctx)[2]["step"] == 1
+    assert tap(ctx, "2") == 202                                      # his tap on the first question, as he saw it
+    assert pane.keys == [] and pane.open
+    assert (his_receipt(ctx)["state"], his_receipt(ctx)["code"], his_receipt(ctx)["text"]) == (
+        "refused", "not_sent", NATIVE_NOT_SENT["other_step"])
+    item = get_item(ctx.db, ID)
+    assert shape(ctx) == OPEN_REVIEW and item["options"][0]["enabled"]   # hera put the item at the review,
+    assert item["context"].endswith("**Blue**\n2. Which size for the self-test? **Large**")   # which he did not choose
+    assert (item["answer"]["by"], item["answer"]["receipt"]["state"]) == ("app", "refused")
+    assert submit_only(item) is None and records(ctx, AUDIT_OP) == [] and ctx.ha_tasks == {}
+    assert current_counts(ctx) == {**current_counts(ctx), "unread": 1, "questions": 1}
     tick(ctx); tick(ctx)
-    assert len(records(ctx, AUDIT_OP)) == TRIES_MOST and pane.keys == []
+    assert pane.keys == [] and shape(ctx) == OPEN_REVIEW and records(ctx, AUDIT_OP) == []
+    assert tap(ctx, "1") == 202                                      # the button is his
+    assert not pane.open and his_receipt(ctx)["state"] == "recorded"
+
+
+# The second guard: what was tried is kept, whatever the item's answer says.
+
+def test_a_review_that_reads_as_one_tried_before_is_not_taken_again_and_no_call_past_the_bound(tmp_path):
+    ctx = make_ctx(tmp_path)
+
+    def take(item):
+        async def go():
+            with txn(ctx.db):
+                return ownsubmit.take(ctx, item, ctx.clock.now())
+        return run(go())
+
+    def reading(colour):
+        item = review()
+        return {**item, "context": item["context"].replace("**Green**", f"**{colour}**")}
+    first = take(reading("Green"))
+    assert (first["state"], first["stream"], first["answer"]["by"]) == ("sending", None, "policy")
+    assert take(reading("Green")) is None                            # as it read before: once
+    assert take(reading("Red")) is not None and take(reading("Red")) is None
+    assert take(reading("Blue")) is not None
+    assert take(reading("Teal")) is None                             # the call's tries are spent
+    assert [one["tries"] for one in records(ctx, AUDIT_OP)] == list(range(1, TRIES_MOST + 1))
+    other = {**reading("Green"), "id": "page:" + "0" * 32}
+    assert take(other) is not None                                   # another call's review is its own
 
 
 # A delivery that fails: an ordinary question, with its button.
