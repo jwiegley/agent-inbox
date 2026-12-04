@@ -93,11 +93,13 @@ from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
+from agent_inbox.readers.wardenheld import WardenHeld
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import native_id, shape_pi_ask
+from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
 
@@ -150,9 +152,11 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     """The item of the call `asked` of `session`: a Claude session's `AskUserQuestion` call by its own shaper
     (C8.14), a Pi session's `ask_user` call by its own (C8.13), and its goal draft's call, whose dialog the
     reader saw whole, by that one's (C8.23); a Claude session's rate-limit options menu by its own (C8.24); a
-    call of several questions at the step that `progress` says (C8.18)."""
+    call that pi-warden held in a Pi session, and that waits on the user's reply, by its own
+    (`shape.wardenhold`); a call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
         shape_limit_menu if isinstance(asked, claudenative.LimitAsked) else \
+        shape_warden_hold if isinstance(asked, WardenHeld) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else shape_pi_ask
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
 
@@ -372,6 +376,14 @@ class NativeAsks:
             return None
         item_id = native_id(session_id, reading.asked.call_id)
         return None if self._over(item_id) else (item_id, at)
+
+    def _warden_holds(self, session_id: object) -> bool:
+        """Whether this tick's reading of the session shows a call that pi-warden held waiting on the user
+        (`readers.wardenheld`): a question with no box, which the agent asked in its own words, so that the
+        session's chat holds the same question whatever brought its newest message there
+        (`currency.Currency._under_question`)."""
+        reading, _ = self._native.get(session_id, (None, 0.0))
+        return reading is not None and reading.state == "pending" and isinstance(reading.asked, WardenHeld)
 
     def _over(self, item_id: str) -> bool:
         """Whether the call of the item `item_id` is over because its session was seen halted (the module's "A

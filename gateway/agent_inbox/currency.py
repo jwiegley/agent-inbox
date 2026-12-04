@@ -446,9 +446,16 @@ class Currency:
         chat that would enter or come back (`entering`) is kept out for longer, so that it does not show between
         two rows of one box: also while a question of the session stood under QUESTION_QUIET_S ago; and while the
         reader of Pi's files shows a call of the session pending, whose item a card's leaving is about to
-        bring."""
+        bring.
+
+        And every chat of a session whose reading shows a call that pi-warden held waiting on the user
+        (`piasks.NativeAsks._warden_holds`): there the agent's question is its own prose, the newest message of
+        the chat whatever brought it there, the reply to a message that John sent from the Inbox among it, and
+        the hold's item is that question's one row."""
         session_id = chat["chat"]["session_id"]
-        if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)):
+        held = getattr(self, "_warden_holds", None)  # the engine's other mixin's (`piasks.NativeAsks`)
+        if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)
+                                      or (held is not None and held(session_id))):
             return False
         if session_id in self._questions_now:
             return True
