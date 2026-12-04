@@ -268,6 +268,11 @@ export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "cal
   channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: unknown) => void; onFault?: (error: unknown) => void;
   checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void;
+  // A time of hera's on the device's clock, as the engine measured the two
+  // (net/herasClock.ts): handed to the flow and to each chat's model, which
+  // read a hold's end and a sync's time through it. Left out, hera's times
+  // are taken as the device's own.
+  onDevice?: (herasMs: number) => number;
   // Whether the Positron text of every row the page draws is asked for, the
   // stream's and the History's, as a sync or a page brings their items:
   // what the page does. With false only the stream's rows on screen are
@@ -454,6 +459,8 @@ export class InboxSession {
   readonly #now: () => number;
   readonly #deviceId: string;
   readonly #timeZone: string;
+  // A time of hera's on the device's clock (SessionDeps' `onDevice`), for the chats' models.
+  readonly #onDevice: ((herasMs: number) => number) | undefined;
   readonly #setTimeout: (fn: () => void, ms: number) => unknown;
   // Whether every drawn row's text is asked for as its item comes, and not the rows on screen at the tick alone (SessionDeps).
   readonly #rowsAtOnce: boolean;
@@ -546,6 +553,7 @@ export class InboxSession {
     this.#now = () => now();
     this.#deviceId = deps.deviceId;
     this.#timeZone = deps.timeZone;
+    this.#onDevice = deps.onDevice;
     // The page's timers refuse to run as members of another object: each is called by its own name.
     const { sleep, setTimeout, clearTimeout, onFault } = deps;
     this.sleep = (ms, signal) => sleep(ms, signal);
@@ -582,7 +590,7 @@ export class InboxSession {
       offline: () => this.#state !== "live",
       // But a press made while the engine is on its way to hera, as in a document's first moments, waits for it to say where it stands (arrival.ts).
       arriving: () => this.#arrival.wait(),
-      now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
+      now: this.#now, onDevice: deps.onDevice, timeZone: deps.timeZone, deviceId: deps.deviceId,
       onUndo: (answerId, target) => this.#undoTold(answerId, target),
       onItemChanged: (itemId) => this.#tellChanged(itemId),
       onFault: this.#fault,
@@ -969,7 +977,7 @@ export class InboxSession {
       offline: () => this.#state !== "live",
       offlineLine: () => this.offlineLine(),
       mayShowPositronText: () => this.#mayHoldText(),
-      now: this.#now, timeZone: this.#timeZone,
+      now: this.#now, timeZone: this.#timeZone, onDevice: this.#onDevice,
       inputNoted: () => this.inputNoted(),
       setTimeout: this.#setTimeout, clearTimeout: this.#clearTimeout,
       standing: this.#standing,

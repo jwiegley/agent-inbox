@@ -235,6 +235,9 @@ export interface ChatDeps {
   offlineLine: () => string;
   mayShowPositronText: () => boolean;
   now: () => number; timeZone: string; newId?: () => string; inputNoted?: () => void;
+  // A time of hera's on the device's clock, as the engine measured the two (net/herasClock.ts): a hold's `due_at` is read through it before it is
+  // compared with `now` (`pendingHolds`). Left out, her times are taken as the device's own.
+  onDevice?: (herasMs: number) => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
   // The session's record of the refusals that do not end by themselves
@@ -649,7 +652,7 @@ export class ChatModel {
   // How many of John's messages this model sent are on their way or still in
   // their hold, as far as the model knows: from the tap that sends one until
   // its Undo ran, hera's list shows it sent on or refused, or its hold's
-  // `due_at` has passed by the page's clock. Whoever keeps the model keeps
+  // `due_at` has passed, as the page's clock reads hera's (`onDevice`). Whoever keeps the model keeps
   // it while this is above 0, so that an Undo still reaches its composer.
   get pendingHolds(): number {
     const now = this.#deps.now();
@@ -1360,8 +1363,9 @@ export class ChatModel {
   // hera keeps no longer is not pending.
   #accepted(message: Outgoing, hold: HoldAccepted): void {
     this.#echoes.set(message.id, this.#echoOf(message, hold));
-    const due = hold.due_at === null ? null : parseWireTime(hold.due_at);
-    if (due !== null) this.#holds.set(message.id, due);
+    // The hold's end by the device's clock, with which `pendingHolds` compares it.
+    const due = hold.due_at === null ? null : parseWireTime(hold.due_at), onDevice = this.#deps.onDevice;
+    if (due !== null) this.#holds.set(message.id, onDevice === undefined ? due : onDevice(due));
     this.#left(message);
     this.#relist();
     this.#deps.flow.track(hold, this.#chat, () => this.#undone(message));

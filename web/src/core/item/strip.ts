@@ -18,9 +18,10 @@ export interface Strip {
   tone: StripTone;
   // What the write is to: an item or chat id, or, once hera has accepted it, the 202's `target` (C3.1).
   target: string;
-  // When the strip goes, in milliseconds since the epoch: a held write's
-  // `due_at`, or OUTCOME_MS after an outcome or a refusal. Null while hera
-  // has not yet said when a hold ends.
+  // When the strip goes, in milliseconds since the epoch by the device's
+  // clock: a held write's `due_at` as that clock will read it (the flow's
+  // `#heras`; net/herasClock.ts), or OUTCOME_MS after an outcome or a
+  // refusal. Null while hera has not yet said when a hold ends.
   untilMs: number | null;
   // The hold the strip's Undo undoes, the 202's `hold_id` (C3.1), so that a
   // screen finds what the Undo stands for by it, as a chat finds the message

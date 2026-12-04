@@ -337,9 +337,16 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // back that asked ends there, with nothing of that chat sent or stored;
 // `channel` is this tab's port on the channel between the browser's tabs, on
 // which an Undo's text put back here is told to the other windows and theirs
-// is heard: a flow given none tells no one and hears nothing.
+// is heard: a flow given none tells no one and hears nothing. `onDevice`
+// puts a time of hera's on the device's clock, as the engine measured the
+// two (net/herasClock.ts): every time of hers that the flow compares with
+// `now`, a hold's `due_at` and a sync's `server_time`, is read through it
+// (`#heras`), so that a device whose clock is off hera's times its Undo and
+// its strip by her hold all the same. Left out, her times are taken as the
+// device's own, as they were before the page measured.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
-  offline: () => boolean; arriving?: () => Promise<void> | null; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
+  offline: () => boolean; arriving?: () => Promise<void> | null; now: () => number; onDevice?: (herasMs: number) => number; timeZone: string;
+  deviceId: string | null; newId?: () => string;
   onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void;
   heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort }
 
@@ -355,7 +362,10 @@ const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confi
 // How long after an answer's request began a sync must have been served for
 // its item, shown without that answer, to say hera never took it: a sync
 // served sooner may come before hera took a slow request. The bound compares
-// hera's `server_time` with the request's start by the device's clock.
+// hera's `server_time`, put on the device's clock (`#heras`), with the
+// request's start by that clock: on a device whose clock is behind hera's
+// the bound would else be shorter by as much, and an answer that hera was
+// still taking would read as one she never took.
 //
 // And how long a write with no `due_at` to go by, one whose 202 has not come
 // or never will, stays in its window by the device's clock alone
@@ -555,7 +565,7 @@ class TrackedWrite {
   // steward question's More and Drop, of which the Drop marks its item
   // besides; null for every other write. A Digest keeps its own `steward`.
   again: string | null = null;
-  // hera's hold and its end, once the 202 is back.
+  // hera's hold and its end, once the 202 is back: the end as the device's clock will read it (`#heras`).
   holdId: string | null = null;
   dueAtMs: number | null = null;
   // For an answer in the outbox: its id there, and until when Undo takes it back.
@@ -1834,7 +1844,7 @@ export class AnswerFlow {
   // second time when its receipt moves on: the strip shows that receipt's
   // text for 2 s, unless a newer write's Undo strip is live.
   itemsChanged(items: readonly Item[], serverTime: string | null): void {
-    const serverMs = serverTime === null ? null : parseWireTime(serverTime);
+    const serverMs = this.#heras(serverTime);
     this.#changing(() => {
       for (const item of items) {
         for (const write of [...this.#writes])
@@ -1844,7 +1854,7 @@ export class AnswerFlow {
         const answerId = answer.answer_id, holdId = answer.hold_id;
         if (answerId === null) continue;
         if (holdId !== null) {
-          const dueAtMs = answer.due_at === null ? null : parseWireTime(answer.due_at);
+          const dueAtMs = this.#heras(answer.due_at);
           for (const write of this.#writes)
             if (write.mayBeHeldUnseen && write.byReceipt && write.marks.includes(item.id) && write.answerId === answerId) write.heldBeforeReply = { holdId, dueAtMs };
         }
@@ -1909,7 +1919,7 @@ export class AnswerFlow {
   // Reply and a held Chat are dropped by what their item says, never by
   // their holds.
   holdsChanged(holds: readonly Hold[], serverTime: string | null): void {
-    const serverMs = serverTime === null ? null : parseWireTime(serverTime);
+    const serverMs = this.#heras(serverTime);
     const deviceId = this.#deps.deviceId;
     this.#changing(() => {
       for (const hold of holds) {
@@ -1918,7 +1928,7 @@ export class AnswerFlow {
           this.#ended(own, hold);
         } else if (hold.state === "held") {
           if (this.#ownHolds.has(hold.hold_id)) continue;
-          const dueAtMs = parseWireTime(hold.due_at), nowMs = this.#deps.now();
+          const dueAtMs = this.#heras(hold.due_at), nowMs = this.#deps.now();
           const waiting = this.#writes.find((write) => write.holdUnknown && write.inWindow(nowMs) && write.places(hold, deviceId));
           if (waiting !== undefined) this.#takeHold(waiting, hold.hold_id, dueAtMs);
           else for (const write of this.#writes) if (write.mayBeHeldUnseen && write.places(hold, deviceId)) write.heldBeforeReply = { holdId: hold.hold_id, dueAtMs };
@@ -2441,7 +2451,7 @@ export class AnswerFlow {
   // to undo; any other is asked to be dropped, and hera's answer says whether
   // it was, or why not.
   #accept(write: TrackedWrite, accepted: HoldAccepted): boolean {
-    const dueAtMs = accepted.due_at === null ? null : parseWireTime(accepted.due_at);
+    const dueAtMs = this.#heras(accepted.due_at);
     const receipt = accepted.receipt;
     if (dueAtMs === null) {
       this.#acceptedLongAgo(write, accepted);
@@ -2608,6 +2618,15 @@ export class AnswerFlow {
   // but only where the item carries no answer: one that carries another's,
   // as another window's of this browser, is not John's to answer again, and
   // the write goes with nothing said.
+  // A time of hera's that the flow compares with the device's now, a hold's `due_at` or a sync's `server_time`, on the device's clock (FlowDeps'
+  // `onDevice`): null for none, and for a text that is no wire time. It is the flow's one reading of such a time: what it gives is the device's own
+  // arithmetic from there on, in `inWindow`, in `tick`, in the strip's `untilMs` and its bar.
+  #heras(wireTime: string | null): number | null {
+    const moment = wireTime === null ? null : parseWireTime(wireTime);
+    const onDevice = this.#deps.onDevice;
+    return moment === null || onDevice === undefined ? moment : onDevice(moment);
+  }
+
   #learn(write: TrackedWrite, item: Item, serverMs: number | null): void {
     const answer = item.answer;
     if (answer === null || answer.answer_id !== write.answerId) {
@@ -2617,7 +2636,7 @@ export class AnswerFlow {
       return;
     }
     if (answer.hold_id !== null) {
-      this.#takeHold(write, answer.hold_id, answer.due_at === null ? null : parseWireTime(answer.due_at));
+      this.#takeHold(write, answer.hold_id, this.#heras(answer.due_at));
       return;
     }
     // Past its hold: it can no longer be undone, and its receipt settles it.

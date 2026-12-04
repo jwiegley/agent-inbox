@@ -83,6 +83,7 @@ import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
+import { HerasClock } from "../../../src/core/net/herasClock";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { openDb, requested, wipeRevoked } from "../../../src/core/store/db";
 import type { ChannelPort } from "../../../src/core/ports";
@@ -896,6 +897,43 @@ describe("the plan's own cases", () => {
     model.typed("third");
     await model.send(tap(model));
     expect(model.pendingHolds).toBe(0);
+  });
+
+  // On a device whose clock is off hera's (the lead's word of 2026-12-04; src/core/net/herasClock.ts) the hold's end is hera's `due_at` as the
+  // device's clock will read it (ChatDeps' `onDevice`): the message is pending for the hold's 3 s, whatever the device's clock says of the day.
+  // The device's clock reads T0 here, and hera's reads `aheadMs` less, as one sync page measured.
+  for (const aheadMs of [8_000, 20_000, -8_000]) {
+    it("aMessagesHoldIsOverByHerasClockOnADeviceWhoseClockIsOff: " + aheadMs + " ms ahead", async () => {
+      const heras = new HerasClock();
+      heras.measured(T0, T0, T0 - aheadMs);
+      const model = await open(item("chat-handover"), rawMessagesOf(CHAT), { ...deps, onDevice: (herasMs) => heras.onDevice(herasMs) });
+      // hera took it at her T0 - aheadMs, under a hold of 3 s.
+      f.on("POST", POST, accepted(H, CHAT, { message_id: M, due_at: formatWireTime(T0 - aheadMs + 3000) }));
+      model.typed("first");
+      await model.send(tap(model));
+      expect(model.pendingHolds, "in its hold").toBe(1);
+      await clock.advance(2999);
+      expect(model.pendingHolds, "a millisecond before its end").toBe(1);
+      await clock.advance(1);
+      expect(model.pendingHolds, "at its end").toBe(0);
+    });
+  }
+
+  // As it was, by a model given no measure: on a device 8 s ahead the hold is over as it is taken, and on one 8 s behind it is pending for 11 s.
+  it("aModelGivenNoMeasureTimesTheHoldByTheDevicesClockAsBefore", async () => {
+    const ahead = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, accepted(H, CHAT, { message_id: M, due_at: formatWireTime(T0 - 8_000 + 3000) }));
+    ahead.typed("first");
+    await ahead.send(tap(ahead));
+    expect(ahead.pendingHolds).toBe(0);
+    nextIds = [A];
+    f.on("POST", POST, accepted(G, CHAT, { message_id: A, due_at: formatWireTime(clock.now() + 8_000 + 3000) }));
+    ahead.typed("second");
+    await ahead.send(tap(ahead));
+    await clock.advance(10_999);
+    expect(ahead.pendingHolds).toBe(1);
+    await clock.advance(1);
+    expect(ahead.pendingHolds).toBe(0);
   });
 
   // A model whose screen closed sends nothing; and hera's 202 for a message that was on its way then is still the flow's hold,

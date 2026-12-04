@@ -1262,6 +1262,26 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
   const held = (target: string): Answer => ({ status: 202, json: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: "2026-11-07T22:20:08.000Z", op: "read",
     target, answer_id: null, message_id: null, replayed: false, receipt: null } });
 
+  // hera's clock, which the pairing's engine measures at each sync that reaches her head, is the one its session reads her times through
+  // (src/core/net/herasClock.ts; the lead's word of 2026-12-04). A browser whose clock is 8 s ahead of hera's: her page says 22:19:57 where the
+  // device reads T0, 22:20:05. A hold that she then ends 3 s on by her clock, at 22:20:00, ends 3 s on by the device's, and its Undo is offered
+  // until then; read as the device's own time it was 5 s past as it arrived.
+  it("theSessionReadsAHoldsEndByTheClockItsEngineMeasured", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, serverTime: "2026-11-07T22:19:57.000Z" }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    expect([app.syncState.get().name, session.stream.orderedIds]).toEqual(["live", [POLL]]);
+    f.on("POST", "/v1/items/" + POLL + "/read", { status: 202, json: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: "2026-11-07T22:20:00.000Z",
+      op: "read", target: POLL, answer_id: null, message_id: null, replayed: false, receipt: null } });
+    expect((await session.flow.write({ type: "read" }, new ItemCopies().show(session.stored(POLL)!))).type).toBe("held");
+    expect(session.flow.strip.get()).toMatchObject({ undoable: true, untilMs: T0 + 3000 });
+    session.tick(clock.now());
+    expect(session.flow.strip.get()?.undoable).toBe(true);
+  });
+
   it("theSessionOpensOnTheCacheHearsEachChangeAndClosesWithItsPairing", async () => {
     await pairedAs(DEVICE, await testKey());
     await plantCache(T0 - 60_000);

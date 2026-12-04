@@ -101,9 +101,11 @@ import type { ChatMessage, FleetFrame, Hold, UnreadItemEvent, WireEvent } from "
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
 import type { AuditPage, Counts } from "../wire/sync";
+import { parseWireTime } from "../wire/time";
 import { GatewayError } from "./client";
 import type { GatewayClient } from "./client";
 import { openItems, sync } from "./endpoints";
+import { HerasClock } from "./herasClock";
 import { ReconnectPolicy } from "./reconnect";
 import { decodeFrame, unreadItemOf } from "./sse";
 import type { SseMessage, SseOutput, StreamFrame } from "./sse";
@@ -233,6 +235,11 @@ export interface SyncDeps {
   at?: Stand;
   // The time, in milliseconds since 1970.
   now: () => number;
+  // The measure of hera's clock against the device's that the engine keeps
+  // (herasClock.ts): it measures at each sync page that reaches hera's head.
+  // The owner hands in the one that the session it made before the engine
+  // reads through; left out, the engine keeps one of its own.
+  clock?: HerasClock;
   // Resolves once `ms` have passed; rejects, and leaves nothing behind, when `signal` aborts first.
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   // The stream's own timer, for its 45 s without a byte (stream.ts).
@@ -466,6 +473,8 @@ export class SyncEngine {
   // the engine was made or since the last resync, which replaced whatever
   // they had left stale. Its line is lines.ts's itemsCouldNotBeRead.
   readonly unreadable: Cell<number> = new Cell<number>(0);
+  // hera's clock against the device's, as the head pages measured it (herasClock.ts).
+  readonly clock: HerasClock;
 
   readonly #client: SyncDeps["client"];
   readonly #cache: Cache;
@@ -514,6 +523,7 @@ export class SyncEngine {
     this.#readsAuditMore = deps.auditAfter !== undefined;
     // stream.ts takes each of these out and calls it by its own name.
     this.#streamDeps = { client, now, setTimeout, clearTimeout };
+    this.clock = deps.clock ?? new HerasClock();
     this.connection = new Cell<Connection>({ lastHeardMs: null, lastSyncedMs, refusalLine: null, clockOff: false, fault: null });
   }
 
@@ -808,9 +818,15 @@ export class SyncEngine {
     for (;;) {
       const at = await this.#place();
       const auditAfter = (await this.#fn.auditAfter()).seq;
+      const asked = this.#fn.now();
       const page = await this.#client.call(sync({ after: at.cursor, auditAfter, build: this.#build }), signal);
+      const answered = this.#fn.now();
       this.#verifying = false;
       const atHead = page.next === page.head;
+      // hera's clock at her answer, against the device's at the asking and at the arrival (herasClock.ts): measured before the page is reported, so
+      // that what the report's hearers compare of this page's own times is compared by it.
+      const herasMs = atHead ? parseWireTime(page.server_time) : null;
+      if (herasMs !== null) this.clock.measured(asked, answered, herasMs);
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
       const { items: brought, messages, holds, unreadable } = readEvents(page.events, page.next);
       const { items, superseded: unread } = writesOf(brought);
