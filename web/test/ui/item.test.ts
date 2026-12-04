@@ -535,14 +535,10 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const two = item("c17-poll");
     expect(byTestId(barOf(screenOf({ ...two, options: two.options!.slice(0, 2) }), actions), "bar-options").props["data-style"]).toBe("sideBySide");
     expect(byTestId(barOf(screenOf(two, { size: "large" }), actions), "bar-options").props["data-style"]).toBe("fullWidth");
-    // The escapes: this sample's Reply and Chat are disabled, each under hera's reason.
-    expect(["escape-reply", "escape-chat"].map((id) => [byTestId(drawn, id).props.disabled, byTestId(drawn, id).props.class, textOf(byTestId(drawn, id))])).toEqual([
-      [true, "btn btn--quiet", "Reply"], [true, "btn btn--quiet", "Chat"]]);
-    // The reason the two share is said once, after them both in their row, and each is described by that one line (the owner's word of 2026-11-30).
-    const [why] = withId(drawn, "escape-reason") as [El];
-    expect([withId(drawn, "escape-reason").length, textOf(why), why.props.class]).toEqual([1, "Needs the pane for now", "option-reason item-escapes-reason"]);
-    expect(["escape-reply", "escape-chat"].map((id) => byTestId(drawn, id).props["aria-describedby"])).toEqual([why.props.id, why.props.id]);
-    expect((all(drawn, (el) => el.props.class === "item-escapes")[0]!.children as El[]).at(-1)).toBe(why);
+    // The escapes: this sample's Reply and Chat are disabled by hera, and neither is drawn, nor a line of why (John's word of 2026-12-03, of a
+    // several-questions box: "The "Reply" and "Chat" buttons under the green numbered buttons are not doing anything": a control he cannot
+    // use is not drawn).
+    expect([withId(drawn, "escape-reply").length, withId(drawn, "escape-chat").length, withId(drawn, "escape-reason").length]).toEqual([0, 0, 0]);
     // A live Reply for a typed answer stands alone: the Chat hera greys there, and its reason, are not drawn (John's word of 2026-11-30).
     const typed = barOf(screenOf({ ...two, escapes: { ...two.escapes, reply: { enabled: true, via: "native-text", reason: null },
       chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } } }), actions);

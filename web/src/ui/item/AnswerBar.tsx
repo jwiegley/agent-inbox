@@ -163,7 +163,10 @@ export function sharedEscapeReason(buttons: readonly (EscapeButton | null)[]): s
 function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: Busy; shared?: string | null;
   onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
   const { which, button } = props;
-  if (button === null) return null;
+  // John, 2026-12-03, of a several-questions box whose Reply and Chat hera had disabled ("A typed answer: answer at the
+  // terminal"): "The "Reply" and "Chat" buttons under the green numbered buttons are not doing anything." A control he
+  // cannot use is not drawn (J123's rule, for a control as for a row): no button, and no line under it.
+  if (button === null || !button.enabled) return null;
   // A reason this escape shares with another is said once, after them all: the button is described by that line, and draws none of its own.
   const said = button.reason !== null && button.reason === (props.shared ?? null);
   const id = said ? sharedReasonId(props.itemId) : "escape-reason-" + props.itemId + "-" + which;
@@ -233,7 +236,6 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
             <Escape which="reply" button={bar.reply} itemId={itemId} busy={busy} shared={shared} onPress={actions.reply} />
             <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} shared={shared} onPress={actions.chat} />
             {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
-            {shared !== null && <p class="option-reason item-escapes-reason" id={sharedReasonId(itemId)} data-testid="escape-reason">{shared}</p>}
           </div>
         </div>
       );

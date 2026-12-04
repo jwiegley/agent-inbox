@@ -10,7 +10,7 @@
 // gateway's `health` and `counts` or from the page's own connection; nothing
 // here is counted from rows (C1.1).
 import {
-  answersPaused, clockDiffers, herasAnswerCouldNotBeRead, hm, hostUnreachable, live, notPaired, notificationsDown, notificationsLimited, offline,
+  answersPaused, clockDiffers, herasAnswerCouldNotBeRead, hm, hostUnreachable, hostsUnreachable, live, notPaired, notificationsDown, notificationsLimited, offline,
   pageStoppedOnAnError, scannerSilent, standingAlarms, storeCouldNotBeRead, toCheck, updateReady,
 } from "../lines";
 import type { Connection, FaultKind, SyncState } from "../net/sync";
@@ -120,10 +120,16 @@ export function freshnessSegments(p: {
   if (p.health?.writes?.enabled === false) segments.push({ kind: "answersPaused", text: answersPaused });
   const silent = p.health?.scanner?.silent_s ?? null;
   if (silent !== null && silent >= SCANNER_SILENT_S) segments.push({ kind: "scannerSilent", text: scannerSilent(Math.floor(silent / 60)) });
-  for (const host of p.health?.hosts ?? []) {
-    if (host.reachable) continue;
+  // One host is named, with its age; two or more are counted in one segment (John, 2026-12-03, with nine hosts lost
+  // at once: "why is there a weird "... ... ... ..." at the top of the Inbox pane?": each host's segment had been cut
+  // to its ellipsis). Health names each of them.
+  const lost = (p.health?.hosts ?? []).filter((host) => !host.reachable);
+  if (lost.length === 1) {
+    const [host] = lost as [typeof lost[number]];
     const since = momentOf(host.since);
     segments.push({ kind: "hostUnreachable", text: hostUnreachable(host.host, since === null ? null : ageShort(since, p.nowMs)) });
+  } else if (lost.length > 1) {
+    segments.push({ kind: "hostUnreachable", text: hostsUnreachable(lost.length) });
   }
   const notifier = p.health?.notifier ?? null;
   if (notifier !== null && notifier.state === "down") {

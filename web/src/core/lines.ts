@@ -61,6 +61,11 @@ export function hostUnreachable(host: string, age: string | null): string {
   return age === null ? host + " unreachable" : host + " unreachable " + age;
 }
 
+// The segment for two or more hosts that hera cannot reach, counted where each would have had its own (John's word of 2026-12-03).
+export function hostsUnreachable(n: number): string {
+  return n + " hosts unreachable";
+}
+
 // C10.2: the segment for a notifier that is down. `since` is the {time} of C11.0, and null, when the snapshot gives none, leaves it out.
 export function notificationsDown(since: string | null): string {
   return since === null ? "Notifications down" : "Notifications down since " + since;

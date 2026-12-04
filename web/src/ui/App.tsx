@@ -121,6 +121,8 @@ import { watchViewport } from "./viewport";
 
 // How long the Inbox lists nothing, with nothing of his on its way, before a screen that still stands beside it is cleared (J126).
 const INBOX_ZERO_CLEAR_MS = 1_500;
+// The same for a form's step, which waits for its next one up to 15 s on its own screen first.
+const INBOX_ZERO_FORM_CLEAR_MS = 16_000;
 
 export interface AppProps {
   app: InboxApp;
@@ -615,7 +617,11 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     if (session === null || marksNow === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
     if (!stoodOverRows.current.had) return undefined;
     if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;
-    if (frontId !== null && session.stored(frontId)?.form != null) return undefined;
+    // A form's step waits for its next one on its own screen (screenModel's `#endStep`, 15 s at the most): the screen
+    // is given that long and a second, and is cleared then all the same. It was left alone for good, and a form he
+    // answered from its row while the pane showed it stood there at inbox zero (John, 2026-12-03: "I'm still seeing an
+    // entry on the right even when the Inbox has nothing left in it to click on").
+    const wait = frontId !== null && session.stored(frontId)?.form != null ? INBOX_ZERO_FORM_CLEAR_MS : INBOX_ZERO_CLEAR_MS;
     let timer: ReturnType<typeof setTimeout>;
     const clear = (): void => {
       const at = document.activeElement;
@@ -623,7 +629,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
       if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
       else toStream();
     };
-    timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
+    timer = setTimeout(clear, wait);
     return () => clearTimeout(timer);
   }, [session, marksNow, layout.value, route.value.name, streamListed, frontId]);
   const passCount = walked.value.count;
