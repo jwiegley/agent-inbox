@@ -1,0 +1,176 @@
+"""The executor for a call that pi-warden held in its steer mode (John's word of 2026-12-04): John's answer to the
+item of a hold (`shape.wardenhold`), given as pi-warden itself takes it: ONE message into the session's chat,
+Approve's fixed text, Decline's, or his own words, sent by the direct route that carries his chat messages
+(`executors.conductor.send`, op `warden`). No dialog is open for such a hold, so no key is ever sent to one:
+nothing here types an arrow, a digit, Enter or Escape.
+
+When the answer's hold falls due its applier has set the item `sending` and handed the answer to
+`executors.native`, which hands every answer to a hold's item on to `send_choice`. The send then waits for the
+session's lock, which every executor shares, and under it, once the session is read again in the catalog and
+before anything is typed (`send`'s `before`), in this order, the first failure ending the answer with nothing
+sent:
+
+1. **The answer is still wanted**: the item holds it in `sending` still.
+2. **The session's own record is read afresh** (`executors.native.read_now`), never from what the background
+   reader keeps. The hold must stand there still, the same one by its id: a record that shows it no more, the
+   user having answered at the terminal or the session having gone on, ends the answer as `changed`, the item
+   `Answered at the terminal`; a record that cannot be read sends nothing.
+3. **The hold is the question that the item shows**, as its shaper shapes it now, its ask, its command, its
+   context and its options word for word: he approved what he read.
+4. **The message is one that may be typed**: what the option that he chose says it sends, which must be the
+   shaper's own fixed text of the hold as it is read now (`shape.wardenhold.text_of`); or his own words, where
+   they begin with neither `!` nor `/`, which Pi's composer would run as a command. That last is judged before
+   the lock: such words are never typed, whatever the record says.
+5. **The audit's `calling` record** is written, as before any key of a native answer.
+
+Then the direct route sends the message once, by its own rules, and its own guards refuse it with nothing typed
+while the session works, a question of its own is open, or another writer stands before it. The message is
+never sent again by this executor; an answer that was not sent is John's still, kept and tried again as any
+answer of his that could not be delivered (C8.21).
+
+**The record confirms it.** After a send that typed, the session's record is read until it shows the message
+that followed the hold (`readers.wardenheld.reply_to`): the user's, with the text that was sent, is `recorded`,
+the item `answered`; any other message there, or none within `native.CONFIRM_S`, is `uncertain`, never a
+success. What pi-warden then makes of the reply is the session's to say, in its chat: an approval releases one
+held call when the agent retries it.
+
+| What happened | Receipt | Item |
+|---|---|---|
+| the record shows the message after the hold | `recorded` | `answered` |
+| the hold stood no more, nothing sent | `refused`, `changed` | `resolved_elsewhere`, `Answered at the terminal` |
+| nothing was sent | `refused`, `not_sent`, and why | kept for another try (C8.21) |
+| the message was typed and the record does not confirm it | `uncertain` | `uncertain` |
+
+The audit's records and the settling of an answer whose executor was cut off are `executors.native`'s own; the
+send's row, its record and its reply are the direct route's.
+"""
+import asyncio
+
+from agent_inbox.context import Context
+from agent_inbox.executors import native
+from agent_inbox.executors.conductor import send
+from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN, read_now
+from agent_inbox.logrule import log_event
+from agent_inbox.readers import pinative
+from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.wardenheld import SEND_OP, WardenHeld, reply_to
+from agent_inbox.shape.piask import native_id
+from agent_inbox.shape.wardenhold import SENDS, shape_warden_hold, text_of
+from agent_inbox.vocab import NATIVE_NOT_SENT
+
+COMMANDS = ("!", "/")  # what begins a line that Pi's composer takes for a command, and that is never typed
+_GONE_CODE = "gone"  # `before`'s code for a hold that stands no more
+_SETTLED = "settled"  # and for an answer that something else settled while it waited
+_SENDS = SENDS.format(text="")  # what an option's description says before the message that it sends
+
+
+def _shown(ctx: Context, item: dict, session: Session, asked: WardenHeld) -> bool:
+    """Whether the hold `asked` is the question that `item` shows: its ask, its command, its context and its
+    options, key for key, label for label and description for description, are what its shaper makes of the
+    hold now, and a tap answers it."""
+    fresh = shape_warden_hold(session, asked, positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now())
+    options = [(one["key"], one["label"], one["description"]) for one in item["options"] or ()]
+    return (fresh["marks"]["needs_pane"] is None
+            and (item["ask"], item["command"], item["context"]) == (fresh["ask"], fresh["command"], fresh["context"])
+            and options == [(one["key"], one["label"], one["description"]) for one in fresh["options"]])
+
+
+def _message(item: dict, answer: dict) -> str | None:
+    """The message that `answer` sends: his own words, where the answer carries them and they are no command of
+    Pi's composer; else what the option that he chose says it sends, under its label (`shape.wardenhold.SENDS`),
+    so that what is typed is what he read. None for neither."""
+    words = answer.get("text")
+    if words is not None:
+        return None if not words.strip() or words.lstrip().startswith(COMMANDS) else words
+    said = next((one["description"] for one in item["options"] or () if one["key"] == answer.get("choice")), None)
+    return said[len(_SENDS):] if isinstance(said, str) and said.startswith(_SENDS) and said[len(_SENDS):] else None
+
+
+def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Reading, answer: dict,
+            text: str) -> str | None:
+    """Why the message `text` may not be sent for `answer` by what `reading`, the session's record read now,
+    shows, as `send`'s `before` says it; None where it may (the module's steps 2 to 4)."""
+    if reading.state == "unknown":
+        return "no_record"
+    asked = reading.asked
+    if reading.state != "pending" or not isinstance(asked, WardenHeld) \
+            or native_id(session.id, asked.call_id) != item["id"]:
+        return _GONE_CODE
+    if not _shown(ctx, item, session, asked):
+        return "changed"
+    if answer.get("text") is None and text != text_of(asked, int(answer["choice"])):
+        return "changed"  # an option's message is the shaper's own fixed text of this hold, and no other
+    return None
+
+
+async def _delivered(ctx: Context, session: Session, destination: str | None, call_id: str, text: str) -> bool:
+    """After a send that typed: whether the session's record shows, as the message that followed the hold
+    `call_id`, the user's with the text `text`, within `native.CONFIRM_S`, read every `native.CONFIRM_EVERY_S`,
+    `native.CONFIRM_READS_MOST` times at the most and twice at the least. Any other message there is no."""
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    for read in range(native.CONFIRM_READS_MOST):
+        if read:
+            if read > 1 and loop.time() - began >= native.CONFIRM_S:
+                break
+            await asyncio.sleep(native.CONFIRM_EVERY_S)
+        _, lines = await read_now(ctx, session, destination)
+        said = reply_to((pinative._entry(line) for line in lines), call_id)
+        if said is not None:
+            return said.strip() == text.strip()
+    return False
+
+
+async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, terminal: object,
+                      destination: str | None) -> dict:
+    """Carry `answer`, John's answer to the hold's item `item`, into the chat of the Pi session `session` (the
+    module's docstring), and return the receipt that the answer then has. `terminal` is the native executors'
+    own and is not used: no pane is looked at and no key is sent."""
+    item_id = item["id"]
+    if not native._unsettled(ctx.db, item_id, answer):
+        log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+        return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+    text = _message(item, answer)
+    if text is None:  # no option of the item's, or words that Pi's composer would run: never typed
+        return _stopped(ctx, item_id, answer, "at_terminal", called=False)
+    called = []  # filled once `before` has let the send go on, its `calling` record written
+
+    async def before(current: Session) -> str | None:
+        """`send`'s `before`, under the session's lock: the code that ends the answer with nothing sent, None
+        where the message may go."""
+        if not native._unsettled(ctx.db, item_id, answer):
+            return _SETTLED
+        reading, _ = await read_now(ctx, current, destination)
+        refused = _stands(ctx, item, current, reading, answer, text)
+        if refused is not None:
+            return refused
+        # Settled while the record was read, as the tick settles an answer held past its bound: nothing is typed.
+        if not native._unsettled(ctx.db, item_id, answer):
+            return _SETTLED
+        if not native._calling(ctx, item_id, answer):
+            return "unbegun"
+        called.append(reading.asked.call_id)
+        return None
+
+    sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,
+                      device_id=answer["device_id"], wanted=lambda db: native._unsettled(db, item_id, answer),
+                      before=before)
+    if sent["state"] == "refused" or not called:
+        if sent["code"] == _SETTLED:
+            log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+            return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+        return _stopped(ctx, item_id, answer, sent["code"], called=bool(called))
+    outcome = _ANSWERED if await _delivered(ctx, session, destination, called[0], text) else _UNCERTAIN
+    if outcome != _ANSWERED:
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=None, arrows=0)
+    return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0)
+
+
+def _stopped(ctx: Context, item_id: str, answer: dict, code: str | None, *, called: bool) -> dict:
+    """The outcome of an answer that sent nothing, by the code that stopped it, `before`'s or the direct route's:
+    the hold gone, `changed`; else `not_sent` under that code where the answers' lines know it, and as stopped
+    before any key where they do not."""
+    outcome = _GONE if code == _GONE_CODE else _NOT_SENT
+    why = None if outcome == _GONE else code if code in NATIVE_NOT_SENT else "unbegun"
+    log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=why, arrows=0)
+    return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=0 if called else None)

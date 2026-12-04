@@ -184,6 +184,13 @@ NATIVE_NOT_SENT = {
     # in the box; and pi-ask-user's editor did not open on Enter at the typed answer's row
     "text_left": "Not sent: text may stand in the question's box at the terminal",
     "no_editor": "Not sent: the box did not open its editor for a typed answer",
+    # an answer that is a message into the session's chat, a call that pi-warden held (`executors.wardensteer`):
+    # the direct route's own refusals before it types (C8.6)
+    "working": "Not sent: the session is working",
+    "menu": "Not sent: a question is open in the session",
+    "turn_unsettled": "Not sent: another message to the session is still on its way",
+    "session_stopped": "Not sent: the session is stopped",
+    "session_changed": "Not sent: the session is not as it was listed",
 }
 # C8.23, C11.2: a goal draft's Confirm that pi-goal-x then refused, by the class of its result
 # (`readers.pinative.GOAL_NOT_DONE`): the keys were sent and nothing was made or changed. The line is the answer's

@@ -182,6 +182,8 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
+from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
+from agent_inbox.readers.wardenheld import WardenHeld
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
@@ -475,8 +477,10 @@ def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool
     the steward's own grammar (`executors.steward.answer_text`; John's J99 of 2026-12-01), given in the app, where
     it is held with its Undo; and a steward's More, Drop, Digest and D-n undo, each a line of the steward's own
     grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02). Not an answer from a notification, the pseudo
-    device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets."""
-    if op in _OWN_WAY_OPS or op in STEWARD_OPS:
+    device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets. And
+    his answer to a call that pi-warden held in a Pi session (WARDEN_OP; `executors.wardensteer`), which is a
+    message into the session's chat and nothing else."""
+    if op in _OWN_WAY_OPS or op in STEWARD_OPS or op == WARDEN_OP:
         return True
     return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
             and device_id != HA_DEVICE)
@@ -489,7 +493,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     send made by agent-deck all the same, with nothing of the director's.
 
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
-    gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box); a Pi
+    gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
+    for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a Pi
     session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); the
     session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
     since the reply is known by its being another (`_own_poll`); the write is no longer wanted, or the kill switch
@@ -517,7 +522,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the
     record is then read as above."""
     reading = None if ctx.pinative is None else ctx.pinative.readings().get(current.id)
-    if reading is not None and reading[0].state == "pending":
+    # A call that pi-warden held is pending with no box open: the session is at its prompt, and takes a message
+    if reading is not None and reading[0].state == "pending" and not isinstance(reading[0].asked, WardenHeld):
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
     if current.tool == "pi" and current.status == "running":
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
