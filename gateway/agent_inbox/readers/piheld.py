@@ -54,8 +54,10 @@ on the old copy's word and open it again ten seconds later.
 Every `held-` cause is Health's `record_elsewhere` (C10.1): the session's Pi keeps a record that the gateway
 cannot take, a question of it may stand unseen, and the list says so. The log has one line a change, with the
 session's id and a code and never a path (`pinative.held`): `elsewhere` when the file held open becomes the
-record, the cause of a refusal, and `standard` when the directory's file is the record again; and a line of a
-look that could not be run at all (`pinative.held_failed`).
+record, the cause of a refusal, and `standard` when the directory's file is the record again. The look's three
+commands are run quietly, the runner logging nothing of them, since they are run every round; the log has a line
+when one of them begins to fail, with which (`pinative.held_failed`: `tmux`, `ps`, `lsof`, or the error's name),
+and one when they all run again (`pinative.held_back`), and none a round.
 
 The gateway's own answer reads the same file by the same choice, after a look of its own at each read
 (`readers.pinative.PiNative.record_now`), and is told which Pi process and which file it was (`source`), so that
@@ -175,27 +177,31 @@ def held_by(text: str) -> dict[str, tuple[str, ...]]:
     return {pid: tuple(sorted(names)) for pid, names in found.items()}
 
 
-async def look(ctx: "Context", sessions: Sequence[Session]) -> dict[str, tuple[str, tuple[str, ...]]]:
+async def look(ctx: "Context", sessions: Sequence[Session]
+               ) -> tuple[dict[str, tuple[str, tuple[str, ...]]], str | None] | None:
     """The look (the module's docstring) at `sessions`, Pi sessions of this host: by session id, the pid of the
     session's one Pi process and the names of the `.jsonl` files that it holds open, for each session that has a
-    reading by this way. A session with a tmux name out of its form, with no one active pane, with no one Pi
-    process, or that a command failed for has none, and no command is run where no session can have one. It
-    raises nothing: a command that cannot be run or that fails is no reading."""
+    reading by this way; and which command failed, `tmux`, `ps` or `lsof`, or the name of the error that it
+    raised, None where each command that was run gave its answer. A session with a tmux name out of its form,
+    with no one active pane, with no one Pi process, or that a command failed for has no reading, and that is
+    no failure but the last. No command is run where no session can have a reading: None then, which says
+    nothing of the commands either. It raises nothing, and logs nothing: its commands are quiet ones
+    (`readers.run.run_text`), and `HeldRecords.look` says what failed."""
     wanted = {session.id: session.tmux_session for session in sessions
               if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session)}
     cfg = ctx.cfg
     if not wanted or (cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir()):
-        return {}  # nothing to look at; or development with no fleet, where tmux would dial the live server
+        return None  # nothing to look at; or development with no fleet, where tmux would dial the live server
     try:
         panes = await _said(ctx, panes_argv(), development_env(cfg))
         if panes is None:
-            return {}
+            return {}, "tmux"
         by_name = pane_pids(panes)
         if not any(name in by_name for name in wanted.values()):
-            return {}
+            return {}, None
         listed = await _said(ctx, ps_argv(), None)
         if listed is None:
-            return {}
+            return {}, "ps"
         procs = processes(listed)
         pids = {}
         for session_id, name in wanted.items():
@@ -203,21 +209,20 @@ async def look(ctx: "Context", sessions: Sequence[Session]) -> dict[str, tuple[s
             if pid is not None and len(pids) < PIDS_MOST:
                 pids[session_id] = pid
         if not pids:
-            return {}
+            return {}, None
         # lsof exits 1 where one process of several has ended since, and tells of the others all the same
         opened = await _said(ctx, lsof_argv(list(pids.values())), None, codes=(0, 1))
         if opened is None:
-            return {}
+            return {}, "lsof"
         held = held_by(opened)
-        return {session_id: (pid, held[pid]) for session_id, pid in pids.items() if pid in held}
+        return {session_id: (pid, held[pid]) for session_id, pid in pids.items() if pid in held}, None
     except Exception as error:  # a runner that refuses the program, a reply out of its form: no reading
-        log_event("pinative.held_failed", error=type(error).__name__.lower())
-        return {}
+        return {}, type(error).__name__.lower()
 
 
 async def _said(ctx: "Context", argv: list[str], env: dict[str, str] | None,
                 codes: tuple[int, ...] = (0,)) -> str | None:
-    result = await ctx.run_text(argv, timeout=LOOK_TIMEOUT_S, env=env)
+    result = await ctx.run_text(argv, timeout=LOOK_TIMEOUT_S, env=env, quiet=True)
     return result.text if result.code in codes and not result.timed_out else None
 
 
@@ -276,11 +281,20 @@ class HeldRecords:
         self._dead: dict[str, tuple[int, int]] = {}
         # By session id: the code of what `find` last chose for it, which the log has a line of at each change
         self._said: dict[str, str] = {}
+        self._failed: str | None = None  # which command of the last look that ran one failed; None for none
 
     async def look(self, ctx: "Context", sessions: Sequence[Session]) -> None:
         """Look at `sessions` (`look`), and keep what the look says of each of them: nothing, for a session
-        that it gave no reading of."""
-        found = await look(ctx, sessions)
+        that it gave no reading of. The log has a line when a command of the look's begins to fail, or another
+        does, and one when a look runs them all again; a look that ran no command says nothing of them."""
+        looked = await look(ctx, sessions)
+        found, failed = ({}, self._failed) if looked is None else looked
+        if failed != self._failed:
+            if failed is None:
+                log_event("pinative.held_back")
+            else:
+                log_event("pinative.held_failed", code=failed)
+            self._failed = failed
         for session in sessions:
             if session.id in found:
                 self._looked[session.id] = found[session.id]

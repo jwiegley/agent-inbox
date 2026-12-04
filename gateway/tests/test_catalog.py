@@ -383,6 +383,20 @@ def test_run_text_logs_what_run_json_logs_and_none_of_the_text(tmp_path, caplog)
         assert all(private not in record.getMessage() for record in caplog.records)
 
 
+def test_a_quiet_run_text_gives_what_it_would_and_logs_nothing_of_its_call(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    stand_in(tmp_path / "agent-mail", "print('one of many alike')\nraise SystemExit(1)\n")
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    assert run(run_text(["agent-mail", "channels"], timeout=60, env=env, quiet=True)) == TextResult(
+        1, "one of many alike\n", False)
+    assert run(run_text([sys.executable, "-c", "import time; time.sleep(5)"], timeout=1, quiet=True)) == TextResult(
+        None, None, True)
+    assert run(run_text([str(tmp_path / "no-such-program")], timeout=60, quiet=True)) == TextResult(None, None, False)
+    assert caplog.records == []                                      # its caller says what failed, where it matters
+    run(run_text(["agent-mail", "channels"], timeout=60, env=env))
+    assert [json.loads(record.getMessage())["event"] for record in caplog.records] == ["run.done"]
+
+
 # Time
 
 @pytest.mark.parametrize("text,expected", [
