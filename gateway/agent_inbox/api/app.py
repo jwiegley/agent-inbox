@@ -148,6 +148,7 @@ def build_app(ctx: Context) -> web.Application:
     read and no header is added."""
     # Each group of calls imports this module's helpers, so it comes in here.
     from agent_inbox.api import builds, chats, ha, push, reads, roster, router, writes
+    from agent_inbox.api import settings as settings_api
     from agent_inbox.api import fleet as fleet_api
     if ctx.fleet is None:
         ctx.fleet = FleetCollector(ctx)
@@ -164,6 +165,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(chats.routes(ctx))
     app.add_routes(ha.routes(ctx))
     app.add_routes(push.routes(ctx))
+    app.add_routes(settings_api.routes(ctx))
     if ctx.cfg.listen == "loopback":
         if ctx.bundle is None:
             ctx.bundle = static.load_bundle(ctx.cfg)

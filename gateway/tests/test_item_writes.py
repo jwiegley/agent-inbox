@@ -1049,7 +1049,9 @@ WRITES = {  # each write, by the name John knows it by: how it is staged, and th
     "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test"),
     # the fix wave's Task 50: a chat opened with no hold, by its session and from an item, and the build's approval
     "a chat opened": ("steward", "chat"), "chat on an item": ("steward", "chat"),
-    "a build approved": ("build", "build-approve")}
+    "a build approved": ("build", "build-approve"),
+    # Auto-approve set (C3.8, C8.22): the gateway's own setting, set in the signing device's name
+    "auto-approve set": ("setting", "auto-approve-set")}
 
 
 def staged(tmp_path, name):
@@ -1075,6 +1077,9 @@ def staged(tmp_path, name):
         d = enrol(ctx)
         approve_build(ctx.db, ctx.cfg, first, "terminal", float(NOW), listed_only=False)
         return ctx, d, ("POST", "/v1/builds/approve", {"commit": commit_to(repo, "app/Main.swift", "// 2\n", "two")})
+    if rig == "setting":
+        ctx = make_ctx(tmp_path / "s")
+        return ctx, enrol(ctx), ("POST", "/v1/settings/auto-approve", {"enabled": True})
     ctx, d = steward_ctx(tmp_path)
     add(ctx, QNA, "poll"); add(ctx, PAGE, "notice"); add(ctx, READ_ITEM, "poll")
     in_state(ctx, d, READ_ITEM, "marked_read")
@@ -1125,7 +1130,8 @@ def stood(ctx):
             [tuple(row) for row in ctx.db.execute("SELECT device_id, endpoint FROM push_subscriptions")],
             [tuple(row) for row in ctx.db.execute("SELECT device_id, what FROM push_queue")],
             ctx.db.execute("SELECT value FROM meta WHERE key = 'router_copy'").fetchone()["value"],
-            [row["value"] for row in ctx.db.execute("SELECT value FROM meta WHERE key = 'build_approved'")])
+            [row["value"] for row in ctx.db.execute("SELECT value FROM meta WHERE key = 'build_approved'")],
+            [row["value"] for row in ctx.db.execute("SELECT value FROM meta WHERE key = 'auto_approve'")])
 
 
 @pytest.mark.parametrize("name", WRITES)

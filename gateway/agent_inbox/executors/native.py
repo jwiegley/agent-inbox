@@ -938,6 +938,10 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
     """`item`, `sending`, as `outcome` leaves it, as a copy (the module's table)."""
     if outcome == _ANSWERED and answer.get("text") is not None:  # John's own words (C8.19): C1.5's `Answered (text)`
         return close(item, "answered", "answered_text", now, tz, reach=reach)
+    if outcome == _ANSWERED and answer["device_id"] == GATEWAY_DEVICE and item["form"] is None:
+        # Auto-approve's answer (C8.22): the gateway's own to an item that is no form, where its submit of a
+        # review is one. Its line says so, with its time, since the History is where John sees what went through.
+        return close(item, "answered", "answered", now, tz, variant=2, key=answer["choice"], reach=reach)
     if outcome == _ANSWERED:
         given = answer.get("given_at")
         secs = 0 if given is None else max(0, round(now - parse_ts(given)))

@@ -45,7 +45,7 @@ def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors",
-                         "builds", "reconciliation", "web", "proxy"}
+                         "builds", "reconciliation", "auto_approve", "web", "proxy"}
     assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
 
 def test_report_command(tmp_path, capsys):
@@ -84,7 +84,8 @@ from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
 from agent_inbox.store import meta_get, meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
-from tests.helpers import BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, as_loopback, enrol, fake_runner
+from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, as_loopback, contract_blocks, enrol,
+                           fake_runner)
 
 TZ = "America/Los_Angeles"
 DAY = 86400.0
@@ -531,7 +532,9 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier",
-                          "executors", "builds", "reconciliation", "web", "proxy"]
+                          "executors", "builds", "reconciliation", "auto_approve", "web", "proxy"]
+    assert list(snap) == list(json.loads(contract_blocks("10.1")[0]))                    # C10.1's keys, in its order
+    assert snap["auto_approve"] == json.loads(contract_blocks("10.1")[0])["auto_approve"]   # off, and never set
     assert (snap["at"], snap["gateway"]) == (ts(T0), {"env": "prod", "commit": None, "started_at": ts(T0)})
     assert snap["scanner"] == {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [],
                                "hosts_failed": []}
