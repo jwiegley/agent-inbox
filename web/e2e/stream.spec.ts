@@ -1568,10 +1568,14 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
       await row.hover();
       await rowButton(row, "answer:" + key).click();
     }
-    // The strip comes with its Undo, and then the bar of its hold, once hera has taken the answer.
+    // The strip comes with its Undo and the bar of its hold, which it has from the tap (John's word of 2026-12-02); and hera takes the answer, and
+    // says when its hold ends. The page's clock is run on only from there: run while the answer was still on its way, as it was until 2026-12-04,
+    // it stood further past the hold's end than the strip keeps a write's line (AFTER_HOLD_MS) by the time hera had said that end, the line went
+    // at its first tick, and the strip stood empty until the outcome came (webkit-desktop, two runs in three: the strip's steps read EBLELLE).
     await expect(row).toHaveCount(0);
     await expect(undo).toBeVisible();
     await expect(page.getByTestId("strip").locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect.poll(() => seen.responses("POST", write(id, "answer")).map((one) => one.status), { message: "hera's word of the answer's hold", timeout: WRITE_WAIT_MS }).toEqual([202]);
     if (phone) {
       // The list is brought to its end, where its last row's foot and the strip's top are read, the strip at its
       // tallest; it is then put back where it was, and nothing was read of it meanwhile.
