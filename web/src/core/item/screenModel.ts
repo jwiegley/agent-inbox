@@ -216,8 +216,8 @@ export interface ItemView {
   // pane then gives way to the list. False while an item shows, and for a pass that ended by a move of his or of the stream's.
   closedOut: boolean;
   // Whether such a pass ended by no press of his made on this screen at that moment: where a form's steps ended, seconds
-  // after his last answer (`#endStep`), where hera's word on a write of his took the screen on, a sheet's Send held or a
-  // press the flow took late, and where a write made elsewhere on the page took the item shown. The list that the
+  // after his last answer (`#endStep`), where hera's word on a write of his took the screen on, a sheet's Send held, a
+  // press the flow took late or a chat's Send and next, and where a write made elsewhere on the page took the item shown. The list that the
   // screen then gives way to came by itself, and holds its rows as such (stream/stillness.ts, `cameUnasked`). False
   // for a pass that his answer, his Mark read, his Drop or his Next ended at the press.
   unasked: boolean;
@@ -752,9 +752,14 @@ export class ItemScreenModel {
   // - from any other item, still in the stream with nothing of his out: a
   //   skip.
   next(): void {
+    this.#next(true);
+  }
+
+  // `next`, in the turn of a press of his (`pressed`) or by hera's word some time after it (`goOnFrom`).
+  #next(pressed: boolean): void {
     const id = this.#pager.current;
     if (id === null) return;
-    if (this.#acted(id) !== null) this.#goOn(id, true);
+    if (this.#acted(id) !== null) this.#goOn(id, true, pressed);
     else if (this.view.get().screen?.bar.type === "notice") void this.markRead(false);
     else this.#skip(id);
   }
@@ -762,8 +767,11 @@ export class ItemScreenModel {
   // Goes on from the item `id`, as `next` does, where it is still the one
   // shown: what the screen of a chat asks once John has left the chat, by
   // which time the model may have gone on from it already (`#takenElsewhere`).
-  goOnFrom(id: string): void {
-    if (this.#pager.current === id) this.next();
+  // With `late`, the chat's screen asks it once hera has answered a write of
+  // his, its Send and next, and not in the turn of his press: a pass that
+  // ends there ended by no press of his at that moment (`view.unasked`).
+  goOnFrom(id: string, late: boolean = false): void {
+    if (this.#pager.current === id) this.#next(!late);
   }
 
   // The down chevron, or J: the item stays unread, skipped for the rest of
@@ -794,14 +802,15 @@ export class ItemScreenModel {
   // has the walk pass over its item until the stream has let go of it
   // (`#letGo`). An item whose record his write closed as answered leaves no
   // second one. With `closing`, by a Next of his and not by a chevron, a
-  // pass that ends here ended at his act (`view.closedOut`).
-  #goOn(id: string, closing: boolean): void {
+  // pass that ends here ended at his act (`view.closedOut`), in the turn of
+  // his press unless `pressed` says otherwise (`view.unasked`).
+  #goOn(id: string, closing: boolean, pressed: boolean = true): void {
     if (this.#writing.has(id)) {
       this.#pager.leave(id);
       this.#left.add(id);
     }
     if (this.#answered !== id) this.#close(id, "left");
-    if (closing) this.#onward(this.#walk(), true);
+    if (closing) this.#onward(this.#walk(), pressed);
     else this.#go(this.#pager.next(this.#walk()), true, true);
     this.refresh();
   }

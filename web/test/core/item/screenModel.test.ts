@@ -1306,6 +1306,22 @@ describe("the item screen's model: going on from a chat", () => {
     m.close();
     await settle();
   });
+
+  // A chat's Send and next goes on once hera has answered his Send, some time after his press (the chat screen's `goOnLate`): a pass that ends there, the
+  // chat its last item, ended by no press of his at that moment, and in one column the list that comes holds its rows as one that came by itself
+  // (stream/stillness.ts, `cameUnasked`; the lead's ruling of 2026-12-03). His Done for now and his Next go on in the turn of his press, and that list keeps its settle time.
+  it.each([true, false])("aPassThatEndsFromAChatSaysWhetherHisPressEndedIt, late %s", async (late) => {
+    await passOver([chat()]);
+    const m = await opened(CHAT);
+    // hera holds his message, and the chat is out of the stream: the screen stands on it until it is told to go on.
+    await session.changed(page([mirrored(item("prose-chat", { rev: 2, stream: null }))]));
+    await settle(); m.refresh();
+    expect([m.view.get().id, session.stream.orderedIds]).toEqual([CHAT, []]);
+    m.goOnFrom(CHAT, late);
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, true, late]);
+    m.close();
+    await settle();
+  });
 });
 
 describe("the item screen's model: the coordinator's rulings", () => {
