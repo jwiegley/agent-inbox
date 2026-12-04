@@ -993,3 +993,14 @@ def test_a_development_file_that_is_no_text_is_out_of_form(tmp_path):
     with pytest.raises(RuntimeError, match="ha-webhook-url cannot be read") as stopped:
         load_webhook(dev, run=None)
     assert stopped.value.__cause__ is None
+
+
+# The suite's own clock (the coordinator's ruling of 2026-12-04): a test's store waits for no flush of the drive
+# (`conftest.quick_commits`, `store.FULL_FSYNC`); `tests/test_store.py` alone opens its stores as shipped.
+def test_a_tests_own_store_is_opened_without_the_full_sync(tmp_path):
+    from agent_inbox import store
+    assert store.FULL_FSYNC is False
+    with closing(store.open_store(tmp_path / "inbox.sqlite3")) as db:
+        assert db.execute("PRAGMA fullfsync").fetchone()[0] == 0
+        assert db.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 0
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"

@@ -37,6 +37,19 @@ def stores_closed(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def quick_commits(request, monkeypatch):
+    """A store that a test opens waits for no flush of the whole drive (`store.FULL_FSYNC`, false for the test):
+    the full sync that the gateway ships with is 11 ms a commit against 0.1 ms, 62% of this suite's clock when it
+    was measured (2026-12-04), and the one drive is every other suite's too. Every test but those of
+    `tests/test_store.py`, which opens its stores as shipped and holds the two pragmas to that. A store opened by
+    a process that a test starts is as shipped as well: the constant is this process's alone."""
+    if request.module.__name__.rpartition(".")[2] == "test_store":
+        return
+    from agent_inbox import store
+    monkeypatch.setattr(store, "FULL_FSYNC", False)
+
+
+@pytest.fixture(autouse=True)
 def settled_at_once(request, monkeypatch):
     """The waits that settle whose row a box is before anything of it is shown (J91; `piasks.SETTLE_LOCAL_S`,
     `SETTLE_REMOTE_S`, `SETTLE_PASS_S`) are none in every test but those of a module that says `WAITS = True`, as
