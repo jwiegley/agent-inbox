@@ -5961,15 +5961,14 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   list takes the model's rows as they stand: the sections that have a row,
   in the page's order, each newest `since` first (J94; below). A fresh open is
   the stream's screen drawn anew (a load, and each return to the Inbox in
-  one column), John's own Refresh (`stream-refresh`, in the list's head,
-  which also brings the list to its top), a change of the filter, the page
-  shown again after it was hidden, and a purge of the Positron text.
-  Between two fresh opens the order is kept: each row stands at the place
-  it was first drawn at, among the rows that are left. Refresh only
-  re-sorts: nothing waits on it to be shown or to go.
+  one column), a change of the filter, the page shown again after it was
+  hidden, and a purge of the Positron text. Between two fresh opens the
+  order is kept: each row stands at the place it was first drawn at, among
+  the rows that are left. Until J147 (below) his own Refresh, a button in
+  the list's head, was a fresh open too; there is none now.
 - **A row is its item's, and one.** A row's identity in the list is its
   item's id (`ItemSlot.key`), at every open: an item has one row at the
-  most, and a row that still stands after a Refresh or a change of the
+  most, and a row that still stands after a change of the
   filter is the same row to the page, not one made anew. The sections are
   one list for that, each section's head a row of it over its rows
   (`.stream-list` of `src/ui/stream/StreamScreen.tsx`): a row that a
@@ -5997,7 +5996,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   the rows' text and nothing else (`StableStream.purged`): each row
   stands at its place, a Positron row of its first line alone since its
   text is gone (C1.6), in its next shape. A fresh open is made only
-  where no row of the list is painted: his own Refresh, his own filter,
+  where no row of the list is painted: his own filter,
   the idle purge with its cover and a page shown again under that cover,
   and his return to the list from another screen. Held by
   `aListThatStandsIsNeverSortedAnewAndWhatCameMeanwhileIsAtItsEnd` and
@@ -6008,6 +6007,30 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   question that came meanwhile: no row that stood has another box, other
   words or another label in any frame, and what came stands after every
   row that stood.
+- **There is no Refresh, and a row of what was leaves by itself** (J147,
+  John's word of 2026-12-04: "I don't want to ever have to click the
+  "Refresh" button. The contents of the Inbox pane should always be
+  current and always be actionable. Pressing Refresh should matter so
+  little that you should be able to remove the button entirely"). What
+  Refresh was pressed for was the rows of what was (the next point), which
+  stood until a fresh open so that no row under them moved by no press of
+  his. The screen lets such a row go now (`sweep` of
+  `src/ui/stream/StreamScreen.tsx`, which names it by its key to
+  `StableStream.sweep`; `swept` of `src/core/stream/stable.ts` takes it
+  out at the next taking), and keeps the hard rule by which rows it lets
+  go, and when: none while a finger or a button is down; where a pointer
+  rests on the list, a mouse seen there or a finger that tapped it within
+  3 s, only the rows wholly under it, so that what comes up is under the
+  pointer too and the row it rests on stays; none where a mouse is over
+  the list and was never seen to move there; and every one where no
+  pointer rests on the list. A press on a row that has just come up is
+  held by the list's stillness, as before. Held by
+  `theRowsOfWhatWasTheScreenLetsGoAreTakenOutWhereverTheyStand`,
+  `aRowOfWhatWasTheScreenLetsGoIsTakenOutAtTheNextTakingAndNothingOfItIsKept`
+  and `aRowHeraReadsAgainIsNoRowOfWhatWasAndIsNotLetGo` of
+  `test/core/stream/stable.test.ts`, and the wiring by its words in
+  `theRowsOfWhatWasAreLetGoByWhereAPointerRestsAndNoneWhileOneIsDown` of
+  `test/ui/stream.test.ts`.
 - **A row that is painted does not go, and does not ask another question,
   by anything but his own press** (the same word of John's, 2026-12-03;
   the coordinator's default of that day). Read frame by frame in

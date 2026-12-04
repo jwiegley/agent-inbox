@@ -1594,9 +1594,38 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("function sameOrder(a: readonly string[], b: readonly string[]): boolean {\n  return a.length === b.length && a.every((id, place) => id === b[place]);\n}");
   });
 
+  // J147 (John, 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents of the Inbox pane should always be current and
+  // always be actionable"). A row of what was leaves by itself, and the hard rule (J117: nothing under his pointer changes but by his own act) is
+  // kept by which rows the screen lets go, and when. The wiring is held here by its words, and what he sees of it in a browser by e2e/still.spec.ts.
+  it("theRowsOfWhatWasAreLetGoByWhereAPointerRestsAndNoneWhileOneIsDown", () => {
+    // None while a finger or a button is down; none where a mouse is over the list and was never seen to move there; else the rows wholly under
+    // the height a pointer rests at, and every one where none rests on the list.
+    expect(text).toContain("const aim = useRef<{ y: number | null; touch: boolean; timer: ReturnType<typeof setTimeout> | null }>({ y: null, touch: false, timer: null });");
+    expect(text).toContain("    if (root === null || fingers.current.any) return;\n    const y = aim.current.y;\n    if (y === null && !aim.current.touch && root.matches(\":hover\")) return;\n");
+    expect(text).toContain("    for (const row of root.querySelectorAll<HTMLElement>(\"li[data-was-key]\")) {\n"
+      + "      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute(\"data-was-key\") ?? \"\");\n    }\n"
+      + "    if (keys.length > 0 && stable.sweep(keys)) refreshed.value += 1;");
+    // It is asked after every drawing; when a pointer is lifted, in a turn of its own; when a mouse leaves the list; when a finger has been away
+    // for AIM_MS, has scrolled the list, or the page is hidden.
+    expect(text).toContain("const AIM_MS = 3_000;");
+    expect(text).toContain("  useEffect(() => sweeping.current());\n");
+    expect(text).toContain("      at.timer = event.pointerType === \"mouse\" ? null : setTimeout(unaimed, AIM_MS);\n      setTimeout(() => sweeping.current(), 0);");
+    expect(text).toContain("    const scrolled = (): void => {\n      if (at.touch) unaimed();\n    };\n    const hidden = (): void => {\n      if (document.visibilityState === \"hidden\") unaimed();\n    };");
+    expect(text).toContain("    window.addEventListener(\"pointerup\", lifted);\n    window.addEventListener(\"pointercancel\", lifted);\n"
+      + "    scroller?.addEventListener(\"scroll\", scrolled, { passive: true });\n    document.addEventListener(\"visibilitychange\", hidden);");
+    // A pointer seen on the list rests where it was seen, a finger's tap for AIM_MS from its lift; a mouse that leaves the list rests on it no more.
+    expect(text).toContain("    at.y = event.clientY;\n    at.touch = event.pointerType !== \"mouse\";\n    if (at.timer !== null) clearTimeout(at.timer);\n    at.timer = null;\n    if (!at.touch) sweeping.current();");
+    expect(text).toContain("  const unaimedByLeaving = (event: PointerEvent): void => {\n    if (event.pointerType !== \"mouse\") return;\n    aim.current.y = null;\n    aim.current.touch = false;\n    sweeping.current();\n  };");
+    expect(text.match(/stable\.sweep\(/g), "the one place the list is asked to let rows go").toHaveLength(1);
+    // A row of what was says its own key in the page, by which the screen names it to the list; a row that can be pressed has none.
+    const row = readText("src/ui/stream/Row.tsx");
+    expect(row).toContain('<li class="row" data-testid="row" data-stale={row.stale} data-was={row.itemId} data-was-key={row.key} ');
+    expect(row.match(/data-was-key=/g)).toHaveLength(1);
+  });
+
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
     expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
-    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(3);
+    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
     // The idle cover (the ruling of 2026-12-01): the purge of ten idle minutes, and no other, puts it in the list's place; it goes at his own press's
     // click, at a key of the list's, which does nothing else, and when the page is shown again; and while it stands the list draws it and no row.
     expect(text).toContain("const idlePurge = under.purges !== purges && session.idled && !hidden;");
@@ -1614,12 +1643,14 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n/);
     expect(text).toContain("    if (under.filter !== view.filter || idlePurge || idleCover.current) stable.reopen();\n    else if (under.purges !== purges) stable.purged();\n"
       + "    if (idlePurge) idleCover.current = true;\n    if (under.hidden && !hidden) idleCover.current = false;");
-    expect(text.match(/stable\.reopen\(/g), "the three places a fresh open is asked for").toHaveLength(3);
+    expect(text.match(/stable\.reopen\(/g), "the two places a fresh open is asked for").toHaveLength(2);
     expect(text.match(/stable\.purged\(/g)).toHaveLength(1);
     // Neither a row's menu nor the key selection is told of a page shown again: the list they are of stands as it was drawn.
     expect(text).not.toMatch(/over\.reopened\(\)|selection\.reopened\(\)/);
-    expect(text).toMatch(/const refresh = \(\): void => \{\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);\n\s+\};/);
-    expect(text).toContain('<Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>');
+    // There is no Refresh (J147, John's word of 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents of the Inbox pane
+    // should always be current and always be actionable"). Until that day his own Refresh was the third place: it sorted the list anew and put it
+    // at its top, and it was what a row of what was waited for.
+    expect(text).not.toMatch(/stream-refresh|refreshList|const refresh = /);
     // The list is taken in the drawing, by core's one function, with what only the screen knows: whether hera is heard, whether a row's text is on
     // its way, and the store's snapshot of an item that left.
     expect(text).toMatch(/view, list: stable, local, rowCopies, openGroups: openGroups\.value,[^;]+settled: reach === "live" \|\| reach === "backoff" \|\| reach === "unpaired", ready: \(item\) => !session\.rowTextComing\(item\),\n\s+stored: \(id\) => session\.stored\(id\),/);
@@ -1755,10 +1786,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const left = waits.length === 0 ? null : Math.min(...waits);");
     // The list's stillness is told where a pointer is seen over the list, moving or coming down, and over which row.
     expect(text).toContain('event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;');
-    expect(text).toContain("const seen = (event: PointerEvent): void => writes.still.pointer(rowUnder(event), event.clientX, event.clientY);");
+    // And the screen notes at what height a pointer rests on the list (`aimed`), for the rows of what was that may leave by themselves.
+    expect(text).toContain("const seen = (event: PointerEvent): void => {\n    aimed(event);\n    writes.still.pointer(rowUnder(event), event.clientX, event.clientY);\n  };");
     // A mouse that comes down is seen where it is; a finger or a pen that comes down on a row has moved onto it (J82; stillness.ts's touched, held by stillness.test.ts),
     // so that a tap on an option button is held by the row's wait alone.
-    expect(text).toMatch(/stream\.touched\(now\(\)\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY\);/);
+    expect(text).toMatch(/stream\.touched\(now\(\)\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else \{\n\s+aimed\(event\);\n\s+writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY\);\n\s+\}/);
     // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
     // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
     // line, and the screen asks hera for no chat and no tag itself.
@@ -1926,7 +1958,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // A row that takes the focus takes the selection.
     expect(text).toContain("if (id !== null) selection.focused(id, stable, openGroups.value);");
-    expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>");
+    expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onPointerLeave={unaimedByLeaving} onContextMenu={menuAsked} onFocusIn={focusTaken}>");
     expect(text).toContain("selection.follow(stable, openGroups.value, (id) => stable.nthOf(id));");
     // What stands over the list, the filter, the review and a row's menu, is core's record (stream/over.ts, held by over.test.ts), made over the rows as they were last drawn:
     // the screen opens and shuts them there, asks it what stands in each drawing once the rows are told of that drawing, and keeps no such state of its own. A row's menu is
@@ -1950,7 +1982,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
-    expect(text).toContain('<div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
+    expect(text).toContain('<div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onPointerLeave={unaimedByLeaving} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
     // J82: a section's heading says which section it is, and is found by it; the screen draws the sections of the one value in its order.
     // The sections are one list, each section's head a row of it, keyed, over its rows: a row that a fresh open sorts into another
     // section is moved, since it stays a child of the same list, where under a list of its section's own it was made anew.
