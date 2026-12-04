@@ -50,7 +50,7 @@ import {
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
 import type { Screen } from "./support/look";
-import { openStream, SELECT_REPORT } from "./support/page";
+import { longStream, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
 import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -465,71 +465,102 @@ test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page,
   await takeSettingsReports(guard, browserName, 2);
 });
 
-test("theTitleTheBadgeAndTheCountsAgree", async ({ page }) => {
+// The rows the Inbox lists, on its own screen: an item's row each, and no row of what was.
+const LISTED = '[data-testid="stream"] [data-testid="row"][data-item]';
+
+// J126 (John, 2026-12-03, with a screenshot of an empty list under a badge of 1: "If the inbox is empty, there should
+// be no content on the right and no badge"): the badge and the page's title are counted from the rows the Inbox
+// lists, where they were hera's badge count, which counts an item answered and held, one that needs its terminal and
+// what a steward says. So the three agree whatever hera counts: her counts are replaced on the way to the page, and
+// the title and the badge say the number of the list's rows; and a device of the test's own, to which her syncs
+// carry her counts and no item, has the word alone for its title, and no badge.
+test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
   const badge = page.getByTestId("nav-badge-stream");
   await screen("stream").open(page);
   await holdStream(page);
   try {
-    // The badge's count, and not the unread one, is the title's and the entry's.
+    // The count of the list's rows, and neither hera's badge count nor her unread one, is the title's and the entry's.
     await replaceCounts(page, { unread: 44, badge: 9 });
     await syncedWith(page, { unread: 44, badge: 9 });
-    await expect(page).toHaveTitle("Inbox (9)");
-    await expect(badge).toHaveText(/^9 /);
-
-    // With nothing to count the title is the word alone, and no badge is drawn.
-    await replaceCounts(page, { unread: 44, badge: 0 });
-    await syncedWith(page, { unread: 44, badge: 0 });
-    await expect(page).toHaveTitle("Inbox");
-    await expect(badge).toHaveCount(0);
+    await expect(page.locator(LISTED).first()).toBeVisible({ timeout: LIVE_WAIT_MS });
+    const listed = await page.locator(LISTED).count();
+    expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
+    await expect(page).toHaveTitle("Inbox (" + String(listed) + ")");
+    await expect(badge).toHaveText(new RegExp("^" + String(listed) + " "));
   } finally {
     await unheld(page);
   }
+
+  // With no row to count the title is the word alone, and no badge is drawn, though hera counts nine.
+  let emptied = 0;
+  await fresh.route(SYNC, async (route) => {
+    const response = await route.fetch();
+    const body: unknown = response.status() === 200 ? await response.json() : null;
+    if (typeof body !== "object" || body === null) {
+      await route.fulfill({ response });
+      return;
+    }
+    const had: unknown = Reflect.get(body, "counts");
+    emptied += 1;
+    await route.fulfill({ response, json: { ...body, events: [], counts: { ...(typeof had === "object" ? had : null), unread: 44, badge: 9 } } });
+  });
+  const { page: own } = await pairIn(fresh, uniqueName("look"));
+  await openStream(own);
+  await expect.poll(() => emptied, "the device's syncs, each answered with hera's counts made nine and with no item").toBeGreaterThan(0);
+  await expect(own.locator(LISTED)).toHaveCount(0);
+  await expect(own).toHaveTitle("Inbox");
+  await expect(own.getByTestId("nav-badge-stream")).toHaveCount(0);
+  await expect(own.getByTestId("nav-stream")).not.toHaveAttribute("aria-describedby");
 });
 
-test("aBadgeIsSpokenWithItsUnit", async ({ page }) => {
+// The badge says its number with its unit, and the entry is described by it. The number is the count of the rows
+// the Inbox lists (J126). A count of three digits is the list's own too: a device of the test's own is given 128
+// notices over what the fleet asks (longStream), which hera holds none of and nothing is written to.
+test("aBadgeIsSpokenWithItsUnit", async ({ page, fresh }) => {
   const badge = page.getByTestId("nav-badge-stream"), entry = page.getByTestId("nav-stream");
   await screen("stream").open(page);
-  await holdStream(page);
-  try {
-    // As hera counts now: the page's counts are its last sync's, which the store keeps.
-    const synced = page.waitForResponse((response) => SYNC(new URL(response.url())) && response.status() === 200);
-    await loadedAnew(page);
-    await synced;
-    // The page takes a sync's counts a moment after the store has them, so the two are read until they agree.
-    const seen = async (): Promise<{ kept: unknown; shown: string | null }> => {
-      const kept = (await keptCounts(page)).badge;
-      return { kept, shown: await badge.count() === 0 ? null : await badge.textContent() };
-    };
-    const agree = (one: { kept: unknown; shown: string | null }): boolean =>
-      typeof one.kept === "number" && (one.kept === 0 ? one.shown === null : one.shown === String(one.kept) + " " + BADGE_UNIT);
-    await expect.poll(async () => agree(await seen()), "the badge is the count of the page's last sync, with its unit").toBe(true);
-    if ((await seen()).kept === 0) {
-      await expect(badge).toHaveCount(0);
-      await expect(entry).not.toHaveAttribute("aria-describedby");
-    } else {
-      await expect(badge).toHaveText(/^\d+ blocking or time-sensitive$/);
-      await expect(badge).toHaveAttribute("id", "nav-badge-stream");
-      await expect(entry).toHaveAttribute("aria-describedby", "nav-badge-stream");
-    }
-
-    // A count of three digits: read whole, within its entry on a phone, and nothing is pushed off the page.
-    await replaceCounts(page, { unread: 128, badge: 128 });
-    await syncedWith(page, { unread: 128, badge: 128 });
-    await expect(badge).toHaveText("128 " + BADGE_UNIT);
+  await expect(page.getByTestId("stream")).toBeVisible();
+  // As the list stands now: the page takes a sync's rows a moment after the store has them, so the two are read until they agree.
+  const agree = async (): Promise<boolean> => {
+    const listed = await page.locator(LISTED).count(), shown = await badge.count() === 0 ? null : await badge.textContent();
+    return listed === 0 ? shown === null : shown === String(listed) + " " + BADGE_UNIT;
+  };
+  await expect.poll(agree, "the badge is the count of the list's rows, with its unit").toBe(true);
+  if (await page.locator(LISTED).count() === 0) {
+    await expect(badge).toHaveCount(0);
+    await expect(entry).not.toHaveAttribute("aria-describedby");
+  } else {
+    await expect(badge).toHaveText(/^\d+ blocking or time-sensitive$/);
+    await expect(badge).toHaveAttribute("id", "nav-badge-stream");
     await expect(entry).toHaveAttribute("aria-describedby", "nav-badge-stream");
-    const whole = page.viewportSize();
+  }
+
+  // A count of three digits: read whole, within its entry on a phone, and nothing is pushed off the page.
+  const { page: own } = await pairIn(fresh, uniqueName("look"));
+  const end = await longStream(own, 128);
+  try {
+    // Loaded anew with no worker over it, so that the device's sync is the page's own request and the long list joins it.
+    await loadedAnew(own);
+    await openStream(own);
+    const long = own.getByTestId("nav-badge-stream"), holderOf = own.getByTestId("nav-stream");
+    await expect.poll(() => own.locator(LISTED).count(), { message: "the rows the long list draws", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(128);
+    const listed = await own.locator(LISTED).count();
+    expect(String(listed), "a count of three digits").toHaveLength(3);
+    await expect(long).toHaveText(String(listed) + " " + BADGE_UNIT);
+    await expect(holderOf).toHaveAttribute("aria-describedby", "nav-badge-stream");
+    const whole = own.viewportSize();
     if (whole === null) throw new Error("the project gives no viewport");
-    await widened(page, 390, "one");
-    const [count, holder] = [await badge.boundingBox(), await entry.boundingBox()];
+    await widened(own, 390, "one");
+    const [count, holder] = [await long.boundingBox(), await holderOf.boundingBox()];
     if (count === null || holder === null) throw new Error("the badge or its entry has no box");
     expect(count.x, "the badge's left").toBeGreaterThanOrEqual(holder.x);
     expect(count.x + count.width, "the badge's right").toBeLessThanOrEqual(holder.x + holder.width);
     expect(count.y, "the badge's top").toBeGreaterThanOrEqual(holder.y);
     expect(count.y + count.height, "the badge's foot").toBeLessThanOrEqual(holder.y + holder.height);
-    await page.setViewportSize(whole);
-    await fits(page);
+    await own.setViewportSize(whole);
+    await fits(own);
   } finally {
-    await unheld(page);
+    await end();
   }
 });
 
