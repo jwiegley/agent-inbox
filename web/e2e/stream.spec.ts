@@ -1576,9 +1576,10 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
     await expect(undo).toBeVisible();
     await expect(page.getByTestId("strip").locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
     await expect.poll(() => seen.responses("POST", write(id, "answer")).map((one) => one.status), { message: "hera's word of the answer's hold", timeout: WRITE_WAIT_MS }).toEqual([202]);
-    if (phone) {
+    if (phone && (await rows.count()) > 0) {
       // The list is brought to its end, where its last row's foot and the strip's top are read, the strip at its
-      // tallest; it is then put back where it was, and nothing was read of it meanwhile.
+      // tallest; it is then put back where it was, and nothing was read of it meanwhile. It is read while a row is
+      // left: the second answer takes the list's last one (until J125 the steward's question stood there as a third).
       await stood.pause(true);
       const before = await scroller.evaluate((one) => one.scrollTop);
       await toTheListsEnd(page);
@@ -1633,7 +1634,9 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
     if (atItsEnd !== null) expect(atItsEnd.foot, said + ": the list's last row, brought to the list's end, ends above the strip").toBeLessThanOrEqual(atItsEnd.strip + STILL_PX);
   };
 
-  held(await answer(menuId, "1", false), menuId, "the hold ended by hera's word");
+  const byWord = await answer(menuId, "1", false);
+  if (phone) expect(byWord.atItsEnd, "the list's end, read under the strip of the first answer while the poll's row stood in it").not.toBeNull();
+  held(byWord, menuId, "the hold ended by hera's word");
   held(await answer(asked, "A", true), asked, "the hold ended by the page's tick");
   expect(seen.bodies("POST", write(menuId, "answer"))).toEqual([expect.objectContaining({ choice: "1", path: phone ? "swipe" : "screen" })]);
   expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: phone ? "swipe" : "screen" })]);
@@ -1705,16 +1708,21 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
     await page.clock.resume();
     return stood.all();
   };
-  // What the states of one answer must hold: the item's panel, its question and each of its options stand, at
-  // every state, where they stood at the first state that drew them; and the strip went through each of its steps.
+  // What the states of one answer must hold: an item's panel, its question and each of its options stand, at
+  // every state, where they stood at the first state that drew that item; and the strip went through each of its
+  // steps. The item that stands is told by its options' keys: where his tap goes on to the next item (J104), that
+  // one's panel starts under its own question, which takes its own lines (in chromium-phone dev-menu's takes two
+  // and the poll's one, and the poll's panel stands 26 px higher than dev-menu's did: his tap's doing, no step's).
   const held = (states: readonly Stood[], way: string): void => {
     const said = way + ", of " + JSON.stringify(states.map((state) => ({ strip: state.strip, height: state.stripHeight, options: state.options })));
-    const first: Record<string, number> = {};
+    const first: Record<string, Record<string, number>> = {};
     states.forEach((state, turn) => {
-      for (const [name, top] of Object.entries(state.options)) first[name] ??= top;
-      expect(moved(first, state.options), said + ": state " + String(turn) + " (" + state.strip + "), the panel and its options").toEqual([]);
+      const keys = Object.keys(state.options).filter((name) => name !== "panel" && name !== "question").sort().join(" ");
+      const stood = (first[keys] ??= {});
+      for (const [name, top] of Object.entries(state.options)) stood[name] ??= top;
+      expect(moved(stood, state.options), said + ": state " + String(turn) + " (" + state.strip + "), the panel and its options").toEqual([]);
     });
-    expect(Object.keys(first).filter((name) => name !== "panel" && name !== "question").length, said + ": options were drawn").toBeGreaterThan(0);
+    expect(Object.keys(first).filter((keys) => keys !== ""), said + ": options were drawn").not.toEqual([]);
     // Its steps are the ones the test above names: the bar stands from the tap, and a line stands from the hold's end until the outcome has gone.
     expect(states.map((state) => state.strip).join(""), said + ": the strip's steps").toMatch(/^E+B+L+E+$/);
     // The strip stands in the foot band, under the panel, and covers nothing of it: at every step it is no taller than the
@@ -1730,7 +1738,7 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
 
   // On the item's screen: dev-menu's question is answered by its first option, and the screen goes on at the tap to the
   // declared poll (J104), the other row of the list: its panel and each of its options are held through each step of
-  // the strip of the answer just made, as the panel was from before the tap.
+  // the strip of the answer just made, from the first state that draws them.
   const menuId = await open(page, menu);
   held(await answered(async () => {
     await option(page, "1").click();
@@ -3757,7 +3765,15 @@ test("aRowsMenuWithNoRoomUnderItHangsAboveItsRow", async ({ fresh }, info) => {
         // Past one button's width (SWIPE_BUTTON_PX of src/core/stream/swipe.ts), so that the lift leaves the buttons showing.
         const lift = await swipe(row, box.x + box.width - 40, -96);
         await lift();
-        await row.getByTestId("swipe-more").tap();
+        // The lift lets the buttons slide in from the window's edge, some 200 ms: the tap waits until a touch at the More's
+        // middle reaches it. Sent while the More was still outside the window, Playwright scrolled the list to bring it in
+        // (chromium-phone, by 92 px in seven runs of eight), and the list no longer stood where the case had put it.
+        const more = row.getByTestId("swipe-more");
+        await expect.poll(() => more.evaluate((one) => {
+          const at = one.getBoundingClientRect();
+          return one.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2));
+        }), "the More the swipe left, where a touch reaches it").toBe(true);
+        await more.tap();
       } else {
         await row.hover();
         await row.getByTestId("row-more").click();
