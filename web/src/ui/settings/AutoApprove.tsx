@@ -9,23 +9,29 @@
 // The block is drawn once hera has said that she has the setting, and not
 // before: a gateway that does not offer it leaves Settings with no
 // Auto-approve at all, no box he could not use and no line (J99, J123).
-// Once drawn, its last line's room is always there (settings.css,
-// .settings-said): nothing under it moves when a line is said and when it
-// goes, when the box turns, and when hera is lost and heard again.
+// And it is drawn from a showing's first drawing or not at all in that
+// showing: a Settings that is drawn never gains it, since it would move
+// every setting under it by no press of his (J117); it is there the next
+// time Settings is opened. Once drawn, its last line's room is always there
+// (settings.css, .settings-said): nothing under it moves when a line is
+// said and when it goes, when the box turns, and when hera is lost and
+// heard again.
 //
-// This file keeps what only a screen has: the model is told when the block
-// mounts, and again whenever hera is heard anew, so that her settings are
-// read when Settings shows; and the box says again what the model says, not
-// what the press left it at.
+// This file keeps what only a screen has: whether hera had said when this
+// showing of Settings opened, asked once for the pairing's model and kept
+// while the screen is drawn; the model is told when the block mounts, and
+// again whenever hera is heard anew, so that her settings are read when
+// Settings shows; and the box says again what the model says, not what the
+// press left it at.
 //
 // The block is drawn by a function of its props that calls no hook
 // (AutoApproveBlock), and the hooks are AutoApproveControl's alone.
 import type { VNode } from "preact";
-import { useEffect } from "preact/hooks";
+import { useEffect, useMemo } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { InboxSession } from "../../core/app/session";
 import * as L from "../../core/lines";
-import { autoApproveDrawn } from "../../core/settings/autoApprove";
+import { autoApproveDrawn, saidAtOpening } from "../../core/settings/autoApprove";
 import type { AutoApproveDrawn } from "../../core/settings/autoApprove";
 import { signalOf } from "../cells";
 import { flag } from "../side/SessionRow";
@@ -69,6 +75,8 @@ export interface AutoApproveControlProps {
 
 export function AutoApproveControl({ app, session }: AutoApproveControlProps): VNode | null {
   const model = signalOf(app.autoApprove).value;
+  // Asked once as this showing of Settings opens, for the pairing's model, and never again while the screen is drawn (J117).
+  const atOpening = useMemo(() => saidAtOpening(model), [model]);
   const heard = signalOf(app.syncState).value.name === "live";
   // The connection's line is read at each drawing, which every change of the connection makes.
   void signalOf(app.connection).value;
@@ -76,7 +84,7 @@ export function AutoApproveControl({ app, session }: AutoApproveControlProps): V
     if (model !== null && heard) void model.open();
   }, [model, heard]);
   if (model === null) return null;
-  const drawn = autoApproveDrawn({ known: signalOf(model.known).value, busy: signalOf(model.busy).value, line: signalOf(model.line).value, heard,
+  const drawn = autoApproveDrawn({ known: signalOf(model.known).value, atOpening, busy: signalOf(model.busy).value, line: signalOf(model.line).value, heard,
     offlineLine: session.offlineLine() });
   if (drawn === null) return null;
   return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} />;
