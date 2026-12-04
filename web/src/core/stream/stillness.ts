@@ -135,6 +135,22 @@
 // Send of its last answer, and the rows stand where that Send was pressed.
 // The hold then runs from the close, the rows being drawn already.
 //
+// And a finger's tap is held as a mouse at rest is, on a row that another
+// hand has just moved (the lead's ruling of 2026-12-04, for what the rule's
+// browser case read on a phone that night: a row came up 91 px under no
+// finger as a row of what was left by itself above it, and took a tap from
+// the settle time's end). A row that was drawn and that another hand
+// brought to another place, or held by the going of a row above it, or
+// whose answers came into it, takes no tap for REST_MS from then, as it
+// takes no click of a pointer at rest: the tap is refused, the screen says
+// that the list moved, and, unlike a mouse's, no tap is taken for that
+// until the time has passed, since a second tap follows the first too soon
+// to be an answer to what the screen said. A row his own answer brought up
+// keeps its settle time, tap or click (J139), and so does a list he opens.
+// This record is told of his answers and of nothing else he presses: the
+// rows that his own filter or a group he shuts brings up are held like
+// another hand's, for a tap as they always were for a pointer at rest.
+//
 // And the rows of what was leave by themselves (the screen's sweep; John's
 // word of 2026-12-04, that the list keeps itself with no Refresh). Where a
 // pointer rests on the list the screen lets go only of those wholly under
@@ -280,7 +296,12 @@ export function placesIn(screen: StreamScreenModel): number {
 // writes it offered, and when they last grew where it stood, null for a row
 // whose writes have not grown while it was drawn; and the blocks it was
 // drawn of, where the list names them.
-interface Still { place: number; since: number; his: boolean; moved: boolean; asked: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined }
+//
+// And `byOther`: the row stood in the drawing before, and came to stand as
+// it does, at another place, held by another row's going or growing, or with
+// more to press, by no answer of John's: a finger's tap is held for the rest
+// time on such a row, as a pointer at rest is.
+interface Still { place: number; since: number; his: boolean; byOther: boolean; moved: boolean; asked: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined }
 
 export class RowStillness {
   // Counts the presses on a row's own button that were refused though the
@@ -296,6 +317,8 @@ export class RowStillness {
   #places: number | null = null;
   // The items a write of John's own holds, as the screen last said (`marked`).
   #marked: ReadonlySet<string> = new Set<string>();
+  // Whether the pointer last seen on the list was a finger or a pen (touched), and no mouse (pointer).
+  #finger = false;
   // Whether the next drawing is the screen's sweep of rows of what was (swept).
   #swept = false;
   // Since when the list that came by no press of his holds every row (cameUnasked): from its coming, and anew from the first drawing that has a row; null for a list that his own press brought, and once the hold has had its time.
@@ -387,7 +410,8 @@ export class RowStillness {
       let grewAt = before?.grewAt ?? null;
       if (grew || (grewAt !== null && grewAt > nowMs)) grewAt = nowMs;
       next.set(id, {
-        place, since: stays && before.since <= nowMs ? before.since : nowMs, his: stays ? before.his : johns && !grew, moved: stays && before.moved, asked: stays && before.asked, moves, changedAt,
+        place, since: stays && before.since <= nowMs ? before.since : nowMs, his: stays ? before.his : johns && !grew,
+        byOther: stays ? before.byOther : before !== undefined && !(johns && !grew), moved: stays && before.moved, asked: stays && before.asked, moves, changedAt,
         writes: new Set(writes), grewAt, blocks,
       });
     }
@@ -403,6 +427,7 @@ export class RowStillness {
   pointer(id: string | null, x: number, y: number): void {
     const last = this.#pointer;
     this.#pointer = { x, y };
+    this.#finger = false;
     if (id === null || last === null || (last.x === x && last.y === y)) return;
     const row = this.#rows.get(id);
     if (row !== undefined) row.moved = true;
@@ -417,10 +442,16 @@ export class RowStillness {
   // last one was. What holds a tap is the row's wait alone, as it holds
   // every press: a row that has just come to its place, or to a new version,
   // takes none for its settle time, and its buttons are drawn so.
-  touched(id: string | null, x: number, y: number): void {
+  //
+  // But not on a row that another hand has just moved (`byOther`): a finger
+  // that comes down within REST_MS of that, at `nowMs`, has aimed at what
+  // stood there before, and is no pointer moved onto the row as it now
+  // stands. Its tap is refused as a click of a pointer at rest is (takes).
+  touched(id: string | null, x: number, y: number, nowMs: number): void {
     this.#pointer = { x, y };
+    this.#finger = true;
     const row = id === null ? undefined : this.#rows.get(id);
-    if (row !== undefined) row.moved = true;
+    if (row !== undefined && !(row.byOther && !(nowMs - row.since >= REST_MS))) row.moved = true;
   }
 
   // Whether the controls of the row of the item `id` that start a write wait
@@ -479,7 +510,9 @@ export class RowStillness {
     if (row === undefined || this.changed(id, nowMs)) return false;
     if (press.by === "key") return !this.grew(id, nowMs) && !this.holds(nowMs);
     if (this.waiting(id, nowMs)) return false;
-    if (row.asked) {
+    // A finger on a row another hand has just moved: nothing is taken for the rest time, whatever was refused before.
+    const fingerHeld = this.#finger && press.by === "button" && press.clicks !== 0 && row.byOther && !row.moved && !(nowMs - row.since >= REST_MS);
+    if (row.asked && !fingerHeld) {
       row.asked = false;
       return true;
     }
@@ -488,7 +521,8 @@ export class RowStillness {
     const rests = press.by === "button" && press.clicks !== 0 && !row.moved && !(nowMs - row.since >= REST_MS);
     if (press.clicks <= 1 && !rests) return true;
     if (press.by === "button") {
-      row.asked = true;
+      // A mouse's next press on the row is his answer to what the screen says. A finger's is taken once the rest time has passed.
+      if (!fingerHeld) row.asked = true;
       this.refused.set(this.refused.get() + 1);
     }
     return false;

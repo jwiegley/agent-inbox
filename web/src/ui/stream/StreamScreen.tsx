@@ -324,7 +324,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (event.pointerType === "mouse") seen(event);
     else {
       aimed(event);
-      writes.still.touched(rowUnder(event), event.clientX, event.clientY);
+      writes.still.touched(rowUnder(event), event.clientX, event.clientY, now());
     }
   };
   // The browser's own menu, asked for on the list, swallows a mouse's lift: the mouse is let go (stream/pointers.ts).
