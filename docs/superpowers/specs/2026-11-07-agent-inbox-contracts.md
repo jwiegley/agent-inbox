@@ -3594,6 +3594,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `sent` | (a steward's answer delivered: its session's own record shows the line, C8.17, and the item is `answered` with it; a Positron item's reads the word Sent alone, naming no steward, C1.6. Until John's ruling of 2026-12-02 the line read that the steward applies it at its next turn, and the item stayed `sending`) | `Sent to {steward}` |
 | `sent` | `chosen` (one question of a session's own call of several, chosen in its dialog; C8.18) | `✓ Chosen {n} of {m}` |
 | `sent` | `menu_closed` (a row of a Claude session's rate-limit options menu, taken: the menu was seen gone, and the session's record gains nothing of it; C8.24) | `Sent: the menu closed` |
+| `sent` | `dialog_closed` (Yes or No taken in pi-warden's approval dialog: the dialog was seen gone, and the call's result is not in the session's record yet; C8.25) | `Sent: the dialog closed` |
 | `applied` | | `✓ Applied` |
 | `applied` | `recorded` (the steward's own line of DECISIONS.md for the answer, added to a delivered answer's receipt whenever it comes, with its number; a Positron item's names no steward, C1.6) | `Sent to {steward}, recorded as {decision}` |
 | `awaiting_confirmation` | | `Sent; the display has not caught up` |

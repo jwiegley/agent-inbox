@@ -277,7 +277,8 @@ _MISMATCH = "draft_mismatch"  # a typed answer that the box did not show as type
 _NOT_DONE = "not_done"
 # The codes of what an answer did that only the screen showed, its session's record gaining nothing of it: the
 # rate-limit options menu seen gone after Enter (C8.24). Such an answer is `sent`, never `recorded`.
-_SEEN_ONLY = ("menu_closed",)
+# And pi-warden's approval dialog seen gone, its call's result not in the record yet (`executors.nativewarden`).
+_SEEN_ONLY = ("menu_closed", "dialog_closed")
 
 
 class _Stop(Exception):

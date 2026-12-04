@@ -242,6 +242,9 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     # a row of a Claude session's rate-limit options menu, taken: the menu was seen gone, and its session's
     # record gains nothing that says so (C8.24)
     ("sent", "menu_closed"): "Sent: the menu closed",
+    # Yes or No taken in pi-warden's approval dialog: the dialog was seen gone, and the call's result is not in
+    # its session's record yet, a command that still runs or another dialog of the same message standing (C8.25)
+    ("sent", "dialog_closed"): "Sent: the dialog closed",
     ("applied", None): "✓ Applied",
     # and the steward's own word for it, its DECISIONS.md line, added whenever it comes; with a comma and no middle
     # dot (the coordinator's ruling of 2026-12-02, from John's review of the page: no chains of dots)

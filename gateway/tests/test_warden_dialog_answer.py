@@ -124,7 +124,7 @@ def test_a_yes_whose_command_still_runs_is_sent_once_the_dialog_is_seen_gone(tmp
     ctx, pane, item = made(tmp_path, runs=True)
     answer(ctx, item, "1")
     assert pane.keys == ["Enter"]
-    assert receipt(ctx) | {"at": None} == {"state": "sent", "code": "menu_closed", "text": "Sent: the menu closed",
+    assert receipt(ctx) | {"at": None} == {"state": "sent", "code": "dialog_closed", "text": "Sent: the dialog closed",
                                            "at": None}
     assert state(ctx) == ("answered", None, "answered")
     assert records(ctx)[-1]["status"] == "answered"
@@ -156,7 +156,7 @@ def test_the_second_dialog_gets_no_key_from_the_answer_to_the_first_and_is_a_que
     answer(ctx, item, "1")
     assert pane.keys == ["Enter"] and pane.answers == {"c1": 1}      # one Enter: the second dialog stands untouched
     assert pane.open and pane.queue == ["c2"] and pane.pointer == 1
-    assert receipt(ctx) | {"at": None} == {"state": "sent", "code": "menu_closed", "text": "Sent: the menu closed",
+    assert receipt(ctx) | {"at": None} == {"state": "sent", "code": "dialog_closed", "text": "Sent: the dialog closed",
                                            "at": None}               # no result yet: both wait for the second
     assert state(ctx) == ("answered", None, "answered")
     run(ctx.pinative.refresh_local())
@@ -387,14 +387,14 @@ def test_one_look_without_the_dialog_is_no_proof_that_it_closed(tmp_path):
     (NO, "pi-warden: the user declined this bash call (x).", False, ("answered", None)),   # the record's word is enough
     (NO, "Removing victim.txt\n", True, ("uncertain", None)),         # a No, and the tool ran
     (NO, "pi-warden: the user declined this write call (x).", True, ("uncertain", None)),  # another tool's
-    (NO, None, True, ("answered", "menu_closed")),                    # a second dialog keeps the result back
+    (NO, None, True, ("answered", "dialog_closed")),                    # a second dialog keeps the result back
     (NO, None, False, ("uncertain", None)),
     (YES, "Removing victim.txt\n", True, ("answered", None)),
     (YES, "", False, ("answered", None)),                             # a tool that printed nothing
     (YES, "pi-warden: the user declined this bash call (x).", True, ("uncertain", None)),  # a Yes, and it was declined
     (YES, "pi-warden held this bash call before it ran: x.", True, ("uncertain", None)),
     (YES, "pi-warden blocked this bash call (x). A deny rule matched; ", True, ("uncertain", None)),
-    (YES, None, True, ("answered", "menu_closed")),                   # the command still runs
+    (YES, None, True, ("answered", "dialog_closed")),                   # the command still runs
     (YES, None, False, ("uncertain", None)),
 ])
 def test_what_an_answer_came_to_is_read_of_the_calls_result_and_of_the_dialog_seen_gone(wanted, result, closed, came):

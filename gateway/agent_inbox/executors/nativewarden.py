@@ -30,7 +30,8 @@ Under the session's lock, which every executor shares:
    pi-warden's own result of it, which begins with DECLINED's words. A Yes is `recorded` where the record holds
    the call's own result, the tool having run; a result of pi-warden's own after a Yes is `uncertain`. With no
    result yet, as while a command still runs, or while a second dialog of the same message stands, which keeps
-   every result of the message back, the dialog seen gone is the answer `sent`, `Sent: the menu closed`. A
+   every result of the message back, the dialog seen gone is the answer `sent`, `Sent: the dialog closed`
+   (`dialog_closed`; the coordinator's ruling of 2026-12-04: a line of its own, not the limit menu's). A
    dialog that is there still, and a look that could not be had, with no result: `uncertain`, never a success.
 
 A stop after the arrow says that one was sent, and which row the pointer was left on where that is not the row
@@ -53,7 +54,7 @@ from agent_inbox.shape.wardendialog import shape_warden_dialog
 KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 1  # the arrows of one answer at the most: the dialog has two rows
 TOWARD = {YES: "Up", NO: "Down"}  # the arrow that takes the pointer to a row from the other
-DONE = "menu_closed"  # the receipt's code of an answer whose dialog was seen gone, its result not yet in the record
+DONE = "dialog_closed"  # the receipt's code of an answer whose dialog was seen gone, its result not yet in the record
 DECLINED = "pi-warden: the user declined this {tool} call"  # what pi-warden's result of a No begins with
 OWN_HEADS = ("pi-warden: ", "pi-warden held ", "pi-warden blocked ")  # and what any result of its own begins with
 RESULT_READS = 3  # the reads of the record for the call's result after Enter, `native.CONFIRM_EVERY_S` apart

@@ -334,7 +334,7 @@ def test_the_development_gateway_answers_each_of_two_dialogs_as_its_own_item(fle
     first = ctx.pinative.readings()[session.id][0].asked
     ctx.device = enrol(ctx)
     answer(ctx, get_item(ctx.db, native_id(session.id, first.call_id)), "1")
-    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "menu_closed") and results(cfg) == []
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed") and results(cfg) == []
     assert box(cfg).said[0] == "git clean -fdx" and box(cfg).pointer == 1    # the second dialog, untouched
     tick(ctx)
     second = ctx.pinative.readings()[session.id][0].asked
