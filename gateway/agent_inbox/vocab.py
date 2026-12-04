@@ -185,6 +185,14 @@ NATIVE_NOT_SENT = {
     "text_left": "Not sent: text may stand in the question's box at the terminal",
     "no_editor": "Not sent: the box did not open its editor for a typed answer",
 }
+# C8.23, C11.2: a goal draft's Confirm that pi-goal-x then refused, by the class of its result
+# (`readers.pinative.GOAL_NOT_DONE`): the keys were sent and nothing was made or changed. The line is the answer's
+# receipt and, without its head, the reason of the item, which leaves with it.
+GOAL_NOT_DONE = {
+    "tweak_not_applied": "Not done: the goal was not changed; look at the session",
+    "goal_changed": "Not done: the goal changed while it was drafted; look at the session",
+    "dialog_failed": "Not done: the dialog failed and no goal was made; look at the session",
+}
 # C8.18, C11.14: the last step of the item of a call of several questions, its review: what it asks, and its one option.
 REVIEW_ASK = "Submit these answers?"
 SUBMIT_ANSWERS = "Submit answers"
@@ -214,6 +222,11 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("sending", None): "Sending {key}",
     ("sending", "outbox"): "Sending {key}, given {time} offline",
     ("recorded", None): "✓ Recorded",
+    # A goal draft's dialog, answered (C8.23): what the session's own record says the row did
+    ("recorded", "goal_created"): "✓ Goal created",
+    ("recorded", "goal_changed"): "✓ Goal changed",
+    ("recorded", "draft_kept"): "✓ Draft kept for refining",
+    ("recorded", "draft_discarded"): "✓ Draft discarded",
     # A steward's answer, delivered: its session's own record shows the line (C8.17; John's ruling of 2026-12-02).
     # The item is answered with it. Until then this read `Sent · the steward applies it at its next turn`.
     ("sent", None): "Sent to {steward}",
@@ -236,6 +249,7 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "closed"): "Already decided: {decision}",
     ("refused", "item_changed"): "Not sent: item changed",
     ("refused", "not_sent"): "Not sent",
+    ("refused", "not_done"): "Not done",  # C8.23: its lines are GOAL_NOT_DONE's, one a class
     ("refused", "router_drift"): ("This cannot be sent from the inbox: the director's router is not approved on "
                                   "hera. Use the session's terminal"),
     ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",
@@ -327,6 +341,7 @@ REASONS: dict[str, tuple[str, ...]] = {
     "expired": ("Expired {time}",),
     "not_sent_restart": ("Not sent: gateway restarted",),
     "not_delivered": ("Not delivered: {reason}",),  # C8.21: the tries of an answer of John's ended (J90)
+    "not_done": ("Not done: {reason}",),  # C8.23: a goal draft's Confirm that pi-goal-x refused (GOAL_NOT_DONE)
     "uncertain": ("Uncertain: check the session",),
     "refused": ("Changed or answered at the terminal; nothing sent",),
     "not_applied": ("Default applied {hhmm}Z: {default}; your {key} was not applied",),

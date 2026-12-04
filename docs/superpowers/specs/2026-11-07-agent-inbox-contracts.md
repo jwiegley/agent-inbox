@@ -287,7 +287,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 
 **Default**: `text`, the default's own words as written (`hold`); `by_text`, the deadline cell as the asker wrote it (`17:00Z`), shown in place of a formatted `deadline` (§4.6). The whole object is `null` when withheld (C1.6).
 
-**Risk** (§4.6): `level`: `routine`, `risky` or `protected`; `rule`: the rule that set the level, `null` when routine; `context_word`: an action word found only in the context, shown as "Context mentions push", or `null`. Rule ids: `permission-dialog`, `prose-yesno`, `declared-risky`, `declared-protected`, `steward-protected`, `steward-protection-unparsed`, and `vocab:<entry>` for a word of the narrowed vocabulary found in the ask, an option, or the command (`vocab:git push`, `vocab:rm -rf`). `rule` and `context_word` are `null` when withheld; `level` never is.
+**Risk** (§4.6): `level`: `routine`, `risky` or `protected`; `rule`: the rule that set the level, `null` when routine; `context_word`: an action word found only in the context, shown as "Context mentions push", or `null`. Rule ids: `permission-dialog`, `prose-yesno`, `declared-risky`, `declared-protected`, `steward-protected`, `steward-protection-unparsed`, `goal-draft` (a Pi session's goal draft, C8.23), and `vocab:<entry>` for a word of the narrowed vocabulary found in the ask, an option, or the command (`vocab:git push`, `vocab:rm -rf`). `rule` and `context_word` are `null` when withheld; `level` never is.
 
 **Command**: `text`, the command verbatim, both ends intact; `warning`, the dialog's warning or `null`; `clipped` (bool), shown "command clipped" (§4.3 row 8).
 
@@ -412,6 +412,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `expired` | `Expired {time}` |
 | `not_sent_restart` | `Not sent: gateway restarted` |
 | `not_delivered` | `Not delivered: {reason}` |
+| `not_done` | `Not done: {reason}` |
 | `uncertain` | `Uncertain: check the session` |
 | `refused` | `Changed or answered at the terminal; nothing sent` |
 | `not_applied` | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
@@ -3235,6 +3236,57 @@ Three options, a question that takes a typed answer alone, and every other shape
 
 **Once, and off at once.** An approval that is not delivered leaves an ordinary question, `open` in its run with both its buttons and the receipt that says why; it is not kept for another try (C8.21 is for an answer of John's) and the gateway does not take it again, since it then carries an answer. An Enter that is never confirmed is `uncertain`, as his own would be. Turned on, the setting takes a question that already stands open at the engine's next tick, like any other. Turned off, it takes nothing more; an approval that was taken and whose sending has not begun is `Not sent`, and its item an ordinary question; one already being typed goes on to its end.
 
+### 8.23 A Pi session's goal draft: confirmed, refined or cancelled from the inbox (the coordinator's rulings of 2026-12-04; CC-124)
+
+pi-goal-x's tool `propose_goal_draft` stops its Pi session in a dialog of three rows, Confirm, Continue chatting and Cancel, until John takes one. Until 2026-12-04 nothing in the inbox showed it (the director's notice of it said nothing that he could act on, J148; C8.2), so a draft waited at its terminal unseen. It is now a question as any session's own call is (C8.13), read by the gateway itself and answered by the gateway itself, under what follows. Everything here was read from real captures of pi-goal-x 0.35.1 in a Pi 1.8.0 pane, which the tests hold (`tests/fixtures/goal_draft.json`): the dialog at several sizes, the screen after each key, each row's result, and a Confirm that the tool refused.
+
+**The record says that a draft is pending, and of which kind.** While the dialog is up, the session's file holds the call as it holds an `ask_user` call: the newest assistant's message ended to use its tools, and its `propose_goal_draft` call has no `toolResult`. pi-goal-x also writes a `custom` entry, `customType` `pi-goal-draft`, when a draft begins, `{"version": 1, "mode", "seed", "startedAt", "auditorEnabled"}` and for a tweak `targetGoalId`, and the same entry again with `clearedAt` when the draft ends. The kind of the draft is that entry's `mode`, `goal`, `tweak` or `sisyphus`, and never the screen's word: a tweak's dialog has the plain header and its first row still reads "create this goal now". A call with no such entry before it, with one that is cleared, of another `version` or `mode`, or a tweak's that names no goal, and a call that the newest such entry is no longer the draft of, is no question. Nor is a call with no objective, which the tool refuses before any dialog.
+
+**The screen says that it can be answered.** The record cannot: the tool answers some calls at once, with no dialog; and a dialog takes its height when it opens, so one whose pane was made shorter since, or that opened in a very short pane, shows no rows and still takes keys. So for a session whose record shows such a call pending, and for no other, the background reader looks at the session's pane once a round, by the one command that sends no key (C8.15's look): every 10 s on hera and every 30 s on another host. The call is a pending question only where that look shows the dialog whole:
+
+- at the foot of the pane, above no more than four lines of Pi's own: a rule; the header, ` Confirm Goal Draft` or ` Confirm Sisyphus Goal Draft`, which must be the one of the record's kind of draft, a sisyphus draft's own and every other's the plain one;
+- the three rows, one after the other, numbered 1 to 3 under exactly `Confirm — create this goal now` with its star, `Continue chatting — keep refining` and `Cancel — discard this draft`, the pointer `> ` before exactly one of them;
+- the line of the default keys, whole: ` ↑↓ navigate • Enter select • Esc cancel • a toggle auditor`; and the closing rule.
+
+Anything else is no question, and makes no item: no dialog on the screen (the reading is then `none`); a dialog whose rows are cut off, whose line of keys a narrow pane cut or that names other keys, other labels, another language, another layout or version, a header that is not the record's kind, a pane in a mode of tmux's own, a look that failed (each `unknown`, which opens nothing and closes nothing). John is shown nothing that he cannot answer (J99): no item marked for the terminal is made of these. The log has one line, `pinative.goal_unseen`, with the session's id and the cause and no word of the draft, when a call's dialog is first not seen so, and the next round looks again. A session so read is none of Health's unread sessions (C10.1): its record was read.
+
+**The item** is a session's own call's (C8.13): `page:` and the call's key, a `poll` in the blocking run, Positron's as its session is, its words then withheld as any item's (C1.6). What is its own:
+
+- its ask is the dialog's header, without its leading space;
+- its options are the three rows, keyed `1`, `2`, `3` under the dialog's own labels, with no description and none recommended. A tweak's Cancel says what the dialog says and nothing of the gateway's under it;
+- it takes no typed answer: its Reply is disabled, and its Chat is as any own call's;
+- its context is the draft from the record: for a tweak first `**Changes the running goal**`; the objective; under `**Tasks**` each task as `- {id}: {title}`; then a short list of what the dialog itself shows: `Budget: none` or `Budget: {n} tokens` (for a tweak only where the call names one, since one that names none keeps its goal's), `Auto-continue: yes` or `no` (not for a tweak), and `Auditor on` or `Auditor off` as the screen's own line said it at that reading, and nothing of the auditor where the screen had no such line. The item is answerable all the same;
+- its risk is `risky`, rule `goal-draft` (C1.2): a floor of its own, never `routine`, since Confirm starts a goal that then goes on by itself and spends tokens, or changes one that runs. It is not `protected`. The fixed ask and labels are all that is assessed, and they hold no word of the vocabulary; the draft's words are context, where a word of the vocabulary is the item's mark and no more.
+
+Auto-approve (C8.22) never takes it: that rule answers a question of two options, and this one has three.
+
+**The answer** is C8.15's, with what this dialog forces. Under the session's lock:
+
+1. The record is read afresh: the item's call must be a goal draft's and pending still, else `changed` and the item `Answered at the terminal`; unreadable, nothing is sent.
+2. The terminal is looked at. The dialog must be whole as above, of the record's kind, and the draft with what the screen says of the auditor must be the item's own ask, context and labels as the shaper makes them now (`changed` where it is not: the auditor toggled at the terminal since the item was shown is such a change). Anything unrecognised gets no key: `no_box`, `other_box`, `scrolled`, `no_terminal`.
+3. The pointer is moved by Down and Up alone, one key at a time, **by the row that each look shows it on**, never by where it should be: one arrow toward the chosen row, a look, and the pointer must be seen on another row than before in a dialog that is whole still, which is also what proves that the dialog takes keys. Wherever it landed is where the next step starts. Where it stands on the chosen row already it is first moved one row away, Down, or Up from the third row. Six arrows are the most of one answer. A look that shows anything else stops the answer before the next key (`arrow_sent`, `arrow_stuck`, or `arrow_moved` with the row that the pointer was left on).
+4. Before Enter the record is read again, the same call pending by its id, and the screen once more: the dialog whole, the pointer on the chosen row. Then Enter.
+5. The record says what came of it, by the call's result. Its `isError` is never read: pi-goal-x writes it false whatever happened.
+
+No other key is ever sent: not Escape, which cancels the draft; not `a`, which toggles the auditor, so the gateway never changes it; no digit and no text. So what the gateway types for each row, from a pointer on the first row, is: Confirm, Down, Up, Enter; Continue chatting, Down, Enter; Cancel, Down, Down, Enter. An answer that sent nothing, or arrows alone, is kept and tried again as any answer of John's is (C8.21).
+
+**What came of it.** A result that the dialog's choice made begins with a summary of the proposal, which ends in a line `Automatic continuation: enabled` or `disabled` followed by a line `Independent auditor: enabled` or `disabled`; after a blank line comes one fixed line, by which the result is read, and never by the text's start or its end, since the summary holds the draft's own words and a goal's report repeats them:
+
+| The line after the summary | Read as | For the row | Receipt (C11.2) |
+|---|---|---|---|
+| `✓ Goal created and focused.` | a goal was made | Confirm, of a new goal or a sisyphus goal | `recorded`, `goal_created` |
+| `Goal tweak confirmed and applied.` | the goal was changed | Confirm, of a tweak | `recorded`, `goal_changed` |
+| `Goal draft refinement requested. The goal was not changed; ask what the user wants revised before proposing again.` | the draft stays open | Continue chatting | `recorded`, `draft_kept` |
+| begins `Draft cancelled; no goal was created.` | the draft was discarded | Cancel, a tweak's too, whose goal stays | `recorded`, `draft_discarded` |
+
+With the row's own line the item is `answered` by John, C1.5's line of an answer from the app. A draft whose own words hold `Independent auditor: ` could end a summary of its own making, so its result is never read by the summary.
+
+A Confirm that pi-goal-x then refused has a result with no summary, which BEGINS with one of these, each a class: `Goal tweak was not applied:` (`tweak_not_applied`), `The goal changed while drafting` (`goal_changed`), `Goal draft confirmation failed:` (`dialog_failed`). The answer's receipt is then `refused`, `not_done`, with the class's line (C11.2), never an answered one, and the item leaves `resolved_elsewhere` with the reason `not_done` (C1.5): its call has its result, so no dialog is left for it to be answered in. The draft itself is open still in the session, and where the session proposes it again that is a new call and a new item.
+
+Every other result, another row's own line among them, and none within ten seconds: `uncertain`, the item `Uncertain: check the session`.
+
+**What rests on what was seen.** pi-goal-x's source was read for the heads of the results that were not provoked; everything else is the captures'. Not captured, and so refused or uncertain rather than guessed at: rebound keys, another language, the dialog's plain-select fallback in a host with no custom dialogs, another version of pi-goal-x, and a refused Confirm of a new goal.
+
 ## 9. Refresh and builds (§14.3, §14.4; CC-41, CC-42)
 
 The gateway listens only on the LAN and WireGuard addresses, and the refresh script runs on hera, so they talk through files in `~/.local/share/agent-inbox/` (CC-41). Every file is written to a temporary name and renamed into place, mode 0600.
@@ -3489,6 +3541,10 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `held` | `no_then_chat` (a held Chat's hold, via `no-then-chat`) | `No, then chat · {title} · Undo` |
 | `sending` | | `Sending {key}`; from the outbox: `Sending {key}, given {time} offline` |
 | `recorded` | | `✓ Recorded` |
+| `recorded` | `goal_created` (a goal draft's Confirm, by the session's own record; C8.23) | `✓ Goal created` |
+| `recorded` | `goal_changed` (a tweak's Confirm) | `✓ Goal changed` |
+| `recorded` | `draft_kept` (its Continue chatting) | `✓ Draft kept for refining` |
+| `recorded` | `draft_discarded` (its Cancel, a tweak's too: the draft, never a goal) | `✓ Draft discarded` |
 | `sent` | (a steward's answer delivered: its session's own record shows the line, C8.17, and the item is `answered` with it; a Positron item's reads the word Sent alone, naming no steward, C1.6. Until John's ruling of 2026-12-02 the line read that the steward applies it at its next turn, and the item stayed `sending`) | `Sent to {steward}` |
 | `sent` | `chosen` (one question of a session's own call of several, chosen in its dialog; C8.18) | `✓ Chosen {n} of {m}` |
 | `applied` | | `✓ Applied` |
@@ -3505,6 +3561,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `refused` | `closed` (S2's line) | `Already decided: {decision}` |
 | `refused` | `item_changed` | `Not sent: item changed` |
 | `refused` | `not_sent` (since J90 an answer or a Reply that ends so is kept and reads `retrying`, or `undelivered`, in its place, C8.21; the line stays that of a Chat and of a step whose dialog stands elsewhere. C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log; an `expired` answer, whose dialog's own timer left no time for a key; C8.8's `always_allow`; and R1's `pane_in_mode`, the pane in a tmux mode at the answer's read, after which the item is `open` again and can be answered once the pane is out of the mode) | `Not sent` |
+| `refused` | `not_done` (a goal draft's Confirm that pi-goal-x then refused, C8.23: the receipt's own text is its class's line, one of "Not done: the goal was not changed; look at the session", "Not done: the goal changed while it was drafted; look at the session" and "Not done: the dialog failed and no goal was made; look at the session") | `Not done` |
 | `refused` | `router_drift` (C11.1's line) | `This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal` |
 | `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
 | `dropped` | `resolved` (the hold of an item that resolved on outside evidence while it waited: `Not sent: ` and C11.1's line for the winner, its first letter lowered and its closing period dropped, as `Not sent: already answered on Discord: {key}`; `Not sent` alone when no winner is known) | `Not sent: already answered at the terminal ({key})` |
@@ -4091,3 +4148,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-121.** Health says which Pi sessions it cannot read (C10.1, C8.13; found 2026-12-03, the coordinator's ruling of 2026-12-04): a recovered Pi session kept its record outside Pi's two directories, the reader proved nothing of it and said nothing, and a question of its stood unseen for six hours. `unread_sessions` lists every listed Pi session of which the reader has proved nothing for 300 s, with one of three causes and since when; one with no record at all only once a listing has shown it at work, so that a session before its first turn is never in it; it is no notice. The gateway does not look for a record elsewhere: agent-deck's listing names no file of a Pi session, and a row's `command` is never read (SEC-11). Leaving the record where Pi's directory for the session's id holds it is the recovery tool's to do.
 - **CC-122.** The director's notice of a goal draft that it could not verify is no item (C8.2, C1.8's rule 11; John's J148 of 2026-12-04): a scanner's question page whose text ends with the director's fixed words is passed over by the engine, so it is no message, no item, no count and no notification, and one log line, `page.local_only`, is all that is kept of it; a chat left standing on one leaves as `nothing_asked`. Known by the words, never by a source. The director's code is not changed.
 - **CC-123.** The development fleet's own-call session (C4.6; the coordinator's brief of 2026-12-04): `dev-fleet own-call` opens `dev-approve`, a Claude fixture session whose `AskUserQuestion` call of one question and two options, `Approve` and `Reject`, is in a transcript under the development gateway's own root for transcripts and whose pane is the dialog as Claude Code draws it, so that the development gateway reads the call itself and answers it in the pane, and Auto-approve can be run end to end; `--protected` asks a protected question, and `--end` takes the session away. It is no part of the fleet that `up` starts.
+- **CC-124.** A Pi session's goal draft is a question that the inbox answers (C8.23, C1.2, C1.5, C11.2; the coordinator's rulings of 2026-12-04, after J148): pi-goal-x's `propose_goal_draft` call, pending in the session's record with its kind by the record's `pi-goal-draft` entry, is an item only while the reader's look at the pane, once a round, shows the dialog whole; three fixed options under the dialog's own labels, `risky` by the floor `goal-draft`, never Auto-approve's; answered by Down, Up and Enter alone, by the row that each look shows the pointer on, six arrows at the most; and what came of it read from the result's one fixed line after its summary, with four codes of `recorded`, the receipt `refused`, `not_done` and the reason `not_done` for a Confirm that pi-goal-x refused. Held to real captures, kept as fixtures.

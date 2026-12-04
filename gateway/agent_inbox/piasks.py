@@ -1,6 +1,11 @@
 """The items of the Pi sessions' pending `ask_user` calls (the contracts' C8.13; C1.8's rule 13): registration and
 withdrawal of what `readers.pinative` reads of each session's own file, as a mixin of the engine's.
 
+**A goal draft's too.** A Pi session's pending `propose_goal_draft` call (C8.23) comes to this mixin as any
+pending call does, and only once the reader has seen its dialog whole on the session's screen
+(`readers.pinative.PiNative._goal_screened`); its item is shaped by `shape.goaldraft` and lives by every rule
+below.
+
 **Claude sessions' too.** A Claude session's open `AskUserQuestion` call (C8.14) is read by the same reader, from
 the session's transcript (`readers.claudenative`), and has the same item under every rule below: what is said here
 of a Pi session's call, its box, its file and its result is said of a Claude session's call, its dialog, its
@@ -81,8 +86,9 @@ from agent_inbox.logrule import log_event
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.pinative import UNREAD_AFTER_S, Reading
+from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
 from agent_inbox.shape.claudeask import shape_claude_ask
+from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.sources import Snapshot
@@ -123,9 +129,11 @@ def is_native(item: dict) -> bool:
 def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...], first_seen: float,
             progress: Progress | None = None) -> dict:
     """The item of the call `asked` of `session`: a Claude session's `AskUserQuestion` call by its own shaper
-    (C8.14), a Pi session's `ask_user` call by its own (C8.13); a call of several questions at the step that
-    `progress` says (C8.18)."""
-    shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else shape_pi_ask
+    (C8.14), a Pi session's `ask_user` call by its own (C8.13), and its goal draft's call, whose dialog the
+    reader saw whole, by that one's (C8.23); a call of several questions at the step that `progress` says
+    (C8.18)."""
+    shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
+        shape_goal_draft if isinstance(asked, GoalAsked) else shape_pi_ask
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
 
 

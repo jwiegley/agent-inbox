@@ -62,6 +62,10 @@ shell (`type_argv`, `REMOTE_TYPE`), and its write: `_send` hands it every answer
 **A Code Mode session's question** (C8.20), whose item was read from the terminal's screen, is answered by
 `executors.nativescreen`: the same arrows and Enter, under the transcript's word that its script still asks.
 
+**A goal draft's dialog** (C8.23), pi-goal-x's, is answered by `executors.nativegoal`, with this module's terminal
+and its write: Down, Up and Enter, by the row that each look shows the pointer on. `_send` hands it every answer
+to a goal draft's item (`shape.goaldraft.is_goal`).
+
 **A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
 module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
 form.
@@ -76,6 +80,7 @@ answer's row of `answers` while that is unsettled, and as the audit's record:
 | nothing was sent, or a digit alone | `refused`, `not_sent`, and why (`vocab.NATIVE_NOT_SENT`) | back `open` |
 | one question of several was chosen, and seen ticked (C8.18) | `sent`, `chosen` | back `open`, at its next step |
 | Enter was sent and the result does not confirm it | `uncertain` | `uncertain` |
+| a goal draft's Confirm was sent and pi-goal-x refused it (C8.23) | `refused`, `not_done`, and its class's line (`vocab.GOAL_NOT_DONE`) | `resolved_elsewhere`, `Not done: ...` |
 
 **The audit** has two records of each answer that reaches the terminal, `native-answer`, never with text: one
 with the status `calling` before the first key, in a transaction of its own, and the outcome's, with why it
@@ -109,10 +114,10 @@ from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import claudeask, escapes
+from agent_inbox.shape import claudeask, escapes, goaldraft
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import NATIVE_NOT_SENT
+from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT
 
 AUDIT_OP = "native-answer"
 # A tmux session's name as the gateway will name one to tmux: what agent-deck makes (`agentdeck_<title>_<id>`),
@@ -245,6 +250,8 @@ _SENDING: dict[tuple[str, str], float] = {}
 _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN = "answered", "gone", "not_sent", "uncertain"
 _CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog and seen ticked there (C8.18)
 _MISMATCH = "draft_mismatch"  # a typed answer that the box did not show as typed, erased and never entered (C8.19)
+# A goal draft's Confirm that pi-goal-x then refused (C8.23): Enter was sent, and nothing was made or changed
+_NOT_DONE = "not_done"
 
 
 class _Stop(Exception):
@@ -457,18 +464,26 @@ class Terminal:
         return screen[:-1]
 
 
+def unseen(screen: list[str] | None) -> str | None:
+    """Why a look shows no screen that a box may be read of: `no_terminal` for a look that failed, a dead pane or
+    flags out of their form, and `scrolled` for a pane in a mode of tmux's own, where keys go to tmux; None for a
+    screen that may be read."""
+    if not screen:
+        return "no_terminal"
+    flags = screen[0].split()
+    if len(flags) != 3 or flags[1] != "0" or flags[0] not in ("0", "1"):
+        return "no_terminal"
+    return "scrolled" if flags[0] != "0" else None
+
+
 def box_on(screen: list[str] | None, read=pibox.read_box) -> tuple[object | None, str | None]:
     """What a look shows: the box, as `read` reads one of a screen's lines, pi-ask-user's (`pibox.read_box`) or
     Claude Code's dialog (`claudebox.read_box`); or why none is read, `no_terminal` for a look that failed, a dead
-    pane or flags out of their form, `scrolled` for a pane in a mode of tmux's own, where keys go to tmux, and
-    `no_box`."""
-    if not screen:
-        return None, "no_terminal"
-    flags = screen[0].split()
-    if len(flags) != 3 or flags[1] != "0" or flags[0] not in ("0", "1"):
-        return None, "no_terminal"
-    if flags[0] != "0":
-        return None, "scrolled"
+    pane or flags out of their form, `scrolled` for a pane in a mode of tmux's own, where keys go to tmux
+    (`unseen`), and `no_box`."""
+    why = unseen(screen)
+    if why is not None:
+        return None, why
     box = read([line.rstrip() for line in screen[1:]])
     return (box, None) if box is not None else (None, "no_box")
 
@@ -548,6 +563,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    if goaldraft.is_goal(item):  # a goal draft's dialog (C8.23): arrows and Enter, by what the screen shows
+        from agent_inbox.executors import nativegoal  # which builds on this module
+        return await nativegoal.send_choice(ctx, item, answer, session, terminal, destination)
     if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
@@ -848,12 +866,15 @@ def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None
 
 
 def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: int | None = None,
-             step: tuple[int, int] | None = None) -> dict:
+             step: tuple[int, int] | None = None, done: str | None = None) -> dict:
     """C11.2's receipt of `outcome` (the module's table); `pointer` is the option that `moved`'s line names, and
-    `step` the question chosen and how many the call asks, for `chosen`'s line (C8.18)."""
+    `step` the question chosen and how many the call asks, for `chosen`'s line (C8.18); `done` is the code of
+    what an answer did, where its record says more than that it was taken, a goal draft's (C8.23)."""
     tz = ctx.cfg.tz
     if outcome == _ANSWERED:
-        return line_receipt("recorded", None, now, tz)
+        return line_receipt("recorded", done, now, tz)
+    if outcome == _NOT_DONE:
+        return new_receipt("refused", "not_done", GOAL_NOT_DONE[why], now)
     if outcome == _CHOSEN:
         return line_receipt("sent", "chosen", now, tz, n=step[0], m=step[1])
     if outcome == _MISMATCH:
@@ -868,7 +889,7 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
            digits: int | None = None, pointer: int | None = None, arrows: int | None = None,
            step: tuple[int, int] | None = None, shaped: Callable[[], dict] | None = None,
-           progress: Progress | None = None, more: dict | None = None) -> dict:
+           progress: Progress | None = None, more: dict | None = None, done: str | None = None) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
@@ -892,7 +913,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     gives to an answer of John's: its item goes back `open` with its button, an ordinary question."""
     from agent_inbox.executors import ownsubmit  # which builds on this module
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
-    receipt = _receipt(ctx, outcome, why, now, pointer, step)
+    receipt = _receipt(ctx, outcome, why, now, pointer, step, done)
     own = None
     with txn(db):
         stored = get_item(db, item_id)
@@ -905,7 +926,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                                           now, n=pointer)
             else:
                 reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
-                moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach)
+                moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach, why)
                 if shaped is not None and moved["state"] == "open":
                     from agent_inbox.engine import merge  # the engine's module, which reads this one
                     moved = merge(moved, shaped())
@@ -934,8 +955,12 @@ def _kept_for_another_try(outcome: str, why: str | None) -> bool:
     return outcome == _MISMATCH or (outcome == _NOT_SENT and why != "other_step")
 
 
-def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: dict) -> dict:
-    """`item`, `sending`, as `outcome` leaves it, as a copy (the module's table)."""
+def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: dict, why: str | None = None) -> dict:
+    """`item`, `sending`, as `outcome` leaves it, as a copy (the module's table); `why` is the class of a goal
+    draft's Confirm that was refused (C8.23), whose item leaves with that class's line."""
+    if outcome == _NOT_DONE:  # its call has its result: no dialog is left for the item to be answered in
+        return close(item, "resolved_elsewhere", "not_done", now, tz, reach=reach,
+                     reason=GOAL_NOT_DONE[why].removeprefix("Not done: "))
     if outcome == _ANSWERED and answer.get("text") is not None:  # John's own words (C8.19): C1.5's `Answered (text)`
         return close(item, "answered", "answered_text", now, tz, reach=reach)
     if outcome == _ANSWERED and answer["device_id"] == GATEWAY_DEVICE and item["form"] is None:

@@ -127,6 +127,8 @@ TEXTS = [
     ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
     ("not_delivered", 0, "undelivered", {"reason": "the question is not on the session's screen"},
      "Not delivered: the question is not on the session's screen"),  # J90 (C8.21)
+    ("not_done", 0, "resolved_elsewhere", {"reason": "the goal was not changed; look at the session"},
+     "Not done: the goal was not changed; look at the session"),  # a goal draft's refused Confirm (C8.23)
     ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
     ("refused", 0, "refused", {}, "Changed or answered at the terminal; nothing sent"),
     ("not_applied", 0, "not_applied", {"default": "hold", "hhmm": "17:00", "key": "B"},
