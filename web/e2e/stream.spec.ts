@@ -2930,7 +2930,9 @@ async function openPaneFromTheMenuOf(row: Locator): Promise<void> {
 // way back there, as a panel's title over its own item is, so the pane's entry is left by one Back of the page's
 // own and the history is no longer for it. That row was dead until this case found it: its open wrote nothing at
 // the path already shown, and the pane stayed in front (`listStep` of src/core/app/routes.ts, written with this
-// case). From the item, the browser's Back then returns to the item the pass had come to.
+// case). From the item, the browser's Back then returns to the item the pass had come to. The other poll is one
+// joined to the page's syncs: until J125 (John's word of 2026-12-03) it was the steward's question, which is no
+// row of the Inbox now, and dev-menu's was then the list's one poll, at which J ended the pass.
 test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item, a keyboard and a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
@@ -2939,6 +2941,7 @@ test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, g
   const { page } = await pairIn(fresh, uniqueName("behind"));
   const size = page.viewportSize();
   if (size === null) throw new Error("the project gives its pages no window");
+  const end = await longStream(page, 0, 1);
   const item = page.getByTestId("item"), paneScreen = page.getByTestId("pane"), menu = question(page, "dev-menu");
   const entries = (): Promise<number> => page.evaluate(() => history.length);
   const state = (): Promise<unknown> => page.evaluate(() => history.state as unknown);
@@ -2991,6 +2994,7 @@ test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, g
     }
   } finally {
     await page.setViewportSize(size);
+    await end();
   }
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
   // The filter was drawn once at each width.
