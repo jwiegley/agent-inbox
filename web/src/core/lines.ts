@@ -1466,19 +1466,23 @@ export const unreadSessions = "Sessions whose questions hera cannot read";
 // Why hera cannot read one such session's questions, in plain words, by the
 // cause she names: `no_record`, `host_unread`, and `unreadable`, whose words
 // a cause this build does not know reads as too. And `dialog_unread` (C8.23;
-// current-gateway's word of 2026-12-04): a Pi session whose record she DID
-// read, which shows a goal draft waiting, and whose dialog she has not been
-// able to read on its screen for a minute. No item is made of that draft,
-// so the line says where it is answered, in the words the page has for an
-// answer it cannot take ("answer at the terminal"); `unreadable`'s words
-// would say of it what is not so. Each of the other three says where to
+// current-gateway's word of 2026-12-04): a session whose record she DID
+// read, which shows a dialog waiting, and whose dialog she has not been
+// able to read on its screen for a minute: a Pi session's goal draft, and
+// since C8.24 a Claude session's menu at its usage limit, in a pane too
+// narrow or too short to show it whole. The cause does not say which of the
+// two, so the line names neither: it said `its goal draft's dialog` until
+// 2026-12-04, which was not so of a limit's menu. No item is made of such a
+// dialog, so the line says where it is answered, in the words the page has
+// for an answer it cannot take ("answer at the terminal"); `unreadable`'s
+// words would say of it what is not so. Each of the other three says where to
 // look as well (the lead's word of 2026-12-04): whether such a session asks
 // anything hera cannot say, and its terminal is the one place that shows it.
 export function unreadCause(cause: string): string {
   switch (cause) {
     case "no_record": return "hera finds no record of its conversation: look at its terminal";
     case "host_unread": return "its host did not answer: look at its terminal";
-    case "dialog_unread": return "its goal draft's dialog could not be read: answer at the terminal";
+    case "dialog_unread": return "its dialog could not be read: answer at the terminal";
     default: return "its record could not be read: look at its terminal";
   }
 }

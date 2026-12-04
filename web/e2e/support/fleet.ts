@@ -33,9 +33,13 @@ const SESSIONS: Readonly<Record<string, string>> = {
   "dev-approve": "agentdeck_dev-approve_de0e0006",
   // The goal-draft session, which is there only between `goalDraft` and `endGoalDraft`.
   "dev-goal": "agentdeck_dev-goal_de0e0007",
+  // The limit-menu session, which is there only between `limitMenu` and `endLimitMenu`.
+  "dev-limit": "agentdeck_dev-limit_de0e0008",
 };
 
 const TMUX_WAIT_MS = 10_000;
+// How many lines the fleet gives each pane (`tmux new-session -y 40`; the gateway's devfleet/fleet.py).
+const PANE_LINES = 40;
 
 // What dev-menu's pane shows while its menu is open: the menu's last line.
 export const MENU_OPEN = "Enter to select";
@@ -90,6 +94,34 @@ export function goalDraft(options: { form?: "tweak" | "sisyphus" } = {}): void {
 export function endGoalDraft(): void {
   const done = fleet(["goal-draft", "--end"]);
   if (done.status !== 0) throw new Error("dev-fleet goal-draft --end failed; it printed:\n" + said(done));
+}
+
+// A fresh limit of dev-limit's, the fleet's one Claude session at its usage
+// limit (the contracts' C8.24, CC-131; gateway/README.md, "In development"):
+// its transcript ends in the program's notice of the limit, and its pane
+// shows the rate-limit options menu, three rows, of which the third adds
+// funds. The development gateway reads the menu itself under that witness,
+// makes its item, and answers it in the pane by Down, Up and Enter. The
+// session is no part of the fleet that `up` starts: it is there from this
+// call until `endLimitMenu`. The fleet refuses while a menu of the session's
+// is still open, which is thrown: a test answers or ends before it asks again.
+export function limitMenu(): void {
+  const done = fleet(["limit-menu"]);
+  if (done.status !== 0) throw new Error("dev-fleet limit-menu failed; it printed:\n" + said(done));
+}
+
+// dev-limit taken away whole, whatever stands in its pane, with its transcript and the tripwire of its funds row; nothing where there is none.
+export function endLimitMenu(): void {
+  const done = fleet(["limit-menu", "--end"]);
+  if (done.status !== 0) throw new Error("dev-fleet limit-menu --end failed; it printed:\n" + said(done));
+}
+
+// The lines of the pane of the session `title`, set to `lines`, and back to
+// the fleet's own measure with none given: for a pane too short for what its
+// session draws. It is the pane of the fixture fleet's own tmux server and
+// of no other.
+export function paneHeight(title: string, lines?: number): void {
+  tmux(["resize-window", "-t", session(title), "-y", String(lines ?? PANE_LINES)]);
 }
 
 // One pass of the scanner's stand-in, beside the fleet's loop, so that a test

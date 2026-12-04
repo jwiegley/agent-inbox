@@ -2379,6 +2379,26 @@ leave:
   stream with the session's reply to row 7's message its newest, and the
   served bundle as it was.
 
+**A Claude session's limit menu, in the browser** (`e2e/limit-menu.spec.ts`;
+the contracts' C8.24, CC-131; John's J149 of 2026-12-04). The gateway makes
+an item of the rate-limit options menu that Claude Code opens at a usage
+limit, and the page draws it with what it had: the spec holds that, on the
+fixture fleet's `dev-limit` (`limitMenu`, `endLimitMenu` and `paneHeight` of
+`e2e/support/fleet.ts`; `dev-fleet limit-menu`), in `chromium-desktop` and
+`webkit-phone`, where it was run; nothing of it is a project's own.
+
+| Test | Holds |
+|---|---|
+| `aLimitMenuIsAProtectedRowAndAnItemWhoseFundsRowCannotBePressedAndStopClosesIt` | the row: a poll under the protected `!`, its line the menu's title, the two rows the gateway knows as its buttons in the danger's outline, and the row that adds funds listed under them with `Answer at the terminal`, no button; the item's screen: the title as the question, the program's notice of the limit as the context, the three rows as options in the danger's outline, none recommended, the funds row disabled and naming its reason, no Reply, Chat, More or More options, and no other control of the screen disabled; a press on the funds row writes nothing and the fixture's tripwire `LIMIT-FUNDS-CHOSEN` is never there; Stop goes under its hold, `Answered Stop and wait for limit to\u2026 \u00B7 dev-limit` with Undo, and the receipt reads `Sent: the menu closed` in the strip's neutral tone, since a success is said only of a state and code the page knows to be one (`SUCCEEDED` of `src/core/item/answerFlow.ts`); the menu is gone from the pane under its notice, one answer was written, the row leaves, and Read's row and the bar of the item it opens say `Answered: Stop and wait for limit to\u2026 \u00B7 N s` |
+| `aLimitMenuInAPaneTooShortForItIsNoRowAndHealthSaysItsDialogCouldNotBeRead` | the fixture's pane made 16 lines high at once (`tmux resize-window` on the fleet's own server), which still shows the menu and which C8.24 does not take a menu of three rows for whole in: the Inbox has no row of it; after hera's minute Health's block `Sessions whose questions hera cannot read` names `dev-limit` with `hera \u00B7 its dialog could not be read: answer at the terminal \u00B7 since` its time, and holds no control; nothing was typed into the pane |
+
+One line of the page was wrong for this item and is changed with it:
+Health said of the cause `dialog_unread` that `its goal draft's dialog could
+not be read`, which a limit's menu is not. The cause is one for both
+(C8.23, C8.24) and does not say which, so the line names neither: `its
+dialog could not be read: answer at the terminal` (`unreadCause` of
+`src/core/lines.ts`).
+
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
 `gateway/README.md`, "Phase 2C's notifier run" and "In the web mode"; the
 design's 5.6, 10.1 and D14). The gateway's sixteen rows were run by hand

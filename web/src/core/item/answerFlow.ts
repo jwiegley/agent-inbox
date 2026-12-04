@@ -504,6 +504,16 @@ function isChosenStep(receipt: Receipt): boolean {
   return receipt.state === "sent" && receipt.code === "chosen";
 }
 
+// Whether `receipt` is a `sent` that is final as it stands, with no later
+// receipt of its answer to come: a form's chosen step, and a row of a Claude
+// session's rate-limit options menu taken, the menu seen gone (C8.24's
+// `menu_closed`; John's J149), of which hera says that it was sent and
+// never that it was recorded. Only the first reads as a success (`toneOf`):
+// the second is said in her words and in no tone.
+function isSentForGood(receipt: Receipt): boolean {
+  return isChosenStep(receipt) || (receipt.state === "sent" && receipt.code === "menu_closed");
+}
+
 // Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (S9.5).
 function mayWait(item: Item): boolean {
   return item.risk.level === "routine" && !item.positron;
@@ -2772,12 +2782,13 @@ export class AnswerFlow {
   // then chat carries goes back into its sheet or for good by the receipt's
   // state, and no other write on the item is touched. One that settled on
   // `sent` is watched on for the receipt the steward's turn leaves, but for
-  // a form's chosen step, which is final as it stands (`isChosenStep`).
+  // a form's chosen step and a limit menu's taken row, each final as it
+  // stands (`isSentForGood`).
   #settle(itemId: string, answerId: string, receipt: Receipt): void {
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
     this.#onTheirWay = this.#onTheirWay.filter((write) => write.answerId !== answerId);
     for (const write of this.#writes.filter((one) => one.answerId === answerId)) this.#forget(write);
-    if (receipt.state === "sent" && !isChosenStep(receipt)) this.#awaitingSteward.set(answerId, itemId);
+    if (receipt.state === "sent" && !isSentForGood(receipt)) this.#awaitingSteward.set(answerId, itemId);
     if (receipt.text === null || this.#undoStripIsLive(null)) return;
     this.#showOutcome(receipt.text, toneOf(receipt), itemId);
   }

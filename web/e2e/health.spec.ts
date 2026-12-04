@@ -1039,7 +1039,7 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
     // The draft's line says that it is the dialog that could not be read, never the record, and where the draft is answered; and it is whole on
     // the screen, on as many lines as it needs, cut nowhere.
     const drafting = rows.nth(3).getByTestId("health-value");
-    await expect(drafting).toHaveText(/^hera \u00B7 its goal draft's dialog could not be read: answer at the terminal \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
+    await expect(drafting).toHaveText(/^hera \u00B7 its dialog could not be read: answer at the terminal \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
     expect(await drafting.evaluate((value) => [value.scrollWidth <= value.clientWidth, getComputedStyle(value).textOverflow]), "the draft's line is not cut")
       .toEqual([true, "clip"]);
     // Nothing in it takes a press; its coming moved no button of Health; and it counts nowhere.
