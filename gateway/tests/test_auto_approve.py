@@ -184,6 +184,41 @@ def test_health_says_the_setting_so_that_every_page_hears_a_change(tmp_path):
         key: value for key, value in before.items() if key != "auto_approve"}
 
 
+def test_a_set_sends_the_health_frame_to_every_open_stream_the_setting_devices_own_among_them(tmp_path):
+    from agent_inbox.health import Health
+    from tests.test_sync import frames
+    ctx = make_ctx(tmp_path, "dev")
+    ctx.attach_health(Health(ctx))
+    ctx.device, other = enrol(ctx), enrol(ctx, 3, 4)
+    ctx.keepalive_s = 3600.0                                         # only the bus wakes a stream within the test
+    head = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+    body = json.dumps({"enabled": True, "write_id": str(uuid.uuid4())}).encode()
+
+    def said(frame):
+        assert frame[0] == "event: health"
+        return json.loads(frame[1][6:])["auto_approve"]
+
+    async def go():
+        async with client_for(build_app(ctx)) as client:
+            streams = [await signed(client, "GET", "/v1/stream", query=f"after={head}", keyid=device + ".sig",
+                                    scalar=scalar, created=int(ctx.clock.now()))
+                       for device, scalar in ((ctx.device, 1), (other, 3))]
+            for stream in streams:
+                first = await frames(stream, 2)
+                assert first[0][0] == "event: counts" and said(first[1]) == OFF
+            reply = await signed(client, "POST", "/v1/settings/auto-approve", body=body, keyid=other + ".sig",
+                                 scalar=3, created=int(ctx.clock.now()), bare=True)
+            assert reply.status == 200
+            on = (await reply.json())["auto_approve"]                # the POST's body is the GET's, wrapped
+            assert on == {"enabled": True, "changed_at": ts(ctx.clock.now()), "changed_by": other}
+            for stream in streams:                                   # the other device's, and the setter's own
+                assert [said(frame) for frame in await frames(stream, 1)] == [on]
+            got = await signed(client, "GET", "/v1/settings", keyid=ctx.device + ".sig", scalar=1,
+                               created=int(ctx.clock.now()))
+            assert await got.json() == {"auto_approve": on}
+    run(go())
+
+
 # The one shape, and each near miss.
 
 def asked(question=PLAN):
