@@ -619,8 +619,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;
     // A form's step waits for its next one on its own screen (screenModel's `#endStep`, 15 s at the most): the screen
     // is given that long and a second, and is cleared then all the same. It was left alone for good, and a form he
-    // answered from its row while the pane showed it stood there at inbox zero (John, 2026-12-03: "I'm still seeing an
-    // entry on the right even when the Inbox has nothing left in it to click on").
+    // answered from its row while the pane showed it stood there over an empty Inbox (John, 2026-12-03: "I'm still
+    // seeing an entry on the right even when the Inbox has nothing left in it to click on").
     const wait = frontId !== null && session.stored(frontId)?.form != null ? INBOX_ZERO_FORM_CLEAR_MS : INBOX_ZERO_CLEAR_MS;
     let timer: ReturnType<typeof setTimeout>;
     const clear = (): void => {

@@ -763,11 +763,23 @@ describe("a detail's open items (S10.5, S10.6)", () => {
     const free = withId(drawnOf(panels.view.get(), done), "option");
     expect([panels.view.get()[0]!.waits, free.map((option) => [option.props.disabled, option.props["aria-busy"]])]).toEqual([false, free.map(() => [undefined, undefined])]);
     press(free[0]!);
-    press(byTestId(drawnOf(panels.view.get(), done), "escape-reply"));
-    expect(done).toEqual(["answer:" + POLL + ":" + String(free[0]!.props["data-key"]), "reply:" + POLL]);
+    expect(done).toEqual(["answer:" + POLL + ":" + String(free[0]!.props["data-key"])]);
+    // hera disabled this sample's Reply and Chat, and a panel draws neither, nor a line of why (5b163848, John's word of 2026-12-03, of a
+    // several-questions box: "The "Reply" and "Chat" buttons under the green numbered buttons are not doing anything": a control he cannot use is
+    // not drawn). Until then both stood there greyed, over their reason.
+    const drawn = drawnOf(panels.view.get(), done);
+    expect([withId(drawn, "escape-reply").length, withId(drawn, "escape-chat").length, withId(drawn, "escape-reason").length]).toEqual([0, 0, 0]);
     // A write of the detail's own that is under way holds them too.
     expect(withId(drawnOf(panels.view.get(), done, true), "option").map((option) => option.props["aria-busy"])).toEqual(free.map(() => "true"));
     panels.close();
+    // A Reply hera offers is drawn, and its press is handed on with its panel: the same question as the router's card serves it.
+    const offered = await panelsOf(["c17-poll-r6"]);
+    await offered.b.clock.advance(SETTLE_MS);
+    const said: string[] = [], reply = byTestId(drawnOf(offered.panels.view.get(), said), "escape-reply");
+    expect(reply.props.disabled).toBeUndefined();
+    press(reply);
+    expect(said).toEqual(["reply:" + POLL]);
+    offered.panels.close();
   });
 
   // John's J60 (the parity pass's Task 24): a detail's panel carries the answering controls. A steward's question keeps its letter Reply,
