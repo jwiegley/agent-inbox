@@ -218,7 +218,7 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
   synced: boolean; lastSyncedMs: number | null; nowMs: number; timeZone: string; fullSwipe?: boolean; settled?: boolean; ready?: (item: Item) => boolean;
   stored?: (id: string) => Item | null }): StreamScreenModel {
   const stable = p.list.take({
-    sections: p.view.sections, local: p.local, fullSwipe: p.fullSwipe ?? true, nowMs: p.nowMs, timeZone: p.timeZone, settled: p.settled ?? true,
+    sections: p.view.sections, local: p.local, fullSwipe: p.fullSwipe ?? true, nowMs: p.nowMs, timeZone: p.timeZone, settled: p.settled ?? true, openGroups: p.openGroups,
     // The item a row is drawn from: the newer of the snapshot and the copy with its text.
     shown: (item) => mergeDisplay(item, p.rowCopies.get(item.id) ?? null), ready: p.ready ?? ((): boolean => true), stored: p.stored ?? ((): null => null),
   });
@@ -233,9 +233,9 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
       case "group": {
         const since = slot.since === null ? null : parseWireTime(slot.since);
         const opens = slot.was ?? slot.key, open = p.openGroups.has(opens);
-        return { type: "group", key: slot.key, host: slot.host, line: unreachableSince(slot.host, since === null ? null : hm(since, p.timeZone), slot.items.length),
+        return { type: "group", key: slot.key, host: slot.host, line: unreachableSince(slot.host, since === null ? null : hm(since, p.timeZone), slot.count),
           open, opens, stale: slot.stale === null ? null : slot.stale === "gone" ? rowGone : rowChanged,
-          rows: !open ? [] : slot.items.map((inner) => (slot.was === null || inner.stale === null ? itemRow(inner) : wasRow(inner, inner.stale))) };
+          rows: !open ? [] : slot.items.map((inner) => (inner.stale === null ? itemRow(inner) : wasRow(inner, inner.stale))) };
       }
       case "review": return { type: "review", key: slot.key, line: notSentReview(slot.count) };
     }

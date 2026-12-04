@@ -204,6 +204,25 @@ describe("the stream's screen", () => {
     const opened = rowsOf(streamScreen({ ...back, openGroups: new Set(["unreachable-questions-clio"]) }))[at];
     if (opened?.type !== "group") throw new Error("no group stands where the group stood");
     expect([opened.open, opened.rows.map((row) => row.type === "was" && [row.itemId, row.stale, row.line, row.item])]).toEqual([true, [[CLIO_MENU, "changed", "Changed: see the end", menu]]]);
+
+    // And inside a group that still is one, while he has it open: the row of an item another hand took stands where it stood, a row of what was,
+    // over the row that still waits, and the group's line counts the one that waits.
+    const other = { ...poll, id: "qna:aaaaaaaaaaaa", tag: "aaaaaaaaaaaaaaaa", asker: { ...poll.asker, host: "clio" } };
+    const two = new StreamModel(() => T0), twoList = new StableStream();
+    two.update([other, menu, notice], counts, down, NO_MARKS);
+    const t = { ...PLAIN, list: twoList, openGroups: new Set(["unreachable-questions-clio"]) };
+    const groupOf = (screen: ReturnType<typeof streamScreen>) => {
+      const found = rowsOf(screen).find((row) => row.type === "group" && row.key === "unreachable-questions-clio");
+      if (found?.type !== "group") throw new Error("no group");
+      return found;
+    };
+    const both = groupOf(streamScreen({ ...t, view: two.view.get() }));
+    expect([both.line, both.rows.map((row) => row.type)]).toEqual(["clio unreachable since 13:02 \u00B7 2 items", ["item", "item"]]);
+    const taken = both.rows[0]!.type === "item" ? both.rows[0]!.itemId : "";
+    two.update([other, menu, notice].filter((one) => one.id !== taken), counts, down, NO_MARKS);
+    const one = groupOf(streamScreen({ ...t, view: two.view.get() }));
+    expect([one.line, one.stale, one.rows.map((row) => [row.type, row.type === "item" ? row.itemId : row.type === "was" ? row.itemId + " " + row.line : ""])])
+      .toEqual(["clio unreachable since 13:02 \u00B7 1 item", null, [["was", taken + " No longer waiting"], ["item", both.rows[1]!.type === "item" ? both.rows[1]!.itemId : ""]]]);
   });
 
   // John's word of 2026-12-03 (what he sees does not change under him): a row whose item hera took stands on as a row of what was,

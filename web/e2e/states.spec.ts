@@ -35,7 +35,7 @@ import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
-  RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeSelectReports, watch,
+  RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeCutLines, takeSelectReports, watch,
 } from "./support/page";
 
 // Every opening of the page's stream.
@@ -892,6 +892,78 @@ test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fr
   await groups.first().click();
   await expect(groups.first()).toHaveAttribute("aria-expanded", "false");
   await expect(inside).toHaveCount(0);
+});
+
+// The same rule inside a group that still is one (src/core/stream/stable.ts, `#inside`): the unreachable host holds
+// two questions, the group stands open, and hera's next sync says that one of them was answered at its terminal.
+// Until 2026-12-03 its row left the group, and the row under it, in the group and after it, came up by a row. It
+// stands where it stood now, a row of what was with nothing to press; the group counts the one that still waits,
+// and no row has another box in any frame. The page's stream is held throughout, and let fail once, so that the
+// page syncs again on what the test joins.
+test("anItemAnotherHandTakesStandsInsideItsOpenGroupAndNoRowUnderItMoves", async ({ fresh, guard }) => {
+  const page = await paired(fresh, "inside");
+  const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
+  const menu = sample("clio-menu");
+  const other: Record<string, unknown> = { ...menu, id: SECOND.id, tag: SECOND.tag, native: { ...objectOf(menu["native"]), router_id: SECOND.router } };
+  // The one that hera takes is joined first, and then last: its later word comes under a seq above the one the page holds it at.
+  const endFirst = await join(page, [await digested(other), await digested(menu)], down);
+  // The stream's openings wait, unanswered: the page stands on what its syncs bring.
+  const waiting: Route[] = [];
+  await page.route(STREAMS, (route) => { waiting.push(route); });
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await paced(page);
+  await page.goto("/stream");
+  const group = page.locator('[data-testid="group"][data-host="clio"]').first();
+  await expect(group).toHaveText(/^clio unreachable since \d\d:\d\d \u00B7 2 items$/, { timeout: LIVE_WAIT_MS });
+  await group.click();
+  const inside = page.locator('.stream-group [data-testid="row"]');
+  await expect(inside).toHaveCount(2);
+  const [first = "", second = ""] = await inside.evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
+  expect([first, second], "the two rows inside the group, the one that hera takes over the other").toEqual([SECOND.id, CLIO_MENU]);
+  await page.waitForTimeout(1_000);
+  // In the page: at every frame from now on, the box of each group's control and the box and the title of each row, by its place.
+  await page.evaluate(() => {
+    const read = (): string[] => [...document.querySelectorAll('[data-testid="stream"] [data-testid="group"], [data-testid="stream"] [data-testid="row"]')].map((one) => {
+      const box = one.getBoundingClientRect();
+      return [one.getAttribute("data-testid"), Math.round(box.top), Math.round(box.height), one.querySelector('[data-testid="row-title"]')?.textContent ?? ""].join(" | ");
+    });
+    const first = read(), seen = { frames: 0, first, changed: [] as string[], on: true };
+    Reflect.set(window, "__insideWatch", seen);
+    const tick = (): void => {
+      if (!seen.on) return;
+      seen.frames += 1;
+      const now = read();
+      first.forEach((was, place) => { if (now[place] !== was && !seen.changed.includes(was + " -> " + String(now[place]))) seen.changed.push(was + " -> " + String(now[place])); });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  // hera's next word: the first of the two was answered at its terminal. The stream's opening fails, and the page syncs again.
+  await endFirst();
+  const at = new Date().toISOString();
+  await join(page, [
+    await digested(menu),
+    await digested({ ...other, rev: Number(other["rev"]) + 1, stream: null, state: "answered", reason: { code: "answered_in_pane", text: "Answered at the terminal", at } }),
+  ], down);
+  for (const route of waiting.splice(0)) await route.abort("connectionreset");
+  const was = page.locator('.stream-group [data-testid="row"][data-was="' + first + '"]');
+  await expect(was, "the row of what was, inside the group").toHaveCount(1, { timeout: LIVE_WAIT_MS });
+  await page.waitForTimeout(2_000);
+  const seen = await page.evaluate(() => {
+    const kept = Reflect.get(window, "__insideWatch") as { frames: number; first: string[]; changed: string[]; on: boolean };
+    kept.on = false;
+    return kept;
+  });
+  expect(seen.frames, "the frames read").toBeGreaterThan(30);
+  expect(seen.changed, "what changed of a group's or a row's box, or of a row's title, in any frame").toEqual([]);
+  // The row says what became of its item and takes no press; the other is its item's still; the group counts the one that waits.
+  await expect(was.getByTestId("row-stale")).toHaveText("No longer waiting");
+  expect(await was.locator("button, input").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the row of what was").not.toContain(false);
+  expect(await inside.evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? "was " + (one.getAttribute("data-was") ?? "")))).toEqual(["was " + first, second]);
+  await expect(group).toHaveText(/^clio unreachable since \d\d:\d\d \u00B7 1 item$/);
+  await expect(page.locator('.stream-group[data-was="true"]')).toHaveCount(0);
+  // The engine's own lines for the stream's opening that the test failed.
+  takeCutLines(guard);
 });
 
 test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile }) => {
