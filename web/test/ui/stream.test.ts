@@ -1719,7 +1719,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The rows' writes go through the session's flow, a swipe's answer through the session, and are timed by the page's clock.
     expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
-    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
+    // Between the two stands the one line that keeps the list's extent where rows of what was leave at its end by themselves (702661c7).
+    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*if \(beforeRowsOfWhatWasLeave\([^\n]+\) keeping\.current = true;\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
     // The screen derives no item of its own and makes no version: it keeps none (the screens' review, U4, U5 and U16), and asks the
     // session's store for the snapshot of an item that left, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);
