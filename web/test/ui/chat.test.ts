@@ -1270,6 +1270,8 @@ describe("the questions pinned over a chat's composer", () => {
     // It is brought into step after each change of the stream, of the device's marks and of the connection, when the page may show Positron text again, and once a minute; a purge takes its Positron text.
     expect(pinned).toContain("const refresh = (): void => list.refresh(model.chat, latest.current.writing);");
     expect(pinned).toContain("session.stream.view.subscribe(refresh), session.local.subscribe(refresh), app.syncState.subscribe(refresh),");
+    // And at the session's own count, which moves at the end of the bound a press waits for the engine by, with no state of the engine changed: a bar says Offline from then.
+    expect(pinned).toContain("      session.changes.subscribe(refresh),\n");
     expect(pinned).toMatch(/session\.shows\.subscribe\(\(shows\) => \{\n\s+if \(shows\) refresh\(\);\n\s+\}\),/);
     expect(pinned).toContain("session.purges.subscribe(() => list.forgetPositronText()),");
     expect(pinned).toContain("const minute = window.setInterval(refresh, AGE_TICK_MS);");

@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { OpenQuestions, barFace, offersNext, offersOptions, pinnedBar } from "../../../src/core/chat/questions";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import { BottomStill } from "../../../src/core/chat/still";
+import { ARRIVAL_MS } from "../../../src/core/app/arrival";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
@@ -389,6 +390,50 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
   // shifts the options of the upper one by about one option: its coming and
   // its going are moves of the bottom, and no option answers until the
   // bottom has had its time.
+  // A document's first moments, and a hidden page's return (app/arrival.ts): the engine is on its way to hera,
+  // not live yet, and a press made then waits for it. A line that says Offline then is false, with hera in reach
+  // (the lead's ruling of 2026-12-04): no bar says it inside that window, and each says it as it always did once
+  // the engine has found hera out of reach, or the window's bound has ended.
+  it("noBarSaysOfflineWhileTheEngineIsOnlyOnItsWayToHera", async () => {
+    await synced([chatItem(), poll(), permission({ seq: 1051 })]);
+    const chat = chatItem();
+    await drawn(chat);
+    const lines = (): (string | null)[] => questions.view.get().map((question) => question.screen.offlineLine);
+    const OFFLINE = ["Offline: answer it when hera is reachable.", "Offline: sends within 10 min of reconnecting"];
+    // The page was hidden and is shown again: the engine sets out.
+    const setOut = (): void => {
+      live = false;
+      session.connectionChanged("hidden", CONNECTION);
+      session.connectionChanged("syncing", CONNECTION);
+      questions.refresh(chat, false);
+    };
+    setOut();
+    expect([bars(), lines()]).toEqual([[[PERMISSION, "options"], [POLL, "options"]], [null, null]]);
+    session.connectionChanged("connecting", CONNECTION);
+    questions.refresh(chat, false);
+    expect(lines()).toEqual([null, null]);
+    // The engine found hera out of reach: each bar says so, the risky one and the routine one in their own words, and through the engine's next try.
+    session.connectionChanged("backoff", CONNECTION);
+    questions.refresh(chat, false);
+    expect(lines()).toEqual(OFFLINE);
+    session.connectionChanged("syncing", CONNECTION);
+    questions.refresh(chat, false);
+    expect(lines()).toEqual(OFFLINE);
+    // And where the engine says nothing for the whole bound, from the bound's end: the session's count moves then, at which the list's screen looks again.
+    setOut();
+    expect(lines()).toEqual([null, null]);
+    const looks: number[] = [];
+    const end = session.changes.subscribe((count) => {
+      looks.push(count);
+      questions.refresh(chat, false);
+    });
+    await clock.advance(ARRIVAL_MS - 1);
+    expect([looks.length, lines()]).toEqual([0, [null, null]]);
+    await clock.advance(1);
+    expect([looks.length, lines()]).toEqual([1, OFFLINE]);
+    end();
+  });
+
   it("theBottomMovesWhenTheOfflineLineComesOrGoes", async () => {
     await synced([chatItem(), poll(), permission({ seq: 1051 })]);
     f.on("POST", ANSWER, { status: 202, json: ANSWERED });

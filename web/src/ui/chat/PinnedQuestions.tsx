@@ -111,6 +111,8 @@ export function usePinnedQuestions(source: PinnedSource): Pinned {
     const refresh = (): void => list.refresh(model.chat, latest.current.writing);
     const ends = [
       session.stream.view.subscribe(refresh), session.local.subscribe(refresh), app.syncState.subscribe(refresh),
+      // The session's own count, which moves when a press would wait for the engine no longer though no state of it changed (core/app/arrival.ts): a bar then says Offline.
+      session.changes.subscribe(refresh),
       session.shows.subscribe((shows) => {
         if (shows) refresh();
       }),

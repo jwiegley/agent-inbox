@@ -54,7 +54,7 @@ import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { H, H2, SERVED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
+import { CONNECTION, H, H2, SERVED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
   sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
@@ -263,6 +263,27 @@ describe("a detail's open items as panels: the plan's own cases", () => {
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Answered File (2) only \u00B7 ares-pipeline \u00B7 Undo", undoable: true });
     await b.session.flow.undo();
     expect(deletes(b.f)).toEqual([holdOf(H)]);
+    panels.close();
+  });
+
+  // A detail's panel is its item's screen, bar and all, and so is its line over the options: while the engine is only
+  // on its way to hera, as in a document's first moments, no panel says Offline (app/arrival.ts; the lead's ruling of
+  // 2026-12-04), and once the engine has found hera out of reach each says it as it always did.
+  it("noPanelSaysOfflineWhileTheEngineIsOnlyOnItsWayToHera", async () => {
+    const b = await synced([served("c17-poll")]);
+    b.f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT"));
+    let heard = true;
+    const panels = panelsOver(b, { live: () => heard });
+    await drawn(b, panels, [POLL]);
+    expect([bars(panels), only(panels).screen.offlineLine]).toEqual([[[POLL, "options"]], null]);
+    heard = false;
+    b.session.connectionChanged("hidden", CONNECTION);
+    b.session.connectionChanged("syncing", CONNECTION);
+    panels.refresh();
+    expect([b.session.arriving, only(panels).screen.offlineLine]).toEqual([true, null]);
+    b.session.connectionChanged("backoff", CONNECTION);
+    panels.refresh();
+    expect([b.session.arriving, only(panels).screen.offlineLine]).toEqual([false, "Offline: sends within 10 min of reconnecting"]);
     panels.close();
   });
 

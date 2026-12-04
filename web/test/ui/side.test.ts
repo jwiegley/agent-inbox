@@ -1143,8 +1143,10 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(items).toContain("const writes = useMemo(() => new BottomWrites(), [session, key]);");
     // The fleet's model says which items are listed; the session's signals bring them into step; a purge drops their Positron text.
     expect(items).toContain("const listed = (): void => panels.setListed(openItemsOf(session.fleet, latest.current.what));");
+    // The session's own count is one of them: it moves at the end of the bound a press waits for the engine by, with no state of the engine changed, and a panel says Offline from then.
     for (const signal of ["session.fleet.state.subscribe(listed)", "session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "app.syncState.subscribe(refresh)",
-      "session.purges.subscribe(() => panels.questions.forgetPositronText()),", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(items, signal).toContain(signal);
+      "session.changes.subscribe(refresh)", "session.purges.subscribe(() => panels.questions.forgetPositronText()),", "window.setInterval(refresh, AGE_TICK_MS)"])
+      expect(items, signal).toContain(signal);
     // In the drawing: what stands over the panels is told first, the view and the wait are read after it, and the record is asked what stands over the panels drawn.
     expect(items).toContain("panels.above(source.above);\n  const shown = signalOf(panels.view).value;\n  const waits = panels.still.waits();");
     // The list is first told what the detail lists before the detail's first paint, so that its panels are in that frame and move nothing under them one frame on.
