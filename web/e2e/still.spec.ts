@@ -279,7 +279,9 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await setVisibility(page, "visible");
     await page.waitForTimeout(AFTER_MS);
     let point = await endPoint(), seen = await endRows();
-    still(seen, "a page put away and shown again under a mouse at rest, a row of what was over it");
+    // No row has another box, and the rows stand in their order: a Positron row, as the poll a case before this one left, reads its first line
+    // alone while its text is away (C1.6), in the box it had.
+    expect([seen.frames > 10, seen.moved, seen.last], "a page put away and shown again under a mouse at rest, a row of what was over it: what moved, and the rows at the end").toEqual([true, [], seen.stood]);
     expect([seen.came, seen.stale[first]], "nothing came, and the row of what was says what it said").toEqual([[], "gone: No longer waiting"]);
     expect([point.changed, point.replaced, point.takes], "what changed under the mouse through the hiding, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
     const rows = await order(page), place = rows.indexOf("was " + first);
