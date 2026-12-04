@@ -177,6 +177,7 @@ _SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen
 # long is one of Health's unread sessions, under a cause of its own: it waits for John, and no item says so.
 DIALOG_UNREAD_AFTER_S = 60.0
 DIALOG_UNREAD = "dialog_unread"
+_NO_DIALOG = "no-dialog"  # the log's cause of a look that read the pane and found no goal dialog in it at all
 
 
 # The Pi sessions that a listing has shown at work, kept in the store (`remembered`, `remember_in`) so that a
@@ -1151,11 +1152,12 @@ class PiNative:
         transcript is named by its listing (C8.14).
 
         And one more, whose record WAS read (C8.23; the coordinator's ruling of 2026-12-04): a Pi session whose
-        record shows a goal draft pending while no look at its pane has read the dialog for
-        DIALOG_UNREAD_AFTER_S, `dialog_unread`, `since` the first such look. No item is made of such a dialog,
-        so without this the session would wait with nothing anywhere to say so. It is out at the first look that
-        reads the dialog, when the call has its result, and when another call takes its place, which begins its
-        own count."""
+        record shows a goal draft pending while every look at its pane for DIALOG_UNREAD_AFTER_S has shown a
+        dialog that is not whole or could not be had, `dialog_unread`, `since` the first such look. No item is
+        made of such a dialog, so without this the session would wait with nothing anywhere to say so. It is
+        out at the first look that reads the dialog, at one that reads the pane and finds no dialog in it, when
+        the call has its result, and when another call takes its place, which begins its own count. A pane with
+        no dialog never counts: the call may wait behind another tool, the session at work."""
         unread = []
         for session_id, (since, host) in self._unread.items():
             reading = self._readings.get(session_id)
@@ -1349,8 +1351,11 @@ class PiNative:
         Only the first is a question: nothing is shown that cannot be answered (J99), and the next round looks
         again. The log has one line when a call's dialog is first not seen so, with the session's id and the
         cause and no word of the draft, and none for a round after it while the cause is the same. And it is
-        not silent: a call whose dialog no look has read for DIALOG_UNREAD_AFTER_S makes its session one of
-        Health's unread sessions (`unread_sessions`), whichever of the three it was at each look."""
+        not silent: a call makes its session one of Health's unread sessions (`unread_sessions`) once
+        DIALOG_UNREAD_AFTER_S have passed since the first of a run of looks that each showed a dialog not whole
+        or could not be had. A look that read the pane and found no dialog in it at all is none of those and
+        ends such a run: the call may wait behind another tool of the same message, and the session is then
+        at work, not waiting on John (the coordinator's ruling of 2026-12-04)."""
         self._scripted[session.id] = reading
         asked = reading.asked
         try:
@@ -1365,7 +1370,9 @@ class PiNative:
         if self._goal_unseen.get(session.id) != (asked.call_id, cause):
             self._goal_unseen[session.id] = (asked.call_id, cause)
             log_event("pinative.goal_unseen", session=session.id, cause=cause)
-        if self._goal_unread.get(session.id, ("",))[0] != asked.call_id:  # this call's first look that read no dialog
+        if cause == _NO_DIALOG:  # the pane was read and holds no dialog: nothing waits on him there
+            self._goal_unread.pop(session.id, None)
+        elif self._goal_unread.get(session.id, ("",))[0] != asked.call_id:  # this call's first look of the kind
             self._goal_unread[session.id] = (asked.call_id, self._ctx.clock.now(), session.host)
         return found
 
@@ -1386,7 +1393,7 @@ class PiNative:
             return unknown("screen-unread"), why
         box = goalbox.read(screen[1:])
         if box is None:
-            return NONE, "no-dialog"
+            return NONE, _NO_DIALOG
         if isinstance(box, str):
             return unknown("screen-unfit"), box
         if box.kind != goalbox.kind_of(asked.mode):
