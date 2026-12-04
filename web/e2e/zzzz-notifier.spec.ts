@@ -38,7 +38,7 @@
 // (`Notification answer refused`, `Home Assistant's limit` and `Gateway
 // restarted with`).
 import type { Locator, Page } from "@playwright/test";
-import { expect, paced, takeLines, test } from "./fixtures";
+import { expect, paced, test } from "./fixtures";
 import { openHealth, openHistory, openSettings, syncNow, toTheStream } from "./support/appPage";
 import { openChat } from "./support/chat";
 import { readEnv } from "./support/env";
@@ -49,7 +49,7 @@ import { conductorRow, openFleet } from "./support/fleetPage";
 import { inbox, resetBreaker, revoke } from "./support/gateway";
 import { haCalls, phoneProfile, report, standing, startFakeHa, tap, untilCard, withHa, withoutHa } from "./support/notifier";
 import type { Card, FakeHa, Tapped } from "./support/notifier";
-import { ACT_WAIT_MS, HAND_MS, live, member, openItem, openStream, option, question, ROW_WAIT_MS, rowOf, setVisibility, watch } from "./support/page";
+import { ACT_WAIT_MS, dump, HAND_MS, live, member, openByLink, openStream, question, ROW_WAIT_MS, rowOf, setVisibility, watch } from "./support/page";
 import type { Watched } from "./support/page";
 import { restartGateway, tomlNow } from "./support/restart";
 
@@ -77,7 +77,7 @@ const CARD_TEST_MS = 480_000;
 const OUTAGE_TEST_MS = 600_000;
 
 // The sessions of the fleet that the rows ask through, by their titles, and the steward by its conductor's name and by its pane's session.
-const MENU = "dev-menu", PERMISSION = "dev-permission", PROSE = "dev-prose", STEWARD = "dev-steward", STEWARD_PANE = "conductor-dev-steward";
+const MENU = "dev-menu", PERMISSION = "dev-permission", PROSE = "dev-prose", STEWARD = "dev-steward";
 // What dev-permission's pane shows while its dialog is open, and what it says once the dialog has taken Yes.
 const DIALOG_OPEN = "Do you want to proceed?";
 const TESTS_PASS = "The fixture tests pass.";
@@ -108,8 +108,6 @@ const SUMMARY_MS = 120_000;
 const NOTICE_MS = 15_000;
 // How long hera has to say a refusal's line under its tag, which its notifier posts at its next step, a second on.
 const SAID_MS = 3_000;
-// How long the steward has to take what hera typed into its pane and to answer it, and its detail, read every 30 s, to list the decision.
-const STEWARD_WAIT_MS = 90_000;
 
 // hera's answers to a tap (C7.3): taken, and its refusals by their codes.
 const TAKEN = { exit: 0, http: 202 };
@@ -123,7 +121,7 @@ function holds(tapped: Tapped, expected: Record<string, unknown>, what: string):
 }
 
 // The reasons that the History reads (C1.5); the last is also what a card withdrawn for a pane's answer says (C11.5).
-const FROM_IPHONE = "Answered 1 from the iPhone", FROM_WATCH = "Answered 1 from the Watch", FROM_IPHONE_A = "Answered A from the iPhone";
+const FROM_IPHONE = "Answered 1 from the iPhone", FROM_WATCH = "Answered 1 from the Watch";
 const IN_THE_PANE = "Answered at the terminal";
 // hera's lines on the phone for a tap whose button is void, and for one while answers are paused (C11.5).
 const NOT_SENT = "Not sent", NOT_SENT_PAUSED = "Not sent: answers paused on hera";
@@ -145,11 +143,9 @@ const RETURN_S = 180;
 // Health's row of a tripped breaker, its note, hera's line for a write while it is tripped (C0.7, the web mode's), and the browser's own line for that answer.
 const TRIPPED = "tripped since", NOT_TRIPPED = "not tripped";
 const RESET_AT_THE_TERMINAL = "Reset it at hera's terminal: agent-inbox breaker reset";
-const BREAKER_LINE = "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.";
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
-// hera's receipts for a steward's letter on its way and typed (C11.2), and the name, on a page's `window`, of what the recorder of a panel's lines keeps.
-const SENDING_A = "Sending A", SENT = "Sent to dev-steward";
-const PANEL_LINES = "e2eNotifierPanelLines";
+// What the page says on an item that hera takes no answer to while answers are paused: its own words for the pause, and hera's line of where
+// the question is answered (C11.1; the gateway's `at_terminal`), for dev-menu's.
+const AT_THE_TERMINAL = "Answers are paused on hera for now. Answer at the terminal: dev-menu on hera";
 // The declared question of dev-prose, and the reply that the phone gives it.
 const CANARY = "Which host takes the canary?";
 const REPLY = "The fixture host takes it.";
@@ -269,6 +265,21 @@ async function freshCard(page: Page, title: "dev-menu" | "dev-permission", again
   }
 }
 
+// The title of the item `id` as the page holds it, the asker's (src/core/stream/row.ts), read from the page's store
+// (support/page.ts, dump); null while the page holds no such item.
+async function titleKept(page: Page, id: string): Promise<string | null> {
+  const kept: unknown = JSON.parse(await dump(page));
+  let found: string | null = null;
+  const walk = (value: unknown): void => {
+    if (found !== null || value === null || typeof value !== "object") return;
+    const title = Array.isArray(value) || member(value, "id") !== id ? null : member(member(value, "asker"), "title");
+    if (typeof title === "string") found = title;
+    else for (const inner of Object.values(value)) walk(inner);
+  };
+  walk(kept);
+  return found;
+}
+
 // The History's newest row, which must be `title`'s and read `reason`: its item's id.
 async function newestOfTheHistory(page: Page, title: string, reason: string): Promise<string> {
   await openHistory(page);
@@ -320,26 +331,6 @@ function itemEvents(seen: Watched, from: number): unknown[] {
     const events: unknown = member(answer.json, "events");
     return (Array.isArray(events) ? events : []).filter((event: unknown) => member(event, "type") === "item");
   });
-}
-
-// In the page: every line that the bar of the detail's panel of the item `p.id` reads from now on, in order, kept
-// under `window[p.name]`. A line that stands between two of hera's ticks is one that a poll may miss.
-function notePanelLines(p: { name: string; id: string }): void {
-  const seen: string[] = [];
-  Reflect.set(window, p.name, seen);
-  const note = (): void => {
-    const line = document.querySelector('[data-testid="detail-panel"][data-item="' + p.id + '"] [data-testid="bar-line"]')?.textContent ?? "";
-    if (line !== "" && seen.at(-1) !== line) seen.push(line);
-  };
-  new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
-  note();
-}
-async function recordPanel(page: Page, id: string): Promise<() => Promise<string[]>> {
-  await page.evaluate(notePanelLines, { name: PANEL_LINES, id });
-  return () => page.evaluate((name) => {
-    const seen: unknown = Reflect.get(window, name);
-    return Array.isArray(seen) ? seen.map(String) : [];
-  }, PANEL_LINES);
 }
 
 // Health's row of the breaker.
@@ -509,46 +500,43 @@ test("rows6And7AVoidedAndAUsedNonceAreRefused", async ({ page, profile }) => {
   }
 });
 
-test("row8TheStewardsCardTakesALetter", async ({ page }) => {
+// Row 8 was the steward's card: the steward asked, hera posted a card for its question, and the card's button for
+// the letter A answered it from the phone. Since John's word of 2026-12-03 ("Just omit all conductor and steward
+// messages altogether"; J125, J131; the gateway's `level_of`, notify/policy.py) nothing a conductor or a steward asks
+// or says notifies: it is no row of the Inbox and takes no card. So the row holds that now. The steward asks again,
+// and the page holds its question; then dev-menu asks, with the page hidden, and its card stands: by then hera's
+// notifier has made its pass over both, and no card stands for the steward's question, nor was one posted. The
+// question is his to answer still where the steward's own screen shows it, in the Fleet (zz-steward.spec.ts).
+test("row8AStewardsQuestionTakesNoCard", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   // A question of the steward's that stands open is closed first: the fleet asks again only while none is open.
   dropSteward();
+  const posted = haCalls().length;
   const id = askSteward();
   try {
     const asked = "stq:" + STEWARD + ":" + id;
     await openStream(page);
-    const row = rowOf(page, asked);
-    await expect(row, "the question the steward asked again is in the stream").toBeVisible({ timeout: ROW_WAIT_MS });
-    const title = (await row.getByTestId("row-title").textContent()) ?? "";
+    // The page holds the question, and its title, the asker's as the page was served it, is read from the page's store: the Inbox lists no row of it.
+    await expect.poll(() => titleKept(page, asked), { message: "the question the steward asked again, in the page's store", timeout: ROW_WAIT_MS }).not.toBeNull();
+    await expect(rowOf(page, asked), "no row of the steward's question").toHaveCount(0);
+    const title = (await titleKept(page, asked)) ?? "";
     expect(title, "the title of the steward's question, as the page was served it").not.toBe("");
-    await setVisibility(page, "hidden");
-    const card = await untilCard(title, CARD_S);
-    const letterA = card.buttons.find((button) => /^A(?: |$)/.test(button.title));
-    expect(letterA, "the card's button for the letter A, among " + JSON.stringify(card.buttons)).toBeDefined();
-
-    // The steward's detail, with the question's panel under its options, and every line its bar reads from now on.
+    // A question of a session's own, asked after it, has its card: the notifier has passed over the steward's by then.
+    const card = await freshCard(page, MENU);
+    expect(standing().filter((one) => one.title.includes(title)).map((one) => one.title), "the cards that stand for the steward's question").toEqual([]);
+    expect(haCalls().slice(posted).map((entry) => member(entry, "call")).filter((call) => member(call, "op") === "notify" && String(member(call, "title")).includes(title)),
+      "the notifications hera posted for the steward's question").toEqual([]);
+    // The session's own card is tapped, so that its question stands open for no row after this.
+    holds(tap(card.tag, "1"), TAKEN, "the tap of dev-menu's card");
+    await expect.poll(() => paneText(MENU), { message: "dev-menu's pane took option 1", timeout: PANE_WAIT_MS }).toContain(STRICT_TAKEN);
+    // And the steward's own screen shows the question with its options, as before.
+    await shown(page);
     await openFleet(page);
     await conductorRow(page, STEWARD).getByTestId("row-open").click();
     const detail = page.getByTestId("steward-detail");
     await expect(detail).toHaveAttribute("data-steward", STEWARD);
-    const panel = detail.locator('[data-testid="detail-panel"][data-item="' + asked + '"]');
-    await expect(panel).toHaveAttribute("data-bar", "options", { timeout: ACT_WAIT_MS });
-    const bar = await recordPanel(page, asked);
-
-    holds(tap(card.tag, letterA?.button ?? "", letterA?.auth === true ? ["--unlocked"] : []), TAKEN, "the tap of the letter A");
-    const decision = new RegExp("^D-\\d+ \\d\\d:\\d\\dZ \u00B7 " + id + " A \u00B7 by John$");
-    await expect(detail.getByTestId("steward-decision-line").filter({ hasText: decision }).first(), "the decision that the steward made of the letter")
-      .toBeVisible({ timeout: STEWARD_WAIT_MS });
-    // The panel's bar read nothing but hera's `Sent`, once the letter was typed, and after it the winner's line,
-    // which an answer given from a notification reads on every other device where the native run's own answer
-    // read `Applied` (the ruling beside the gateway's row 8). `Sent` stands only until the tick in which hera
-    // reads the steward's answer, which may be the very next, and the panel goes once the question is closed: a
-    // page may draw either line or neither. What it must read is the History's row.
-    const lines = (await bar()).filter((line) => line !== SENDING_A);
-    expect([[SENT, FROM_IPHONE_A], [SENT], [FROM_IPHONE_A], []], "what the panel read: hera's receipt for the send, then the winner's line").toContainEqual(lines);
-    expect(paneText(STEWARD_PANE), "the steward's pane was typed the letter").toContain(id + " A");
+    await expect(detail.locator('[data-testid="detail-panel"][data-item="' + asked + '"]')).toHaveAttribute("data-bar", "options", { timeout: ACT_WAIT_MS });
     await toTheStream(page);
-    await newestOfTheHistory(page, title, FROM_IPHONE_A);
   } finally {
     dropSteward();
   }
@@ -582,7 +570,7 @@ test("row9WhileAnswersArePausedBothSaySo", async ({ page }) => {
   await expect.poll(() => paneText(MENU), { message: "dev-menu's pane took option 1", timeout: PANE_WAIT_MS }).toContain(STRICT_TAKEN);
 });
 
-test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClearsIt", async ({ page, guard }) => {
+test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClearsIt", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
   const card = await freshCard(page, MENU);
@@ -591,6 +579,9 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
     // The stream is the screen in front throughout, shown again from here on: no card is waited for after this.
     holds(tap(card.tag, "1", ["--secret", "x"]), refused(401, "ha_secret"), "the first tap under a wrong secret");
     await shown(page);
+    // The question the card is for, a row of the Inbox still: one wrong secret trips nothing.
+    await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
+    const asked = (await question(page, MENU).getAttribute("data-item")) ?? "";
     await expect.poll(() => refusedNotices(page), { message: "the stream's one notice of a refused call, after a wrong secret", timeout: NOTICE_MS }).toEqual([REFUSED_FOR_SECRET]);
     // That refusal took the card off the fake's phone, as a tap does, so each later one taps the body that carried
     // the button. Another user's tap passed the secret's check and failed a later one: the same notice names the user.
@@ -615,14 +606,17 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
     await expect(breaker.getByTestId("health-note")).toHaveText(RESET_AT_THE_TERMINAL);
     await expect(page.locator('[data-testid="health-section"][data-section="writes"]').locator("button, a, input, select, textarea")).toHaveCount(0);
 
-    // An answer from the page is refused with hera's line, and the menu stands.
+    // While the breaker is tripped hera takes no answer, and says of each question that it is answered at its terminal: so the Inbox lists no
+    // row of it, and its page, opened by its link, says where to answer it and offers no option (J99, John's word of 2026-12-01: he is never
+    // shown a question he cannot answer; J123). Until then the page offered the option, and an answer was refused with hera's line of the
+    // breaker, a 503: this step pressed it, and passed only where the press came before hera's next pass had shaped the item anew.
+    scan();
     await toTheStream(page);
-    await openItem(page, MENU);
-    await option(page, "1").click();
-    await expect(page.getByTestId("strip-line")).toHaveText(BREAKER_LINE, { timeout: ACT_WAIT_MS });
+    await expect(question(page, MENU), "a row of dev-menu's question while the breaker is tripped").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await openByLink(page, asked, "needsPane");
+    await expect(page.getByTestId("item").getByTestId("option"), "the options the item's page offers").toHaveCount(0);
+    await expect(page.getByTestId("bar-reason")).toHaveText(AT_THE_TERMINAL);
     expect(paneText(MENU), "the pane's menu is untouched").toContain(MENU_OPEN);
-    await expect.poll(() => guard.console, "the browser's line for hera's 503").toContain(UNAVAILABLE_LINE);
-    expect(takeLines(guard, UNAVAILABLE_LINE)).toBe(1);
 
     // The terminal's reset clears it.
     expect(inbox(["breaker", "reset"]).status, "agent-inbox breaker reset").toBe(0);
@@ -630,6 +624,11 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
     await syncNow(page);
     await expect(breakerRow(page).getByTestId("health-value")).toHaveText(NOT_TRIPPED, { timeout: HEALTH_WAIT_MS });
     await expect(breakerRow(page).getByTestId("health-note")).toHaveCount(0);
+    // And the question is his to answer again: a row of the Inbox, with its options, once hera's next pass has shaped it so.
+    scan();
+    await toTheStream(page);
+    await expect(question(page, MENU), "dev-menu's question once the breaker is reset").toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(question(page, MENU)).toHaveAttribute("data-item", asked);
   } finally {
     resetBreaker();
   }
