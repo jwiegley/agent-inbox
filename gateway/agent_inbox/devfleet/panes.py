@@ -595,12 +595,201 @@ def composer(response: str) -> None:
                 draft += char
 
 
+# dev-goal's pane and record (`goal`; `fleet.goal_draft`): pi-goal-x's proposal dialog in a Pi session's pane, and
+# the entries of the session's own file that go with it, as pi-goal-x 0.35.1 was captured in a Pi 1.8.0 pane
+# (`tests/fixtures/goal_draft.json`, to which the tests hold this drawing and these texts line for line). The
+# dialog's words are those that the gateway's own reader of it holds (`executors.goalbox`, which this script
+# cannot import; `tests.test_devfleet_goal_draft` holds the two equal).
+GOAL_TOOL = "propose_goal_draft"
+GOAL_ENTRY = "pi-goal-draft"
+GOAL_PI = Path("fleet") / "pi" / "agent-deck"  # under the state directory: where the development gateway reads Pi sessions
+GOAL_TARGET = "dev-goal-1"  # the goal that the fixture's tweak says it changes
+GOAL_HEADERS = {"goal": " Confirm Goal Draft", "sisyphus": " Confirm Sisyphus Goal Draft"}
+GOAL_LABELS = ("Confirm — create this goal now", "Continue chatting — keep refining",
+               "Cancel — discard this draft")
+GOAL_STAR = " ★"  # after the first row's label
+GOAL_HINT = " ↑↓ navigate • Enter select • Esc cancel • a toggle auditor"
+GOAL_AUDITOR = {True: " ● Auditor enabled  (press 'a' to toggle)",
+                False: " ○ Auditor disabled  (press 'a' to toggle)"}
+GOAL_TASKS = "Tasks proposed for confirmation:"  # over a new goal's tasks
+GOAL_TASKS_TOP = "┌─ TASKS " + "─" * 37 + "┐"  # and the box of a tweak's
+GOAL_TASKS_END = "└" + "─" * 46 + "┘"
+GOAL_SAID = "Goal draft ready for confirmation."  # what Pi shows above the dialog
+GOAL_FOOT = ("~/fixture-fleet", "↓72 W3.4k 1.7%/200k (auto)" + " " * 60 + "faux-1")  # Pi's own two lines under it
+GOAL_IDLE = "No goal draft is open."
+# What the session says once the dialog is answered, by row: nothing after a Confirm, whose result ends its turn.
+GOAL_REPLIES = {2: "What should I revise in the draft?", 3: "The draft was cancelled."}
+GOAL_CREATED = "✓ Goal created and focused."
+GOAL_TWEAKED = "Goal tweak confirmed and applied."
+GOAL_CONTINUED = ("Goal draft refinement requested. The goal was not changed; ask what the user wants revised before "
+                  "proposing again.")
+GOAL_CANCELLED = "Draft cancelled; no goal was created. Run /goal or /sisyphus to start a new draft."
+
+
+def goal_screen(mode: str | None, pointer: int, auditor: bool, tasks: list[tuple[str, str]],
+                width: int = PANE_WIDTH) -> str:
+    """The pane of a Pi session stopped in pi-goal-x's proposal dialog, as it was captured in a pane of 24 rows:
+    what Pi shows above; a rule of the pane's `width`; the header, a sisyphus draft's own or the plain one (a
+    tweak's too); the tasks, `(id, title)` each, a new goal's under their line and a tweak's in their box; the
+    auditor's line; the three rows, the pointer before the row `pointer` and the star after the first; the line
+    of the keys; the closing rule; and Pi's two lines under it."""
+    rule = "─" * width
+    listed = [f"[ ] {name}: {title}" for name, title in tasks]
+    middle = [GOAL_TASKS_TOP, *listed, GOAL_TASKS_END] if mode == "tweak" else [GOAL_TASKS, *listed]
+    rows = [f"{'>' if number == pointer else ' '} {number}. {label}{GOAL_STAR if number == 1 else ''}"
+            for number, label in enumerate(GOAL_LABELS, 1)]
+    return "\n".join(["", f" {GOAL_SAID}", "", rule, GOAL_HEADERS["sisyphus" if mode == "sisyphus" else "goal"],
+                      *middle, GOAL_AUDITOR[auditor], "", "", *rows, "", GOAL_HINT, rule, *GOAL_FOOT])
+
+
+def goal_closed(said: str, width: int = PANE_WIDTH) -> str:
+    """The pane of that session with no dialog: what it said, Pi's editor between its two rules, and its foot."""
+    rule = "─" * width
+    return "\n".join(["", *(f" {line}" for line in said.split("\n")), "", rule, "", rule, *GOAL_FOOT])
+
+
+def goal_result(mode: str | None, draft: dict, row: int, auditor: bool, *, goal_id: str = GOAL_TARGET,
+                file: str = f".pi/goals/active_goal_{GOAL_TARGET}.md") -> str:
+    """The text of the call's result as pi-goal-x writes it for the row `row` of the dialog of `draft`, the call's
+    arguments: its summary of the proposal, the budget first, a tweak's as the goal's and the proposed one, then
+    the objective, the plan, whether the goal continues by itself and whether the auditor is on; a blank line; and
+    the row's own line, with a made goal's report after it."""
+    budget = draft.get("token_budget")
+    said = "Budget: none" if budget is None else f"Budget: {budget} tokens"
+    objective, tasks = draft["objective"].strip(), draft.get("tasks") or []
+    auto = draft.get("auto_continue") is not False
+    summary = "\n".join([*(["Current Budget: none", f"Proposed {said}"] if mode == "tweak" else [said]), "",
+                         "Proposed objective:", objective,
+                         *(["", "Proposed plan:", *(f"{n}. {task['title']}" for n, task in enumerate(tasks, 1))]
+                           if tasks else []), "",
+                         f"Automatic continuation: {'enabled' if auto else 'disabled'}",
+                         f"Independent auditor: {'enabled' if auditor else 'disabled'}"])
+    if row == 3:
+        return f"{summary}\n\n{GOAL_CANCELLED}"
+    if row == 2:
+        return f"{summary}\n\n{GOAL_CONTINUED}"
+    if mode == "tweak":
+        return f"{summary}\n\n{GOAL_TWEAKED}\n{said}"
+    return "\n".join([summary, "", GOAL_CREATED, "Continuing automatically with the confirmed plan.", "",
+                      "Finalized goal:", "", objective, "", "Goal details:", f"Goal id: {goal_id}", f"File: {file}",
+                      f"Tasks: {len(tasks)}", f"Auditor: {'enabled' if auditor else 'disabled'}", said])
+
+
+def _pi_entry(kind: str, now: float, **more) -> dict:
+    """One entry of a Pi session's file: its `type`, an id, and its time as Pi writes one."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now * 1000) % 1000:03d}Z"
+    return {"type": kind, "id": os.urandom(4).hex(), "parentId": None, "timestamp": at, **more}
+
+
+def pi_message(now: float, **message) -> dict:
+    return _pi_entry("message", now, message={**message, "timestamp": int(now * 1000)})
+
+
+def pi_draft(mode: str | None, now: float, *, started: str | None = None, cleared: bool = False) -> dict:
+    """pi-goal-x's entry of a draft of `mode` (None a new goal's), begun, or with `cleared` ended: the draft that
+    began at `started`."""
+    entry = _pi_entry("custom", now, customType=GOAL_ENTRY)
+    data = {"version": 1, "mode": mode or "goal", "seed": "The fixture store",
+            "startedAt": started or entry["timestamp"], "auditorEnabled": True}
+    if mode == "tweak":
+        data["targetGoalId"] = GOAL_TARGET
+    if cleared:
+        data["clearedAt"] = entry["timestamp"]
+    return {**entry, "data": data}
+
+
+def pi_result(call_id: str, text: str, now: float | None = None) -> dict:
+    """The call's result as pi-goal-x writes one: its text, and `isError` false whatever came of the call."""
+    return pi_message(time.time() if now is None else now, role="toolResult", toolCallId=call_id,
+                      toolName=GOAL_TOOL, content=[{"type": "text", "text": text}],
+                      details={"version": 3, "goal": None}, isError=False)
+
+
+def goal_record(state: Path, session_id: str) -> Path | None:
+    """The session's own file under the development gateway's root for Pi sessions: the newest of its directory;
+    None where it has none."""
+    found = sorted((state / GOAL_PI / session_id).glob("*.jsonl"))
+    return found[-1] if found else None
+
+
+def open_goal(record: Path) -> tuple[str, dict, dict] | None:
+    """The record's pending goal draft: the id of the newest `propose_goal_draft` call that no result answers,
+    its arguments, and the data of the record's newest entry of a draft, which must be open; None where there is
+    no such call or no open draft."""
+    call, draft = None, None
+    for line in record.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line) if line.strip() else {}
+        message = entry.get("message") or {}
+        if entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
+            draft = entry["data"]
+        elif message.get("role") == "assistant":
+            call = next(((block["id"], block["arguments"]) for block in message["content"]
+                         if block.get("type") == "toolCall" and block.get("name") == GOAL_TOOL), None)
+        elif message.get("role") == "user" or (call is not None and message.get("toolCallId") == call[0]):
+            call = None
+    if call is None or draft is None or "clearedAt" in draft:
+        return None
+    return call[0], call[1], draft
+
+
+def _pi_idle(said: str) -> None:
+    """A Pi pane with no dialog, below what the session said, for as long as its terminal stands."""
+    tty.setraw(0)
+    _draw(goal_closed(said))
+    while os.read(0, 1024):
+        pass
+
+
+def goal(state: Path, title: str) -> None:
+    """The program `goal`: a Pi pane with no dialog where the session's file holds no pending goal draft; else
+    that draft's dialog (`goal_screen`), moved as the real one was seen to move. Down and Up move the pointer one
+    row and stop at the ends; `a` toggles the auditor's line; Enter takes the pointed row, and Esc cancels, as the
+    line of the keys says. The row taken is written to the session's file as pi-goal-x writes it: for Confirm
+    and Cancel the draft's entry again with `clearedAt`, then the call's result (`goal_result`), and after
+    Continue chatting and Cancel what the session then says. The session's live status is then `waiting`."""
+    row = _row(state, title)
+    record = goal_record(state, row["id"])
+    opened = None if record is None else open_goal(record)
+    if opened is None:
+        return _pi_idle(GOAL_IDLE)
+    call_id, draft, entry = opened
+    mode = None if entry["mode"] == "goal" else entry["mode"]
+    tasks = [(task["id"], task["title"]) for task in draft.get("tasks") or []]
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    pointer, auditor, taken = 1, True, None
+    while taken is None:
+        _draw(goal_screen(mode, pointer, auditor, tasks))
+        data = os.read(0, 1024)
+        if not data:
+            raise SystemExit(0)
+        for key in keys(decode(data)):
+            if key in ("Up", "Down"):
+                pointer = min(max(pointer + (1 if key == "Down" else -1), 1), len(GOAL_LABELS))
+            elif key == "a":
+                auditor = not auditor
+            elif key in ("\r", "Esc"):
+                taken = pointer if key == "\r" else 3
+                break
+    now = time.time()
+    written = [pi_draft(mode, now, started=entry["startedAt"], cleared=True)] if taken != 2 else []
+    written.append(pi_result(call_id, goal_result(mode, draft, taken, auditor), now))
+    said = GOAL_REPLIES.get(taken)
+    if said is not None:
+        written.append(pi_message(now, role="assistant", content=[{"type": "text", "text": said}],
+                                  stopReason="stop"))
+    said = said or (GOAL_TWEAKED if mode == "tweak" else GOAL_CREATED)
+    talkback.append(record, written)
+    talkback.write_live(state, row["id"], status="waiting", response=said)
+    _pi_idle(said)
+
+
 PROGRAMS = {"menu": menu, "permission": permission,
             "permission-esc": lambda state, title: permission(state, title, PERMISSION_ESC),
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
             "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
             "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION),
-            "ask": ask}
+            "ask": ask, "goal": goal}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

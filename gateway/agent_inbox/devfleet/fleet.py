@@ -65,6 +65,13 @@ session's, Auto-approve's answer among them (C8.22). The scanner's stand-in page
 stands beside that item. It is there only between `own_call` and `end_own_call`: every other row, output and pane
 of the fleet stays as it was, and a fleet written again has none of it.
 
+**The goal-draft session** (`goal_draft`, `end_goal_draft`; `dev-fleet goal-draft`) is one more session of that
+kind, dev-goal, and the fleet's one Pi session with a pane: stopped in pi-goal-x's proposal dialog, for a new goal,
+a tweak or a sisyphus goal. Its record is where the development gateway's own reader of Pi sessions looks, under
+`<state>/fleet/pi/agent-deck` (`readers.pinative.roots_of`), and its pane draws the dialog as it was captured
+(`panes.goal`), so that the development gateway reads the pending draft itself, makes its item, and answers it in
+the pane by Down, Up and Enter (C8.23). It too is there only between `goal_draft` and `end_goal_draft`.
+
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
 resolves to none as unset and dials /tmp's server, hera's live one. Every function refuses a production configuration,
@@ -74,6 +81,7 @@ import functools
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -162,6 +170,8 @@ class Fixture:
         line of its response."""
         if self.pane in ("menu", "ask"):
             return "Enter to select"
+        if self.pane == "goal":
+            return "Enter select"
         if self.pane == "permission":
             return panes.PERMISSION_QUESTION
         return self.response.split("\n")[-1]
@@ -214,6 +224,28 @@ FLEET = (
 # The own-call session (the module's docstring): no fixture of FLEET, and started by `own_call` alone.
 OWN_CALL = Fixture("dev-approve", "de0e0006-1794100000", "ask", "interactive-menu", "dev-fleet", None,
                    "Carry out the fixture plan.", panes.ASK_PREAMBLE, OWN_CALLS[None])
+
+
+# The goal-draft session's three drafts (`goal_draft`), by form: the arguments of its `propose_goal_draft` call. No
+# word of them is of the risk vocabulary (`shape.risk.VOCAB`).
+_GOAL_TASKS = [{"id": "t1", "title": "Write the fixture index"}, {"id": "t2", "title": "Run the fixture tests"}]
+GOAL_DRAFTS = {
+    None: {"objective": "## Objective\nTidy the fixture store.\n\n## Done when\n- The store holds one index file.\n"
+                        "- The fixture tests pass.", "tasks": _GOAL_TASKS, "auto_continue": False},
+    "tweak": {"objective": "## Objective\nTidy the fixture store and list it.\n\n## Done when\n- The store holds one "
+                           "index file.\n- The index lists every fixture.\n- The fixture tests pass.",
+              "tasks": [*_GOAL_TASKS, {"id": "t3", "title": "List every fixture in the index"}],
+              "auto_continue": False},
+    "sisyphus": {"objective": "## Objective\nTidy the fixture store in order.\n\n## Steps\n1) Write the fixture index. "
+                              "Done when the index file exists.\n2) Run the fixture tests. Done when they pass.",
+                 "tasks": _GOAL_TASKS, "auto_continue": True, "token_budget": 50000},
+}
+# What John typed for each, as the session's file holds it.
+GOAL_REQUESTS = {None: "/goal Tidy the fixture store", "tweak": "/goal-tweak List every fixture in the index",
+                 "sisyphus": "/sisyphus Tidy the fixture store: 1) write the index. 2) run the tests."}
+# The goal-draft session (the module's docstring): no fixture of FLEET, and started by `goal_draft` alone.
+GOAL_DRAFT = Fixture("dev-goal", "de0e0007-1794100000", "goal", "", "dev-fleet", None, GOAL_REQUESTS[None],
+                     panes.GOAL_SAID, None)
 
 
 @dataclass(frozen=True)
@@ -318,6 +350,7 @@ def write_fleet(cfg: Config) -> None:
         queue.unlink()
     (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     _transcript(cfg, OWN_CALL).unlink(missing_ok=True)  # a past fleet's own-call session, which this one lists none of
+    shutil.rmtree(_goal_directory(cfg), ignore_errors=True)  # and its goal-draft session's record
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
     for steward, files in stewards.items():
@@ -765,6 +798,8 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     _development(cfg)
     if title == OWN_CALL.title:
         raise FleetError(f"{title} is opened by dev-fleet own-call, not by dev-fleet menu")
+    if title == GOAL_DRAFT.title:
+        raise FleetError(f"{title} is opened by dev-fleet goal-draft, not by dev-fleet menu")
     fixture = _fixture(title)
     call = _call(fixture)
     if call is None:
@@ -864,6 +899,105 @@ def _own_call_runs(cfg: Config) -> bool:
     if not cfg.tmux_tmpdir.is_dir():
         return False
     return _tmux(cfg, "has-session", "-t", f"={_target(OWN_CALL)}").returncode == 0
+
+
+def _goal_directory(cfg: Config) -> Path:
+    """The goal-draft session's own directory, under the development gateway's root for Pi sessions."""
+    return cfg.state_dir / panes.GOAL_PI / GOAL_DRAFT.id
+
+
+def goal_record(cfg: Config) -> Path:
+    """The goal-draft session's own file, as Pi names one: a stamp and the session's own id."""
+    return _goal_directory(cfg) / f"2026-12-04T00-00-00-000Z_{_uuid(GOAL_DRAFT, 'thread')}.jsonl"
+
+
+def goal_draft(cfg: Config, *, mode: str | None = None) -> None:
+    """A fresh draft of the goal-draft session's, dev-goal's (the module's docstring): a new goal's, or with
+    `mode` a `tweak`'s or a `sisyphus` goal's. The session is made where the fleet lists none: its record begun
+    with Pi's header, its row, a Pi session's at work, and its output added to fleet.json, and its pane started on
+    the fleet's tmux server; else a new turn of its record and its pane started again. The turn is pi-goal-x's
+    entry of the draft, unless the record's newest one is that kind's and open still, as after Continue chatting;
+    what John typed; and the assistant's message that waits on the `propose_goal_draft` call. The record holds the
+    call before the row lists the session. A fleet that is not up, a form that is none of GOAL_DRAFTS and a draft
+    of its still open are each a FleetError, and nothing is written."""
+    _development(cfg)
+    if mode not in GOAL_DRAFTS:
+        raise FleetError(f"dev-goal has no draft of the form {mode}")
+    if _running(cfg) != {fixture.title for fixture in FLEET}:
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    fixture, record = GOAL_DRAFT, goal_record(cfg)
+    doc = _fleet_doc(cfg)
+    listed = any(row.get("id") == fixture.id for row in doc["sessions"])
+    if listed and record.exists() and panes.open_goal(record) is not None:
+        raise FleetError(f"{fixture.title} has a draft still open: answer it first, or end it with "
+                         "dev-fleet goal-draft --end")
+    if not listed:
+        shutil.rmtree(record.parent, ignore_errors=True)  # what an ended session left, where its end was cut short
+    for directory in reversed([parent for parent in record.parents
+                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+    now = time.time()
+    entries = []
+    if not record.exists():
+        _write(record, json.dumps({"type": "session", "version": 3, "id": _uuid(fixture, "thread"),
+                                   "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now)),
+                                   "cwd": str(cfg.state_dir / "fleet")}) + "\n")
+    drafts = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    drafts = [entry["data"] for entry in drafts if entry.get("customType") == panes.GOAL_ENTRY]
+    if not drafts or "clearedAt" in drafts[-1] or drafts[-1]["mode"] != (mode or "goal"):
+        entries.append(panes.pi_draft(mode, now))
+    entries.append(panes.pi_message(now, role="user", content=[{"type": "text", "text": GOAL_REQUESTS[mode]}]))
+    call = {"type": "toolCall", "id": f"tool:{int(now * 1000)}:{uuid.uuid4().hex[:11]}", "name": panes.GOAL_TOOL,
+            "arguments": GOAL_DRAFTS[mode]}
+    entries.append(panes.pi_message(now, role="assistant", content=[call], stopReason="toolUse"))
+    talkback.append(record, entries)
+    if not listed:
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        doc["sessions"].append({"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),
+                                "group": fixture.group, "tool": "pi", "status": "running",
+                                "tmux_session": _target(fixture), "last_activity_at": at, "viewers": [],
+                                "profile": "default"})
+        doc["outputs"][fixture.id] = {"content": fixture.response, "timestamp": at}
+        _write_doc(cfg, doc)
+    talkback.write_live(cfg.state_dir, fixture.id, status="running")
+    program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
+    if _goal_runs(cfg):
+        began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
+    else:
+        began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *program)
+    if began.returncode:
+        raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
+    deadline = time.monotonic() + DRAWN_WITHIN_S
+    while fixture.drawn not in _pane_text(cfg, fixture):
+        if time.monotonic() >= deadline:
+            raise FleetError(f"the pane of {fixture.title} did not draw within {DRAWN_WITHIN_S:g} s")
+        time.sleep(DRAWN_POLL_S)
+
+
+def end_goal_draft(cfg: Config) -> None:
+    """The goal-draft session taken away whole, whatever stands in its pane: its tmux session killed, its row and
+    its output out of fleet.json, its live state and its record removed. With none there, nothing is done."""
+    _development(cfg)
+    if _goal_runs(cfg):
+        _tmux(cfg, "kill-session", "-t", _target(GOAL_DRAFT))
+    try:
+        doc = _fleet_doc(cfg)
+    except FleetError:
+        doc = None
+    if doc is not None and any(row.get("id") == GOAL_DRAFT.id for row in doc["sessions"]):
+        doc["sessions"] = [row for row in doc["sessions"] if row.get("id") != GOAL_DRAFT.id]
+        doc.get("outputs", {}).pop(GOAL_DRAFT.id, None)
+        _write_doc(cfg, doc)
+    (cfg.state_dir / talkback.LIVE / f"{GOAL_DRAFT.id}.json").unlink(missing_ok=True)
+    shutil.rmtree(_goal_directory(cfg), ignore_errors=True)
+
+
+def _goal_runs(cfg: Config) -> bool:
+    """Whether the goal-draft session's tmux session runs on the fleet's server."""
+    if not cfg.tmux_tmpdir.is_dir():
+        return False
+    return _tmux(cfg, "has-session", "-t", f"={_target(GOAL_DRAFT)}").returncode == 0
 
 
 def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> str:
@@ -1327,7 +1461,7 @@ def _pane_text(cfg: Config, fixture: Fixture) -> str:
 
 
 def _fixture(title: str) -> Fixture:
-    fixture = next((fixture for fixture in (*FLEET, OWN_CALL) if fixture.title == title), None)
+    fixture = next((fixture for fixture in (*FLEET, OWN_CALL, GOAL_DRAFT) if fixture.title == title), None)
     if fixture is None:
         raise FleetError(f"no fixture session {title}: the fleet's are {', '.join(f.title for f in FLEET)}")
     return fixture
