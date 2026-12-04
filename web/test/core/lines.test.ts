@@ -284,7 +284,6 @@ const constants: [string, string][] = [
   ["sendAndNext", "Send and next"],
   ["keyThen", "then"],
   // The polish wave's own wording (audit 2, row 7), for John's rule that no control he cannot use goes unexplained: why a disabled control is disabled.
-  ["leftTheInbox", "This item has left the Inbox."],
   ["chooseALetter", "Choose a letter first."],
   ["pickNotices", "Pick the notices to mark read."],
   ["nothingToChoose", "Nothing to choose."],

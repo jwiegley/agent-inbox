@@ -371,41 +371,53 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
       ["item-prev", "Previous item", "btn btn--icon btn--quiet", "up"], ["item-next", "Next item", "btn btn--icon btn--quiet", "down"],
       ["item-menu", "More", "btn btn--icon btn--quiet", "more"]]);
     expect(byTestId([header], "item-menu").props["aria-expanded"]).toBe("false");
-    // No pane for an item no session asks; nothing to skip once the pass has ended; and no menu with no item.
+    // No pane for an item no session asks; nothing to skip once the pass has ended; and with no item no menu, and so no More, which would open nothing.
     const ended = bar({ onPane: null, onNext: null, menu: [], position: null });
-    expect(withId(ended, "item-pane")).toEqual([]);
-    expect([byTestId(ended, "item-next").props.disabled, byTestId(ended, "item-menu").props.disabled, textOf(byTestId(ended, "item-position"))]).toEqual([true, true, ""]);
+    expect([withId(ended, "item-pane"), withId(ended, "item-menu")]).toEqual([[], []]);
+    expect([byTestId(ended, "item-next").props.disabled, textOf(byTestId(ended, "item-position"))]).toEqual([true, ""]);
+    // More is never drawn disabled: it is there with a menu, and not there without.
+    expect(byTestId([header], "item-menu").props.disabled).toBeUndefined();
   });
 
   it("theMenuIsWhatItsItemOffersAndItsDropSaysItDestroys", () => {
-    const entries = (of: Item): [string, string, boolean][] => itemMenu(of).map((entry) => [entry.act, entry.name, entry.enabled]);
+    // An entry is what can be pressed: the menu holds no other (J123, J141), so an entry carries no word of whether it can be.
+    const entries = (of: Item): [string, string][] => itemMenu(of).map((entry) => [entry.act, entry.name]);
+    expect(Object.keys(itemMenu(item("c17-poll"))[0]!).sort()).toEqual(["act", "danger", "name"]);
     // Chat with the session is offered on every item that is no chat and that a session asks (the chat plan's row X4; S7.8), whatever its own Chat does: this
     // poll's needs the pane, and a notice has none.
-    const CHAT_WITH = ["chat", "Chat with the session", true];
+    const CHAT_WITH = ["chat", "Chat with the session"];
     expect([item("c17-poll").escapes.chat?.enabled, item("notice-stall").escapes.chat]).toEqual([false, null]);
-    expect(entries(item("c17-poll"))).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true], CHAT_WITH]);
-    expect(entries(item("notice-stall"))).toEqual([["read", "Mark read", true], ["copy", "Copy id", true], CHAT_WITH]);
-    // An item that has left the Inbox, as one hera approved by herself is when a row of Read opens it (John's Auto-approve): Mark read and Not a question
-    // cannot be pressed and the menu says why, once; Copy id and Chat with the session can. Nothing of the menu undoes her approval.
-    const left = itemMenu(item("c17-poll", { stream: null }));
-    expect(left.map((entry) => [entry.act, entry.enabled, entry.reason])).toEqual([["read", false, "This item has left the Inbox."], ["noise", false, "This item has left the Inbox."],
-      ["copy", true, null], ["chat", true, null]]);
+    expect(entries(item("c17-poll"))).toEqual([["read", "Mark read"], ["noise", "Not a question"], ["copy", "Copy id"], CHAT_WITH]);
+    expect(entries(item("notice-stall"))).toEqual([["read", "Mark read"], ["copy", "Copy id"], CHAT_WITH]);
     // An item no session asks, as the gateway's own notice, has no session to chat with.
     const unasked = item("notice-stall");
-    expect(entries({ ...unasked, asker: { ...unasked.asker, session_id: null } })).toEqual([["read", "Mark read", true], ["copy", "Copy id", true]]);
+    expect(entries({ ...unasked, asker: { ...unasked.asker, session_id: null } })).toEqual([["read", "Mark read"], ["copy", "Copy id"]]);
     // A chat has neither mark: hera refuses every read of one, Not a question's among them (422 `use_done`), as the row's menu has it (the residual round's C2).
     // And it is its session's chat already: its menu is Copy id alone, as a page's that is a chat by its kind keeps its marks and has the Chat.
     const chat = item("chat-discussion");
     expect([chat.id.startsWith("chat:"), chat.kind, chat.stream !== null, chat.asker.session_id !== null]).toEqual([true, "chat", true, true]);
-    expect(entries(chat)).toEqual([["copy", "Copy id", true]]);
+    expect(entries(chat)).toEqual([["copy", "Copy id"]]);
     expect(entries({ ...chat, id: "page:fedcba9876543210fedcba9876543210" }).map(([act]) => act)).toEqual(["read", "noise", "copy", "chat"]);
-    // Out of the stream nothing is marked, and the session's chat can still be opened; a steward's question has Drop where the gateway enables it.
-    expect(entries(item("c17-poll", { stream: null }))).toEqual([["read", "Mark read", false], ["noise", "Not a question", false], ["copy", "Copy id", true], CHAT_WITH]);
+    // An item that has left the Inbox, as one opened from a row of Read (an answered one, one hera approved by herself): nothing can be marked or dropped
+    // there, since hera takes those only of an item in the stream, so the menu holds none of them: Copy id and the session's chat alone, and for an item no
+    // session asks Copy id alone. Until 2026-12-04 Mark read and Not a question stood there, not to be pressed, over a line that said why.
+    expect(entries(item("c17-poll", { stream: null }))).toEqual([["copy", "Copy id"], CHAT_WITH]);
+    expect(entries(item("notice-stall", { stream: null }))).toEqual([["copy", "Copy id"], CHAT_WITH]);
+    expect(entries({ ...unasked, stream: null, asker: { ...unasked.asker, session_id: null } })).toEqual([["copy", "Copy id"]]);
+    expect(entries({ ...chat, stream: null })).toEqual([["copy", "Copy id"]]);
+    // A steward's question has Drop where the gateway enables it, while it is in the stream.
     const steward = item("steward-ready");
     expect([steward.escapes.chat?.via, steward.escapes.drop?.enabled]).toEqual(["conductor", true]);
-    expect(entries(steward)).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true],
-      ["chat", "Chat with the session", true], ["drop", "Drop", true]]);
+    expect(entries(steward)).toEqual([["read", "Mark read"], ["noise", "Not a question"], ["copy", "Copy id"], ["chat", "Chat with the session"], ["drop", "Drop"]]);
     expect(entries({ ...steward, escapes: { ...steward.escapes, drop: { enabled: false, via: null, reason: "Not now" } } }).map(([act]) => act)).toEqual(["read", "noise", "copy", "chat"]);
+    expect(entries({ ...steward, stream: null }).map(([act]) => act)).toEqual(["copy", "chat"]);
+    // So every item's menu holds something, Copy id at the least, and none of its entries is drawn disabled or over a line of why.
+    for (const of of [item("c17-poll"), item("c17-poll", { stream: null }), item("notice-stall", { stream: null }), steward, { ...steward, stream: null }, chat]) {
+      const drawn = bar({ menu: itemMenu(of), menuOpen: true });
+      const items = all(drawn, (el) => el.props.role === "menuitem");
+      expect([items.length > 0, items.every((el) => el.props.disabled === undefined && el.props["aria-describedby"] === undefined)], of.id).toEqual([true, true]);
+      expect(all(drawn, (el) => el.props["data-testid"] === "menu-reason" || el.props.class === "option-reason"), of.id).toEqual([]);
+    }
 
     const acted: string[] = [];
     const open = bar({ menu: itemMenu(steward), menuOpen: true, busy: true, onAct: (act) => acted.push(act) });
@@ -430,7 +442,6 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     for (const of of [item("c17-poll"), item("notice-stall"), item("c17-poll", { stream: null }), steward]) expect(menuFocus(itemMenu(of)), of.id).toBe("copy");
     expect(menuFocus([])).toBeNull();
     expect(menuFocus(itemMenu(steward).filter((entry) => entry.act !== "copy"))).toBeNull();
-    expect(menuFocus(itemMenu(steward).map((entry) => ({ ...entry, enabled: entry.act !== "copy" })))).toBeNull();
     for (const busy of [false, true]) {
       const open = bar({ menu: itemMenu(steward), menuOpen: true, busy });
       const menu = all(open, (el) => el.props.class === "menu")[0]!;

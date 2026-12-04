@@ -527,13 +527,12 @@ export const paneReadOnly = "A read-only picture of the session's terminal. To t
 
 // Why a control cannot be pressed (the polish wave's audit 2, row 7)
 //
-// The six below are the polish wave's own wording, of 2026-12-02, for John's
+// The five below are the polish wave's own wording, of 2026-12-02, for John's
 // rule that he is never shown a control he cannot use without being told
 // what to do instead: each is the line a disabled control is described by,
-// drawn beside it. None is in C11 or in Lines.swift.
-
-// Under the item's menu while Mark read, Not a question or Drop cannot be pressed: the item is in the stream no more.
-export const leftTheInbox = "This item has left the Inbox.";
+// drawn beside it. None is in C11 or in Lines.swift. There were six: the one
+// under the item's menu went on 2026-12-04, when the menu stopped drawing
+// what cannot be pressed.
 
 // Under the letters of a steward question's Reply while its Send cannot be pressed: no letter is chosen yet.
 export const chooseALetter = "Choose a letter first.";
