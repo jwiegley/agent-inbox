@@ -45,7 +45,8 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -56,7 +57,8 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
-from agent_inbox.shape.fleet import halted
+from agent_inbox.shape.fleet import busy, halted
+from agent_inbox.store import meta_get, meta_set, txn
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.config import Config
@@ -127,6 +129,46 @@ NONE = Reading("none")
 
 def unknown(cause: str) -> Reading:
     return Reading("unknown", None, cause)
+
+
+# C10.1's three words for why a Pi session is unread (`PiNative.unread_sessions`), by the reader's own cause: its
+# record is not where Pi's roots hold one; its host's command gave nothing; and every other, a record that was
+# found and proved nothing among them.
+_NO_RECORD_CAUSES = ("no-directory", "no-file")
+_HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
+
+
+# The Pi sessions that a listing has shown at work, kept in the store (`remembered`, `remember_in`) so that a
+# restart does not forget them: meta's key, and the most ids kept, the oldest dropped first.
+WORKED = "pi_worked"
+WORKED_MOST = 2000
+
+
+def remembered(db: sqlite3.Connection) -> tuple[str, ...]:
+    """The ids of the Pi sessions that the store says were seen at work, oldest first; none where it holds no
+    such value or one that is no list of texts."""
+    try:
+        kept = json.loads(meta_get(db, WORKED) or "[]")
+    except ValueError:
+        return ()
+    return tuple(kept) if isinstance(kept, list) and all(isinstance(one, str) for one in kept) else ()
+
+
+def remember_in(db: sqlite3.Connection) -> Callable[[tuple[str, ...]], None]:
+    """What keeps in `db` the ids that the reader tells it (`PiNative`'s `remember`): ids, and no word of a
+    session."""
+    def remember(worked: tuple[str, ...]) -> None:
+        with txn(db):
+            meta_set(db, WORKED, json.dumps(list(worked), separators=(",", ":")))
+    return remember
+
+
+def unread_cause(cause: str | None) -> str:
+    """C10.1's word for the cause of an `unknown` reading of a Pi session: `no_record`, `host_unread` or
+    `unreadable`, the last for every cause that is neither of the others, one that a later reader gives too."""
+    if cause in _NO_RECORD_CAUSES:
+        return "no_record"
+    return "host_unread" if cause in _HOST_CAUSES else "unreadable"
 
 
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
@@ -776,11 +818,14 @@ class PiNative:
 
     def __init__(self, ctx: "Context", *, roots: Sequence[Path] = PI_ROOTS,
                  claude_roots: Sequence[Path] | None = None, remote: bool = True,
-                 run: Callable[..., Awaitable[RunResult]] | None = None) -> None:
+                 run: Callable[..., Awaitable[RunResult]] | None = None, worked: Iterable[object] = (),
+                 remember: Callable[[tuple[str, ...]], None] | None = None) -> None:
         """`roots` hold the Pi sessions' directories of this host, and `claude_roots` the trees in which alone a
         Claude session's transcript is read here, Claude's own two where none are given; `remote` says whether
         the remotes are read at all; `run` is the runner of the remote command, the context's own, as it stands at
-        each call, where none is given."""
+        each call, where none is given. `worked` are the Pi sessions that a listing showed at work before this
+        start, by id, and `remember` is told them all, oldest first, each time one more is seen so
+        (`_note_worked`): the gateway keeps them in its store (`remembered`, `remember_in`)."""
         from agent_inbox.readers.claudenative import CLAUDE_ROOTS  # which imports this module
         self._ctx, self._roots, self._remote, self._run = ctx, tuple(roots), remote, run
         self._claude_roots = tuple(CLAUDE_ROOTS if claude_roots is None else claude_roots)
@@ -789,6 +834,12 @@ class PiNative:
         self._local: dict[str, tuple] = {}  # by session id: the identity of the file last read
         self._far: dict[str, tuple[str, int, Reading]] = {}  # by session id: the file last read, its size, its reading
         self._failing: dict[str, float] = {}  # by remote: when the run of failed rounds that it is in began
+        # By Pi session id: when the run of `unknown` readings that it is in began, and its host (`_note_unread`)
+        self._unread: dict[str, tuple[float, str]] = {}
+        # The Pi sessions that a listing has shown at work, by id, the oldest first (`_note_worked`)
+        self._worked: dict[str, None] = dict.fromkeys(
+            one for one in worked if isinstance(one, str) and SESSION_ID.fullmatch(one))
+        self._remember = remember
         # By session id, for a Code Mode session whose script asks (C8.20): its transcript's own reading, which
         # the screen's is published in place of; and the dialog that the last look showed, with the script's call
         # and the answers it had gained, by which the next look is held to the same.
@@ -828,7 +879,8 @@ class PiNative:
     def _forget(self, listed: dict[str, list[Session]]) -> None:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
-        for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens):
+        for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
+                     self._unread):
             for gone in kept.keys() - named:
                 del kept[gone]
 
@@ -839,6 +891,7 @@ class PiNative:
         from agent_inbox.readers import claudenative  # which imports this module
         listed = self._listed()
         self._forget(listed)
+        self._note_worked()
         for session in listed.get(HERA, []):
             at = self._ctx.clock.now()
             if session.tool == "claude":
@@ -868,6 +921,67 @@ class PiNative:
                 self._local.pop(session.id, None)
             else:
                 self._local[session.id] = identity
+        self._note_unread(listed.get(HERA, []))
+
+    def _note_worked(self) -> None:
+        """Note which Pi sessions the catalog shows at work now, a turn running (`shape.fleet.busy`): that is the
+        one proof a listing gives that a session has had a turn, and so ought to have a record. A session at its
+        prompt proves none, whatever its status: one that has never had a turn reads `waiting` too, and `idle`
+        once it was looked at. A turn shorter than a listing's period may go unseen, and its session is then
+        noted at its next. WORKED_MOST ids are kept at the most, the oldest dropped; `remember` is told when
+        one is new."""
+        catalog = self._ctx.catalog
+        if catalog is None:
+            return
+        new = [session.id for session in catalog.sessions().values()
+               if session.tool == "pi" and session.id not in self._worked and busy(session)]
+        if not new:
+            return
+        self._worked.update(dict.fromkeys(new))
+        for gone in list(self._worked)[:max(0, len(self._worked) - WORKED_MOST)]:
+            del self._worked[gone]
+        if self._remember is not None:
+            try:
+                self._remember(tuple(self._worked))
+            except Exception as error:  # kept in memory all the same; the next that is new tells them all again
+                log_event("pinative.remember_failed", error=type(error).__name__.lower())
+
+    def _note_unread(self, sessions: list[Session]) -> None:
+        """Note, after a round that read `sessions`, which of its Pi sessions the reader proves nothing of: one
+        whose reading is `unknown` is in a run that began at the read which first gave it so, and one whose
+        reading proves something, or that has none, is in no run."""
+        for session in sessions:
+            if session.tool != "pi":
+                continue
+            reading = self._readings.get(session.id)
+            if reading is not None and reading.state == "unknown":
+                self._unread.setdefault(session.id, (self._at[session.id], session.host))
+            else:
+                self._unread.pop(session.id, None)
+
+    def unread_sessions(self, now: float) -> list[dict]:
+        """The listed Pi sessions whose own record the reader cannot read, as C10.1's `unread_sessions` has them
+        but for the form of the time: each one of which every reading has been `unknown` for UNREAD_AFTER_S at
+        `now`, as `{"session_id", "host", "cause", "since"}`, the cause by its newest reading (`unread_cause`) and
+        `since` the clock's time of the read that began the run; the longest unread first, and then by id. A
+        session whose question stands in a record that the reader does not find is one of these, which is why
+        Health says them (John's report of 2026-12-03: a recovered session's box stood unseen for six hours).
+
+        But one with no record at all (`no_record`) is said so only where a listing has shown it at work
+        (`_note_worked`): a Pi session that has not had its first turn has no record either, there is nothing
+        to do about it, and John is shown nothing that he can do nothing about (J99, J123; the coordinator's
+        ruling of 2026-12-04). The other two causes need no such sight. A Claude session is none of these: its
+        transcript is named by its listing (C8.14)."""
+        unread = []
+        for session_id, (since, host) in self._unread.items():
+            reading = self._readings.get(session_id)
+            if reading is None or reading.state != "unknown" or now - since < UNREAD_AFTER_S:
+                continue
+            cause = unread_cause(reading.cause)
+            if cause == "no_record" and session_id not in self._worked:
+                continue
+            unread.append({"session_id": session_id, "host": host, "cause": cause, "since": since})
+        return sorted(unread, key=lambda one: (one["since"], one["session_id"]))
 
     def failing(self) -> dict[str, float]:
         """The remotes whose command is failing, each with the clock's time of the first round of that run of
@@ -883,12 +997,15 @@ class PiNative:
         readings are `unknown`."""
         listed = self._listed()
         self._forget(listed)
+        self._note_worked()
         if not self._remote:
             return
         hosts = [host for host in listed if host != HERA]
         for gone in self._failing.keys() - set(hosts):
             del self._failing[gone]  # nothing of it is owed a read now
         await asyncio.gather(*(self._refresh_remote(host, listed[host]) for host in hosts))
+        for host in hosts:
+            self._note_unread(listed[host])
 
     def _note_round(self, host: str, at: float, failure: dict | None) -> None:
         """Note that the round of `host` begun at `at` failed, with `failure` what the log says of it, or was got,
