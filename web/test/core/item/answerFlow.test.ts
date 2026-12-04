@@ -2870,7 +2870,10 @@ describe("the answer flow: a tap made while the page is on its way to hera", () 
     expect([sending(w), lines(w), w.flow.strip.get()]).toEqual([[YESNO], [[YESNO, "Sending"]], null]);
     w.arrive(true);
     expect([await reading, await more]).toEqual([{ type: "held", holdId: H }, { type: "held", holdId: H2 }]);
-    expect(posts(w.f).map((at) => w.f.requests[at]?.path)).toEqual(["/v1/items/" + YESNO + "/read", "/v1/items/" + STQ + "/more"]);
+    // Each is sent once. In which order is no promise of the flow's: the two are taken in the order they were made, and each is then signed by
+    // itself, so the request whose signature WebCrypto ends first leaves first (read as the order of the taps until 2026-12-04, which failed one
+    // run in eight).
+    expect(posts(w.f).map((at) => w.f.requests[at]?.path).sort()).toEqual(["/v1/items/" + YESNO + "/read", "/v1/items/" + STQ + "/more"].sort());
     // And out of reach it is refused with `Offline`, as it always was.
     const v = await onItsWay();
     const lost = v.flow.write({ type: "read" }, show(sample(YESNO)));
