@@ -11,13 +11,30 @@ import { T0 } from "./keys";
 // signature, a key). Node names every such job's kind in capitals ending in
 // REQUEST, as HASHREQUEST and SIGNREQUEST, and no other resource so. An entry
 // leaves when its callback begins, or when it is cleared.
+//
+// But for one kind, which is not counted: a draw of random bytes
+// (RANDOM_DRAW). `crypto.getRandomValues` and `crypto.randomUUID`, the only
+// draws the page makes, run their job in the caller's own turn: it is done
+// when they return, it has no callback, and Node tells of its end only when
+// the garbage collector takes the job's object. Counted, each draw kept
+// `settle` turning the loop until a collection happened to run: about a
+// quarter of a second after every signed request, whose nonce is one draw,
+// longer on a loaded machine, and never the same twice. A test with some
+// dozens of requests spent seconds so, and under load the suite's 20 s
+// (found 2026-12-04, by counting the loop's turns in flowOutbox's
+// `aProxysAnswerNeverRemovesAnEntryFromTheOutbox`: 82,970 of them, against
+// some 900 tasks of the code under test). Of every job the page starts
+// (a digest, a signature and its check, a key's making and its export) this
+// is the one that does not call back, read from Node 22 itself; a key's
+// import starts none.
+const RANDOM_DRAW = "RANDOMBYTESREQUEST";
 const onItsWay = new Set<number>();
 // True while settle makes its own turn of the loop, which is not work to wait for.
 let ownTurn = false;
 
 createHook({
   init(id, kind) {
-    if ((kind === "Immediate" && !ownTurn) || kind.endsWith("REQUEST")) onItsWay.add(id);
+    if ((kind === "Immediate" && !ownTurn) || (kind.endsWith("REQUEST") && kind !== RANDOM_DRAW)) onItsWay.add(id);
   },
   before(id) {
     onItsWay.delete(id);

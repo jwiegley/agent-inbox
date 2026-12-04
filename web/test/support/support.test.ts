@@ -247,4 +247,33 @@ describe("the clock", () => {
     // With nothing on its way it returns, and two at once do not wait for each other.
     await Promise.all([settle(), settle()]);
   });
+
+  // A draw of random bytes, a request's nonce or a new id, is over when it returns: it has no callback, and Node tells
+  // of its job's end only when the garbage collector takes the job. Counted as work on its way, each draw kept settle
+  // turning the loop until a collection happened to run, a quarter of a second and more on a loaded machine, and never
+  // the same twice: the suite's cases that timed out under load were waiting for that. So settle makes its one turn
+  // of the loop here, and no more. The turns are counted by the tasks settle sets, the only ones in this case.
+  it("settleWaitsForNoDrawOfRandomBytesWhichIsOverWhenItReturns", async () => {
+    const real = globalThis.setImmediate;
+    let turns = 0;
+    globalThis.setImmediate = Object.assign((...task: Parameters<typeof real>) => {
+      turns += 1;
+      return real(...task);
+    }, { __promisify__: real.__promisify__ });
+    try {
+      crypto.getRandomValues(new Uint8Array(16));
+      // A new id draws from a store of random bytes that Node fills again every so often: enough of them to fill it more than once.
+      for (let drawn = 0; drawn < 400; drawn += 1) crypto.randomUUID();
+      await settle();
+      expect(turns).toBe(1);
+      // And a job that does call back is waited for still, after such a draw as before it.
+      const done: string[] = [];
+      crypto.getRandomValues(new Uint8Array(16));
+      void signThenStore(done, "signed");
+      await settle();
+      expect(done).toEqual(["signed"]);
+    } finally {
+      globalThis.setImmediate = real;
+    }
+  });
 });
