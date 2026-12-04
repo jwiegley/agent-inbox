@@ -46,7 +46,7 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
 import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
 import {
-  ACT_WAIT_MS, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
+  ACT_WAIT_MS, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
   WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -258,10 +258,26 @@ test("row10ASessionsDetail", async ({ fresh }) => {
   await expect(detail.getByTestId("detail-doing")).toHaveText("background shell", { timeout: ACT_WAIT_MS });
 });
 
+// The steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go. The Inbox
+// lists no row of it (J125 and J131, John's word: "Just omit all conductor and steward messages altogether"), so it
+// is read where the page keeps it, in its own store, which holds every item hera has given it, a row or not.
+async function stewardsQuestionIsOpen(page: Page): Promise<void> {
+  const stateIn = (value: unknown): string | null => {
+    if (typeof value !== "object" || value === null) return null;
+    if (!Array.isArray(value) && member(value, "id") === STEWARD_QUESTION && typeof member(value, "state") === "string") return String(member(value, "state"));
+    for (const inner of Object.values(value)) {
+      const found = stateIn(inner);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  await expect.poll(async () => stateIn(JSON.parse(await dump(page))), { message: "the state of the steward's question, as the page keeps it", timeout: ROW_WAIT_MS }).toBe("open");
+}
+
 test("row11TheStewardsDetail", async ({ fresh }) => {
   test.setTimeout(OWN_DEVICE_MS);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
-  await expect(question(page, STEWARD), "the steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go").toBeVisible({ timeout: ROW_WAIT_MS });
+  await stewardsQuestionIsOpen(page);
   await openFleet(page);
   await conductorRow(page, STEWARD).getByTestId("row-open").click();
   const detail = page.getByTestId("steward-detail"), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
@@ -328,7 +344,7 @@ test("row12ThePausedSteward", async ({ page }) => {
   await expect(detail.getByTestId("steward-digest-none")).toHaveText("No DIGEST.md", { timeout: WRITE_WAIT_MS });
 });
 
-test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }, info) => {
+test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }) => {
   openForm(PERMISSION);
   await openStream(page);
   const item = page.getByTestId("item"), detail = page.getByTestId("session-detail"), steward = page.getByTestId("steward-detail");
@@ -360,10 +376,9 @@ test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }, info) => 
   expect(new URL(page.url()).pathname).toBe(path);
   expect(await state(page)).toEqual(under);
 
-  // The steward's question, while it is open: its header opens its steward's detail.
-  // Under 700 CSS pixels the item's screen is the one pane, and the list is behind it.
-  if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
-  await openItem(page, STEWARD);
+  // The steward's question, while it is open: its header opens its steward's detail. The Inbox lists no row of it
+  // (J125, J131): its page is opened by the link to its tag, as a notification's link opens it.
+  await openByLink(page, STEWARD_QUESTION);
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
   await page.getByTestId("item-asker").click();
   await expect(steward).toHaveAttribute("data-steward", STEWARD);
@@ -515,7 +530,7 @@ test("noLineMovesADetailsPanels", async ({ page, profile, guard }, info) => {
   const asked = question(page, MENU);
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   const item = (await asked.getAttribute("data-item")) ?? "";
-  await expect(question(page, STEWARD), "the steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go").toBeVisible({ timeout: ROW_WAIT_MS });
+  await stewardsQuestionIsOpen(page);
   await page.getByTestId("nav-fleet").click();
   await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
   const notice = page.getByTestId("stream-line"), chat = page.getByTestId("detail-chat");
@@ -585,7 +600,7 @@ test("aDetailsOptionAndDigestTakeNoTapForTheSettleTimeAfterThePanelsChanged", as
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
-  await expect(question(page, STEWARD), "the steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go").toBeVisible({ timeout: ROW_WAIT_MS });
+  await stewardsQuestionIsOpen(page);
   await page.route((url) => url.pathname.startsWith("/v1/items/" + STEWARD_QUESTION + "/"), (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
   await openFleet(page);
   const row = conductorRow(page, STEWARD).getByTestId("row-open");

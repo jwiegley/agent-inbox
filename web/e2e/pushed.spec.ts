@@ -40,7 +40,7 @@ import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { openForm, paneText } from "./support/fleet";
 import {
-  backToTheStream, FRAMES_MS, goOffline, goOnline, listedIds, nextOf, onlyQuestions, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, takeSelectReports, WRITE_WAIT_MS,
+  backToTheStream, FRAMES_MS, goOffline, goOnline, listedIds, nextOf, onlyQuestions, openByLink, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, takeSelectReports, WRITE_WAIT_MS,
 } from "./support/page";
 
 interface Box { x: number; y: number; width: number; height: number }
@@ -229,12 +229,15 @@ test("onAPhoneAnItemsPageHasNoTabBarAndNothingMovesWhileItStands", async ({ page
   await takeSelectReports(guard, browserName, 1);
 });
 
+const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 test("onAPhoneAChatsPageHasNoTabBarAndItsBackReturnsToTheNavigation", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
   await openStream(page);
   await rootPage(page, "the list");
   const list = await boxesOf(page, LIST_PARTS);
-  await openItem(page, "dev-steward");
+  // dev-steward's question is no row of the Inbox (J125 and J131: no conductor's and no steward's item is listed): its page is opened by the
+  // link to its tag, as a notification's link opens it.
+  await openByLink(page, STEWARD_QUESTION);
   await page.getByTestId("item-menu").click();
   await page.getByTestId("menu-chat").click();
   const chat = page.getByTestId("chat");

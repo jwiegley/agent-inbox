@@ -58,7 +58,7 @@ import {
 import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openItem, openStream, option, optionsStandInert, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
   rowOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -775,7 +775,10 @@ test("row12TheStewardsQuestion", async ({ page, profile }) => {
   test.setTimeout(ROW_TEST_MS);
   const seen = watch(profile.context);
   await openStream(page);
-  expect(await openItem(page, STEWARD)).toBe(STEWARD_QUESTION);
+  // The Inbox lists no row of a steward's question (J125 and J131, John's word: "Just omit all conductor and steward messages altogether"): its
+  // page is opened by the link to its tag, as a notification's link opens it.
+  await expect(question(page, STEWARD), "no row of the steward's question").toHaveCount(0);
+  expect(await openByLink(page, STEWARD_QUESTION)).toBe(STEWARD_QUESTION);
   await expect(page.getByTestId("item-status")).toHaveText(STEWARD_STATUS);
 
   // The star on A, and each option's consequence on its own button, its first line, as hera served the item.
