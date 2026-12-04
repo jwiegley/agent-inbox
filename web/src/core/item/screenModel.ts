@@ -510,11 +510,13 @@ export class ItemScreenModel {
       }
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
         local: this.#session.local.get(), offline: !live && !this.#session.arriving, about: this.#aboutOf(item, live && !idle),
-        hostDown: this.#session.hostDown(item.asker.host) });
+        hostDown: this.#session.hostDown(item.asker.host), refusedRead: this.#session.refusedRead(item.id) });
       shown = version.item.withheld ? null : version;
       // The words of a question that was not delivered come after their notice, and move its acts: the controls wait anew then.
       const words = screen.bar.type === "notice" && typeof screen.bar.undelivered?.question === "string";
-      face = { id, version: version.item, bar: screen.bar.type + (words ? " with the question" : "") };
+      // And hera's line for a read she refused comes after the wait's, with the Terminal view under it: that control waits from its coming.
+      const refused = screen.bar.type === "loading" && screen.bar.refused !== undefined;
+      face = { id, version: version.item, bar: screen.bar.type + (words ? " with the question" : "") + (refused ? " refused" : "") };
       if (!this.#covered && item.kind !== "chat" && id !== this.#answered) this.#session.timing.opened(item);
     }
     if (id !== this.#answered) this.#answered = null;

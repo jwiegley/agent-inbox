@@ -34,7 +34,11 @@
 //   nothing of the panel or of what stands under it; the Context button,
 //   where the panel offers it, is live in that room, where it will stand.
 // - changed: the one button, `Changed \u00B7 Show new version`.
-// - loading: `Positron item`, where the text will be.
+// - loading: `Positron item`, where the text will be. Where hera refused
+//   the read of that text (`refused`): her line in its place, in the same
+//   box, and the session's Terminal view under it, where the screen hands
+//   its press. The room of that button is kept under the wait's line too,
+//   so that the refusal's coming moves nothing.
 //
 // An option's press is a deliberate tap on a labelled button, which answers
 // (S6.7): the armed look is the keyboard's alone. A control whose press
@@ -346,11 +350,22 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           <Button variants={["primary"]} testid="bar-changed" onClick={actions.showNewVersion}>{L.changedShowNewVersion}</Button>
         </div>
       );
-    case "loading":
+    case "loading": {
+      // A read hera refused brings no text (the audit of 2026-12-04, 18): the bar says her line, where it said only that the item is a Positron one,
+      // and offers what he can do about it, the session's Terminal view. Its room stands under the wait's line already, not shown.
+      const refused = bar.refused ?? null, pane = actions.pane;
       return (
         <div class="item-bar" data-testid="bar">
-          <p class="quote" role="status" data-testid="bar-loading">{L.positronItem}</p>
+          {refused === null ? <p class="quote" role="status" data-testid="bar-loading">{L.positronItem}</p>
+            : <p class="quote" data-tone="attention" role="status" data-testid="bar-refused">{refused}</p>}
+          {pane !== null && (
+            <div class="item-escapes">
+              {refused === null ? <span class="kept-room" aria-hidden="true" inert><Button variants={["quiet"]} icon="pane" disabled>{L.pane}</Button></span>
+                : <Button variants={["quiet"]} icon="pane" testid="bar-pane" busy={busy} onClick={pane}>{L.pane}</Button>}
+            </div>
+          )}
         </div>
       );
+    }
   }
 }

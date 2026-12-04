@@ -95,7 +95,11 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 // - changed: the item changed on screen: the panel reads changedShowNewVersion,
 //   and the answers stay disabled until John takes the new version (S6.8).
 // - loading: a Positron item whose text is not fetched yet (C1.6): nothing
-//   can be answered from what the device holds.
+//   can be answered from what the device holds. `refused` is set, and only
+//   then present, where hera refused the last read of the item: her own
+//   line for that, which the bar then says in place of the wait's, with the
+//   session's Terminal view where the item has a session, since no text is
+//   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
       more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true }
@@ -103,7 +107,7 @@ export type AnswerBar =
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
   | { type: "unreachable"; line: string; answers: OptionsBar | null }
-  | { type: "resolved"; line: string } | { type: "changed" } | { type: "loading" };
+  | { type: "resolved"; line: string } | { type: "changed" } | { type: "loading"; refused?: string };
 
 // The bar of an item that offers its answers.
 export type OptionsBar = Extract<AnswerBar, { type: "options" }>;
@@ -246,8 +250,9 @@ function settledLine(item: Item): string {
 //    conditions for every path to an answer): a value this build does not
 //    know needs the pane, with C11.1's `Answer in the pane.`; the gateway's
 //    `needs_pane` mark needs it with the mark's line; a withheld item is
-//    `loading`; and an item with no document to digest needs the pane with
-//    `Answer in the pane.` again.
+//    `loading`, with hera's line where she refused the last read of it,
+//    `refusedRead`; and an item with no document to digest needs the pane
+//    with `Answer in the pane.` again.
 // 4. `uncertain` or `not_applied`: `settled`, on the gateway's reason, else
 //    on its receipt's line, and `toSession` where a session asks the item.
 //    Being re-read: `settled`, on `Changed in the pane: re-reading`.
@@ -286,7 +291,8 @@ function settledLine(item: Item): string {
 // rule before it stands as it is: what they say of the item is true of it
 // whatever its host, and none of them offers an answer hera would refuse for
 // the host.
-export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null, hostDown: boolean = false): AnswerBar {
+export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null, hostDown: boolean = false,
+  refusedRead: string | null = null): AnswerBar {
   if (local.sending.has(item.id))
     return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(appAnswerOnItsWay(item)?.choice ?? null) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
@@ -294,7 +300,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   if (!deviceCanAct(item)) {
     if (hasUnknownValues(item)) return { type: "needsPane", reason: L.answerInThePane };
     if (item.marks.needs_pane !== null) return { type: "needsPane", reason: item.marks.needs_pane };
-    if (item.withheld) return { type: "loading" };
+    if (item.withheld) return refusedRead === null ? { type: "loading" } : { type: "loading", refused: refusedRead };
     return { type: "needsPane", reason: L.answerInThePane };
   }
   if (item.state === "uncertain" || item.state === "not_applied")

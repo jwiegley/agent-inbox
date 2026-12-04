@@ -42,18 +42,18 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { IDLE_PURGE_MS } from "../src/core/positron/purge";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
-import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan } from "./support/fleet";
-import { openFleet, openSession, paneRequests } from "./support/fleetPage";
+import { openFleet, openSession, paneRequests, TOO_MANY_LINE } from "./support/fleetPage";
 import {
   alter, answersOf, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
   RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, stopClock, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
-import { answerFrom } from "./support/parity";
+import { answerFrom, refuse } from "./support/parity";
 
 // The question that each test declares for dev-positron, with its two options.
 const ASK = "Retry the fixture shard on lane seven?";
@@ -534,6 +534,60 @@ test("offlineAPositronItemTakesNoAnswerAndNoSwipe", async ({ page, profile, guar
   await expect(page.getByTestId("panel-question")).toHaveText(ASK);
   await answeredOnScreen(page, seen, id);
   takeCutLines(guard);
+});
+
+// A Positron item whose text hera refuses to be read (the audit of 2026-12-04, 18). Its bar reads `Positron item`
+// while the text is away, right as a wait; and it read the same once hera had refused the read, where no text is on
+// its way and he waited for nothing: her line stood two seconds on the page's notice and was gone. The bar now says
+// her line in the wait's place, in her words, with what he can do about it under it, the session's Terminal view.
+// Here both reads of the question's text are refused as hera refuses a device past its rate, with a wait no read
+// waits out: the rows' read and the read of the item whole. Once hera answers again and the page asks anew, as it
+// does when it comes back to the front, the text comes and the question is answered.
+test("aPositronItemWhoseReadHeraRefusesSaysHerLineInItsBarWithTheTerminalView", async ({ page, profile, guard }) => {
+  test.setTimeout(POSITRON_TEST_MS);
+  const seen = watch(profile.context);
+  const id = ask();
+  const LIMIT = "Too many requests: wait 30 s.";
+  const endRows = await refuse(page, "GET", ROW_READS, 429, "rate_limited", LIMIT, { retry_after_s: 30 });
+  const endWhole = await refuse(page, "GET", "/v1/items/" + id, 429, "rate_limited", LIMIT, { retry_after_s: 30 });
+  await openStream(page);
+  const row = rowOf(page, id), item = page.getByTestId("item"), bar = item.getByTestId("bar");
+  await onScreen(row);
+  await expect(row.getByTestId("row-title")).toHaveText(POSITRON_ITEM);
+  await open(page, row, "loading");
+  // hera's line, where the wait's stood, and the Terminal view under it: the bar's one control, live once the screen's settle time is over.
+  const said = bar.getByTestId("bar-refused"), view = bar.getByTestId("bar-pane");
+  await expect(said).toHaveText(LIMIT, { timeout: LIVE_WAIT_MS });
+  await expect(page.getByTestId("bar-loading")).toHaveCount(0);
+  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(view).toHaveText("Terminal view");
+  await expect(view).toBeEnabled();
+  expect(await bar.locator("button:visible").evaluateAll((all) => all.map((one) => one.getAttribute("data-testid")))).toEqual(["bar-pane"]);
+  // It stands: no read follows by itself, and the line does not go with the notice's two seconds.
+  await page.waitForTimeout(3_000);
+  await expect(said).toHaveText(LIMIT);
+  // Terminal view: the session's, pushed over the item, whose way back returns to it under the same bar.
+  await view.click();
+  const pane = page.getByTestId("pane");
+  await expect(pane).toBeVisible();
+  expect(isSessionId((await pane.getAttribute("data-session")) ?? "")).toBe(true);
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(said).toHaveText(LIMIT);
+  expect(itemWrites(seen), "nothing was written to the item").toEqual([]);
+
+  // hera answers again; the page, put away and brought back, asks anew: the text comes, the answers with it, and the question is answered.
+  await endRows();
+  await endWhole();
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await expect(item).toHaveAttribute("data-bar", "options", { timeout: LIVE_WAIT_MS });
+  await expect(page.getByTestId("panel-question")).toHaveText(ASK);
+  await expect(page.getByTestId("bar-refused")).toHaveCount(0);
+  await answeredOnScreen(page, seen, id);
+  // The browser's own lines for the refusals staged here are taken out of the guard.
+  expect(takeLines(guard, TOO_MANY_LINE)).toBeGreaterThan(0);
 });
 
 test("afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText", async ({ page, profile }, info) => {

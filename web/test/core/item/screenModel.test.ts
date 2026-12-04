@@ -2608,6 +2608,46 @@ describe("the item screen's model: the reads of a brisk minute", () => {
 describe("the item screen's model: a read hera refused for its rate", () => {
   const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
     args: { n: waitS }, retry_after_s: waitS } } });
+
+  // The audit of 2026-12-04, 18. A Positron item whose text has not come reads `Positron item` in its bar, right as a wait. Where hera refused the
+  // read the bar read the same, and he waited for nothing: her line stood two seconds on the page's passing line and was gone. The bar now says her
+  // line for as long as no read has brought the text, and is the wait's again after a purge, when the text is asked for anew.
+  it("thePositronItemsBarSaysHerasLineWhereSheRefusedTheReadAndIsTheWaitsWhileOneIsOnItsWay", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), limited(30));
+    session.setVisible(true);
+    const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
+    // The read is on its way: the wait's bar, as ever.
+    expect([m.view.get().screen!.bar, m.view.get().loading, session.refusedRead(POSITRON)]).toEqual([{ type: "loading" }, true, null]);
+    await settle();
+    // hera refused it, with a wait no read waits out: nothing is on its way, and the bar says so in her words. What comes with them waits its settle time.
+    expect([m.view.get().screen!.bar, m.view.get().loading, m.view.get().waits, session.refusedRead(POSITRON), readsOf(POSITRON)])
+      .toEqual([{ type: "loading", refused: "Too many requests: wait 30 s." }, false, true, "Too many requests: wait 30 s.", 1]);
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, m.view.get().screen!.bar]).toEqual([false, { type: "loading", refused: "Too many requests: wait 30 s." }]);
+    // An item she holds no more, a 404: her line for that the same way.
+    f.on("GET", wholeOf(POSITRON), { status: 404, json: refusal("not_found", "Item not found.") });
+    expect(await session.whole(POSITRON)).toEqual({ item: null, live: true });
+    m.refresh();
+    expect([m.view.get().screen!.bar, session.refusedRead(POSITRON)]).toEqual([{ type: "loading", refused: "Item not found." }, "Item not found."]);
+    // A purge lets go of it: the page asks for the text anew, and the bar is the wait's while that read is on its way; refused again, it says so again.
+    session.purge(); m.refresh();
+    expect([m.view.get().screen!.bar, m.view.get().loading, session.refusedRead(POSITRON)]).toEqual([{ type: "loading" }, true, null]);
+    await settle();
+    expect([m.view.get().screen!.bar, m.view.get().loading]).toEqual([{ type: "loading", refused: "Item not found." }, false]);
+    // And a read that brings the text ends it: the answers are the bar.
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    session.purge(); m.refresh();
+    await settle();
+    expect([session.refusedRead(POSITRON), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([null, "options", "Retry the shard on gpu-7?"]);
+    // A failure in which hera was not heard keeps no line: that is a wait, and the item is read again once she is.
+    f.on("GET", wholeOf(POSITRON), { fail: true });
+    await session.whole(POSITRON);
+    expect(session.refusedRead(POSITRON)).toBeNull();
+    m.close(); await settle();
+  });
   // The same refusal with no wait named.
   const UNTIMED: Scripted = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests.", args: {}, retry_after_s: null } } };
   // The page's clock moved on by `ms`, and the session's tick of that moment: the model is not asked to draw.
@@ -2866,8 +2906,8 @@ describe("the item screen's model: an item on a host hera cannot reach", () => {
     await session.changed(hosts(true));
     expect([session.hostDown("hera"), session.hostDown("clio")]).toEqual([false, true]);
     // The model reads it at each drawing, and the pinned questions of a chat and of a detail the same way.
-    expect(readText("src/core/item/screenModel.ts")).toContain("hostDown: this.#session.hostDown(item.asker.host) });");
-    expect(readText("src/core/chat/questions.ts")).toContain("hostDown: this.#session.hostDown(item.asker.host) });");
+    expect(readText("src/core/item/screenModel.ts")).toContain("hostDown: this.#session.hostDown(item.asker.host), refusedRead: this.#session.refusedRead(item.id) });");
+    expect(readText("src/core/chat/questions.ts")).toContain("hostDown: this.#session.hostDown(item.asker.host), refusedRead: this.#session.refusedRead(item.id) });");
   });
 
   it("anItemOpenedWhileItsHostIsAwayOffersNoAnswerAndItsAnswersWaitTheRestTimeWhenTheyCome", async () => {

@@ -724,6 +724,22 @@ describe("ItemScreenContractTests.swift", () => {
       .toMatchObject({ bar: { type: "unreachable" }, offlineLine: null });
   });
 
+  // The audit of 2026-12-04, 18: a Positron item whose text has not come is `loading`, and where hera refused the last read of it the bar carries
+  // her line for that. No other bar has it, whatever was refused.
+  it("aWithheldItemsBarCarriesHerasLineWhereSheRefusedItsRead", () => {
+    const withheld = withheldForm(poll()), line = "Too many requests: wait 30 s.";
+    const barWith = (of: Item, refusedRead: string | null): AnswerBar => answerBar(of, null, "standard", NO_MARKS, null, false, refusedRead);
+    expect(barWith(withheld, null)).toStrictEqual({ type: "loading" });
+    expect(barWith(withheld, line)).toStrictEqual({ type: "loading", refused: line });
+    expect(itemScreen({ item: withheld, shownVersion: null, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS, refusedRead: line }).bar).toEqual({ type: "loading", refused: line });
+    expect(shownScreen({ item: withheld, version: null, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS, offline: false, refusedRead: line }).bar)
+      .toEqual({ type: "loading", refused: line });
+    for (const of of [poll(), marked(poll(), { needs_pane: PANE_LINE }), poll({ stream: null }), sample(NOTICE), poll({ state: "uncertain" })])
+      expect(barWith(of, line), of.id).toEqual(barWith(of, null));
+    // The rules before it stand: an item out of the stream and one that changed are said first.
+    expect([barWith({ ...withheld, stream: null }, line).type, answerBar(withheld, another(withheld), "standard", NO_MARKS, null, false, line).type]).toEqual(["resolved", "changed"]);
+  });
+
   it("aNoticeOffersNextAndChatWhereTheSessionCanTakeOne", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],

@@ -771,9 +771,29 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // Changed on screen: the one button.
     const changed = barOf(screenOf({ ...poll, rev: 2, display_digest: "1".repeat(64) }, { version: poll }), actions);
     expect([ids(changed), byTestId(changed, "bar-changed").props.class, textOf(byTestId(changed, "bar-changed"))]).toEqual([["bar", "bar-changed"], "btn btn--primary", "Changed \u00B7 Show new version"]);
-    // A Positron item before its text.
+    // A Positron item before its text: the wait's line, over the room kept for the Terminal view that a refused read brings, not shown and inert.
     const loading = barOf(screenOf(item("c17-positron")), actions);
     expect([ids(loading), textOf(byTestId(loading, "bar-loading")), byTestId(loading, "bar-loading").props.role]).toEqual([["bar", "bar-loading"], "Positron item", "status"]);
+    const kept = all(loading, (el) => el.props.class === "kept-room");
+    expect(kept.map((room) => [room.tag, room.props["aria-hidden"], room.props.inert, textOf(room), all([room], (el) => el.tag === "button").map((el) => [el.props.disabled, el.props.onClick])]))
+      .toEqual([["span", "true", true, "Terminal view", [[true, undefined]]]]);
+    // hera refused the read (the audit of 2026-12-04, 18): her line in the wait's place, and the Terminal view live in that room. It waits with the screen's controls.
+    const positron = item("c17-positron");
+    const refusedScreen = shownScreen({ item: positron, version: positron, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false, refusedRead: "Too many requests: wait 30 s." });
+    const looked: string[] = [];
+    const refusedBar = barOf(refusedScreen, { ...actions, pane: () => void looked.push("pane") });
+    const said = byTestId(refusedBar, "bar-refused"), view = byTestId(refusedBar, "bar-pane");
+    expect([ids(refusedBar), said.tag, said.props.class, said.props.role, said.props["data-tone"], textOf(said), textOf(view), view.props.class, view.props.disabled])
+      .toEqual([["bar", "bar-refused", "bar-pane"], "p", "quote", "status", "attention", "Too many requests: wait 30 s.", "Terminal view", "btn btn--quiet", undefined]);
+    expect(all(refusedBar, (el) => el.props.class === "kept-room")).toEqual([]);
+    press(view);
+    expect(looked).toEqual(["pane"]);
+    expect(byTestId(barOf(refusedScreen, actions, { busy: true }), "bar-pane").props.disabled).toBe(true);
+    // The two lay out alike: a line, then the one row. And an item no session asks has no Terminal view, and no room for one, in either.
+    const partsOf = (nodes: Node[]): unknown[] => ((nodes[0] as El).children as El[]).filter((part) => typeof part === "object" && part !== null).map((part) => part.props.class);
+    expect([partsOf(loading), partsOf(refusedBar)]).toEqual([["quote", "item-escapes"], ["quote", "item-escapes"]]);
+    expect([ids(barOf(screenOf(positron), { ...actions, pane: null })), ids(barOf(refusedScreen, { ...actions, pane: null }))]).toEqual([["bar", "bar-loading"], ["bar", "bar-refused"]]);
+    expect(all(barOf(screenOf(positron), { ...actions, pane: null }), (el) => el.props.class === "item-escapes")).toEqual([]);
     // Needs the pane: the heading, the reason, Pane, and Not a question one tap away.
     const pane = barOf(screenOf(item("d3-permission")), actions);
     expect(ids(pane)).toEqual(["bar", "bar-reason", "bar-pane", "bar-noise"]);

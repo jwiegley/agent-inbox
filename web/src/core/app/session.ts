@@ -474,6 +474,8 @@ export class InboxSession {
   readonly #drafts: DraftStore;
   readonly #outbox: Outbox;
   readonly #text = new PositronTextCache();
+  // hera's line for the last read of an item that she refused, by the item's id (`refusedRead`).
+  readonly #refusedReads = new Map<string, string>();
   // The whole reads of items: one read for every asker of an item, and the copy that landed until something says the item changed (itemReads.ts).
   readonly #reads: ItemReads;
   readonly #rows = new PositronRowFetch();
@@ -846,6 +848,18 @@ export class InboxSession {
     return (this.#health?.hosts ?? []).some((one) => one.host === host && !one.reachable);
   }
 
+  // hera's line where she refused the last read of the item `id` whole
+  // (`whole`), a 429 for the device's rate or a 404 for an item she holds no
+  // more, as it stands; null where she refused none, once a later read of
+  // the item was answered with the item, and after a purge. It is for the
+  // bar of a Positron item whose text has not come (item/answerBar.ts,
+  // `loading`): that bar reads `Positron item`, right as a wait, and after a
+  // refusal no text is on its way. The askers of a read say the line of a
+  // 429 on the page's passing line too, which stands two seconds.
+  refusedRead(id: string): string | null {
+    return this.#refusedReads.get(id) ?? null;
+  }
+
   // Whether the page may hold Positron text now (C1.6): while it is visible,
   // not from an idle purge until John's next input, and never once the
   // session is closed. A screen asks for no Positron item whole meanwhile,
@@ -924,11 +938,15 @@ export class InboxSession {
     } catch (error) {
       if (this.#closed || !(error instanceof GatewayError) || error.kind !== "refused") return NOTHING_READ;
       if (error.status !== 404 && error.status !== 429) return NOTHING_READ;
-      // hera was heard, and said no: for its rate, in its own words, which the asker is given, with the wait hera named where a read waits one out.
+      // hera was heard, and said no: her line is kept for the item's bar (`refusedRead`), whichever of the two it was.
+      const said = error.refusal?.error.reason ?? null;
+      if (said !== null) this.#refusedReads.set(id, said);
+      // For its rate, in its own words, which the asker is given, with the wait hera named where a read waits one out.
       const reason = rateLine(error);
       return reason === null ? { item: null, live: this.#state === "live" } : { item: null, live: this.#state === "live", refused: reason, waitS: herasWait(error) };
     }
     if (this.#closed) return NOTHING_READ;
+    this.#refusedReads.delete(id);
     const live = this.#state === "live";
     if (this.marksOf(id) !== marks) return { item: null, live };
     if (!fetched.positron) return { item: fetched, live };
@@ -1452,6 +1470,7 @@ export class InboxSession {
     this.#guarded(() => this.history.forget());
     this.#guarded(() => this.review.forget());
     this.#text.purge();
+    this.#refusedReads.clear();
     this.#rows.forget();
     this.#askedBehind.clear();
     this.flow.forgetPositronDrafts(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId));
