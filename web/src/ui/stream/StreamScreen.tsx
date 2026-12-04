@@ -371,7 +371,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   //   rows that come up are under the pointer too, and the row it rests on stays where it is;
   // - where a mouse is over the list and was never seen to move there, none: where it rests is not known;
   // - every one, where no pointer rests on the list: a mouse that left it, a finger that scrolled it or has been
-  //   away for AIM_MS, a page that was hidden.
+  //   away for AIM_MS, a finger's page that was put away.
   // And a press on a row that has just come up is held by the list's stillness, as it was (stream/stillness.ts).
   const aim = useRef<{ y: number | null; touch: boolean; timer: ReturnType<typeof setTimeout> | null }>({ y: null, touch: false, timer: null });
   const sweep = (): void => {
@@ -403,8 +403,12 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     const scrolled = (): void => {
       if (at.touch) unaimed();
     };
+    // A page that is put away takes a finger off the list, and not a mouse: a mouse rests where it was last seen
+    // through the page's hiding and its showing again, and what is under it then must be what was (J117; found in
+    // a browser by current-integration, 2026-12-04: the first form of this let every row go at the hiding, and
+    // another question's answer stood under a mouse at rest when the page was shown again).
     const hidden = (): void => {
-      if (document.visibilityState === "hidden") unaimed();
+      if (document.visibilityState === "hidden" && at.touch) unaimed();
     };
     const scroller = list.current?.closest(".scroll") ?? null;
     window.addEventListener("pointerup", lifted);

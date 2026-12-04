@@ -1610,7 +1610,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const AIM_MS = 3_000;");
     expect(text).toContain("  useEffect(() => sweeping.current());\n");
     expect(text).toContain("      at.timer = event.pointerType === \"mouse\" ? null : setTimeout(unaimed, AIM_MS);\n      setTimeout(() => sweeping.current(), 0);");
-    expect(text).toContain("    const scrolled = (): void => {\n      if (at.touch) unaimed();\n    };\n    const hidden = (): void => {\n      if (document.visibilityState === \"hidden\") unaimed();\n    };");
+    expect(text).toContain("    const scrolled = (): void => {\n      if (at.touch) unaimed();\n    };\n");
+    // A page put away takes a finger off the list and never a mouse, which rests where it was last seen when the page is shown again (J117).
+    expect(text).toContain("    const hidden = (): void => {\n      if (document.visibilityState === \"hidden\" && at.touch) unaimed();\n    };");
+    expect(text).not.toContain("if (document.visibilityState === \"hidden\") unaimed();");
     expect(text).toContain("    window.addEventListener(\"pointerup\", lifted);\n    window.addEventListener(\"pointercancel\", lifted);\n"
       + "    scroller?.addEventListener(\"scroll\", scrolled, { passive: true });\n    document.addEventListener(\"visibilitychange\", hidden);");
     // A pointer seen on the list rests where it was seen, a finger's tap for AIM_MS from its lift; a mouse that leaves the list rests on it no more.
