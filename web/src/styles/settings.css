@@ -64,6 +64,15 @@
   min-height: var(--control-min);
 }
 
+/* The line under hera's Auto-approve: why the box cannot be pressed, or what
+   hera said to his last press. Its room is one line's, there with a line and
+   without, so that nothing under it moves when a line comes and goes; a
+   longer line takes the room it needs. */
+.settings-said {
+  align-self: stretch;
+  min-height: calc(var(--lh-ui) * 1em + 2 * var(--s-3));
+}
+
 /* The hold's range: as wide as its setting, up to a width a thumb crosses
    in one move, and a control's height. */
 .settings input[type="range"] {

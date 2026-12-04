@@ -2,7 +2,8 @@
 // look-and-feel addendum, 2.2 and section 8): the theme; the quick replies'
 // editor; the hold, with `Double the hold`; the full swipe, with why it
 // turned off; the device list, read-only; what the browser says of its
-// storage; web push for this browser; the Home Assistant path, read-only;
+// storage; web push for this browser; hera's Auto-approve, the one setting
+// here that is the gateway's and holds for every device; the Home Assistant path, read-only;
 // how the app is installed; the time log's export; the two buttons that
 // open the key map and the command palette where there is no keyboard to
 // open them by; and, the last of its foot, Reload, while an update is
@@ -56,6 +57,7 @@ import { signalOf } from "../cells";
 import { ReloadButton } from "../health/Reload";
 import { Button } from "../look/Button";
 import { useSettled } from "../look/useSettled";
+import { AutoApproveControl } from "./AutoApprove";
 import { Devices } from "./Devices";
 import { PushControl } from "./PushControl";
 import { QuickReplies } from "./QuickReplies";
@@ -67,8 +69,9 @@ export interface SettingsViewProps {
   screen: SettingsScreenModel;
   // The theme in force.
   theme: Theme;
-  // The quick replies' editor, web push's block and Reload, which the screen draws and the view places; nothing where none is handed.
+  // The quick replies' editor, hera's Auto-approve, web push's block and Reload, which the screen draws and the view places; nothing where none is handed.
   replies?: ComponentChildren;
+  autoApprove?: ComponentChildren;
   push?: ComponentChildren;
   reload?: ComponentChildren;
   // Whether an export of the time log is on its way; null while no session stands, whose log it would be.
@@ -102,11 +105,12 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 // press at once, and standing before the three it moved each of them by one
 // place under the finger when it came (W5's fix wave, X13). A function of
 // its props, which calls no hook.
-export function SettingsView({ screen, theme, replies, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
+export function SettingsView({ screen, theme, replies, autoApprove, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
   const { hold, swipe, homeAssistant } = screen;
   return (
     <div class="settings" data-testid="settings">
       <ThemeSetting theme={theme} onChoose={onTheme} />
+      {autoApprove}
       {replies}
       {hold !== null && (
         <section class="setting">
@@ -218,6 +222,7 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
           onRowTyped={(index, text) => editor.rowTyped(index, text)} onRowChanged={(index, text) => void editor.rowChanged(index, text)}
           onMove={(index, up, clicks) => void editor.move(index, up, clicks)} onRemove={(index, clicks) => void editor.remove(index, clicks)} />
       )}
+      autoApprove={session !== null && <AutoApproveControl app={app} session={session} />}
       push={<PushControl app={app} />}
       reload={<ReloadButton app={app} hidden={hidden} now={now} testid="settings-reload" />}
       onTheme={(choice) => void themeChosen(theme, choice, () => session?.settingsWritten())}

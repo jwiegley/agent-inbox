@@ -1,0 +1,79 @@
+// Auto-approve, in Settings (John's word of 2026-12-03): the checkbox
+// `Auto-approve`, what it does in one line, and one line more for why it
+// cannot be pressed, or for what hera said to his last press. The setting is
+// hera's, one for every device, and the box says what she has
+// (core/settings/autoApprove.ts): a press asks her for the change, and the
+// box turns when she has answered, or when her health says that another
+// device turned it.
+//
+// The block is always drawn while a pairing stands, and its last line's
+// room is always there (settings.css, .settings-said): nothing under it
+// moves when hera's word comes, when a line is said and when it goes.
+//
+// This file keeps what only a screen has: the model is told when the block
+// mounts, and again whenever hera is heard anew, so that her settings are
+// read when Settings shows; and the box says again what the model says, not
+// what the press left it at.
+//
+// The block is drawn by a function of its props that calls no hook
+// (AutoApproveBlock), and the hooks are AutoApproveControl's alone.
+import type { VNode } from "preact";
+import { useEffect } from "preact/hooks";
+import type { InboxApp } from "../../core/app/inboxApp";
+import type { InboxSession } from "../../core/app/session";
+import * as L from "../../core/lines";
+import { autoApproveDrawn } from "../../core/settings/autoApprove";
+import type { AutoApproveDrawn } from "../../core/settings/autoApprove";
+import { signalOf } from "../cells";
+import { flag } from "../side/SessionRow";
+
+// The ids by which the box names the line that says what it does, and the line under it.
+const SAYS_ID = "settings-auto-approve-says";
+const SAID_ID = "settings-auto-approve-said";
+
+export interface AutoApproveBlockProps {
+  // The box, as core drew it of the model.
+  drawn: AutoApproveDrawn;
+  // The box was pressed: what it would then read.
+  onSet: (enabled: boolean) => void;
+}
+
+export function AutoApproveBlock({ drawn, onSet }: AutoApproveBlockProps): VNode {
+  return (
+    <section class="setting" data-testid="auto-approve">
+      <label class="settings-check">
+        <input type="checkbox" class="check" data-testid="auto-approve-toggle" checked={drawn.checked} disabled={drawn.disabled} aria-busy={flag(drawn.busy)}
+          aria-describedby={SAYS_ID + " " + SAID_ID}
+          onChange={(event) => {
+            onSet(event.currentTarget.checked);
+            event.currentTarget.checked = drawn.checked;
+          }} />
+        <span>{L.autoApprove}</span>
+      </label>
+      <p class="field-status" id={SAYS_ID} data-testid="auto-approve-says">{L.autoApproveSays}</p>
+      <div class="settings-said" id={SAID_ID} role="status">
+        {drawn.line !== null && <p class="quote" data-tone={drawn.attention ? "attention" : undefined} data-testid="auto-approve-line">{drawn.line}</p>}
+      </div>
+    </section>
+  );
+}
+
+export interface AutoApproveControlProps {
+  app: InboxApp;
+  // The session of the pairing in force, whose connection's line the box says while hera is not heard.
+  session: InboxSession;
+}
+
+export function AutoApproveControl({ app, session }: AutoApproveControlProps): VNode | null {
+  const model = signalOf(app.autoApprove).value;
+  const heard = signalOf(app.syncState).value.name === "live";
+  // The connection's line is read at each drawing, which every change of the connection makes.
+  void signalOf(app.connection).value;
+  useEffect(() => {
+    if (model !== null && heard) void model.open();
+  }, [model, heard]);
+  if (model === null) return null;
+  const drawn = autoApproveDrawn({ known: signalOf(model.known).value, busy: signalOf(model.busy).value, line: signalOf(model.line).value, heard,
+    offlineLine: session.offlineLine() });
+  return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} />;
+}
