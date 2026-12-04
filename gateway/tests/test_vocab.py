@@ -151,7 +151,8 @@ def test_already_answered_lines_are_the_six_of_c11_1(by, n):
 
 def test_reasons_are_c1_5():
     rows = contract_table("1.5")
-    assert len(rows) == 25  # phase 2A: answered_chat; J82: moved_on, nothing_asked and expired; J90: not_delivered
+    # phase 2A: answered_chat; J82: moved_on, nothing_asked and expired; J90: not_delivered; C8.23: not_done
+    assert len(rows) == 26
     assert REASONS == {quoted(code)[0]: tuple(quoted(text)) for code, text in rows}
     assert REASONS["cleared"][3] == "Hold ended {time}"  # phase 2D: a held page's, the row's fourth text (C8.10)
 
@@ -527,7 +528,8 @@ def test_phase_2a_receipts_reasons_and_lines():
     assert RECEIPTS[("held", "no_then_chat")] == "No, then chat · {title} · Undo"
     assert RECEIPTS[("refused", "draft_mismatch")] == "Not sent: the typed text did not match; nothing entered"
     assert REASONS["answered_chat"] == ("Continued in the chat", "Answered {key}, then chat")
-    assert len(contract_table("1.5")) == 25  # J82 adds three: moved_on, nothing_asked and expired; J90 not_delivered
+    # J82 adds three: moved_on, nothing_asked and expired; J90 not_delivered; C8.23 not_done
+    assert len(contract_table("1.5")) == 26
     assert DELIVERY[("sent", "queued")] == "Queued; the session is working"
     assert DELIVERY[("held_unsent", "working")] == "Not sent: the session is working"
     assert DELIVERY[("held_unsent", "menu")] == "Not sent: a menu or a draft is open in the session"

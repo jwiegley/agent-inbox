@@ -33,6 +33,13 @@ never awaited in the engine's tick, which takes the last readings as they stand,
 (`PiNative.readings`). A file that has not changed since its last read, by its identity and its size, is not read
 again, here or on a remote: its reading stands, as of the newer time.
 
+**A goal draft's dialog** (C8.23). A Pi session's pending `propose_goal_draft` call, pi-goal-x's, is read from the
+same file by the same `judge`, with the kind of its draft by the record's own entry of it. But the record cannot
+say that the dialog is on the screen, whole: the tool answers some calls at once with no dialog, and a dialog
+can stand cut off by its pane. So for such a call alone the reader also looks at the session's pane, once a
+round, by one command that sends no key, and publishes the call as pending only where the screen shows the
+dialog whole enough to answer (`PiNative._goal_screened`, `executors.goalbox`).
+
 **Claude sessions too.** The same reader, in the same rounds and by the same one command a host, reads each listed
 Claude session's transcript for an open `AskUserQuestion` call (C8.14). What a transcript is and how it is judged is
 `readers.claudenative`'s; what is here of it is the remote command's part (`REMOTE_SCRIPT`'s Claude branch,
@@ -46,6 +53,7 @@ import re
 import stat
 import sys
 import sqlite3
+import dataclasses
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +76,11 @@ if TYPE_CHECKING:  # the context's own module needs nothing of this one
 # looks in (`thread_transcript.py`), and no other.
 PI_ROOTS = (Path.home() / ".config" / "pi" / "agent-deck", Path.home() / ".pi" / "agent-deck")
 ASK_TOOL = "ask_user"  # pi-ask-user's tool
+GOAL_TOOL = "propose_goal_draft"  # pi-goal-x's tool, whose dialog confirms a goal draft (C8.23)
+GOAL_ENTRY = "pi-goal-draft"  # the `customType` of the entry that pi-goal-x writes of a draft, begun and ended
+GOAL_ENTRY_VERSION = 1  # the entry's own `version` as it was captured: another is another form, and is not read
+GOAL_MODES = ("goal", "tweak", "sisyphus")  # a draft's `mode` there: a new goal, a change to one, a sisyphus goal
+GOAL_TASKS_MOST = 99  # the tasks of a draft that are kept
 TAIL_BYTES = 256 * 1024  # the most of a file's end that is read
 LINE_MOST = 128 * 1024  # a line longer than this is not parsed: what it holds is not known
 HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
@@ -113,6 +126,27 @@ class Asked:
 
 
 @dataclass(frozen=True)
+class GoalAsked:
+    """One pending `propose_goal_draft` call (C8.23), its words as the session wrote them, not yet sanitized.
+    `mode` is the draft's kind by the record's own entry of it (GOAL_MODES), never by the call; `objective`,
+    `tasks`, each its id or None and its title, the budget and `auto_continue` are the call's arguments as the
+    tool takes them: `budget` is a count of tokens or None, and `budget_given` says whether the call named one at
+    all, since a tweak that names none keeps its goal's. `plain` is false for a draft whose own words could pass
+    for a line of its result (`goal_result_of`). `auditor` is not the record's: the screen says it at each
+    reading (`PiNative`), None where it says nothing."""
+    call_id: str
+    asked_at: float | None
+    mode: str
+    objective: str
+    tasks: tuple[tuple[str | None, str], ...] = ()
+    budget: int | None = None
+    budget_given: bool = False
+    auto_continue: bool = True
+    plain: bool = True
+    auditor: bool | None = None
+
+
+@dataclass(frozen=True)
 class Reading:
     """What one read of a session's file says: `pending` with the call, `none`, or `unknown` with why. `dispatch`
     is a Claude transcript's alone: the script of a Code Mode session that asks, where one stands unfinished
@@ -136,6 +170,9 @@ def unknown(cause: str) -> Reading:
 # found and proved nothing among them.
 _NO_RECORD_CAUSES = ("no-directory", "no-file")
 _HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
+# The causes of an `unknown` reading that are a screen's, the record itself having been read (C8.20, C8.23): a
+# session so read is none of Health's unread sessions.
+_SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once")
 
 
 # The Pi sessions that a listing has shown at work, kept in the store (`remembered`, `remember_in`) so that a
@@ -216,18 +253,29 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     `toolResult` message ends the call that its `toolCallId` names, answered or cancelled. Every other entry, the
     header, a `custom` and a `custom_message` among them, and every other role change nothing.
 
+    A `propose_goal_draft` call is pending as an `ask_user` call is (C8.23), but only as the call of a draft that
+    the record says is open: pi-goal-x writes a `custom` entry of each draft when it begins, and the same entry
+    again with `clearedAt` when it ends (`_draft`). The call is taken with the kind of the draft that was open
+    when it was made, and stands only while the newest such entry is that draft's still, by its mode and its
+    beginning, and not cleared. A call with no open draft before it, a draft's entry out of its form, and a call
+    whose arguments the tool itself would refuse open no dialog, and are no call here at all.
+
     The state is known once an assistant's or a user's message has been read, or from the start where the lines are
     the whole file. A line longer than LINE_MOST, one that is no JSON object, and a `message` entry with no message
     hold something unknown, which may have been a question or its answer: after such a line the state is unknown
     again until the next assistant's or user's message. The reading is `unknown` where the state is; else `pending`
     with the first call of the newest assistant's message that is not answered; else `none`."""
-    pending: dict[str, Asked] = {}
+    pending: dict[str, Asked | GoalAsked] = {}
     known, cause = whole, "no-message"
+    draft = None  # the newest entry of a goal draft, as `_draft` reads it
+    drafts: dict[str, tuple] = {}  # by the id of a pending goal call: the draft that was open when it was made
     for line in lines:
         entry = _entry(line)
         if entry is None:
             known, cause = False, "bad-line"
             continue
+        if entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
+            draft = _draft(entry.get("data"))
         if entry.get("type") != "message":
             continue
         message = entry.get("message")
@@ -237,12 +285,29 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         role = message.get("role")
         if role in _ENDS:
             known = True
-            pending = _asked(entry, message) if role == "assistant" else {}
+            pending = _asked(entry, message, draft) if role == "assistant" else {}
+            drafts = {call_id: draft for call_id, asked in pending.items() if isinstance(asked, GoalAsked)}
         elif role == "toolResult":
             pending.pop(message.get("toolCallId"), None)
     if not known:
         return unknown(cause)
+    # A goal call stands only while its own draft is the newest and open still
+    pending = {call_id: asked for call_id, asked in pending.items() if drafts.get(call_id, draft) == draft}
     return Reading("pending", next(iter(pending.values()))) if pending else NONE
+
+
+def _draft(data: object) -> tuple | None:
+    """The open draft that the `data` of a `pi-goal-draft` entry names, as its mode, its beginning and, for a
+    tweak, the goal that it changes; None for one that is cleared, and for one out of the form that was captured:
+    another `version`, a `mode` that is none of GOAL_MODES, no `startedAt`, a tweak that names no goal."""
+    if not isinstance(data, dict) or data.get("version") != GOAL_ENTRY_VERSION or isinstance(data["version"], bool):
+        return None
+    mode, started, target = data.get("mode"), data.get("startedAt"), data.get("targetGoalId")
+    if mode not in GOAL_MODES or not isinstance(mode, str) or _text(started) is None or "clearedAt" in data:
+        return None
+    if mode == "tweak" and _text(target) is None:
+        return None
+    return mode, started, target if mode == "tweak" else None
 
 
 def _entry(line: bytes | str) -> dict | None:
@@ -262,8 +327,10 @@ def _entry_of(line: bytes | str, most: int) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
-def _asked(entry: dict, message: dict) -> dict[str, Asked]:
-    """The `ask_user` calls of an assistant's message whose turn ended to use its tools, by their ids, in order."""
+def _asked(entry: dict, message: dict, draft: tuple | None = None) -> dict[str, Asked | GoalAsked]:
+    """The `ask_user` calls of an assistant's message whose turn ended to use its tools, by their ids, in order;
+    and among them its `propose_goal_draft` calls, each as the call of `draft`, the goal draft that the record
+    says is open, where there is one and the call is one that opens a dialog (`_goal_call`)."""
     content = message.get("content")
     if message.get("stopReason") != "toolUse" or not isinstance(content, list):
         return {}
@@ -271,10 +338,48 @@ def _asked(entry: dict, message: dict) -> dict[str, Asked]:
     asked_at = zoned_seconds(at) if isinstance(at, str) else None
     found = {}
     for block in content:
-        if (isinstance(block, dict) and block.get("type") == "toolCall" and block.get("name") == ASK_TOOL
-                and isinstance(block.get("id"), str) and block["id"]):
+        if not (isinstance(block, dict) and block.get("type") == "toolCall" and isinstance(block.get("id"), str)
+                and block["id"]):
+            continue
+        if block.get("name") == ASK_TOOL:
             found.setdefault(block["id"], _call(block["id"], asked_at, block.get("arguments")))
+        elif block.get("name") == GOAL_TOOL and draft is not None and block["id"] not in found:
+            goal = _goal_call(block["id"], asked_at, draft[0], block.get("arguments"))
+            if goal is not None:
+                found[block["id"]] = goal
     return found
+
+
+def _goal_call(call_id: str, asked_at: float | None, mode: str, arguments: object) -> GoalAsked | None:
+    """The call as its arguments give it (pi-goal-x's `propose_goal_draft`): `objective`, the whole goal;
+    `tasks`, each an object with a `title` and, where it is text, an `id`, GOAL_TASKS_MOST of them at most;
+    `token_budget`, a whole number above zero, anything else reading as none; and `auto_continue`, on unless it
+    is false, as the tool reads it. None for a call with no objective, which the tool refuses before any dialog.
+    `block_completion` is not read. `plain` is false where any text among the arguments, at any depth, holds
+    the words that end a result's summary (`_SUMMARY_END`)."""
+    args = arguments if isinstance(arguments, dict) else {}
+    objective = _text(args.get("objective"))
+    if objective is None:
+        return None
+    tasks = []
+    for one in args.get("tasks") if isinstance(args.get("tasks"), list) else ():
+        title = _text(one.get("title")) if isinstance(one, dict) else None
+        if title is not None and len(tasks) < GOAL_TASKS_MOST:
+            tasks.append((_text(one.get("id")), title.strip()))
+    budget = args.get("token_budget")
+    return GoalAsked(call_id, asked_at, mode, objective.strip(), tuple(tasks),
+                     budget if type(budget) is int and budget > 0 else None, "token_budget" in args,
+                     args.get("auto_continue") is not False, plain=not _holds(args, _SUMMARY_END))
+
+
+def _holds(value: object, words: str) -> bool:
+    """Whether any text in `value`, a call's arguments, holds `words`: its strings, and those of its lists and
+    objects, their keys among them, at any depth."""
+    if isinstance(value, str):
+        return words in value
+    if isinstance(value, dict):
+        return any(_holds(key, words) or _holds(one, words) for key, one in value.items())
+    return isinstance(value, list) and any(_holds(one, words) for one in value)
 
 
 def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
@@ -346,6 +451,69 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
             "comment": response.get("comment") if isinstance(response.get("comment"), str) else None,
             "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None,
             "kind": response.get("kind") if isinstance(response.get("kind"), str) else None}
+
+
+# What came of a goal draft's dialog (C8.23), as pi-goal-x's `propose_goal_draft` writes it. A result that the
+# dialog's choice made begins with a summary of the proposal, which ends in these two lines, one after the other,
+# the second beginning with _SUMMARY_END; then a blank line; then one fixed line, by which the result is read.
+_CONTINUATION = "Automatic continuation: "
+_SUMMARY_END = "Independent auditor: "
+_SWITCH = ("enabled", "disabled")
+GOAL_CREATED, GOAL_TWEAKED, GOAL_CONTINUED, GOAL_CANCELLED = "created", "tweaked", "continued", "cancelled"
+GOAL_UNKNOWN = "unknown"
+# The fixed line after the summary, whole, and what it says came of the call.
+_GOAL_LINES = {
+    "\u2713 Goal created and focused.": GOAL_CREATED,
+    "Goal tweak confirmed and applied.": GOAL_TWEAKED,
+    "Goal draft refinement requested. The goal was not changed; ask what the user wants revised before proposing "
+    "again.": GOAL_CONTINUED,
+}
+# A cancelled draft's line goes on to name pi-goal-x's commands, which a setting renames: it is read by its head.
+_GOAL_CANCELLED_HEAD = "Draft cancelled; no goal was created."
+# A Confirm that pi-goal-x then refused: the result has no summary and BEGINS with one of these, by which its
+# class is known; nothing was created or changed.
+GOAL_NOT_DONE = {
+    "Goal tweak was not applied:": "tweak_not_applied",
+    "The goal changed while drafting": "goal_changed",
+    "Goal draft confirmation failed:": "dialog_failed",
+}
+
+
+def goal_result_of(lines: Sequence[bytes] | Sequence[str], call_id: str, *, plain: bool = True) -> str | None:
+    """What the session's file says came of the `propose_goal_draft` call `call_id` (C8.23), by the text of the
+    newest `toolResult` message that names it; None where none does. Its `isError` is never read: pi-goal-x
+    writes it false whatever came of the call.
+
+    - A text that BEGINS with a head of GOAL_NOT_DONE: that head's class, a Confirm that was refused.
+    - Else the one line after the summary's end, the first place where a line of `Automatic continuation:` is
+      followed by a line of `Independent auditor:`, each saying `enabled` or `disabled`, and then by a blank
+      line: GOAL_CREATED, GOAL_TWEAKED, GOAL_CONTINUED or GOAL_CANCELLED, by the line (`_GOAL_LINES`,
+      `_GOAL_CANCELLED_HEAD`). The text's start and its end are not looked at for it: the summary holds the
+      draft's own words, and a goal's report repeats them after the line.
+    - GOAL_UNKNOWN for anything else; and, with `plain` false, for every result that is read by the summary:
+      a draft whose own words hold `Independent auditor: ` could end a summary of its own making before the
+      real one (`GoalAsked.plain`)."""
+    message = _result_message(lines, call_id)
+    if message is None:
+        return None
+    content = message.get("content")
+    text = content if isinstance(content, str) else "".join(
+        block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)
+    ) if isinstance(content, list) else ""
+    for head, why in GOAL_NOT_DONE.items():
+        if text.startswith(head):
+            return why
+    if not plain:
+        return GOAL_UNKNOWN
+    said = text.split("\n")
+    for at in range(1, len(said) - 2):
+        if said[at - 1] in [_CONTINUATION + word for word in _SWITCH] \
+                and said[at] in [_SUMMARY_END + word for word in _SWITCH]:
+            if said[at + 1] != "":
+                return GOAL_UNKNOWN
+            line = said[at + 2]
+            return GOAL_CANCELLED if line.startswith(_GOAL_CANCELLED_HEAD) else _GOAL_LINES.get(line, GOAL_UNKNOWN)
+    return GOAL_UNKNOWN
 
 
 def _result_message(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
@@ -845,6 +1013,9 @@ class PiNative:
         # and the answers it had gained, by which the next look is held to the same.
         self._scripted: dict[str, Reading] = {}
         self._screens: dict[str, tuple] = {}
+        # By Pi session id, while its pending goal draft is no question (C8.23): the call and why, which the log
+        # says once (`_goal_screened`).
+        self._goal_unseen: dict[str, tuple[str, str]] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -880,7 +1051,7 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
-                     self._unread):
+                     self._unread, self._goal_unseen):
             for gone in kept.keys() - named:
                 del kept[gone]
 
@@ -954,7 +1125,7 @@ class PiNative:
             if session.tool != "pi":
                 continue
             reading = self._readings.get(session.id)
-            if reading is not None and reading.state == "unknown":
+            if reading is not None and reading.state == "unknown" and reading.cause not in _SCREEN_CAUSES:
                 self._unread.setdefault(session.id, (self._at[session.id], session.host))
             else:
                 self._unread.pop(session.id, None)
@@ -1110,8 +1281,13 @@ class PiNative:
           question as the screen draws it (`executors.claudebox.asked_on`), marked as read from the screen, its
           call's id the script's call and the dialog's number in it.
 
-        `unknown` opens nothing and closes nothing."""
+        `unknown` opens nothing and closes nothing.
+
+        And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives."""
         from agent_inbox.readers import claudenative  # which imports this module
+        if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, GoalAsked):
+            return await self._goal_screened(session, reading)
+        self._goal_unseen.pop(session.id, None)
         dispatch = reading.dispatch if session.tool == "claude" else None
         if dispatch is None or reading.state == "pending":
             self._scripted.pop(session.id, None)
@@ -1133,6 +1309,64 @@ class PiNative:
         asked = claudenative.Asked(f"{dispatch.call_id}{claudenative.SCREEN_MARK}{dispatch.answered + 1}",
                                    dispatch.asked_at, (question,), screen=True)
         return Reading("pending", asked)
+
+    # A goal draft's dialog (C8.23): the record says that the call is pending, and the screen that it can be answered.
+
+    async def _goal_screened(self, session: Session, reading: Reading) -> Reading:
+        """The reading to keep for `session`, a Pi session whose record shows the goal draft's call of `reading`
+        pending. The pane is looked at, once a round, by one command that sends no key
+        (`executors.native.Terminal.look`), and read as pi-goal-x draws its dialog (`executors.goalbox.read`):
+
+        - the dialog whole, its header the one of the record's kind of draft, a sisyphus draft's own or the
+          plain one: `pending`, the call with the auditor's state as the screen's line says it;
+        - no dialog there at all, as where the tool answers the call at once or another tool still runs before
+          it: `none`;
+        - a dialog that is not whole, its rows cut off by a short pane, its line of keys cut by a narrow one or
+          naming other keys, other labels, another layout; or a header that is not the record's kind:
+          `unknown`, `screen-unfit`;
+        - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at:
+          `unknown`, `screen-unread`.
+
+        Only the first is a question: nothing is shown that cannot be answered (J99), and the next round looks
+        again. The log has one line when a call's dialog is first not seen so, with the session's id and the
+        cause and no word of the draft, and none for a round after it while the cause is the same."""
+        self._scripted[session.id] = reading
+        asked = reading.asked
+        try:
+            found, cause = await self._goal_on_screen(session, asked)
+        except Exception as error:
+            log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
+            found, cause = unknown("screen-unread"), "look-failed"
+        if cause is None:
+            self._goal_unseen.pop(session.id, None)
+        elif self._goal_unseen.get(session.id) != (asked.call_id, cause):
+            self._goal_unseen[session.id] = (asked.call_id, cause)
+            log_event("pinative.goal_unseen", session=session.id, cause=cause)
+        return found
+
+    async def _goal_on_screen(self, session: Session, asked: GoalAsked) -> tuple[Reading, str | None]:
+        """The reading that the session's pane gives of the pending goal draft `asked` now (`_goal_screened`),
+        and why it is no question, as the log says it, None where it is one."""
+        from agent_inbox.executors import goalbox, native  # which import this module
+        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+            return unknown("screen-unread"), "no_terminal"
+        destination = None
+        if session.host != HERA:
+            destination = self._ctx.catalog.destination(session.host)
+            if destination is None or DESTINATION.fullmatch(destination) is None:
+                return unknown("screen-unread"), "no_terminal"
+        screen = await native.Terminal(self._ctx, session, destination).look()
+        why = native.unseen(screen)
+        if why is not None:
+            return unknown("screen-unread"), why
+        box = goalbox.read(screen[1:])
+        if box is None:
+            return NONE, "no-dialog"
+        if isinstance(box, str):
+            return unknown("screen-unfit"), box
+        if box.kind != goalbox.kind_of(asked.mode):
+            return unknown("screen-unfit"), "kind"
+        return Reading("pending", dataclasses.replace(asked, auditor=box.auditor)), None
 
     async def _on_screen(self, session: Session, dispatch: object) -> tuple[object | None, Reading]:
         """The question that the session's pane shows now, read as Claude Code draws the dialog of one question
