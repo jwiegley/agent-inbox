@@ -1832,7 +1832,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The filter's choices are the stream's own whatever the filter hides, and each choice is the model's filter at once.
     expect(text).toContain("choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)}");
     expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />");
-    expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}");
+    // The review's own close by hera's word is said to the list's stillness first: the rows it uncovers hold for the rest time (stillness.ts, `cameUnasked`).
+    expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} onLateClose={() => writes.still.cameUnasked(now())} />}");
     expect(text).toContain("<ReviewRow key={row.key} row={row} onReview={review} />");
     // Select: the notices picked, in the stream's order, at most a batch's most, under one write. Which ids make the batch, and what becomes of the picks once the
     // write has its answer, is plain code (pickedBatch and picksAfter of ui/keys.ts, held by aRefusedBatchKeepsItsPicks and picksPastTwoHundredStayPicked above), over
@@ -1872,7 +1873,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(sheet + reviewed).not.toMatch(/<dialog|style=|\.style\./);
     // The review is core's (stream/review.ts, held by review.test.ts): the sheet makes one over the flow and the browser's timers, opens it,
     // tells it when it goes, draws its state, and hands it each Send and Discard. Its close is the latest drawing's.
-    expect(reviewed).toMatch(/const review = useMemo\(\(\) => new Review\(\{\n\s+flow, setTimeout: \(fn, ms\) => window\.setTimeout\(fn, ms\), clearTimeout: \(id\) => \{\n\s+if \(typeof id === "number"\) window\.clearTimeout\(id\);\n\s+\}, onEmpty: \(\) => close\.current\(\),\n\s+\}\), \[flow\]\);/);
+    expect(reviewed).toMatch(/const review = useMemo\(\(\) => new Review\(\{\n\s+flow, setTimeout: \(fn, ms\) => window\.setTimeout\(fn, ms\), clearTimeout: \(id\) => \{\n\s+if \(typeof id === "number"\) window\.clearTimeout\(id\);\n\s+\}, onEmpty: \(byHera\) => \{\n\s+if \(byHera\) late\.current\?\.\(\);\n\s+close\.current\(\);\n\s+\},\n\s+\}\), \[flow\]\);/);
     expect(reviewed).toMatch(/useEffect\(\(\) => \{\n\s+void review\.open\(\);\n\s+return \(\) => review\.gone\(\);\n\s+\}, \[review\]\);/);
     expect(reviewed).toContain("<ReviewList entries={state.entries} lines={lines} waiting={state.waiting} line={state.line} onSend={(id) => void review.send(id)} onDiscard={(id) => void review.discard(id)} onDone={onClose} />");
     expect(reviewed).not.toMatch(/flow\.(review|sendReviewed|discardReviewed)\(/);

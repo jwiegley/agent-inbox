@@ -130,6 +130,10 @@
 // click, a swipe, the menu and a key alike; its controls are drawn waiting
 // meanwhile, as they stand. A list that his own press brought, his Back, his
 // answer to the last item of a pass, his Escape, keeps its settle time (J139).
+// So is the list held that a sheet over it uncovers by hera's word: the
+// review of the answers not sent closes itself once she has answered the
+// Send of its last answer, and the rows stand where that Send was pressed.
+// The hold then runs from the close, the rows being drawn already.
 //
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
@@ -282,8 +286,10 @@ export class RowStillness {
 
   // The list came to the front at `nowMs` by no press of John's on the
   // screen it stands in the place of: the item's screen gave way to it by
-  // itself. Said before the list's first drawing is noted. Every row then
-  // waits REST_MS from the first drawing that has one (holds).
+  // itself, said before the list's first drawing is noted; or a sheet over
+  // the list closed itself by hera's word. Every row then waits REST_MS from
+  // the first drawing that has one, and from `nowMs` where rows are drawn
+  // already (holds).
   cameUnasked(nowMs: number): void {
     this.#unasked = nowMs;
   }
