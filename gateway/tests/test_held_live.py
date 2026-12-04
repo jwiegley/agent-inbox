@@ -149,7 +149,7 @@ class Gateway:
         ctx.holds.attach(ctx.engine)
         ctx.device = enrol(ctx)
 
-    async def ran(self, argv, *, timeout, env=None):
+    async def ran(self, argv, *, timeout, env=None, quiet=False):
         if argv[0] == "tmux":
             assert argv[1] == "-u" and env is not None and env["TMUX"] == ""
             if argv[2] == "send-keys":
@@ -160,7 +160,8 @@ class Gateway:
         else:
             assert argv in (piheld.ps_argv(), argv[:3] == [piheld.LSOF, "-a", "-p"] and argv) and env is None, argv
             self.seen.append((os.path.basename(argv[0]), "look"))
-        return await run_text(argv, timeout=timeout, env=env)
+        assert quiet is (argv[0] != "tmux" or argv[2] == "list-panes"), argv   # the look's three, and no other
+        return await run_text(argv, timeout=timeout, env=env, quiet=quiet)
 
     def read(self):
         """One round of the background reader and one tick: the reading, and the item of the pending call."""
@@ -219,8 +220,9 @@ def test_a_real_pis_box_whose_record_is_outside_pis_directory_becomes_an_item_an
     pane, gateway = live("elsewhere", "harness/managed/sessions", shells=1)
     pane.say("Ask me which store.")
     pane.boxed(ASK["question"])
-    looked = run(piheld.look(gateway.ctx, [gateway.session]))
-    assert set(looked) == {SID} and len(looked[SID][1]) == 1 and os.path.samefile(looked[SID][1][0], pane.record())
+    looked, failed = run(piheld.look(gateway.ctx, [gateway.session]))
+    assert failed is None and set(looked) == {SID} and len(looked[SID][1]) == 1
+    assert os.path.samefile(looked[SID][1][0], pane.record())
     assert pinative.read_local((gateway.root,), SID)[0] == Reading("unknown", None, "no-directory")
     reading, item = gateway.read()
     assert reading.state == "pending" and item is not None and item["stream"] == "blocking", reading
@@ -235,6 +237,9 @@ def test_a_real_pis_box_whose_record_is_outside_pis_directory_becomes_an_item_an
                  "receipt": receipt(gateway.ctx)["state"], "came": answered_in(pane.record(), first),
                  "audit": [one["status"] for one in records(gateway.ctx)], "log": gateway.held_lines(caplog)})
     assert gateway.held_lines(caplog) == ["elsewhere"]
+    ran = [json.loads(one.getMessage()) for one in caplog.records if one.name == "agent_inbox"]
+    ran = [os.path.basename(one["argv0"]) for one in ran if one["event"].startswith("run.")]
+    assert ran and set(ran) == {"tmux"} and len(ran) == 4            # the executor's two looks and two keys alone
 
     # 2. The same session, with an old copy of its record in Pi's directory, which reads `none`: the reader of the
     # directory alone would see no question, and its item would never be made.
@@ -263,8 +268,8 @@ def test_a_real_pis_box_whose_record_is_outside_pis_directory_becomes_an_item_an
     pane, gateway = live("standard", f"root/{SID}")
     pane.say("Ask me which store.")
     pane.boxed(ASK["question"])
-    looked = run(piheld.look(gateway.ctx, [gateway.session]))
-    assert len(looked[SID][1]) == 1 and os.path.samefile(looked[SID][1][0], pane.record())
+    looked, failed = run(piheld.look(gateway.ctx, [gateway.session]))
+    assert failed is None and len(looked[SID][1]) == 1 and os.path.samefile(looked[SID][1][0], pane.record())
     reading, item = gateway.read()
     assert reading.state == "pending" and item is not None
     assert reading == pinative.read_local((gateway.root,), SID)[0] and gateway.held_lines(caplog) == []

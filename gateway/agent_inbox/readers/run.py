@@ -83,12 +83,14 @@ async def _bounded(process: asyncio.subprocess.Process, fed: bytes | None, most:
 
 
 async def _run(argv: list[str], *, stdin: str | None, timeout: float, env: dict[str, str] | None,
-               stderr: list[str] | None, max_stdout: int | None = None) -> tuple[int | None, bytes, bool]:
+               stderr: list[str] | None, max_stdout: int | None = None,
+               quiet: bool = False) -> tuple[int | None, bytes, bool]:
     """Run `argv` as `run_json` says, for it and for `run_text`: the exit code, what the program printed and whether the
     wait timed out. A program that could not be started or that timed out has no exit code and printed nothing, and
     neither has one that printed more than `max_stdout` bytes, where the caller gives that bound. This is where the
     child is started, waited for and killed, where `stderr` is filled, and where the call is logged; a bounded
-    call's output, which may be large, is hashed for the log off the event loop."""
+    call's output, which may be large, is hashed for the log off the event loop. A `quiet` call is not logged at
+    all, however it ends (`run_text`)."""
     try:
         process = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
@@ -96,7 +98,8 @@ async def _run(argv: list[str], *, stdin: str | None, timeout: float, env: dict[
             stderr=asyncio.subprocess.DEVNULL if stderr is None else asyncio.subprocess.PIPE,
             env=None if env is None else {**os.environ, **env})
     except OSError as error:  # no such program, not executable, no process to spare
-        log_event("run.unstarted", argv0=argv[0], error=type(error).__name__.lower())
+        if not quiet:
+            log_event("run.unstarted", argv0=argv[0], error=type(error).__name__.lower())
         if stderr is not None:
             stderr.append(f"{argv[0]} could not be started: {type(error).__name__}")
         return None, b"", False
@@ -105,7 +108,8 @@ async def _run(argv: list[str], *, stdin: str | None, timeout: float, env: dict[
         stdout, said = await asyncio.wait_for(
             process.communicate(fed) if max_stdout is None else _bounded(process, fed, max_stdout), timeout)
     except TimeoutError:
-        log_event("run.timeout", argv0=argv[0])
+        if not quiet:
+            log_event("run.timeout", argv0=argv[0])
         return None, b"", True
     except _TooLarge:
         log_event("run.too_large", argv0=argv[0], limit=max_stdout)
@@ -116,7 +120,9 @@ async def _run(argv: list[str], *, stdin: str | None, timeout: float, env: dict[
                 process.kill()
             await process.wait()
             _close_pipes(process)
-    if max_stdout is None:
+    if quiet:
+        pass
+    elif max_stdout is None:
         log_event("run.done", argv0=argv[0], code=process.returncode, stdout=stdout)  # the raw bytes: hashed once
     else:
         await asyncio.to_thread(log_event, "run.done", argv0=argv[0], code=process.returncode, stdout=stdout)
@@ -163,14 +169,17 @@ async def run_json(argv: list[str], *, stdin: str | None = None, timeout: float,
     return RunResult(code, data, len(stdout), digest, False)
 
 
-async def run_text(argv: list[str], *, timeout: float, env: dict[str, str] | None = None) -> TextResult:
+async def run_text(argv: list[str], *, timeout: float, env: dict[str, str] | None = None,
+                   quiet: bool = False) -> TextResult:
     """Run `argv` as `run_json` does, with an empty stdin and its stderr dropped, and give what it printed as text: the
     program's stdout decoded as UTF-8, as it was printed and whatever the exit code, since agent-mail's `doctor` exits
     1 with its report (C3.7), so that each caller reads the exit code before the text. A program that cannot be started
     or that times out is a result with no exit code and no text; one that printed bytes that are not UTF-8 has its exit
     code and no text. It logs what `run_json` logs, `argv[0]`, the exit code and stdout's length and SHA-256, and
-    nothing of the text, which can hold anything a session wrote (SEC-11)."""
-    code, stdout, timed_out = await _run(argv, stdin=None, timeout=timeout, env=env, stderr=None)
+    nothing of the text, which can hold anything a session wrote (SEC-11). A `quiet` call logs nothing, however it
+    ends: it is one of many alike, a round's own, as the three commands of the look at this host's Pi processes
+    are, six a minute each (`readers.piheld`), and its caller says in the log what failed, once, where that matters."""
+    code, stdout, timed_out = await _run(argv, stdin=None, timeout=timeout, env=env, stderr=None, quiet=quiet)
     if code is None:
         return TextResult(None, None, timed_out)
     try:

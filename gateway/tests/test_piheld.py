@@ -41,7 +41,8 @@ class Machine:
     """A made-up machine, as the look's three commands tell of it: `panes`, by tmux session's name the rows of
     its panes, `(flags, pid)`; `procs`, by pid `(parent, program)`; `files`, by pid the `(descriptor, name)` of
     each file that it holds open. `calls` are the argv of every command, with its timeout and its environment;
-    `fail` holds the programs whose command fails, and `said` what a program prints in place of its own."""
+    `fail` holds the programs whose command fails, and `said` what a program prints in place of its own. Every
+    command of the look's is a quiet one, of which the runner logs nothing."""
 
     def __init__(self, tmux_tmpdir=None):
         self.cfg = types.SimpleNamespace(tmux_tmpdir=tmux_tmpdir)
@@ -64,7 +65,8 @@ class Machine:
         self.files[pid] = [("cwd", "/work"), ("txt", "/nix/store/x-nodejs/bin/node"), ("0", "/dev/ttys004"),
                            *((str(7 + at), str(name)) for at, name in enumerate(names))]
 
-    async def run_text(self, argv, *, timeout, env=None):
+    async def run_text(self, argv, *, timeout, env=None, quiet=False):
+        assert quiet is True, argv
         self.calls.append((list(argv), timeout, env))
         if argv[0] in self.fail:
             return self.fail[argv[0]]
@@ -92,7 +94,13 @@ def ctx_of(machine, sessions=(HERE,)):
 
 
 def looked(machine, sessions=(HERE,)):
-    return run(piheld.look(ctx_of(machine, sessions), list(sessions)))
+    """What a look at the machine gives of `sessions`, `{}` too for a look that ran no command; `machine.failed`
+    is then which command failed."""
+    got = run(piheld.look(ctx_of(machine, sessions), list(sessions)))
+    assert (got is None) == (machine.calls == [])                    # None says that no command was run
+    found, machine.failed = ({}, None) if got is None else got
+    assert machine.failed is None or found == {}
+    return found
 
 
 def record(root, *entries, session_id=SID, name=None):
@@ -215,27 +223,28 @@ def test_no_command_is_run_where_no_session_could_have_a_reading():
     assert machine.programs() == ["tmux"]
 
 
-@pytest.mark.parametrize("arrange, programs", [
-    (lambda m: m.procs.pop("510"), ["tmux", piheld.PS]),                                       # no Pi process
-    (lambda m: m.procs.update({"520": ("500", "pi")}), ["tmux", piheld.PS]),                   # two
-    (lambda m: m.panes.update({NAME: [("11", "500"), ("11", "501")]}), ["tmux"]),              # two panes
-    (lambda m: m.panes.update({NAME: [("10", "500")]}), ["tmux"]),                             # no active pane
-    (lambda m: m.fail.update({"tmux": TextResult(1, "", False)}), ["tmux"]),
-    (lambda m: m.fail.update({"tmux": TextResult(None, None, True)}), ["tmux"]),
-    (lambda m: m.fail.update({piheld.PS: TextResult(1, "", False)}), ["tmux", piheld.PS]),
-    (lambda m: m.fail.update({piheld.PS: TextResult(0, None, False)}), ["tmux", piheld.PS]),   # no text at all
+@pytest.mark.parametrize("arrange, programs, failed", [
+    (lambda m: m.procs.pop("510"), ["tmux", piheld.PS], None),                                 # no Pi process
+    (lambda m: m.procs.update({"520": ("500", "pi")}), ["tmux", piheld.PS], None),             # two
+    (lambda m: m.panes.update({NAME: [("11", "500"), ("11", "501")]}), ["tmux"], None),        # two panes
+    (lambda m: m.panes.update({NAME: [("10", "500")]}), ["tmux"], None),                       # no active pane
+    (lambda m: m.fail.update({"tmux": TextResult(1, "", False)}), ["tmux"], "tmux"),
+    (lambda m: m.fail.update({"tmux": TextResult(None, None, True)}), ["tmux"], "tmux"),
+    (lambda m: m.fail.update({piheld.PS: TextResult(1, "", False)}), ["tmux", piheld.PS], "ps"),
+    (lambda m: m.fail.update({piheld.PS: TextResult(0, None, False)}), ["tmux", piheld.PS], "ps"),   # no text
     (lambda m: m.fail.update({piheld.LSOF: TextResult(2, "p510\nf7\nn/x/one.jsonl\n", False)}),
-     ["tmux", piheld.PS, piheld.LSOF]),
-    (lambda m: m.fail.update({piheld.LSOF: TextResult(None, None, True)}), ["tmux", piheld.PS, piheld.LSOF]),
-    (lambda m: m.files.pop("510"), ["tmux", piheld.PS, piheld.LSOF]),                          # ended since
+     ["tmux", piheld.PS, piheld.LSOF], "lsof"),
+    (lambda m: m.fail.update({piheld.LSOF: TextResult(None, None, True)}), ["tmux", piheld.PS, piheld.LSOF], "lsof"),
+    (lambda m: m.files.pop("510"), ["tmux", piheld.PS, piheld.LSOF], None),                    # ended since
 ])
 def test_a_session_with_no_one_pane_no_one_pi_or_a_command_that_failed_has_no_reading_by_this_way(
-        arrange, programs, caplog):
+        arrange, programs, failed, caplog):
     machine = Machine()
     machine.pi(holds=("/x/one.jsonl",))
     arrange(machine)
     assert looked(machine) == {} and machine.programs() == programs
-    assert logged(caplog) == []                                      # and it is no failure of the look's own
+    assert machine.failed == failed                                  # a session with no one Pi is no failure
+    assert logged(caplog) == []                                      # and the look itself logs nothing
 
 
 def test_one_process_that_ended_takes_no_other_sessions_reading_and_a_refusing_runner_is_no_reading(caplog):
@@ -250,8 +259,38 @@ def test_one_process_that_ended_takes_no_other_sessions_reading_and_a_refusing_r
         raise KeyError(tuple(argv))
     ctx = ctx_of(machine)
     ctx.run_text = refusing
-    assert run(piheld.look(ctx, [HERE])) == {}
-    assert [(line["event"], line["error"]) for line in logged(caplog)] == [("pinative.held_failed", "keyerror")]
+    assert run(piheld.look(ctx, [HERE])) == ({}, "keyerror") and logged(caplog) == []
+
+
+def test_the_log_has_a_line_when_the_looks_commands_begin_to_fail_and_when_they_run_again_and_none_a_round(
+        tmp_path, caplog):
+    live = record(tmp_path / "elsewhere", assistant(ask()))
+    machine, ctx, kept = held(tmp_path, live)
+    assert kept.find((tmp_path / "pi",), SID)[0] == live
+    said = lambda: [(line["event"], line.get("code")) for line in logged(caplog) if line["event"] != "pinative.held"]
+    assert said() == [] and set(logged(caplog)[0]) == {"at", "event", "session", "code"}   # a look that ran: no line
+    machine.fail[piheld.LSOF] = TextResult(2, "", False)
+    for _ in range(3):
+        run(kept.look(ctx, [HERE]))
+    assert said() == [("pinative.held_failed", "lsof")]              # once, at the first look that failed
+    machine.fail = {piheld.PS: TextResult(None, None, True)}         # another command fails: that is said
+    run(kept.look(ctx, [HERE]))
+    run(kept.look(ctx, [HERE]))
+    assert said() == [("pinative.held_failed", "lsof"), ("pinative.held_failed", "ps")]
+    machine.fail.clear()
+    run(kept.look(ctx, [HERE]))
+    run(kept.look(ctx, [HERE]))
+    assert said()[2:] == [("pinative.held_back", None)]
+    assert all(set(line) <= {"at", "event", "session", "code"} for line in logged(caplog))   # ids and codes only
+
+    async def refusing(argv, **more):
+        raise KeyError(tuple(argv))
+    ctx.run_text = refusing
+    run(kept.look(ctx, [HERE]))
+    assert said()[3:] == [("pinative.held_failed", "keyerror")]
+    # A look at no session at all, or with no fleet to look at, ran no command: it ends no run of failures
+    run(kept.look(ctx, []))
+    assert said()[4:] == []
 
 
 def test_no_more_processes_are_asked_about_than_one_command_has_room_for(monkeypatch):
@@ -731,10 +770,10 @@ class Elsewhere:
         ctx.device = enrol(ctx)
         self.item = get_item(ctx.db, ID)
 
-    async def ran(self, argv, *, timeout, env=None):
+    async def ran(self, argv, *, timeout, env=None, **quiet):
         if argv[0] == "tmux" and argv[2] in ("display-message", "send-keys"):
-            return await self.pane.local(argv, timeout=timeout, env=env)
-        return await self.machine.run_text(argv, timeout=timeout, env=env)
+            return await self.pane.local(argv, timeout=timeout, env=env, **quiet)
+        return await self.machine.run_text(argv, timeout=timeout, env=env, **quiet)
 
 
 @pytest.fixture
