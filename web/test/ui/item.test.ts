@@ -1192,7 +1192,7 @@ describe("the frame's place for the item (3.2)", () => {
     // filter that hides every row the pane is cleared as at an empty Inbox.
     expect(shell).toContain("const streamShowing = session === null ? null : signalOf(session.stream.view).value.showing;");
     expect(shell).toContain("if (session === null || onItsWay === null || layout.value === \"one\" || route.value.name !== \"item\" || streamShowing !== 0) return undefined;\n"
-      + "    if (!stoodOverRows.current.had) return undefined;\n");
+      + "    if (!under.had || under.unsent) return undefined;\n");
     // A write on its way is waited for, since it may be refused and its item given back to the pane; one that waits in the outbox is not, hera
     // being out of reach for as long as she is (the browser run of 2026-12-03: a chat stood beside an empty Inbox while one answer waited).
     // Whether one is on its way is read as one word, and the wait depends on that word and not on the marks, which are made anew at every try of an
@@ -1200,7 +1200,7 @@ describe("the frame's place for the item (3.2)", () => {
     // And only while hera is in reach: out of reach, a write in its hold stays on its way for as long as she is, and so did the entry.
     expect(shell).toContain('const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";');
     expect(shell).toContain("    if (onItsWay) return undefined;\n");
-    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId]);");
+    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, under.had, under.unsent]);");
     expect(shell).not.toContain("marksNow.queued");
     // And his writing is a text field with the focus that holds something (viewport.ts's isWriting, held by viewport.test.ts): an empty composer
     // with the caret in it, as a sent message leaves it, holds the screen no more, nor does a ticked checkbox.
@@ -1215,12 +1215,18 @@ describe("the frame's place for the item (3.2)", () => {
     expect([shell.match(/INBOX_ZERO_CLEAR_MS/g)?.length, shell.match(/INBOX_ZERO_FORM_CLEAR_MS/g)?.length]).toEqual([3, 2]);
     // And only where the Inbox listed something while the item in front stood: a screen opened at an empty Inbox, from the Read list, the Fleet
     // or a link, is not taken from him (in the browser: aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared of e2e/item.spec.ts).
-    expect(shell).toContain("const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });\n"
-      + "  if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };\n"
-      + "  // It is the list as it shows that counts, here and below: under a filter that hides every row the list reads empty\n"
-      + "  // beside the pane as at an empty Inbox, and the pane is cleared alike (the lead's ruling of 2026-12-03). The title\n"
-      + "  // and the badge keep the whole number, and the filter's bar says how many it hides.\n"
-      + "  if (frontId !== null && (streamShowing ?? 0) > 0) stoodOverRows.current.had = true;");
+    // Whether the list emptied under the screen in front, and whether that screen is a chat he opened from an item and has not yet sent from, are
+    // core's to say, drawing by drawing (core/app/emptied.ts, held by test/core/app/emptied.test.ts): the mark passes to the screen that takes the
+    // front's place on the item's route, as to the chat that Chat about this pushes over the Inbox's last item, and that chat stands until his first
+    // message in it is through (the lead's ruling of 2026-12-03). The root hands it the route, the front, what the list shows under his filter,
+    // whether the entry was pushed over an item, the undo strip and whether a message waits for the chat in the outbox.
+    expect(shell).toContain("  const emptied = useRef<EmptiedUnder | null>(null);\n  emptied.current ??= new EmptiedUnder();\n"
+      + "  const stripNow = session === null ? null : signalOf(session.flow.strip).value;\n"
+      + "  const under = emptied.current.drawn({\n"
+      + "    onItemRoute: route.value.name === \"item\", id: frontId, showing: streamShowing, pushedOverAnItem: entry.value.from === \"item\", strip: stripNow,\n"
+      + "    messageWaits: session !== null && frontId !== null && session.flow.messageWaitsFor(frontId),\n"
+      + "  });");
+    expect(shell).not.toContain("stoodOverRows");
     // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
     // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
     expect(shell).toContain("const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));");
