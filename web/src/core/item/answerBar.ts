@@ -5,6 +5,7 @@
 // and a reason are never trimmed, normalized or re-wrapped. Only a button of
 // the bar or of its sheet cuts a description, to its first line (S6.3).
 import { sameServedDigest } from "../digest";
+import { approvalSaid } from "../history/days";
 import * as L from "../lines";
 import type { LocalState } from "../stream/local";
 import { firstLine } from "../stream/row";
@@ -199,8 +200,10 @@ function isRiskyOrProtected(item: Item): boolean {
 }
 
 // The line an item reads on once it has left the stream or settled: the gateway's reason, else its receipt's line.
+// The reason of an item hera approved by herself names what she approved by its label where the page holds it, in
+// the same words as the item's row of Read (`approvalSaid`), so that the screen a row opens says what the row said.
 function settledLine(item: Item): string {
-  return item.reason?.text ?? item.answer?.receipt.text ?? "";
+  return item.reason === null ? item.answer?.receipt.text ?? "" : approvalSaid(item, item.reason.text);
 }
 
 // The bar of `item`, by the first rule that applies (S6.4, S6.8, C1.2, CC-12).

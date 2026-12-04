@@ -385,6 +385,11 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     expect([item("c17-poll").escapes.chat?.enabled, item("notice-stall").escapes.chat]).toEqual([false, null]);
     expect(entries(item("c17-poll"))).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true], CHAT_WITH]);
     expect(entries(item("notice-stall"))).toEqual([["read", "Mark read", true], ["copy", "Copy id", true], CHAT_WITH]);
+    // An item that has left the Inbox, as one hera approved by herself is when a row of Read opens it (John's Auto-approve): Mark read and Not a question
+    // cannot be pressed and the menu says why, once; Copy id and Chat with the session can. Nothing of the menu undoes her approval.
+    const left = itemMenu(item("c17-poll", { stream: null }));
+    expect(left.map((entry) => [entry.act, entry.enabled, entry.reason])).toEqual([["read", false, "This item has left the Inbox."], ["noise", false, "This item has left the Inbox."],
+      ["copy", true, null], ["chat", true, null]]);
     // An item no session asks, as the gateway's own notice, has no session to chat with.
     const unasked = item("notice-stall");
     expect(entries({ ...unasked, asker: { ...unasked.asker, session_id: null } })).toEqual([["read", "Mark read", true], ["copy", "Copy id", true]]);

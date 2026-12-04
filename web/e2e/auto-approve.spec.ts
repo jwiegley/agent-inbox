@@ -28,7 +28,8 @@
 // asked until after it is approved, the title's number never counts it, and
 // Read lists it under her line, with the option's label in its key's place,
 // `Auto-approved: Approve \u00B7 HH:MM`, in none of his
-// day's numbers. A question the risk vocabulary classes protected is a row
+// day's numbers; and its own screen, opened from that row, says the same in
+// its bar and offers no answer, no escape and no Undo. A question the risk vocabulary classes protected is a row
 // as before, and is never approved. And unticked, the next plain question
 // is a row again. Each of the four ends the session and leaves the setting
 // off, whatever became of it. What is typed into dev-approve's pane: his
@@ -390,6 +391,15 @@ test("withTheSettingOnTheNextSuchQuestionIsNeverARowAndIsListedUnderReadInNoneOf
     const listed = page.getByTestId("history-row").filter({ has: page.getByTestId("history-row-title").and(page.getByText(OWN, { exact: true })) }).first();
     await expect(listed.getByTestId("history-reason")).toHaveText(/^Auto-approved: Approve \u00B7 \d{2}:\d{2}$/, { timeout: FRAME_WAIT_MS });
     expect(await dayNumbers(page), "his day's numbers, with an approval of hera's in the day").toEqual(numbers);
+
+    // Its own screen, opened from that row, says the same words in its bar, and offers no answer, no escape and no Undo: nothing that cannot be done there.
+    const said = (await listed.getByTestId("history-reason").textContent()) ?? "";
+    await listed.getByTestId("row-open").click();
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: LIVE_WAIT_MS });
+    await expect(item.getByTestId("bar-line")).toHaveText(said);
+    for (const control of ["option", "bar-confirm", "escape-reply", "escape-chat", "escape-more", "more-options", "strip-undo"])
+      await expect(page.getByTestId(control), "the item's " + control).toHaveCount(0);
   } finally {
     await ended(page);
   }

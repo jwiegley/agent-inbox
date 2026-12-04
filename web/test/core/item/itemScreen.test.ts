@@ -26,6 +26,7 @@
 import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
+import { historyRow } from "../../../src/core/history/screen";
 import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScroll, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { atTheTerminal, chatAction, replyAction } from "../../../src/core/item/escapeAction";
@@ -505,6 +506,35 @@ describe("ItemScreenContractTests.swift", () => {
     expect(bar(receiptOnly)).toEqual({ type: "resolved", line: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo" });
     expect(bar(poll({ stream: null })), "neither a reason nor an answer").toEqual({ type: "resolved", line: "" });
     expect(bar(poll({ stream: null, answer: answer("held", null) }))).toEqual({ type: "resolved", line: "" });
+  });
+
+  // John's Auto-approve (C8.22): an item hera approved by herself closes under her own answer, `by` `policy`, with the
+  // reason `Auto-approved <key> \u00B7 <HH:MM>`. Its screen, as a row of Read opens it, says in its bar what that row
+  // says (the lead's word of 2026-12-04): the option by its label where the page holds it, by the row's own function
+  // and with its fall-backs. And it offers nothing that cannot be done there: its bar is the line, with no answer, no
+  // escape and no Undo, and Read's row offers Chat with its session and nothing else.
+  it("anItemHeraApprovedSaysInItsBarWhatItsRowOfReadSaysAndOffersNoAnswerAndNoUndo", () => {
+    const text = "Auto-approved 1 \u00B7 14:02", reason = { code: "answered", text, at: "2026-11-07T22:02:00.000Z" };
+    const hers: Answer = { ...answer("recorded", null, "policy"), answer_id: null, device_id: null, path: null };
+    const approved = (over: Partial<Item> = {}): Item => withOptions(poll({ stream: null, state: "answered", reason, answer: hers, ...over }),
+      (option, place) => ({ ...option, label: ["Approve", "Reject"][place] ?? option.label }));
+    const one = approved();
+    expect(bar(one)).toEqual({ type: "resolved", line: "Auto-approved: Approve \u00B7 14:02" });
+    expect(historyRow(one, T0, LA).reason, "the row of Read that opens this screen").toBe("Auto-approved: Approve \u00B7 14:02");
+    // The screen draws it whatever version it showed before, and whatever the device's marks: an item out of the stream is resolved first.
+    expect(bar(one, { version: another(one) })).toEqual(bar(one));
+    // Where the page holds no label for what she took, her line as she sent it, in the bar as on the row: a Positron item withheld, an option with no label.
+    for (const without of [withheldForm(approved({ positron: true })), withOptions(approved(), (option) => ({ ...option, label: null })), approved({ options: null })])
+      expect([bar(without), historyRow(without, T0, LA).reason]).toEqual([{ type: "resolved", line: text }, text]);
+    // His own answer of the same option, and a form's review the gateway submitted for him, read as hera sent them.
+    expect(bar(approved({ answer: { ...hers, by: "app" } }))).toEqual({ type: "resolved", line: text });
+    expect(bar(approved({ form: { step: 3, steps: 3, review: true } }))).toEqual({ type: "resolved", line: text });
+    // What Read's row offers on it beside: its Chat, where the item has one. No Mark unread, since he read nothing, and no Undo, since no hold of his
+    // stands behind hera's answer and no decision of a steward's was made.
+    for (const item of [one, escaping(one, { chat: escape(true, "router-chat") })]) {
+      expect(historyActions(item).filter((action) => action.type !== "chat")).toEqual([]);
+      expect(historyRow(item, T0, LA).actions.filter((action) => action.code !== "chat")).toEqual([]);
+    }
   });
 
   it("aShownVersionChangesTheBarOnlyWhenItsDigestDiffers", () => {

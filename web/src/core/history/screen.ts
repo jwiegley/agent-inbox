@@ -32,7 +32,7 @@ import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { formatWireTime } from "../wire/time";
-import { autoApproved, historyActions, undoConfirmation } from "./days";
+import { approvalSaid, historyActions, undoConfirmation } from "./days";
 import type { HistoryAction } from "./days";
 import { HistoryRows } from "./model";
 import type { HistoryView } from "./model";
@@ -74,18 +74,12 @@ function rowAction(action: HistoryAction): HistoryRowAction {
   }
 }
 
-// The one line of `item`'s row: hera's `reason.text`, in her words of now (`inTodaysWords`); null for an item with
-// none. For an item she approved by herself (`autoApproved`) her text names the option by its key, `Auto-approved 1
-// \u00B7 14:02`; the row names it by its label where the page holds that option's label, `Auto-approved: Approve \u00B7
-// 14:02` (`L.autoApprovedSaid`). The page holds it for an item hera serves whole, as she serves a closed personal
-// item to Read; it holds none for a Positron item, whose snapshot is withheld and whose text Read never asks for
-// (C1.6), nor for an option hera served with no label, and the line then reads as she sent it. A purge empties Read
-// whole, rows and all, and what is read again afterwards is served as before: no row stands without its options.
+// The one line of `item`'s row: hera's `reason.text`, in her words of now (`inTodaysWords`), and an approval of her
+// own by the label of what it took where the page holds one (`approvalSaid`, which says when it does); null for an
+// item with none. A purge empties Read whole, rows and all, and what is read again afterwards is served as before:
+// no row stands without its options for that.
 function reasonOf(item: Item): string | null {
-  if (item.reason === null) return null;
-  const text = L.inTodaysWords(item.reason.text), key = item.answer?.choice ?? null;
-  if (!autoApproved(item) || key === null) return text;
-  return L.autoApprovedSaid(text, key, item.options?.find((option) => option.key === key)?.label ?? null);
+  return item.reason === null ? null : approvalSaid(item, L.inTodaysWords(item.reason.text));
 }
 
 // The row of `item` at `nowMs`. Its kind, its title and its host read as

@@ -50,6 +50,23 @@ const ANSWERED: ReadonlySet<string> = new Set(["answered", "answered_text", "ans
 export function autoApproved(item: Item): boolean {
   return item.answer !== null && item.answer.by === "policy" && item.form === null;
 }
+
+// hera's line `served` of `item` as the page says it, on the item's row of
+// Read and in the bar of its own screen alike: for an item she approved by
+// herself (`autoApproved`) her text names the option by its key,
+// `Auto-approved 1 \u00B7 14:02`, and the page names it by its label where it
+// holds that option's label, `Auto-approved: Approve \u00B7 14:02`
+// (`L.autoApprovedSaid`; the lead's word of 2026-12-04: a key tells John
+// nothing of what was approved, and his trust in the checkbox rests on that
+// line). The page holds the label for an item hera serves whole, as she
+// serves a closed personal item; it holds none for a Positron item, whose
+// snapshot is withheld (C1.6), nor for an option she served with no label,
+// and the line is then hers as sent. So it is for every other item.
+export function approvalSaid(item: Item, served: string): string {
+  const key = item.answer?.choice ?? null;
+  if (!autoApproved(item) || key === null) return served;
+  return L.autoApprovedSaid(served, key, item.options?.find((option) => option.key === key)?.label ?? null);
+}
 // What resolved elsewhere or by itself: the question or the notice no longer
 // needed John (C1.5). The codes of an item the Inbox let go as no longer
 // current (J82: `moved_on`, `nothing_asked`, `expired`) are not among them
