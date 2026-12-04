@@ -297,7 +297,9 @@ describe("the line's segments (C10.2)", () => {
   });
 
   // A caller finds a segment by what it is, never by its text: each segment
-  // says its kind, a limited notifier's and each unreachable host's among them.
+  // says its kind, a limited notifier's and the unreachable hosts' among them:
+  // one segment for them all where two or more are lost (5b163848), and one
+  // host's own, with its name and its age, where it is the only one.
   it("eachSegmentSaysWhatItIs", () => {
     const limitedDay = healthOf(writes(false), scanner(300), hosts(["clio", false, null], ["hera", true, null], ["vulcan", false, T0 - 60_000]),
       limited("ok", "summaries"));
@@ -305,9 +307,11 @@ describe("the line's segments (C10.2)", () => {
       { kind: "connection", text: "Live \u00B7 synced 4 s ago" }, { kind: "alarms", text: "3 alarms" },
       { kind: "answersPaused", text: "Answers paused on hera" },
       { kind: "scannerSilent", text: "Scanner silent 5 min: the stream may be incomplete" },
-      { kind: "hostUnreachable", text: "clio unreachable" }, { kind: "hostUnreachable", text: "vulcan unreachable 1m" },
+      { kind: "hostUnreachable", text: "2 hosts unreachable" },
       { kind: "notificationsLimited", text: "Notifications limited to summaries: 312 of 500 today" }, { kind: "toCheck", text: "2 to check" },
     ]);
+    const oneLost = healthOf(hosts(["clio", true, null], ["hera", true, null], ["vulcan", false, T0 - 60_000]));
+    expect(segmentsOf({ health: oneLost }).filter((segment) => segment.kind === "hostUnreachable")).toEqual([{ kind: "hostUnreachable", text: "vulcan unreachable 1m" }]);
     // hera's refusal is the connection's segment too.
     expect(segmentsOf({ refusal: "Not sent: hera refused (500)" })).toEqual([{ kind: "connection", text: "Not sent: hera refused (500)" }]);
   });
@@ -393,14 +397,23 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect(others({ health: healthOf(before, writes(false)) })).toEqual(["Answers paused on hera"]);
   });
 
+  // The Swift's name, of the day each unreachable host had a segment of its own, with its age, in the gateway's order.
+  // John, 2026-12-03, with nine hosts lost at once: "why is there a weird "... ... ... ..." at the top of the Inbox
+  // pane?": each of the nine segments had been cut to its ellipsis. One lost host is still named with its age; two
+  // or more are one segment that counts them (`hostsUnreachable` of lines.ts), and Health names each.
   it("eachUnreachableHostNamesItsAgeInTheGatewaysOrder", () => {
-    const snapshot = healthOf(hosts(
-      ["hera", true, null],
-      ["clio", false, T0 - (2 * 3600 + 59) * 1000],
-      ["andoria-08", false, T0 - 11 * 60 * 1000],
-      ["vulcan", false, T0 - 3 * 86_400 * 1000],
-      ["nyx", true, T0 - 3_600_000]));   // reachable: its `since` is not an outage
-    expect(others({ health: snapshot })).toEqual(["clio unreachable 2h", "andoria-08 unreachable 11m", "vulcan unreachable 3d"]);
+    const lost: [string, boolean, number | null][] = [
+      ["clio", false, T0 - (2 * 3600 + 59) * 1000], ["andoria-08", false, T0 - 11 * 60 * 1000], ["vulcan", false, T0 - 3 * 86_400 * 1000]];
+    const reached: [string, boolean, number | null][] = [["hera", true, null], ["nyx", true, T0 - 3_600_000]];   // nyx is reachable: its `since` is not an outage
+    expect(others({ health: healthOf(hosts(reached[0]!, ...lost, reached[1]!)) })).toEqual(["3 hosts unreachable"]);
+    expect(others({ health: healthOf(hosts(reached[0]!, ...lost.slice(0, 2), reached[1]!)) })).toEqual(["2 hosts unreachable"]);
+    // One alone, each in its turn: its name and its age, as a row reads an age.
+    expect(lost.map((one) => others({ health: healthOf(hosts(...reached, one)) }))).toEqual([["clio unreachable 2h"], ["andoria-08 unreachable 11m"], ["vulcan unreachable 3d"]]);
+    expect(others({ health: healthOf(hosts(...reached)) })).toEqual([]);
+    // Nine, as on the day of his word: one segment, and no host's name in the line.
+    const nine = Array.from({ length: 9 }, (_, place): [string, boolean, number | null] => ["host-" + String(place + 1), false, T0 - (place + 1) * 60_000]);
+    expect(others({ health: healthOf(hosts(reached[0]!, ...nine)) })).toEqual(["9 hosts unreachable"]);
+    expect([L.hostsUnreachable(2), L.hostsUnreachable(9)]).toEqual(["2 hosts unreachable", "9 hosts unreachable"]);
   });
 
   it("anUnreachableHostsAgeReadsAsTheRowsDoes", () => {
