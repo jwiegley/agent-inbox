@@ -389,7 +389,7 @@ test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) 
 // The composer grows with its text as it wraps, and not by line feeds alone (John's item of 2026-11-30: a long line
 // showed its second row cut in half on a phone). A line that wraps is shown whole, on as many rows as it takes; past
 // six rows the field keeps its height and scrolls in itself; and emptied it is one row again. Nothing is sent.
-test("aLongLineGrowsTheComposerAndIsCutNowhere", async ({ fresh }, info) => {
+test("aLongLineGrowsTheComposerAndIsCutNowhere", async ({ fresh, browserName }, info) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
   const composer = page.getByTestId("composer");
@@ -417,7 +417,22 @@ test("aLongLineGrowsTheComposerAndIsCutNowhere", async ({ fresh }, info) => {
     await expect(composer).toHaveAttribute("rows", "6");
     const full = await shown();
     expect([full.cut, full.height > wrapped.height, full.height < one.height * 6], "six rows, and the rest scrolls: " + JSON.stringify(full)).toEqual([true, true, true]);
-    expect(await composer.evaluate((element) => getComputedStyle(element).overflowY), "the field scrolls in itself").toMatch(/^(?:auto|scroll)$/);
+    // By what the engine computes for the field, where it computes the field's own scrolling there. Firefox scrolls a
+    // textarea by a box of its own inside the field and computes `visible` for the field itself, whatever it does
+    // (probed 2026-12-04: the same text, 1,284 px in a box of 147, went to its end by the field's own scroll, by a
+    // wheel over it and under a caret put at its end, as in Chromium): there the case failed on the computed word
+    // alone, and what the field does is asked instead.
+    if (browserName !== "firefox")
+      expect(await composer.evaluate((element) => getComputedStyle(element).overflowY), "the field scrolls in itself").toMatch(/^(?:auto|scroll)$/);
+    // And by what it does under a mouse, in the desktop projects, Firefox among them: from its start, a wheel over the field moves its text and not the page.
+    if (!info.project.name.endsWith("-phone")) {
+      await composer.evaluate((element) => { element.scrollTop = 0; });
+      const field = await box(composer);
+      await page.mouse.move(field.x + field.width / 2, field.y + field.height / 2);
+      await page.mouse.wheel(0, 200);
+      await expect.poll(() => composer.evaluate((element) => element.scrollTop), "a wheel over the field scrolls its text").toBeGreaterThan(0);
+      expect(await page.evaluate(() => [window.scrollY, document.scrollingElement?.scrollTop ?? 0]), "and not the page").toEqual([0, 0]);
+    }
     const bottom = await box(page.getByTestId("chat-bottom"));
     expect(bottom.y, "the bottom stands on the screen").toBeGreaterThan(0);
   } finally {
