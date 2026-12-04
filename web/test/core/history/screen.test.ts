@@ -92,15 +92,50 @@ describe("a row of the history: the plan's own cases", () => {
   });
 
   // John's word of 2026-12-03 (Auto-approve): what hera approved by herself closes `answered` under her own answer, `by` `policy`,
-  // with the reason `Auto-approved <key> \u00B7 <HH:MM>`. Read lists it as any answered item, under that reason as it was sent.
-  it("anItemHeraApprovedByHerselfReadsHerReasonAsSent", () => {
+  // with the reason `Auto-approved <key> \u00B7 <HH:MM>`. Read lists it as any answered item; and, since the key tells him nothing of
+  // what was approved (the lead's word of 2026-12-04), its line names the option by its label where the page holds it, in the
+  // key's place and before hera's own time.
+  describe("an item hera approved by herself", () => {
     const text = "Auto-approved 1 \u00B7 14:02";
     const answered = sample("answered");
-    const approved = sample("answered", { kind: "yesno", reason: { code: "answered", text, at: "2026-11-07T22:02:00.000Z" },
-      answer: { ...answered.answer!, answer_id: null, by: "policy", device_id: null, via: null, path: null, choice: "1", hold_id: null, due_at: null } });
-    const row = historyRow(approved, T0, LA);
-    expect([row.kindLabel, row.title, row.host, row.reason]).toEqual(["YES/NO", "mail-dev", "\u00B7 hera", text]);
-    expect(row.actions).toEqual(historyRow(sample("answered", { kind: "yesno" }), T0, LA).actions);
+    // The item as hera closes it: the option 1 taken by her own answer, with the options `labels` gives their labels, or none where it is null.
+    const approved = (labels: (string | null)[] | null, over: Partial<Item> = {}): Item => sample("answered", { kind: "yesno",
+      reason: { code: "answered", text, at: "2026-11-07T22:02:00.000Z" },
+      answer: { ...answered.answer!, answer_id: null, by: "policy", device_id: null, via: null, path: null, choice: "1", hold_id: null, due_at: null },
+      options: labels === null ? null : labels.map((label, at) => ({ ...answered.options![0]!, key: String(at + 1), label })), ...over });
+
+    it("namesTheOptionByItsLabelInTheKeysPlaceAndKeepsHerasTime", () => {
+      const row = historyRow(approved(["Approve", "Reject"]), T0, LA);
+      expect([row.kindLabel, row.title, row.host, row.reason]).toEqual(["YES/NO", "mail-dev", "\u00B7 hera", "Auto-approved: Approve \u00B7 14:02"]);
+      expect(row.actions).toEqual(historyRow(sample("answered", { kind: "yesno" }), T0, LA).actions);
+      // The label is said as the strip says an answered option: its first line, cut at a word past 28 characters, so that the time stands after it.
+      expect(historyRow(approved(["Go on with the plan exactly as it was written this morning\nand tell nobody", "Reject"]), T0, LA).reason)
+        .toBe("Auto-approved: Go on with the plan\u2026 \u00B7 14:02");
+      // The option is the one her answer took, by its key, wherever it stands among the options.
+      expect(historyRow(approved(["Reject", "Approve"], { answer: { ...approved(null).answer!, choice: "2" }, reason: { code: "answered", text: "Auto-approved 2 \u00B7 09:05",
+        at: "2026-11-07T22:02:00.000Z" } }), T0, LA).reason).toBe("Auto-approved: Approve \u00B7 09:05");
+    });
+
+    it("readsHerLineAsSentWhereThePageHoldsNoLabelOrTheLineIsNotOfThatForm", () => {
+      // No options at all, as a withheld Positron snapshot has none; an option with no label, or an empty one; and no option of the answer's key.
+      for (const labels of [null, [null, "Reject"], ["", "Reject"], ["   ", "Reject"], []]) expect(historyRow(approved(labels), T0, LA).reason, JSON.stringify(labels)).toBe(text);
+      expect(historyRow(approved(["Approve"], { answer: { ...approved(null).answer!, choice: "7" } }), T0, LA).reason).toBe(text);
+      expect(historyRow(approved(["Approve"], { answer: { ...approved(null).answer!, choice: null } }), T0, LA).reason).toBe(text);
+      // A Positron item, withheld: `Positron item`, and her line as sent.
+      const positron = historyRow(withheldForm(approved(["Approve", "Reject"], { positron: true })), T0, LA);
+      expect([positron.title, positron.reason]).toEqual(["Positron item", text]);
+      // A line of hera's that is not of the form, or names another key than her answer took: nothing is put into it.
+      for (const other of ["Auto-approved 2 \u00B7 14:02", "Auto-approved 1", "Approved by policy 1 \u00B7 14:02", "Auto-approved 12 \u00B7 14:02"])
+        expect(historyRow(approved(["Approve", "Reject"], { reason: { code: "answered", text: other, at: "2026-11-07T22:02:00.000Z" } }), T0, LA).reason, other).toBe(other);
+    });
+
+    it("leavesEveryOtherItemsLineAsHeraSentIt", () => {
+      // His own answer of the same option, and a form's review that the gateway submitted for him (`by` `policy`, and a form): no label is put into either.
+      const his = sample("answered", { reason: { code: "answered", text, at: "2026-11-07T22:02:00.000Z" } });
+      expect(historyRow(his, T0, LA).reason).toBe(text);
+      const submitted = approved(["Submit answers"], { form: { step: 3, steps: 3, review: true } });
+      expect(historyRow(submitted, T0, LA).reason).toBe(text);
+    });
   });
 
   it("aWithheldPositronSnapshotReadsPositronItemAndKeepsItsReason", () => {
