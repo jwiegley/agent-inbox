@@ -10,8 +10,9 @@
 // foot. It stands in the detail's pane, under the root's heading, which is
 // the frame's. What is drawn is core's, as one value
 // (core/health/screen.ts) of the app's cells at a `now` that a second
-// moves; the screen asks hera nothing. Hera's own values, an environment, a
-// source's state, a cause, a mode, are text nodes as they were served.
+// moves; the screen makes no call of its own. Hera's own values, an
+// environment, a source's state, a cause, a mode, are text nodes as they
+// were served.
 //
 // This file keeps what only a screen has:
 //
@@ -27,6 +28,10 @@
 //   and never a double click's second click: its act asks the app for the
 //   pairing screen;
 // - one more drawing when that wait has had its time;
+// - a view of the fleet, held while the screen names the sessions whose
+//   questions hera cannot read and at no other time (core's
+//   `namesSessions`): the fleet's model then reads the snapshot, as for a
+//   pane, and each session stands under its title;
 // - the push of the router review over Health, a new entry at Health's own
 //   path whose state names the review by the client's word.
 //
@@ -38,10 +43,11 @@ import { useEffect, useMemo } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { AlarmAcks, isCommit, reviewPlace, updateIsReady } from "../../core/health/controls";
+import { AlarmAcks, isCommit, namesSessions, reviewPlace, updateIsReady } from "../../core/health/controls";
 import { healthScreen, sessionTitle } from "../../core/health/screen";
 import type { HealthScreen as HealthScreenModel } from "../../core/health/screen";
 import * as L from "../../core/lines";
+import type { FleetShown } from "../../core/side/shown";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
@@ -53,6 +59,9 @@ import { ReloadButton } from "./Reload";
 
 // How often the screen's `now` moves, so that the seconds of the line count up.
 const TICK_MS = 1_000;
+
+// The view of the fleet that this screen is while it names sessions: the Fleet's own, which reads the snapshot and nothing else.
+const THE_FLEET: FleetShown = { type: "fleet" };
 
 export interface HealthViewProps {
   // The screen, as core made it.
@@ -80,7 +89,8 @@ export interface HealthViewProps {
 // alarms acknowledged in the last 30 days; `Review router` alone, where the
 // snapshot has no router copy to stand it in; each section as a
 // card under its title, a row its label over or beside its value, with its
-// note under it, a commit in the mono face; and this device. A function of
+// note under it, a commit in the mono face, a session's name on one line
+// that the sheet cuts; and this device. A function of
 // its props, which calls no hook.
 export function HealthView({ screen, waits, reload, device, onAct, onReview }: HealthViewProps): VNode {
   const place = reviewPlace(screen.sections);
@@ -107,7 +117,7 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
           <h2 class="label" data-testid="health-section-title">{section.title}</h2>
           {section.rows.map((row) => (
             <div class="health-row" key={row.key} data-testid="health-row" data-row={row.key}>
-              {row.label !== null && <span class="field-label" data-testid="health-label">{row.label}</span>}
+              {row.label !== null && <span class={namesSessions(section) ? "field-label health-name" : "field-label"} data-testid="health-label">{row.label}</span>}
               <span class={isCommit(row) ? "health-value mono" : "health-value"} data-testid="health-value">{row.value}</span>
               {row.note !== null && <p class="quote health-note" data-tone="attention" data-testid="health-note">{row.note}</p>}
             </div>
@@ -151,8 +161,8 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   // itself, before anything is drawn of them: an Acknowledge that has just
   // come to its place is never drawn live.
   // The fleet as the page holds it, which names a session hera cannot read by its title (core's `sessionTitle`): read
-  // here at each drawing, which a change of it makes, and never asked for by this screen. The page holds one from a
-  // Fleet view or a pane it showed, until it is next hidden (the purge): without one, such a session is under its id.
+  // here at each drawing, which a change of it makes. Until the snapshot is read, and after each purge until it is
+  // read again, such a session is under its id.
   const fleet = session === null ? null : session.fleet;
   if (fleet !== null) void signalOf(fleet.state).value;
   const view = healthScreen({
@@ -161,6 +171,14 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
     unreadable: signalOf(app.unreadable).value, titleOf: (sessionId) => sessionTitle(fleet === null ? null : fleet.session(sessionId)),
   });
   acks.drew(view.alarms.map((alarm) => alarm.id));
+
+  // A view of the fleet stands while this screen names sessions (C2.4; core's `namesSessions`), and at no other time.
+  const named = view.sections.some(namesSessions);
+  useEffect(() => {
+    if (fleet === null || !named) return undefined;
+    void fleet.show(THE_FLEET).catch((error: unknown) => session?.fault(error));
+    return () => fleet.hide(THE_FLEET);
+  }, [fleet, named, session]);
   // An acknowledgement that begins or ends draws the screen again.
   void signalOf(acks.busy).value;
 

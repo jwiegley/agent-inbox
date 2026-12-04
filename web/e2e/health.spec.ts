@@ -40,7 +40,11 @@
 // `health` frame would be the fixture gateway's and without the list. So
 // what is held here is the page from a snapshot that carries the list to
 // what John sees; that a `health` frame of the stream is read by the same
-// decoder is the unit cases' (test/core/net/sse.test.ts).
+// decoder is the unit cases' (test/core/net/sse.test.ts). The fleet's
+// snapshot, which the screen has read while it names such a session, is
+// hera's own, read in a document that never showed the Fleet; its second
+// answer is kept back, and gives dev-prose a title longer than a line, so
+// that the row is measured under the id and again under the title.
 //
 // What the file types and leaves, in a project. Typed operations: eight,
 // each an answer to a poll declared for dev-prose, on five devices, with
@@ -57,7 +61,7 @@ import { backToFirstBundle, secondBundle, serveBundle } from "./support/bundle";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
-import { lastFleet, openFleet } from "./support/fleetPage";
+import { lastFleet, noteFleet } from "./support/fleetPage";
 import { startPair, uniqueName } from "./support/gateway";
 import { fits } from "./support/look";
 import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, putAway, SETTLE_MS, setVisibility, shownAtHisHand, stopClock, watch } from "./support/page";
@@ -862,22 +866,31 @@ test("aRewoundAuditOffersANewPairingAndNoAcknowledge", async ({ fresh, guard }, 
 
 // C10.1 `unread_sessions`: the sessions whose own questions hera cannot read now, which only Health says. The block
 // stands while the list names one and not otherwise; it is the last section, so that its coming and its going move
-// no button of Health; each session is under its title where the page holds the fleet, and under its id where it
-// does not, which is wherever the page was hidden since it last showed a Fleet (the purge lets the fleet go); and
-// nothing of it reaches the navigation's counts or the alarms.
-test("theSessionsHeraCannotReadStandLastInHealthAndMoveNoButton", async ({ page }) => {
+// no button of Health; and nothing of it reaches the navigation's counts or the alarms. While it stands the screen
+// is a view of the fleet: in an opening that never showed the Fleet, a session that the fleet lists comes to stand
+// under its title, and one that it does not list stays under its id. The title comes in the id's place while John
+// reads, so the label is one line, cut with an ellipsis, and its row is where it was and as tall: held here with
+// the fleet's answer kept back until the row has been measured under the id, and with a title far longer than a
+// line, which the test gives dev-prose in that answer.
+test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async ({ page, profile }) => {
   test.setTimeout(HEALTH_TEST_MS);
-  // The Fleet first, for the id and the host that hera's snapshot gives dev-prose.
-  await openFleet(page);
-  const prose = (await lastFleet(page)).sessions.find((one) => one.title === PROSE);
-  if (prose === undefined) throw new Error("the fleet lists no " + PROSE);
-  const UNLISTED = "0f0f0f0f-1790000000", LATER = "1e1e1e1e-1790000001";
+  const seen = watch(profile.context);
+  noteFleet(page);
+  // A new document, which has shown no Fleet; and Health with no such session reads none.
+  await openStream(page);
   await openHealth(page);
+  const fleetAsked = (): number => seen.paths("GET").filter((path) => path === "/v1/fleet").length;
+  const UNLISTED = "0f0f0f0f-1790000000", LATER = "1e1e1e1e-1790000001", LONG = PROSE + " and the rest of a title that is far longer than any line of a row ".repeat(3).trimEnd();
   const line = page.getByTestId("freshness"), sections = page.locator('[data-testid="health-section"]');
-  const block = page.locator('[data-testid="health-section"][data-section="unread_sessions"]');
+  const block = page.locator('[data-testid="health-section"][data-section="unread_sessions"]'), rows = block.getByTestId("health-row");
   const BUTTONS = '[data-testid="health"] button';
   // What the navigation counts and how many alarms the line names.
   const counted = async (): Promise<unknown> => [await page.locator('[data-testid^="nav-badge-"]').allTextContents(), await line.getAttribute("data-alarms")];
+  // Where each row of the block stands and how tall it and its label are drawn.
+  const rowsStand = (): Promise<number[][]> => rows.evaluateAll((found) => found.map((row) => {
+    const at = row.getBoundingClientRect();
+    return [at.left, at.top, at.width, at.height, row.querySelector('[data-testid="health-label"]')?.getBoundingClientRect().height ?? 0];
+  }));
   // The page syncs anew, put away and shown again, and does not hear its stream.
   const syncedAnew = async (): Promise<void> => {
     await setVisibility(page, "hidden");
@@ -890,52 +903,80 @@ test("theSessionsHeraCannotReadStandLastInHealthAndMoveNoButton", async ({ page 
   await expect(block).toHaveCount(0);
 
   const stage = await unheardFreshness(page);
-  let endList: (() => Promise<void>) | null = null;
+  // The sessions that the staged list names, by the time of the sync that carries it.
+  let listed: (at: unknown) => unknown[] = () => [];
+  let endList: (() => Promise<void>) | null = null, endFleet: (() => Promise<void>) | null = null;
+  let giveFleet: () => void = () => undefined;
+  const fleetGiven = new Promise<void>((go) => {
+    giveFleet = go;
+  });
   try {
     const without = await standsAtRest(page, BUTTONS), countedWithout = await counted();
     expect(Object.keys(without.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(without.boxes)).toContain("review-open");
     await expect(block).toHaveCount(0);
+    expect(fleetAsked(), "the reads of the fleet by a Health that names no session").toBe(0);
 
-    // Three that hera cannot read: dev-prose, whose host did not answer; one the fleet does not list, with no record;
-    // and one whose cause this page does not know, with no time.
+    // One that the fleet does not list, with no record: the block comes, the screen is a view of the fleet, and the snapshot is read.
     endList = await alter(page, SYNCS, (answer) => {
       const sync = objectOf(answer);
-      return { ...sync, health: { ...objectOf(sync["health"]), unread_sessions: [
-        { session_id: prose.id, host: prose.host, cause: "host_unread", since: sync["server_time"] },
-        { session_id: UNLISTED, host: "hera", cause: "no_record", since: sync["server_time"] },
-        { session_id: LATER, host: "hera", cause: "a-cause-of-later", since: null },
-      ] } };
+      return { ...sync, health: { ...objectOf(sync["health"]), unread_sessions: listed(sync["server_time"]) } };
     });
+    listed = (at) => [{ session_id: UNLISTED, host: "hera", cause: "no_record", since: at }];
     await syncedAnew();
     await expect(block).toHaveCount(1, { timeout: LIVE_WAIT_MS });
     await expect(sections.last(), "the block is the last section").toHaveAttribute("data-section", "unread_sessions");
     await expect(block.getByTestId("health-section-title")).toHaveText("Sessions whose questions hera cannot read");
-    const rows = block.getByTestId("health-row");
-    await expect(rows).toHaveCount(3);
-    // The page was put away since it showed the Fleet, and holds none: each is under its id.
+    await expect.poll(() => seen.responses("GET", "/v1/fleet").length, { message: "Health, naming a session, has the fleet read", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+    const prose = (await lastFleet(page)).sessions.find((one) => one.title === PROSE);
+    if (prose === undefined) throw new Error("the fleet lists no " + PROSE);
+    // The fleet does not list it: it stays under its id.
+    await expect(rows.getByTestId("health-label")).toHaveText([UNLISTED]);
+
+    // From now on the fleet's answer is kept back until `giveFleet`, and gives dev-prose the long title.
+    endFleet = await alter(page, "**/v1/fleet", async (answer) => {
+      await fleetGiven;
+      const fleet = objectOf(answer), sessions = fleet["sessions"];
+      return { ...fleet, sessions: Array.isArray(sessions) ? sessions.map((one: unknown) => (objectOf(one)["id"] === prose.id ? { ...objectOf(one), title: LONG } : one)) : sessions };
+    });
+    // Three that hera cannot read: dev-prose, whose host did not answer; the one with no record; and one whose cause
+    // this page does not know, with no time. The page was put away, so it holds no fleet: each is under its id.
+    listed = (at) => [
+      { session_id: prose.id, host: prose.host, cause: "host_unread", since: at },
+      { session_id: UNLISTED, host: "hera", cause: "no_record", since: at },
+      { session_id: LATER, host: "hera", cause: "a-cause-of-later", since: null },
+    ];
+    await syncedAnew();
+    await expect(rows).toHaveCount(3, { timeout: LIVE_WAIT_MS });
     await expect(rows.getByTestId("health-label")).toHaveText([prose.id, UNLISTED, LATER]);
     await expect(rows.nth(0).getByTestId("health-value")).toHaveText(new RegExp("^" + prose.host + " \u00B7 its host did not answer \u00B7 since [0-9]{1,2}:[0-9]{2}$"));
     await expect(rows.nth(1).getByTestId("health-value")).toHaveText(/^hera \u00B7 hera finds no record of its conversation \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
     await expect(rows.nth(2).getByTestId("health-value")).toHaveText("hera \u00B7 its record could not be read");
     // Nothing in it takes a press; its coming moved no button of Health; and it counts nowhere.
     await expect(block.locator("button, a, input, [role='button']")).toHaveCount(0);
-    expect(movedSince(without, await standsAtRest(page, BUTTONS)), "the buttons that moved as the block came, from " + JSON.stringify(without.boxes)).toEqual([]);
+    const underIds = await standsAtRest(page, BUTTONS), rowsUnderIds = await rowsStand();
+    expect(movedSince(without, underIds), "the buttons that moved as the block came, from " + JSON.stringify(without.boxes)).toEqual([]);
     expect(await counted(), "the navigation's counts and the alarms, with the block").toEqual(countedWithout);
 
-    // The Fleet shown, and Health again with the page never put away: dev-prose is under its title, the others under their ids.
-    await page.getByTestId("nav-fleet").click({ timeout: ACT_WAIT_MS });
-    await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
-    await openHealth(page);
-    await expect(rows.getByTestId("health-label")).toHaveText([PROSE, UNLISTED, LATER], { timeout: ACT_WAIT_MS });
+    // The fleet's answer arrives: dev-prose is under its title, whole in the document and cut on the screen, on the
+    // one line its id had; every row is where it was and as tall, and no button moved.
+    giveFleet();
+    const name = rows.nth(0).getByTestId("health-label");
+    await expect(rows.getByTestId("health-label")).toHaveText([LONG, UNLISTED, LATER], { timeout: LIVE_WAIT_MS });
+    expect(await name.evaluate((label) => [label.scrollWidth > label.clientWidth, getComputedStyle(label).textOverflow, getComputedStyle(label).whiteSpace]),
+      "the title is longer than its line, and is cut with an ellipsis on one line").toEqual([true, "ellipsis", "nowrap"]);
+    const underTitles = await standsAtRest(page, BUTTONS);
+    expect(await rowsStand(), "the rows under the title, which stood so under the ids: " + JSON.stringify(rowsUnderIds)).toEqual(rowsUnderIds);
+    expect(movedSince(underIds, underTitles), "the buttons that moved as the title came, from " + JSON.stringify(underIds.boxes)).toEqual([]);
 
     // The list empty again: the block goes, and no button moves.
-    const withIt = await standsAtRest(page, BUTTONS);
     await endList();
     endList = null;
     await syncedAnew();
     await expect(block).toHaveCount(0, { timeout: LIVE_WAIT_MS });
-    expect(movedSince(withIt, await standsAtRest(page, BUTTONS)), "the buttons that moved as the block went, from " + JSON.stringify(withIt.boxes)).toEqual([]);
+    expect(movedSince(underTitles, await standsAtRest(page, BUTTONS)), "the buttons that moved as the block went, from " + JSON.stringify(underTitles.boxes)).toEqual([]);
   } finally {
+    giveFleet();
+    if (endFleet !== null) await endFleet();
     if (endList !== null) await endList();
     await stage.end();
   }

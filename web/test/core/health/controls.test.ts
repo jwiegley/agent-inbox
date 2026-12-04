@@ -11,10 +11,11 @@
 import { describe, expect, it } from "vitest";
 import { reloadDrop, UpdateWatch } from "../../../src/core/app/update";
 import type { LoseInputs } from "../../../src/core/app/update";
-import { AlarmAcks, ReloadAsked, isCommit, reloadQuestion, reviewPlace, updateIsReady } from "../../../src/core/health/controls";
+import { AlarmAcks, ReloadAsked, isCommit, namesSessions, reloadQuestion, reviewPlace, updateIsReady } from "../../../src/core/health/controls";
 import { healthScreen } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import { SETTLE_MS } from "../../../src/core/settle";
+import type { UnreadSession } from "../../../src/core/wire/health";
 import { settle } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { CONNECTION, HEALTH } from "../../support/session";
@@ -285,5 +286,16 @@ describe("what the screen asks of core beside its rows (9.3; section 8)", () => 
     expect(commits).toEqual(["gateway/commit=9d1f3a5", "router/commit=5c7dd70"]);
     // Every other row is the look's own text.
     expect(whole.sections.flatMap((section) => section.rows).filter((row) => !isCommit(row)).length).toBeGreaterThan(20);
+  });
+
+  // The screen is a view of the fleet exactly while it names sessions, and draws a label on one line only there.
+  it("theOneSectionThatNamesSessionsIsThatOfThoseHeraCannotRead", () => {
+    const shown = (list: UnreadSession[] | null): string[] => healthScreen({ state: "live", connection: CONNECTION, health: { ...HEALTH, unread_sessions: list },
+      counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA }).sections.filter(namesSessions).map((section) => section.key);
+    expect(shown([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: null }])).toEqual(["unread_sessions"]);
+    // An empty list, no list, and the sample's whole screen: no section names a session, and the screen is no view of the fleet.
+    expect([shown([]), shown(null)]).toEqual([[], []]);
+    const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
+    expect([whole.sections.length, whole.sections.some(namesSessions)]).toEqual([9, false]);
   });
 });
