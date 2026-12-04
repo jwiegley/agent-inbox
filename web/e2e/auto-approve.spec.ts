@@ -26,7 +26,8 @@
 // on, the next such question is approved by hera within one pass of hers:
 // it is never a row, in any drawing of the list from before the question is
 // asked until after it is approved, the title's number never counts it, and
-// Read lists it under her line, `Auto-approved 1 \u00B7 HH:MM`, in none of his
+// Read lists it under her line, with the option's label in its key's place,
+// `Auto-approved: Approve \u00B7 HH:MM`, in none of his
 // day's numbers. A question the risk vocabulary classes protected is a row
 // as before, and is never approved. And unticked, the next plain question
 // is a row again. Each of the four ends the session and leaves the setting
@@ -238,6 +239,8 @@ const OWN_WAIT_MS = 60_000;
 const STAYS_MS = 20_000;
 // How long the list is watched on after hera's approval is in the pane, for her word of it to reach the page.
 const AFTER_MS = 6_000;
+// How long the title may count one more than the list draws: the drawing or two in which it follows a row that went.
+const OVER_MS = 1_000;
 // A test of the own call waits for hera's reading, and for the session's end to be heard by the next.
 const OWN_TEST_MS = 300_000;
 
@@ -286,13 +289,18 @@ async function ended(page: Page): Promise<void> {
 
 // The name, on a page's window, of what a watch of the list saw.
 const WATCHED = "inboxE2eOwnRows";
-interface Seen { rows: string[]; titles: string[] }
+interface Seen { rows: string[]; titles: string[]; overMs: number }
 
-// In the page: from now on every drawing of the document is read, and each row of the list whose title is `title`,
-// an item's or a row of what was, is kept by its item, with each title the document had.
+// In the page: from now on every drawing of the document is read, and ten times a second besides. Each row of the
+// list whose title is `title`, an item's or a row of what was, is kept by its item, with each title the document
+// had; and `overMs` is the longest the title's number stood above the number of items the list drew. The title
+// counts what the Inbox lists, so the two are one number but for the drawing between a row's going and the title's
+// following it: an item that was counted and never drawn would hold the title one above the list for as long as
+// it stood open. Other sessions' questions may come and go meanwhile, and move both.
 function watchInPage(asked: { name: string; title: string }): void {
-  const seen: Seen = { rows: [], titles: [] };
+  const seen: Seen = { rows: [], titles: [], overMs: 0 };
   Reflect.set(window, asked.name, seen);
+  let since: number | null = null;
   const look = (): void => {
     for (const row of document.querySelectorAll('[data-testid="row"]')) {
       if (row.querySelector('[data-testid="row-title"]')?.textContent !== asked.title) continue;
@@ -300,9 +308,15 @@ function watchInPage(asked: { name: string; title: string }): void {
       if (!seen.rows.includes(item)) seen.rows.push(item);
     }
     if (!seen.titles.includes(document.title)) seen.titles.push(document.title);
+    const counted = Number(/\((\d+)\)$/.exec(document.title)?.[1] ?? 0), now = performance.now();
+    if (counted > document.querySelectorAll('[data-testid="row"][data-item]').length) {
+      since ??= now;
+      seen.overMs = Math.max(seen.overMs, now - since);
+    } else since = null;
   };
   look();
   new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  window.setInterval(look, 100);
 }
 
 // The list of `page` watched from now on, in every drawing, for a row of dev-approve's; what it saw, when asked.
@@ -358,7 +372,6 @@ test("withTheSettingOnTheNextSuchQuestionIsNeverARowAndIsListedUnderReadInNoneOf
     await openHistory(page);
     const numbers = await dayNumbers(page);
     await setTo(page, true);
-    const before = counted(await page.title());
     // The list is watched from before the question is asked until after hera has approved it, in every drawing.
     const seen = await watchOwnRows(page);
     ownCall();
@@ -366,13 +379,16 @@ test("withTheSettingOnTheNextSuchQuestionIsNeverARowAndIsListedUnderReadInNoneOf
     await page.waitForTimeout(AFTER_MS);
     const saw = await seen();
     expect(saw.rows, "the rows of dev-approve's that the list drew at any time").toEqual([]);
-    expect(Math.max(...saw.titles.map(counted)), "the most the title counted through it, of " + JSON.stringify(saw.titles)).toBeLessThanOrEqual(before);
+    // The title counted nothing the list did not draw, but for the drawing in which the one follows the other.
+    expect(saw.overMs, "how long the title's number stood above the list's rows, through " + JSON.stringify(saw.titles)).toBeLessThan(OVER_MS);
     await expect(ownRows(page)).toHaveCount(0);
+    await expect.poll(async () => counted(await page.title()) - await page.locator('[data-testid="row"][data-item]').count(),
+      "the title's number over the list's rows, with the question approved").toBe(0);
 
-    // Read lists it, under hera's own line; and his day's numbers are what they were.
+    // Read lists it, under hera's own line, which names what she approved by its label; and his day's numbers are what they were.
     await openHistory(page);
     const listed = page.getByTestId("history-row").filter({ has: page.getByTestId("history-row-title").and(page.getByText(OWN, { exact: true })) }).first();
-    await expect(listed.getByTestId("history-reason")).toHaveText(/^Auto-approved 1 \u00B7 \d{2}:\d{2}$/, { timeout: FRAME_WAIT_MS });
+    await expect(listed.getByTestId("history-reason")).toHaveText(/^Auto-approved: Approve \u00B7 \d{2}:\d{2}$/, { timeout: FRAME_WAIT_MS });
     expect(await dayNumbers(page), "his day's numbers, with an approval of hera's in the day").toEqual(numbers);
   } finally {
     await ended(page);

@@ -806,6 +806,19 @@ export function optionSaid(key: string, label: string | null): string {
   return (words >= SAID_LEAST ? cut.slice(0, words) : cut).trimEnd() + "\u2026";
 }
 
+// Own (the lead's word of 2026-12-04, for John's Auto-approve). hera's line of an approval she made by herself is
+// `Auto-approved {key} \u00B7 {time}` (C8.22; the gateway's vocab.py): a key, which tells John nothing of what was
+// approved, and his trust in the checkbox rests on that row of Read. So where the page holds the option's label the
+// line names it in the key's place, as the strip names an answered option (`optionSaid`: one line, cut at a word):
+// `Auto-approved: Approve \u00B7 14:02`. The time is hera's own, as she sent it. `served` is her line, `key` the option
+// her answer took, `label` its label as the page holds it, null where it holds none. Her line as it was sent where
+// the label is away or empty, and where the line is not of that form with that key, as one of a later build's may
+// not be: nothing is guessed into it.
+export function autoApprovedSaid(served: string, key: string, label: string | null): string {
+  const head = "Auto-approved " + key + " \u00B7 ", said = optionSaid(key, label);
+  return said === key || !served.startsWith(head) ? served : "Auto-approved: " + said + " \u00B7 " + served.slice(head.length);
+}
+
 // C11.2: an answer in its hold. `said` is what names the option: its label as the strip says it, or its key (`optionSaid`).
 export function answered(said: string, title: string): string {
   return "Answered " + said + " \u00B7 " + title + " \u00B7 Undo";

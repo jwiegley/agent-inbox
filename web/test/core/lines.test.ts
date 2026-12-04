@@ -460,6 +460,13 @@ describe("the lines this client composes", () => {
     expect([L.optionSaid("1", "Both files, in one migration"), L.optionSaid("1", "Both files, in one migration now"), L.optionSaid("1", "Write the migration for both files"),
       L.optionSaid("1", "Supercalifragilisticexpialidocious"), L.optionSaid("1", "Reconsider the-whole-approach-from-scratch"), L.optionSaid("1", "Yes\nand push it")])
       .toEqual(["Both files, in one migration", "Both files, in one\u2026", "Write the migration for\u2026", "Supercalifragilisticexpiali\u2026", "Reconsider the-whole-approa\u2026", "Yes"]);
+    // hera's line of an approval of her own (John's Auto-approve; the lead's word of 2026-12-04) names the option by its label, said as the strip says it,
+    // in the key's place and before her own time; and is her line as sent where there is no label, or it is not of that form with that key.
+    expect([L.autoApprovedSaid("Auto-approved 1 \u00B7 14:02", "1", "Approve"), L.autoApprovedSaid("Auto-approved A \u00B7 09:05", "A", "Write the migration for both files")])
+      .toEqual(["Auto-approved: Approve \u00B7 14:02", "Auto-approved: Write the migration for\u2026 \u00B7 09:05"]);
+    for (const [served, key, label] of [["Auto-approved 1 \u00B7 14:02", "1", null], ["Auto-approved 1 \u00B7 14:02", "1", " "], ["Auto-approved 1 \u00B7 14:02", "2", "Reject"],
+      ["Auto-approved 12 \u00B7 14:02", "1", "Approve"], ["Auto-approved 1", "1", "Approve"], ["Answered 1 \u00B7 9 s", "1", "Approve"]] as const)
+      expect(L.autoApprovedSaid(served, key, label), served + " " + key).toBe(served);
     // A form's steps in their hold (C8.18; John's word of 2026-11-30): a question's choice says which question it is of, and the review that it submits.
     expect([L.chosenStep("2", 1, 2, "ares-pipeline"), L.submittingAnswers("ares-pipeline")])
       .toEqual(["Chosen 2 \u00B7 question 1 of 2 \u00B7 ares-pipeline \u00B7 Undo", "Submitting answers \u00B7 ares-pipeline \u00B7 Undo"]);

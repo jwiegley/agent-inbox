@@ -32,7 +32,7 @@ import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { formatWireTime } from "../wire/time";
-import { historyActions, undoConfirmation } from "./days";
+import { autoApproved, historyActions, undoConfirmation } from "./days";
 import type { HistoryAction } from "./days";
 import { HistoryRows } from "./model";
 import type { HistoryView } from "./model";
@@ -58,7 +58,8 @@ export interface HistoryRowView {
   title: string;
   // The host after its middle dot.
   host: string;
-  // hera's `reason.text`, as it was sent; null for an item with none.
+  // hera's `reason.text`, as it was sent, but that an approval of her own names the option it took by its label where
+  // the page holds one (`reasonOf`); null for an item with none.
   reason: string | null;
   // What the row offers, in the history's order (historyActions).
   actions: HistoryRowAction[];
@@ -73,16 +74,32 @@ function rowAction(action: HistoryAction): HistoryRowAction {
   }
 }
 
+// The one line of `item`'s row: hera's `reason.text`, in her words of now (`inTodaysWords`); null for an item with
+// none. For an item she approved by herself (`autoApproved`) her text names the option by its key, `Auto-approved 1
+// \u00B7 14:02`; the row names it by its label where the page holds that option's label, `Auto-approved: Approve \u00B7
+// 14:02` (`L.autoApprovedSaid`). The page holds it for an item hera serves whole, as she serves a closed personal
+// item to Read; it holds none for a Positron item, whose snapshot is withheld and whose text Read never asks for
+// (C1.6), nor for an option hera served with no label, and the line then reads as she sent it. A purge empties Read
+// whole, rows and all, and what is read again afterwards is served as before: no row stands without its options.
+function reasonOf(item: Item): string | null {
+  if (item.reason === null) return null;
+  const text = L.inTodaysWords(item.reason.text), key = item.answer?.choice ?? null;
+  if (!autoApproved(item) || key === null) return text;
+  return L.autoApprovedSaid(text, key, item.options?.find((option) => option.key === key)?.label ?? null);
+}
+
 // The row of `item` at `nowMs`. Its kind, its title and its host read as
 // they read in the stream (presentRow), whose rule for a withheld item and
-// for a notice of the gateway's own is the one rule; the reason is hera's
-// own text. `timeZone` is the zone that rule reads its times in, of which a
-// row of the history shows none.
+// for a notice of the gateway's own is the one rule; its line is hera's
+// reason (`reasonOf`). A row of Read draws no question: its head is who
+// asked and where, and its line what became of the item. `timeZone` is the
+// zone that rule reads its times in, of which a row of the history shows
+// none.
 export function historyRow(item: Item, nowMs: number, timeZone: string): HistoryRowView {
   const shown = presentRow(item, NO_MARKS, nowMs, timeZone);
   return {
     id: item.id, tag: item.tag, kind: item.kind, positron: item.positron, kindLabel: shown.kindLabel, title: shown.title, host: L.rowHost(shown.host),
-    reason: item.reason === null ? null : L.inTodaysWords(item.reason.text), actions: historyActions(item).map(rowAction),
+    reason: reasonOf(item), actions: historyActions(item).map(rowAction),
   };
 }
 
