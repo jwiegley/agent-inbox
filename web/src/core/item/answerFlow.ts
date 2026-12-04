@@ -463,10 +463,24 @@ function textFormOf(item: Item): SheetForm | null {
   return item.escapes.chat?.via === "no-then-chat" ? "noThenChat" : null;
 }
 
-// The strip's tone for a receipt's state (S6.5).
+// The receipts that say an answer took effect, each state with the codes this build knows of it (C11.2): `recorded`
+// and `applied` with no code; a steward's `applied` with its DECISIONS.md line; and a Pi session's goal draft,
+// whose `recorded` says by its code what the dialog's row did (C8.23): a goal made, a goal changed, the draft kept
+// open for more chat, the draft discarded. A receipt's words are hera's, served with it, and are shown whatever its
+// code; but the tone of a success is given to these alone. A code that a later gateway adds under one of these
+// states may say that something else happened, as `refused` with `not_done` says of a goal draft's Confirm that
+// its tool then refused: it reads in hera's words, in no tone, until this list knows it.
+const SUCCEEDED: ReadonlyMap<string, readonly (string | null)[]> = new Map([
+  ["recorded", [null, "goal_created", "goal_changed", "draft_kept", "draft_discarded"]],
+  ["applied", [null, "recorded"]],
+]);
+
+// The strip's tone for a receipt (S6.5): by its state, and for a success by its code too (SUCCEEDED).
 function toneOf(receipt: Receipt): StripTone {
   const state = receipt.state;
-  if (state === "recorded" || state === "applied" || isChosenStep(receipt)) return "success";
+  if (isChosenStep(receipt) || SUCCEEDED.get(state)?.includes(receipt.code) === true) return "success";
+  // A goal draft's Confirm that pi-goal-x then refused (C8.23): the keys were sent and no goal was made or changed, and its line sends John to the session.
+  if (state === "refused" && receipt.code === "not_done") return "warning";
   // An answer that was not delivered (C8.21) is said as a warning, kept and tried again or given up on: it is John's to know of.
   return state === "unconfirmed" || state === "uncertain" || state === "retrying" || state === "undelivered" ? "warning" : "neutral";
 }

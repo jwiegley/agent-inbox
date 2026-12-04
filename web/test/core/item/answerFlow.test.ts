@@ -831,6 +831,35 @@ describe("AnswerFlowContractTests.swift", () => {
     }
   });
 
+  // A receipt's words are hera's and are shown as served, whatever its code. Its tone is a success only for a state
+  // and a code that this build knows to say the answer took effect. A Pi session's goal draft (C8.23) settles
+  // `recorded` under one of four codes, each saying what the dialog's row did; and a Confirm that its tool then
+  // refused settles `refused` under `not_done`, a warning, whose line sends John to the session. A code of a later
+  // gateway's under `recorded` or `applied` reads in her words and in no tone: an unknown code never reads as a success.
+  it("aReceiptReadsAsASuccessOnlyUnderACodeThisBuildKnows", async () => {
+    const cases: [string, string | null, string, StripTone][] = [
+      ["recorded", null, RECORDED, "success"],
+      ["recorded", "goal_created", "\u2713 Goal created", "success"], ["recorded", "goal_changed", "\u2713 Goal changed", "success"],
+      ["recorded", "draft_kept", "\u2713 Draft kept for refining", "success"], ["recorded", "draft_discarded", "\u2713 Draft discarded", "success"],
+      ["refused", "not_done", "Not done: the goal was not changed; look at the session", "warning"],
+      ["refused", "not_done", "Not done: the goal changed while it was drafted; look at the session", "warning"],
+      ["refused", "not_done", "Not done: the dialog failed and no goal was made; look at the session", "warning"],
+      ["applied", null, "\u2713 Applied", "success"], ["applied", "recorded", "Sent to ingest-steward, recorded as D-3", "success"],
+      // Codes this build has never met: shown as served, and in no tone.
+      ["recorded", "goal_half_made", "\u2713 Goal made, its tasks not", "neutral"], ["applied", "in_part", "\u2713 Applied in part", "neutral"],
+      ["refused", "later_code", "Not done: something a later gateway says", "neutral"],
+    ];
+    for (const [state, code, text, tone] of cases) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      const id = firstAnswerId(w.f);
+      w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null }), { state, code, text, at: null }, id)], null);
+      expect(w.flow.strip.get(), state + " " + String(code)).toEqual(outcome(w, text, POLL, tone));
+      expect(sending(w), state + " " + String(code)).toEqual([]);
+    }
+  });
+
   // The newer write is a Mark read in the Swift; here it is an answer to the steward's question.
   it("anOutcomeWaitsBehindANewerUndo", async () => {
     const w = await world();
