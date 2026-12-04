@@ -76,9 +76,10 @@ export interface ReviewScreenModel {
 // the epoch. At the foot (C3.5): Approve while the model offers a head; else,
 // while a diff of the review is altered, the line hera would answer an
 // approval with, since only the terminal approves such a review; else, of a
-// review that was read and has a head, the line for a copy that was never
-// approved, which no device approves first, or for a head that is the
-// approved one; else nothing, as before the review is read.
+// review that was read, the line for a copy that was never approved, which
+// no device approves first, with the command that approves the head he has
+// read; or the line for a head that is the approved one; else nothing, as
+// before the review is read.
 export function reviewScreen(view: ReviewView, nowMs: number): ReviewScreenModel {
   const commits = view.commits.map((one): ReviewCommitRow => {
     const made = parseWireTime(one.at);
@@ -86,9 +87,9 @@ export function reviewScreen(view: ReviewView, nowMs: number): ReviewScreenModel
   });
   const foot: ReviewFoot | null = view.approvable !== null ? { type: "approve", waits: view.approving }
     : view.altered ? { type: "altered", line: L.reviewAltered }
-      : !view.loaded || view.head === null ? null
-        : view.approved === null ? { type: "first", line: L.reviewFirstApproval }
-          : view.head === view.approved ? { type: "nothing", line: L.nothingToApprove } : null;
+      : !view.loaded ? null
+        : view.approved === null ? { type: "first", line: L.reviewFirstApproval(view.head) }
+          : view.head !== null && view.head === view.approved ? { type: "nothing", line: L.nothingToApprove } : null;
   return { title: L.routerCopy, line: view.line, approvable: view.approvable === null ? null : L.shortCommit(view.approvable), commits, files: view.files, foot };
 }
 

@@ -264,9 +264,7 @@ const constants: [string, string][] = [
   ["commits", "Commits"],
   ["files", "Files"],
   ["reviewAltered", "Masked or invisible content in the diff: approve it at hera's terminal."],
-  // The review's foot where nothing can be approved from the page (the lead's word of 2026-12-04): before a first approval, with the command of the
-  // gateway's own notice of an unapproved copy (its README, "The notice of an unapproved router copy"), and at the approved head.
-  ["reviewFirstApproval", "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router"],
+  // The review's foot at the approved head, where nothing can be approved from the page (the lead's word of 2026-12-04).
   ["nothingToApprove", "Nothing to approve."],
   ["diffTruncated", "Diff truncated at 256 KiB"],
   ["reload", "Reload"],

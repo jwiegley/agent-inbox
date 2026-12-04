@@ -1734,9 +1734,13 @@ export function approveCommit(short: string): string {
 export const reviewAltered = "Masked or invisible content in the diff: approve it at hera's terminal.";
 
 // Own (the lead's word of 2026-12-04). At the review's foot where there is nothing he can approve from the page, in Approve's place. Before a first
-// approval, which no device makes: where it is made, with the command as the gateway's README gives it for the notice of an unapproved copy
-// (`To approve it, at hera's terminal: agent-inbox approve-router`; with no commit it approves the head the review shows). And at the approved head.
-export const reviewFirstApproval = "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router";
+// approval, which no device makes: where it is made, with the command as the gateway's README gives it in its steps, `agent-inbox approve-router
+// <commit>`, the commit being the head he has just read, by its whole id as the review holds it: so that what he approves at the terminal is what
+// the review showed him, and not whatever the head has become by then. Where the review holds no head, the command stands without one, as the
+// gateway's own notice of an unapproved copy has it. And at the approved head.
+export function reviewFirstApproval(head: string | null): string {
+  return "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router" + (head === null ? "" : " " + head);
+}
 export const nothingToApprove = "Nothing to approve.";
 
 // C3.5; Lines.swift. Under a diff that hera cut.

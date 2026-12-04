@@ -146,14 +146,20 @@ describe("what the review's screen draws (S12.1; C3.2, C3.5)", () => {
     expect(foot({ altered: true })).toEqual({ type: "altered", line: L.reviewAltered });
     // Before the first approval, which no device makes: where it is made, with the command of the gateway's own notice of an unapproved copy. Until
     // 2026-12-04 the foot was empty there and at the approved head, a screen with no control and no word of why.
-    expect(foot({ approved: null })).toEqual({ type: "first", line: "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router" });
-    expect(foot({ approved: null })).toEqual({ type: "first", line: L.reviewFirstApproval });
+    // The command names the head he has just read, by its whole id as the review holds it (the gateway's README: `agent-inbox approve-router
+    // <commit>`, approved by its id): what he approves at the terminal is what the review showed him, not whatever the head has become by then.
+    expect(HEAD).toMatch(/^[0-9a-f]{40}$/);
+    expect(foot({ approved: null })).toEqual({ type: "first", line: "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router " + HEAD });
+    expect(foot({ approved: null })).toEqual({ type: "first", line: L.reviewFirstApproval(HEAD) });
+    // Where the review holds no head, the command stands without one, as the gateway's own notice of an unapproved copy has it.
+    expect(foot({ approved: null, head: null })).toEqual({ type: "first", line: "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router" });
+    expect([L.reviewFirstApproval(null), L.reviewFirstApproval("9e8d7c6")]).toEqual(["No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router", "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router 9e8d7c6"]);
     // At the approved head: that there is nothing to approve.
     expect(foot({ head: APPROVED })).toEqual({ type: "nothing", line: "Nothing to approve." });
     // An altered diff is said first, before a first approval too: its line is a warning, and names the terminal as well.
     expect(foot({ approved: null, altered: true })).toEqual({ type: "altered", line: L.reviewAltered });
     // A review that is not read yet, and one with no head, say nothing; nor does a head that differs and that the model does not offer.
-    expect([foot({ loaded: false, approved: null }), foot({ loaded: false, head: APPROVED }), foot({ head: null }), foot({ head: null, approved: null }), foot({})])
+    expect([foot({ loaded: false, approved: null }), foot({ loaded: false, head: APPROVED }), foot({ head: null }), foot({ loaded: false, head: null, approved: null }), foot({})])
       .toEqual([null, null, null, null, null]);
     // What is said on the screen is the head's first seven characters, and nothing while none is offered.
     const said = (over: Partial<ReviewView>): unknown => reviewScreen({ ...NOTHING, loaded: true, ...over }, T0).approvable;

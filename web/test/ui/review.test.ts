@@ -230,7 +230,9 @@ describe("the review's foot (C3.5; the addendum, 4.1)", () => {
     const foot = first.root.children.at(-1) as El;
     expect([foot.tag, foot.props.class, ids([foot])]).toEqual(["footer", "panel", ["review-first"]]);
     const line = byTestId(first.nodes, "review-first");
-    expect([line.tag, line.props.class, line.props["data-tone"], textOf(line)]).toEqual(["p", "quote", "attention", "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router"]);
+    expect([line.tag, line.props.class, line.props["data-tone"], textOf(line)]).toEqual(["p", "quote", "attention", "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router " + READ.head]);
+    // The command names the head the review shows, by its whole id: what he approves at the terminal is what he has just read.
+    expect(READ.head).toMatch(/^[0-9a-f]{40}$/);
     expect([withId(first.nodes, "review-approve"), withId(first.nodes, "review-altered"), "data-approvable" in first.root.props]).toEqual([[], [], false]);
     const head = drawnOf({ ...READ, head: READ.approved, approvable: null });
     const under = head.root.children.at(-1) as El;
