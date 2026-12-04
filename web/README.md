@@ -4053,11 +4053,13 @@ number of its own:
   cell, each of the two by its row and its column: named by the row alone
   they are placed side by side, the scroller in a column of its own that
   takes the pane's width from every other part, which the builder met and
-  the sheets' pins now hold. And Health's head keeps a row for Reload
-  always, a control tall, with the button or without (`health-reload`), so
-  that Reload's coming moves no Acknowledge. So none of those lines is a
-  reason for a wait, and a spec may read where a control of such a screen
-  stands across them. Held, on the phones, by
+  the sheets' pins now hold. And Health's head keeps a row for its acts
+  always, a control tall (`health-acts`): Review router first, which
+  stands always, so that no row of hera's snapshot moves it, then Reload,
+  with the button or without, so that Reload's coming moves no
+  Acknowledge. So none of those lines is a reason for a wait, and a spec
+  may read where a control of such a screen stands across them. Held, on
+  the phones, by
   `noLineMovesAnOptionAsItComesAndGoes` (item),
   `noLineAboveTheChatsListMovesIt` (chat-scroll),
   `noLineMovesADetailsPanels` (fleet-detail) and
