@@ -67,26 +67,25 @@ describe("a row keeps its box while it is drawn of less or of other words than i
   it("theHeightOfAWholeRowIsKeptAndHoldsTheRowWhileItsTextIsAway", () => {
     const kept = new Map<string, number>();
     const positron = new RowStandIn({ item: "ask:a", natural: 183.2 });
-    // Drawn whole: held to nothing, of which nothing is written, measured, its height kept.
+    // Drawn whole: measured, its height kept, and written on the row, which carries it from then on.
     keepBoxes(listOf([positron]), kept);
-    expect([positron.written, [...kept]]).toEqual([[], [["ask:a", 183.2]]]);
-    // The page is put away: the text is gone, and the row is of its first line alone, 64 tall by itself. It is held to the height it had.
+    expect([positron.written, [...kept]]).toEqual([["183.2px"], [["ask:a", 183.2]]]);
+    // The page is put away: the text is gone, and the row is of its first line alone, 64 tall by itself. The drawing itself says that its text
+    // is away, and the height is on the row already: it is held from that drawing's first layout, before this module has run. Nothing is written.
     positron.withheld = true;
     positron.natural = 64;
+    expect(positron.getBoundingClientRect().height, "before the module has run").toBe(183.2);
     keepBoxes(listOf([positron]), kept);
     expect([positron.written, positron.getBoundingClientRect().height, [...kept]]).toEqual([["183.2px"], 183.2, [["ask:a", 183.2]]]);
-    // Another drawing meanwhile writes nothing: the row is held to that already.
-    keepBoxes(listOf([positron]), kept);
-    expect(positron.written).toEqual(["183.2px"]);
-    // The text is back: held to nothing again, and as tall as it is, which is what it was.
+    // The text is back: as tall as it is, which is what it was, and nothing is written again.
     positron.withheld = false;
     positron.natural = 183.2;
     keepBoxes(listOf([positron]), kept);
-    expect([positron.written, positron.getBoundingClientRect().height]).toEqual([["183.2px", null], 183.2]);
-    // A row drawn whole in another height, as after a change of its words at his own act, is measured as it is: no older height holds it.
+    expect([positron.written, positron.getBoundingClientRect().height]).toEqual([["183.2px"], 183.2]);
+    // A row drawn whole in another height, as in a list opened anew, is measured as it is, and carries that.
     positron.natural = 204.5;
     keepBoxes(listOf([positron]), kept);
-    expect([positron.getBoundingClientRect().height, kept.get("ask:a")]).toEqual([204.5, 204.5]);
+    expect([positron.written, positron.getBoundingClientRect().height, kept.get("ask:a")]).toEqual([["183.2px", "204.5px"], 204.5, 204.5]);
   });
 
   // A chat's row whose session said more: its line is two lines where it was one, and by itself the row would be a line taller. It is held
@@ -98,16 +97,16 @@ describe("a row keeps its box while it is drawn of less or of other words than i
     chat.held = true;
     chat.natural = 127.1;
     keepBoxes(listOf([chat, under]), kept);
-    expect([chat.written, chat.getBoundingClientRect().height, kept.get("chat:c"), under.written]).toEqual([["104.3px"], 104.3, 104.3, []]);
+    expect([chat.written, chat.getBoundingClientRect().height, kept.get("chat:c"), under.written]).toEqual([["104.3px"], 104.3, 104.3, ["154px"]]);
     // Shorter words hold it as well: the row is no shorter than it stood.
     chat.natural = 81.5;
     keepBoxes(listOf([chat, under]), kept);
     expect(chat.getBoundingClientRect().height).toBe(104.3);
-    // Let go: it is as tall as what it reads, and that is kept.
+    // Let go: it is as tall as what it reads, and that is kept and written.
     chat.held = false;
     chat.natural = 127.1;
     keepBoxes(listOf([chat, under]), kept);
-    expect([chat.written, chat.getBoundingClientRect().height, kept.get("chat:c")]).toEqual([["104.3px", null], 127.1, 127.1]);
+    expect([chat.written, chat.getBoundingClientRect().height, kept.get("chat:c")]).toEqual([["104.3px", "127.1px"], 127.1, 127.1]);
   });
 
   it("aRowOfWhatWasIsHeldByTheHeightOfTheItemItWasOfUntilItsOwnIsKept", () => {
@@ -127,6 +126,30 @@ describe("a row keeps its box while it is drawn of less or of other words than i
     expect(whole.getBoundingClientRect().height).toBe(150);
   });
 
+  // A scroller that a drawing brought back, by a list that was short for one layout of it, is given the place it had once the rows are held.
+  it("aScrollerTheDrawingBroughtBackIsPutWhereItStood", () => {
+    const kept = new Map<string, number>();
+    const row = new RowStandIn({ item: "ask:a", natural: 118.5 });
+    const at = { top: 185, writes: [] as number[] };
+    const scroller = { get scrollTop(): number { return at.top; }, set scrollTop(to: number) { at.top = to; at.writes.push(to); } };
+    const list = { querySelectorAll: (selector: string): unknown[] => (selector === "li.row" ? [row] : []), closest: (selector: string): unknown => (selector === ".scroll" ? scroller : null) };
+    // A stand-in for the two members of a list that the module reads.
+    const drawn = list as unknown as Element;
+    // It stands where it stood: nothing is written.
+    keepBoxes(drawn, kept, 185);
+    expect(at.writes).toEqual([]);
+    // The drawing brought it back by 70: it is put where it stood.
+    at.top = 115;
+    keepBoxes(drawn, kept, 185);
+    expect([at.top, at.writes]).toEqual([185, [185]]);
+    // Lower than it stood, as after his own scroll between two drawings could never be, or with no place read: left as it is.
+    at.top = 240;
+    keepBoxes(drawn, kept, 185);
+    keepBoxes(drawn, kept, null);
+    keepBoxes(drawn, kept);
+    expect([at.top, at.writes]).toEqual([240, [185]]);
+  });
+
   it("aRowNeverDrawnWholeIsHeldToNothingAndAListWithNoRowIsNotRead", () => {
     const kept = new Map<string, number>();
     const unseen = new RowStandIn({ item: "ask:n", natural: 64, withheld: true });
@@ -144,7 +167,9 @@ describe("a row keeps its box while it is drawn of less or of other words than i
   // extent is settled and the rows close up; and the sheet makes the kept height the least of a row whose text is away.
   it("theScreenKeepsTheBoxesBeforeTheExtentAndTheSheetHoldsTheRow", () => {
     const screen = readText("src/ui/stream/StreamScreen.tsx"), row = readText("src/ui/stream/Row.tsx");
-    expect(screen).toContain("useLayoutEffect(() => keepBoxes(list.current, boxes.current));");
+    expect(screen).toContain("scrolledWas.current = scrolledBefore(list.current);\n  useLayoutEffect(() => forget(boxes.current), [layout]);\n  useLayoutEffect(() => keepBoxes(list.current, boxes.current, scrolledWas.current));");
+    // They are the screen's first steps once a drawing is in the page: before what the screen itself scrolls to.
+    expect(screen.indexOf("useLayoutEffect(() => keepBoxes(")).toBeLessThan(screen.indexOf("row.scrollIntoView("));
     expect(screen).toContain("useLayoutEffect(() => forget(boxes.current), [layout]);");
     expect(screen.indexOf("useLayoutEffect(() => keepBoxes(")).toBeLessThan(screen.indexOf("useLayoutEffect(() => afterDrawing("));
     expect(screen.indexOf("useLayoutEffect(() => keepBoxes(")).toBeLessThan(screen.indexOf("useLayoutEffect(() => closeUp("));
