@@ -335,6 +335,10 @@ async def _every(source: str, refresh: Callable[[], Awaitable[None]], period: fl
         await asyncio.sleep(max(0.0, period - (loop.time() - started)))
 
 
+BACK_WITHIN_S = 3600.0  # how long a session that a listing lacks is watched for its return (`Catalog._note_back`)
+MISSED_MOST = 500  # the sessions so watched, the oldest dropped first
+
+
 class Catalog:
     """What agent-deck lists, as of the last round that read it. A round that fails changes nothing but the host's
     state: its sessions stay as the last good listing left them, so that a failed call is never taken for sessions that
@@ -350,6 +354,9 @@ class Catalog:
         self._conductors: list[str] = []  # the conductors' names, as `conductor status` last named them
         self._conductors_enabled = False  # whether it last said they are enabled; not before it has said
         self._conductors_at: float | None = None  # when `conductor status` was last read; None before it has been
+        # By host and session id: when a got listing first lacked a session that the one before held, and how many
+        # got listings have lacked it since (`_note_back`)
+        self._missed: dict[tuple[str, str], tuple[float, int]] = {}
 
     async def _call(self, args: list[str], timeout: float) -> RunResult:
         """agent-deck with `args`; in development with `launch.development_env`, so that it lists the fixture fleet."""
@@ -362,6 +369,28 @@ class Catalog:
         listed_at = now if listed else (before.listed_at if before is not None else None)
         self._hosts[host] = HostState(listed, since, listed_at)
 
+    def _note_back(self, host: str, sessions: dict[str, Session], before: dict[str, Session], now: float) -> None:
+        """Log a session of `host` that is back, in `sessions`, the listing got at `now`, after a run of got
+        listings that lacked it; `before` is the host's last good listing. One line, `catalog.session_back`, by the
+        session's id and its host, with the run's length in listings and the whole seconds from the first of them
+        to this one: the gap that C1.8's rule 9 must not take for a session that ended, counted here since nothing
+        else on hera keeps it (CC-126). A listing that was not got is never given here, so it neither counts nor
+        ends a run. A session is watched for BACK_WITHIN_S, and MISSED_MOST of them at most."""
+        for session_id in before.keys() - sessions.keys():
+            self._missed.setdefault((host, session_id), (now, 0))
+        for key in [key for key in self._missed if key[0] == host]:
+            first, listings = self._missed[key]
+            if key[1] in sessions:
+                del self._missed[key]
+                log_event("catalog.session_back", session=key[1], host=host, listings=listings,
+                          seconds=int(now - first))
+            elif now - first > BACK_WITHIN_S:
+                del self._missed[key]
+            else:
+                self._missed[key] = (first, listings + 1)
+        for old in list(self._missed)[:max(0, len(self._missed) - MISSED_MOST)]:
+            del self._missed[old]
+
     async def refresh_local(self) -> None:
         """Read `agent-deck list --json`: hera's sessions, which it lists alone (§10.7). Its state and its sessions'
         host are keyed by the literal `hera`, as every item's host for a `local/` location is (`scanstate.host_of`),
@@ -369,6 +398,7 @@ class Catalog:
         result = await self._call(["list", "--json"], LIST_TIMEOUT_S)
         sessions = _listing(result.data, HERA, None) if result.code == 0 else None
         if sessions is not None:
+            self._note_back(HERA, sessions, self._local, self._clock.now())
             self._local = sessions
         self._note(HERA, sessions is not None, self._clock.now())
 
@@ -400,11 +430,15 @@ class Catalog:
         for name, call, own in zip(names, calls, owns):
             sessions = _remote_listing(call.result(), name)
             before = self._remote.get(name, {})
+            if sessions is not None:
+                self._note_back(name, sessions, before, now)
             rows[name] = before if sessions is None else _named(sessions, _own_names(own.result()), before)
             self._note(name, sessions is not None, now)
         self._remote = rows
         for gone in self._hosts.keys() - {HERA, *names}:
             del self._hosts[gone]
+        for key in [key for key in self._missed if key[0] not in (HERA, *names)]:
+            del self._missed[key]
 
     async def refresh_conductors(self) -> None:
         """Read `agent-deck conductor status --json`: whether conductors are enabled, and their names
