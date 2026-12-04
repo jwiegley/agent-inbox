@@ -191,12 +191,16 @@ npm test                      # the whole suite, in Node
 npm test -- <path>            # one file
 ```
 
-The suite runs with four workers, by the configuration (`maxWorkers` of
-`vite.config.ts`, beside the 20 s a test may take) and by no flag. At
-Vitest's own default, a worker for each core, it starved on a loaded
-machine and failed by timeouts, one to seven a run and never the same
-tests; at four it passes whole, so `npm test` says what the code is. The
-20 s are not raised to hide a starved test: one that times out is run again
+The suite runs with eight workers, by the configuration (`maxWorkers` of
+`vite.config.ts`, beside the 20 s a test may take) and by no flag. It ran
+with four until 2026-12-04: at Vitest's own default, a worker for each
+core, it failed by timeouts on a loaded machine, one to seven a run and
+never the same tests. What starved it was the tests' own `settle`, which
+waited for the garbage collector after every signed request
+(`test/support/clock.ts`); with that gone the suite passes whole at every
+count and takes some 20 s, and eight workers take most of what more workers
+gain without taking the machine from whoever else builds on it. The 20 s
+are not raised to hide a starved test: one that times out is run again
 alone, and named with both outcomes.
 
 ### The gateway's bytes, as fixtures
