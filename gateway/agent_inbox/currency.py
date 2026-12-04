@@ -80,6 +80,7 @@ from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
 from agent_inbox.shape.fleet import halted
+from agent_inbox.shape.pages import local_only
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, newest_message, open_items, txn
 
@@ -331,13 +332,24 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     gateway cannot tell whose work an unlisted session's is: `sessions` is the listing of the caller's tick, by
     session id, and with none given the context's catalog is asked, a context with no catalog listing none. Nor is
     it given anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no
-    words. The fixed rule decides each at once."""
-    if not judged_for_asking(item) or answers_john(ctx.db, item, key, said=said if key is not None else None,
-                                                   discussions=discussions):
+    words. The fixed rule decides each at once.
+
+    Before any of that, a judged item whose newest agent turn is the director's notice that it could not verify a
+    Pi session's goal draft (`shape.pages.local_only`; John's J148 of 2026-12-04) asks nothing, whatever its
+    source and whatever the form of what stands before the director's words: the model is never asked, and the
+    notice is the reply to no message of John's. So a chat that stood on one leaves as `nothing_asked`, and no
+    reading brings it back."""
+    if not judged_for_asking(item):
         return True
-    if said is None:
+    turn = said
+    if turn is None:
         newest = newest_message(ctx.db, item["id"], "agent")
-        said = item["ask"] if newest is None else newest[1]["text"]
+        turn = item["ask"] if newest is None else newest[1]["text"]
+    if local_only(turn):
+        return False
+    if answers_john(ctx.db, item, key, said=said if key is not None else None, discussions=discussions):
+        return True
+    said = turn
     if folded_question(item) and closed_ask(said):
         return True
     fixed = needs_words(said)
