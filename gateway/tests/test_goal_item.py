@@ -189,3 +189,12 @@ def test_a_draft_proposed_again_is_another_call_and_another_item(tmp_path):
     tick(ctx, engine, T0 + 10, Reading("pending", again))
     other = "page:" + call_key(SID, again.call_id)[:32]
     assert state_of(ctx, ID)[2] == "answered_in_pane" and state_of(ctx, other) == ("open", "blocking", None)
+
+
+def test_a_goal_drafts_item_leaves_with_its_session_at_the_second_listing_that_lacks_it(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, Reading("pending", ASKS))
+    tick(ctx, engine, T0 + 10, None, sessions={})                    # ended, or killed, with its dialog open
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+    tick(ctx, engine, T0 + 20, None, sessions={})
+    assert state_of(ctx, ID) == ("resolved_elsewhere", None, "session_ended")

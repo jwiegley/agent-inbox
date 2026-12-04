@@ -358,6 +358,88 @@ def test_a_session_that_is_gone_takes_its_item_with_it_and_brings_it_back_while_
     assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == []
 
 
+# A session that ended, or was killed, with its call open (the coordinator's ruling of 2026-12-04; found on the
+# fixtures' `--end`): its item is a row that he cannot answer, and leaves at the second listing in a row that
+# lacks the session, not two minutes on.
+
+def listed_at(at, got, sessions=None, *, host="hera", session=PI):
+    """Sources at `at` whose last listing of `host` was got at `got`, None for one that was not got."""
+    sessions = {SID: session} if sessions is None else sessions
+    hosts = {"hera": HostState(True, 0.0, at), host: HostState(got is not None, 0.0, T0 if got is None else got)}
+    return FakeSources(now=at, sessions=sessions, hosts=hosts, stewards={})
+
+
+def at_listing(ctx, engine, at, got, reading=None, **more):
+    ctx.clock.t = at
+    ctx.pinative.now = {} if reading is None else {SID: (reading, at)}
+    engine.sources = listed_at(at, got, **more)
+    run(engine.tick())
+
+
+def test_an_own_calls_item_leaves_at_the_second_listing_in_a_row_that_lacks_its_session(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    at_listing(ctx, engine, T0 + 10, T0 + 10, sessions={})           # the first listing that lacks it: not yet
+    assert state_of(ctx) == ("open", "blocking", None)
+    at_listing(ctx, engine, T0 + 15, T0 + 10, sessions={})           # the same listing, read by another tick
+    assert state_of(ctx) == ("open", "blocking", None)
+    at_listing(ctx, engine, T0 + 20, T0 + 20, sessions={})           # the second, ten seconds on
+    assert state_of(ctx) == ("resolved_elsewhere", None, "session_ended")
+    assert get_item(ctx.db, ID)["reason"]["text"] == "Session ended" and T0 + 20 - (T0 + 10) < GONE_AFTER_S
+
+
+def test_a_host_whose_listing_was_not_got_keeps_the_item_however_long(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    for dt in (10, 70, 200, 900, 3600):                              # its host did not answer: that says nothing
+        at_listing(ctx, engine, T0 + dt, None, sessions={})
+        assert state_of(ctx) == ("open", "blocking", None)
+    at_listing(ctx, engine, T0 + 3610, T0 + 3610, sessions={})       # a listing got, which lacks it: the first
+    at_listing(ctx, engine, T0 + 3620, None, sessions={})            # one not got neither counts nor breaks the run
+    assert state_of(ctx) == ("open", "blocking", None)
+    at_listing(ctx, engine, T0 + 3630, T0 + 3630, sessions={})       # the second that was got
+    assert state_of(ctx)[2] == "session_ended"
+
+
+def test_a_listing_that_shows_the_session_again_starts_the_run_over(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    at_listing(ctx, engine, T0 + 10, T0 + 10, sessions={})
+    at_listing(ctx, engine, T0 + 20, T0 + 20, pending())             # listed again, its call pending still
+    at_listing(ctx, engine, T0 + 30, T0 + 30, sessions={})
+    assert state_of(ctx) == ("open", "blocking", None)               # one listing lacks it, not two in a row
+    at_listing(ctx, engine, T0 + 40, T0 + 40, sessions={})
+    assert state_of(ctx)[2] == "session_ended"
+
+
+def test_a_remote_sessions_item_leaves_at_its_hosts_second_listing_and_an_archived_one_likewise(tmp_path):
+    far = dataclasses.replace(PI, host="clio", remote="clio")
+    ctx, engine = engine_of(tmp_path)
+    at_listing(ctx, engine, T0, T0, pending(), host="clio", session=far)
+    assert state_of(ctx) == ("open", "blocking", None)
+    at_listing(ctx, engine, T0 + 60, T0 + 60, sessions={}, host="clio")
+    at_listing(ctx, engine, T0 + 65, T0 + 60, sessions={}, host="clio")
+    assert state_of(ctx) == ("open", "blocking", None)
+    at_listing(ctx, engine, T0 + 120, T0 + 120, sessions={}, host="clio")   # a remote is listed every minute
+    assert state_of(ctx)[2] == "session_ended"
+    ctx, engine = engine_of(tmp_path / "archived")
+    tick(ctx, engine, T0, pending())
+    gone = {SID: dataclasses.replace(PI, archived=True)}
+    at_listing(ctx, engine, T0 + 10, T0 + 10, sessions=gone)
+    at_listing(ctx, engine, T0 + 20, T0 + 20, sessions=gone)
+    assert state_of(ctx)[2] == "session_ended"
+
+
+def test_an_item_that_left_so_comes_back_when_its_session_is_listed_again_with_its_call_pending(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    at_listing(ctx, engine, T0 + 10, T0 + 10, sessions={})
+    at_listing(ctx, engine, T0 + 20, T0 + 20, sessions={})           # a listing that lacked a row for a moment
+    assert state_of(ctx)[2] == "session_ended"
+    at_listing(ctx, engine, T0 + 30, T0 + 30, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
 STOPPED = {SID: dataclasses.replace(PI, status="stopped")}
 RESUMED = {SID: dataclasses.replace(PI, substate="idle-at-empty-prompt")}   # at its prompt again: no box, no menu
 

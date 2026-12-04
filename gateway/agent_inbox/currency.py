@@ -19,7 +19,10 @@ other. Nothing leaves on doubt (design section 4.8):
 Rule 9, the session is gone (`_session_gone`): the item's session is absent, its host's last listing got and two
 clean listings in a row lacking it, or the listing shows it archived, stopped or queued, in each case for
 GONE_AFTER_S from the first listing that showed so, which covers a row that did not parse and a restart. A session
-in error exists. The reason is `session_ended`. An item that left so comes back when its session is listed again
+in error exists. The reason is `session_ended`. The item of a session's own call, an `ask_user` box, an
+`AskUserQuestion` dialog or a goal draft's, does not wait out GONE_AFTER_S: it leaves at the second such listing,
+ten seconds after the first on hera and a minute on a remote, since its session's end took the box with it and the
+row is one that John cannot answer; a listing that was not got still says nothing, however long. An item that left so comes back when its session is listed again
 and its source still holds its question open (`_session_back`), since a host that listed nothing for a while took
 no question away; a chat comes back as any chat does, when its agent speaks again.
 
@@ -76,6 +79,7 @@ from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.notify.policy import arrive_again, level_of
+from agent_inbox.piasks import is_native
 from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
@@ -687,7 +691,8 @@ class Currency:
     def _session_gone(self, item: dict, snap: Snapshot) -> bool:
         """Whether the session of `item` is gone (rule 9): the catalog lacks it, or lists it archived, stopped or
         queued (`shape.fleet.halted`), by a listing of its host that was got, and has shown so in two clean listings
-        or more in a row, for GONE_AFTER_S from the first of them. Each clean listing counts once, by the time it
+        or more in a row, for GONE_AFTER_S from the first of them; but for the item of a session's own call, at
+        the second of them whenever it comes. Each clean listing counts once, by the time it
         was got, however many ticks read it; a listing that was not got, and a host that no listing names, neither
         count nor break the run; and a listing that shows the session there, in any other status, `error` among
         them, starts it over. False for an item of no session, a gateway's own notice among them."""
@@ -706,7 +711,11 @@ class Currency:
         if counted != host.listed_at:
             counted, run = host.listed_at, run + 1
         self._gone[session_id] = (first, counted, run)
-        return run >= 2 and snap.now - first >= GONE_AFTER_S
+        # The item of a session's own call (C8.13, C8.14, C8.23) is a row that John cannot answer once its session
+        # has ended: it leaves at the second clean listing, and waits out no GONE_AFTER_S (the coordinator's
+        # ruling of 2026-12-04). It comes back, as every item that left so, when its session is listed again
+        # with its call pending still (`_session_back`).
+        return run >= 2 and (is_native(item) or snap.now - first >= GONE_AFTER_S)
 
     def _session_back(self, snap: Snapshot) -> list[dict]:
         """Each item that left with its session, `session_ended`, whose session a listing of its host that was got
