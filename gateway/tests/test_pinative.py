@@ -1009,7 +1009,8 @@ def test_a_batch_says_which_of_its_questions_take_several_choices():
 def test_the_result_of_a_batch_gives_each_questions_chosen_titles_in_order():
     from agent_inbox.readers.pinative import batch_result_of
     tail = lines(assistant(ask()), batch_result("call_0", (("Red",), ("Large",))), batch_result(), user("Next."))
-    assert batch_result_of(tail, "call_1") == {"answers": (("Green",), ("Small",)), "cancelled": False}
+    assert batch_result_of(tail, "call_1") == {"answers": (("Green",), ("Small",)), "typed": (None, None),
+                                               "cancelled": False}
     assert batch_result_of(tail, "call_0")["answers"] == (("Red",), ("Large",))
     assert batch_result_of(tail, "call_9") is None and batch_result_of([], "call_1") is None
     # an answer that is not a selection alone is None in its place: skipped, typed, or with a comment
@@ -1017,18 +1018,19 @@ def test_the_result_of_a_batch_gives_each_questions_chosen_titles_in_order():
     assert batch_result_of(lines(skipped), "call_1")["answers"] == (("Green",), None)
     typed = {"status": "answered", "response": {"kind": "freeform", "text": "x"}}
     noted = {"status": "answered", "response": {"kind": "selection", "selections": ["Small"], "comment": "why"}}
-    assert batch_result_of(lines(batch_result(answers=(typed, noted, "x", {"status": "answered"}))),
-                           "call_1")["answers"] == (None, None, None, None)
+    mixed = batch_result_of(lines(batch_result(answers=(typed, noted, "x", {"status": "answered"}))), "call_1")
+    assert mixed["answers"] == (None, None, None, None)
+    assert mixed["typed"] == ("x", None, None, None)                 # the typed one's words, and no other's
     many = {"status": "answered", "response": {"kind": "selection", "selections": ["a", "b"]}}
     assert batch_result_of(lines(batch_result(answers=(many,))), "call_1")["answers"] == (("a", "b"),)
     # a result that is no batch's, or whose answers are in no form, gives none; a cancel says so
-    assert batch_result_of(lines(chosen()), "call_1") == {"answers": None, "cancelled": False}
+    assert batch_result_of(lines(chosen()), "call_1") == {"answers": None, "typed": None, "cancelled": False}
     assert batch_result_of(lines(batch_result(kind="single")), "call_1")["answers"] is None
     assert batch_result_of(lines(batch_result(answers=(), cancelled=True)), "call_1") == {
-        "answers": (), "cancelled": True}
+        "answers": (), "typed": (), "cancelled": True}
     odd = entry({"role": "toolResult", "toolCallId": "call_1", "content": "x",
                  "details": {"kind": "batch", "answers": "all", "cancelled": "no"}})
-    assert batch_result_of(lines(odd), "call_1") == {"answers": None, "cancelled": None}
+    assert batch_result_of(lines(odd), "call_1") == {"answers": None, "typed": None, "cancelled": None}
 
 
 def test_a_call_says_whether_its_box_has_the_typed_answers_row():

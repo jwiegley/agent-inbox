@@ -552,10 +552,10 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
         return await nativescreen.send_choice(ctx, item, answer, session, terminal, destination)
-    if answer.get("text") is not None:  # John's own words, typed into the question's box (C8.19)
+    if answer.get("text") is not None and item["form"] is None:  # John's own words, typed into the box (C8.19)
         from agent_inbox.executors import nativetext  # which builds on this module
         return await nativetext.send_text(ctx, item, answer, session, terminal, destination)
-    if item["form"] is not None:  # a call of several questions, a question a tap (C8.18)
+    if item["form"] is not None:  # a call of several questions, a question a tap or a typed answer (C8.18)
         from agent_inbox.executors import nativeform  # which builds on this module
         return await nativeform.send_step(ctx, item, answer, session, terminal, destination)
     way = _CLAUDE if session.tool == "claude" else _PI
@@ -610,7 +610,7 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     choice = answer["choice"]
     chosen = next((option for option in item["options"] or () if option["key"] == choice), None)
     reply = item["escapes"]["reply"] or {}
-    asked = (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT and item["form"] is None
+    asked = (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT
              if answer.get("text") is not None  # a typed answer goes by the item's Reply (C8.19), and by no option
              else chosen is not None and chosen["enabled"] and len(choice) == 1 and choice in DIGITS)
     if (not item["id"].startswith("page:") or item["native"].get("tool_use_id") is None

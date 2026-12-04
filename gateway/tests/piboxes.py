@@ -140,13 +140,18 @@ def batch_review(questions, answered, answers, *, width=80):
 EDITOR_KEYS = "enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel"
 
 
-def editor(question, text="", *, width=80, title="ask_user"):
+# A batch's page puts its own hint before every mode's keys (`setBatchChrome`, `updateHelpText`).
+BATCH_EDITOR_KEYS = "tab/shift+tab questions \u2022 " + EDITOR_KEYS
+
+
+def editor(question, text="", *, width=80, title="ask_user", keys=EDITOR_KEYS):
     """The lines of the box while the editor of a typed answer is open: the question, `Custom response`, and
-    between two rules the words typed, wrapped at the box's width."""
+    between two rules the words typed, wrapped at the box's width; `title` and `keys` are a batch's page's own
+    where it is one (`batch_title`, BATCH_EDITOR_KEYS)."""
     inner = width - 4
     body = [*(" " + line for line in wrapped(question, inner - 2)), "", " Custom response", "", RULE * inner,
             *(wrapped(text, inner) if text else [""]), RULE * inner, "",
-            *(" " + line for line in wrapped(EDITOR_KEYS, inner - 2))]
+            *(" " + line for line in wrapped(keys, inner - 2))]
     label, tag = f" {title} ", f" v{VERSION} "
     top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
     bottom = f"\u2570{RULE * max(0, width - 2 - len(tag) - 1)}{tag}{RULE}\u256f"

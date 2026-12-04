@@ -201,6 +201,9 @@ def on_freeform(box: Box) -> bool:
 
 EDITOR = "Custom response"
 EDITOR_KEYS = "enter submit \u2022 "
+# A batch's page puts its own hint before the keys of every mode (`setBatchChrome`, `updateHelpText`), the
+# editor's among them: as a real capture of a page shows it before the list's keys (`fixtures/pi_batch.json`).
+BATCH_EDITOR_KEYS = "tab/shift+tab questions \u2022 " + EDITOR_KEYS
 _EDITOR_RULE = re.compile(r"\u2500{8,}")
 
 
@@ -220,8 +223,13 @@ def read_editor(screen: list[str]) -> Editor | None:
     if not tops:
         return None
     body = _framed(screen[tops[-1] + 1:])
-    if body is None:
-        return None
+    return None if body is None else _editor(body, EDITOR_KEYS, 3)
+
+
+def _editor(body: list[str], keys: str, most: int) -> Editor | None:
+    """The editor of a typed answer that a frame's `body` holds (`read_editor`), its line of keys beginning
+    with `keys`, on `most` lines at the most, since a narrow box wraps it, and a batch's, the longer, sooner: a
+    box of one question's own, or a batch's page's; None where it is none."""
     lines = [line.rstrip() for line in body]
     titles = [index for index, line in enumerate(lines) if line == " " + EDITOR]
     rules = [index for index, line in enumerate(lines) if _EDITOR_RULE.fullmatch(line)]
@@ -229,8 +237,8 @@ def read_editor(screen: list[str]) -> Editor | None:
         return None
     title, (first, second) = titles[0], rules
     under = [line for line in lines[second + 1:] if line]  # the line of keys, which a narrow box wraps onto more
-    if first != title + 2 or lines[title + 1] or not under or not under[0].lstrip().startswith(EDITOR_KEYS) \
-            or lines[second + 1] or len(under) > 3:
+    if first != title + 2 or lines[title + 1] or not under \
+            or not squeezed("".join(under)).startswith(squeezed(keys)) or lines[second + 1] or len(under) > most:
         return None
     return Editor(squeezed("".join(lines[:title])), squeezed("".join(lines[first + 1:second])))
 
@@ -255,11 +263,13 @@ class Batch:
     page is shown, from 0, with `box`, that page's box, None where it cannot be read as a single-select one; or,
     `page` None, the review: `review`, each question's number, its words and its answer's, squeezed, None for a
     review that cannot be read, that shows a question unanswered, or whose line of keys is not the one of a
-    review with every question answered."""
+    review with every question answered. `editor` is the editor of a typed answer where the page shown stands
+    in it (C8.19; a page is the box of one question, and has its modes), with no `box` then."""
     answered: tuple[bool, ...]
     page: int | None
     box: Box | None
     review: tuple[tuple[int, str, str], ...] | None
+    editor: Editor | None = None
 
 
 def read_batch(screen: list[str]) -> Batch | None:
@@ -284,13 +294,16 @@ def read_batch(screen: list[str]) -> Batch | None:
     answered = tuple(mark[3] is not None for mark in marks)
     if on_review:
         return Batch(answered, None, None, _review(body))
-    return Batch(answered, shown[0], _box(body), None)
+    box = _box(body)
+    return Batch(answered, shown[0], box, None, None if box is not None else _editor(body, BATCH_EDITOR_KEYS, 4))
 
 
 def _review(body: list[str]) -> tuple[tuple[int, str, str], ...] | None:
     """The review's questions with their answers, from the frame's body: the line `Review answers`, any heading,
     a blank line, each question on a line of its own with any later lines of it and its answer under it, a blank
-    line, and the line of keys of a review with every question answered. None for anything else."""
+    line, and the line of keys of a review with every question answered. None for anything else. An answer long
+    enough to wrap, as words of John's own may be, has its later lines under its first, whatever stands before
+    their words: they are the lines after an answer that begin no question."""
     lines = [line.rstrip() for line in body]
     if not lines or lines[0] != REVIEW or "" not in lines:
         return None
@@ -307,6 +320,8 @@ def _review(body: list[str]) -> tuple[tuple[int, str, str], ...] | None:
             found[-1][2] = squeezed(given[1])
         elif found and not found[-1][2] and not line.startswith(" "):
             found[-1][1] += squeezed(line)  # the question's later line
+        elif found and found[-1][2]:
+            found[-1][2] += squeezed(line)  # the answer's later line
         else:
             return None
     else:
@@ -316,20 +331,28 @@ def _review(body: list[str]) -> tuple[tuple[int, str, str], ...] | None:
     return tuple((number, asked, answer) for number, asked, answer in found)
 
 
-def reviewed(batch: Batch, questions: tuple) -> tuple[str, ...] | None:
+def reviewed(batch: Batch, questions: tuple, typed: tuple = ()) -> tuple[str, ...] | None:
     """The answers that the batch's review shows, the title of an option of each of the call's `questions`
     (`Asked.batch`) in their order; None where the screen shows no review that can be read, where its questions
     are not the call's, each under its number by its opening words, or where an answer is not the title of
-    exactly one of its question's options, as a typed answer and an answer with a comment are not."""
+    exactly one of its question's options, as a typed answer and an answer with a comment are not. But where
+    `typed` gives words for a question, the ones that the gateway itself typed as its answer (C8.19), and the
+    review shows exactly those, the answer is those words."""
     if batch.review is None or len(batch.review) != len(questions) or len(batch.answered) != len(questions):
         return None
     answers = []
     for index, ((number, asked, answer), (question, _, options)) in enumerate(zip(batch.review, questions), 1):
         words = squeezed(question or "")
-        titles = [title for title, _ in options if squeezed(title) == answer]
-        if number != index or not words or not asked.startswith(words[:OPENING_MOST]) or len(titles) != 1:
+        if number != index or not words or not asked.startswith(words[:OPENING_MOST]):
             return None
-        answers.append(titles[0])
+        own = typed[index - 1] if index <= len(typed) else None
+        titles = [title for title, _ in options if squeezed(title) == answer]
+        if own is not None and squeezed(own) == answer:
+            answers.append(own)
+        elif len(titles) == 1:
+            answers.append(titles[0])
+        else:
+            return None
     return tuple(answers)
 
 

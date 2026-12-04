@@ -18,7 +18,8 @@ after the ninth is disabled alone, since the box takes a digit for the first nin
 questions is answered a question at a time, as a form (`as_form`, `shape_form`; C8.18). The typed answer is never the
 inbox's choice: the item's Chat is present and disabled, and says so, and so is its Reply, but where the box has the
 row of a typed answer and the inbox answers the call: there the Reply is enabled, via `native-text`, and the gateway
-types John's own words into the box (C8.19).
+types John's own words into the box (C8.19). A form's step is such a box where that question's own page or tab has
+the row, and its Reply is enabled so too; its review takes no words.
 
 Every text is the session's, so each is cleaned as pane text is, its escape sequences stripped and then C0.4's
 sanitizing; and the item is Positron's as its session is (`is_positron`), its words then withheld wherever it is
@@ -173,8 +174,11 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     if asked.batch and as_form(asked):
         heading = "\n\n".join(filter(None, (_served(asked.question), _served(asked.context)))) or None
         steps = [(_served(question), _served(context), _titled(options)) for question, context, options in asked.batch]
+        # A page is the box of one question, with the row of a typed answer unless its entry allows none (C8.19).
+        typed = asked.batch_freeform if len(asked.batch_freeform) == len(asked.batch) else ()
         return shape_form(session, asked.call_id, asked.asked_at, heading, steps, progress,
-                          positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked))
+                          positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked),
+                          typed=typed)
     if asked.batch:
         ask = _served(asked.question) or _served(asked.batch[0][0])
         context, titled = "\n\n".join(filter(None, (_served(asked.context), _batch(asked)))), []
@@ -207,7 +211,8 @@ def _listing(questions: list[str | None], progress: Progress) -> str:
 
 def shape_form(session: Session, call_id: str, asked_at: float | None, heading: str | None,
                steps: list[tuple[str | None, str | None, list[tuple[str, str | None]]]], progress: Progress | None,
-               *, positron_hosts: tuple[str, ...], first_seen: float, needs: str | None) -> dict:
+               *, positron_hosts: tuple[str, ...], first_seen: float, needs: str | None,
+               typed: tuple[bool, ...] = ()) -> dict:
     """The item of a call of several questions that the inbox answers a question at a time, whichever tool's
     (`shape_native`; C8.18): C1.2's Form, at the step that `progress` says, the first where it says none or is
     not of as many questions (`formsteps.fit`). `steps` are the call's questions, each its words, its own
@@ -215,13 +220,17 @@ def shape_form(session: Session, call_id: str, asked_at: float | None, heading: 
     question's; at the last, the review, its ask is REVIEW_ASK and its one option SUBMIT_ANSWERS. Its context is
     `heading`, the call's own words over them all, then the step's own context, then every question with the
     answer chosen so far (`_listing`). `form` is `{step, steps, review}`, the steps one more than the questions,
-    and `native.question_index` the step from 0, as a card's of a form has them."""
+    and `native.question_index` the step from 0, as a card's of a form has them. `typed` says of each question
+    whether its own page or tab has the row of a typed answer: at such a question's step the item's Reply is
+    enabled, via NATIVE_TEXT, as a box of one question's is (C8.19); at any other, and at the review, it is not.
+    An answer that he typed stands in the list of questions as an option's label does."""
     progress = fit(progress, len(steps))
     review = progress.step > len(steps)
     ask, own, titled = (REVIEW_ASK, None, [(SUBMIT_ANSWERS, None)]) if review else steps[progress.step - 1]
     context = "\n\n".join(filter(None, (heading, own, _listing([step[0] for step in steps], progress))))
     item = shape_native(session, call_id, asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=needs)
+                        first_seen=first_seen, needs=needs,
+                        typed=not review and len(typed) == len(steps) and typed[progress.step - 1])
     item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review}
     item["native"]["question_index"] = progress.step - 1
     return item

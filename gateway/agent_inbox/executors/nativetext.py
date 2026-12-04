@@ -39,6 +39,10 @@ steps are the native executor's (`executors.native`), with these for the text:
 Escape is never sent, so a pi-ask-user editor that a stopped Reply left open stays open, empty: the next Reply
 uses it, and an option tapped meanwhile is told that the question is not on the screen. The audit's records are
 the native executor's, with the count of characters typed and of Backspaces sent, and never a word of the text.
+
+A question of a call of several takes his words by the same steps, read on its own tab or page, and the dialog
+then goes on to its next question (`executors.nativeform`, "A typed answer on a step"; C8.18): `_typed` and
+`_erased` here are what it types and takes out with.
 """
 import asyncio
 import dataclasses
