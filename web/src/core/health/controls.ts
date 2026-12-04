@@ -4,7 +4,8 @@
 // what only memory holds, a Positron draft or a personal item's kept letter
 // sheet (ReloadAsked, reloadQuestion), which Settings' Reload asks too; whether an
 // update is ready (updateIsReady); where `Review router` stands
-// (reviewPlace); and which row's value is a commit (isCommit). The
+// (reviewPlace); which row's value is a commit (isCommit); and which
+// section names sessions (namesSessions). The
 // components draw these and decide nothing.
 //
 // Two controls here come under John's pointer without a press of his on
@@ -41,6 +42,21 @@ export function reviewPlace(sections: readonly HealthSection[]): string | null {
 // the gateway's own and the router copy's.
 export function isCommit(row: HealthRow): boolean {
   return row.key === "commit";
+}
+
+// The key of the section of the sessions whose own questions hera cannot read (screen.ts).
+const UNREAD = "unread_sessions";
+
+// Whether `section` names sessions: the one of those whose own questions
+// hera cannot read. Two things follow, and the screen does both. While such
+// a section stands the screen is a view of the fleet, as a pane is, so that
+// the snapshot is read and each session stands under its title and not
+// under an id, which tells John nothing (his J99): in an opening that never
+// showed the Fleet, and again after each purge. And each row's label there
+// is a name that comes in an id's place while John reads, so it is drawn on
+// one line and cut, and the row is as tall under either.
+export function namesSessions(section: HealthSection): boolean {
+  return section.key === UNREAD;
 }
 
 // Whether two lists name the same alarms in the same order.

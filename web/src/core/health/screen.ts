@@ -18,7 +18,9 @@
 // One section is not a block of rows as served: the sessions whose own
 // questions hera cannot read (C10.1 `unread_sessions`), which stands only
 // while the list names one. Each is named by its title where the page's
-// copy of the fleet knows it, and why is said in plain words, the lines'
+// copy of the fleet knows it, which the screen sees to: while the block
+// stands it is a view of the fleet (controls.ts's `namesSessions`), so the
+// snapshot is read as for any other. Why is said in plain words, the lines'
 // own, since her cause is a code. It is Health's alone: no row of the
 // Inbox, no alarm and no count comes of it, and it offers nothing to press.
 // It is the last section, though the snapshot lists it after the sources:
@@ -131,12 +133,15 @@ function unreadSection(unread: readonly UnreadSession[], titleOf: (sessionId: st
 }
 
 // The title Health names a session by, of the session as the page's copy of
-// the fleet lists it: its title as served; null, and Health then names it
-// by its id, for a session the fleet does not list, one with no title, and
-// a Positron session, whose title is Positron text (C1.6) and is shown only
-// by the screens that keep that rule.
-export function sessionTitle(session: Pick<FleetSession, "title" | "positron"> | null): string | null {
-  return session === null || session.positron || session.title === null || session.title === "" ? null : session.title;
+// the fleet lists it: its title as the Fleet's own row has it, a Positron
+// session's whole (C1.6); null, and Health then names it by its id, for a
+// session the fleet does not list and for one with no title. A Positron
+// title is read of the fleet's model in memory at each drawing and drawn in
+// the screen's content alone, as the Fleet's row and a detail's heading
+// draw it: it goes to no title, no URL, no entry's state and no store, and
+// it goes from the screen when the purge empties that model.
+export function sessionTitle(session: Pick<FleetSession, "title"> | null): string | null {
+  return session === null || session.title === null || session.title === "" ? null : session.title;
 }
 
 // Whether answers can be carried out: `enabled`, the kill switch, the

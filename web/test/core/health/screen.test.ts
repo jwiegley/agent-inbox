@@ -22,6 +22,7 @@ import type { Connection, SyncState } from "../../../src/core/net/sync";
 import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
 import type { DeviceAlarm } from "../../../src/core/security/alarms";
 import { freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
+import type { FleetSession } from "../../../src/core/wire/fleet";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
 import { parseJson } from "../../../src/core/wire/json";
@@ -491,11 +492,13 @@ describe("the sessions whose questions hera cannot read", () => {
     expect([withIt.freshness, withIt.alarms, withIt.unreadable, withIt.asOf]).toEqual([without.freshness, without.alarms, without.unreadable, without.asOf]);
   });
 
-  it("nameASessionByItsTitleOnlyWhereThatIsNoPositronText", () => {
-    expect(sessionTitle({ title: "mail-dev", positron: false })).toBe("mail-dev");
-    // A Positron session's title is Positron text (C1.6): Health names it by its id. So it does one with no title, and one the fleet does not list.
-    expect([sessionTitle({ title: "pos-train", positron: true }), sessionTitle({ title: null, positron: false }), sessionTitle({ title: "", positron: false }), sessionTitle(null)])
-      .toEqual([null, null, null, null]);
+  it("nameASessionByItsTitleAsTheFleetsRowHasIt", () => {
+    expect(sessionTitle({ title: "mail-dev" })).toBe("mail-dev");
+    // A Positron session's title is drawn whole, as the Fleet's own row draws it (C1.6): the screen is a view of the fleet while it names sessions.
+    const positron: Pick<FleetSession, "title" | "positron"> = { title: "pos-train", positron: true };
+    expect(sessionTitle(positron)).toBe("pos-train");
+    // One with no title, and one the fleet does not list, is named by its id.
+    expect([sessionTitle({ title: null }), sessionTitle({ title: "" }), sessionTitle(null)]).toEqual([null, null, null]);
   });
 
   it("sayEachCauseInPlainWords", () => {

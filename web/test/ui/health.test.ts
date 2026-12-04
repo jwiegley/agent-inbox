@@ -274,6 +274,10 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(withId(block, "health-row").map((row) => [row.props["data-row"], ids([row]), textOf(byTestId([row], "health-label")), textOf(byTestId([row], "health-value"))])).toEqual([
       ["unread:clio:1f2a3b4c-1793950000", ["health-row", "health-label", "health-value"], "mail-dev", "clio \u00B7 its host did not answer \u00B7 since 13:02"],
       ["unread:hera:9b8a7c6d-1794005000", ["health-row", "health-label", "health-value"], "9b8a7c6d-1794005000", "hera \u00B7 hera finds no record of its conversation \u00B7 since 14:19"]]);
+    // A session's name is a label on one line, which the sheet cuts: there, and in no other section.
+    expect(all(nodes, (el) => typeof el.props.class === "string" && el.props.class.split(" ").includes("health-name")).map((el) => [el.props.class, el.props["data-testid"], textOf(el)]))
+      .toEqual([["field-label health-name", "health-label", "mail-dev"], ["field-label health-name", "health-label", "9b8a7c6d-1794005000"]]);
+    expect(new Set(all(nodes, (el) => el.props["data-testid"] === "health-label" && !all([block], (inside) => inside === el).length).map((el) => el.props.class))).toEqual(new Set(["field-label"]));
     // Nothing of the block takes a press, and the one button among the sections is where it was: in the router copy's.
     expect(all([block], (el) => el.tag === "button" || el.tag === "a" || el.props.onClick !== undefined)).toEqual([]);
     expect(sections.filter((section) => withId(section, "review-open").length > 0).map((section) => section.props["data-section"])).toEqual(["router"]);
@@ -542,9 +546,13 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
 
   it("theScreenIsOneColumnOfReadingWhoseLongWordsBreak", () => {
     expectDecls(sheet, ".health", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--measure)", "overflow-wrap": "anywhere" });
-    // The line whole: nothing of the sheet holds it, or anything of the screen, to one line or cuts it.
-    for (const rule of rules(sheet))
+    // The line whole: nothing of the sheet holds it, or anything of the screen, to one line or cuts it; but for a session's name as a row's label (the lead's
+    // ruling of 2026-12-04), which comes in its id's place while John reads and may make its row no taller: one line, cut with an ellipsis, at every width.
+    const NAME = ".health-name";
+    for (const rule of rules(sheet).filter((one) => one.selector !== NAME))
       for (const property of ["white-space", "text-overflow", "overflow", "-webkit-line-clamp"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+    expect(rules(sheet).filter((one) => one.selector === NAME).map((one) => [one.media, one.decls])).toEqual([[null, { "min-width": "0", "white-space": "nowrap", "overflow": "hidden",
+      "text-overflow": "ellipsis" }]]);
   });
 
   it("theSheetHoldsLayoutAloneAndTheLookIsTheBases", () => {
@@ -555,7 +563,8 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
     const drawn = ["src/ui/health/HealthScreen.tsx", "src/ui/health/Alarms.tsx"].map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(health[\w-]*)/g)].map((match) => match[1]!)))].sort();
-    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-freshness", "health-head", "health-note", "health-reload", "health-row", "health-value"]);
+    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-freshness", "health-head", "health-name", "health-note", "health-reload", "health-row",
+      "health-value"]);
     for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
     // The commit's face is the base's class, not a face named here.
     expect(decl(sheet, ".health-value", "font-family")).toBeNull();
@@ -572,9 +581,15 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect(screen).toContain("const TICK_MS = 1_000;");
     expect(screen).toMatch(/const tick = window\.setInterval\(\(\) => \{\n\s+at\.value = now\(\);\n\s+\}, TICK_MS\);\n\s+return \(\) => window\.clearInterval\(tick\);/);
     expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, acknowledged: signalOf\(app\.acknowledgedAlarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+unreadable: signalOf\(app\.unreadable\)\.value, titleOf: \(sessionId\) => sessionTitle\(fleet === null \? null : fleet\.session\(sessionId\)\),\n\s+\}\);/);
-    // A session hera cannot read is named by its title where the page's copy of the fleet lists it: read at each drawing, which a change of the fleet makes, and never asked for here.
+    // A session hera cannot read is named by its title where the page's copy of the fleet lists it: read at each drawing, which a change of the fleet makes.
     expect(screen).toContain("const fleet = session === null ? null : session.fleet;\n  if (fleet !== null) void signalOf(fleet.state).value;");
-    // It asks hera nothing, and reads no item.
+    // While the screen names such sessions, and at no other time, it is a view of the fleet, the Fleet's own, so that the fleet's model reads the snapshot (C2.4):
+    // taken when the block comes and given back when it goes or the screen does, once each. FleetModel's own cases hold what a view shown and hidden reads.
+    expect(screen).toContain('const THE_FLEET: FleetShown = { type: "fleet" };');
+    expect(screen).toContain("  const named = view.sections.some(namesSessions);\n  useEffect(() => {\n    if (fleet === null || !named) return undefined;\n"
+      + "    void fleet.show(THE_FLEET).catch((error: unknown) => session?.fault(error));\n    return () => fleet.hide(THE_FLEET);\n  }, [fleet, named, session]);");
+    expect([screen.match(/fleet\.show\(/g), screen.match(/fleet\.hide\(/g)].map((found) => found?.length)).toEqual([1, 1]);
+    // It makes no call of its own, and reads no item.
     expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\./);
   });
 

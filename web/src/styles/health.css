@@ -90,6 +90,17 @@
   margin-top: var(--s-2);
 }
 
+/* A session's name as a row's label: one line, cut with an ellipsis. It is
+   the one thing of the screen that is cut. The name comes in the place of
+   the session's id while John reads, once the fleet's snapshot is read, and
+   a name that wrapped would make its row taller under his eyes. */
+.health-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* `Review router`: at the start of its own line, in the router copy's
    section and alone where the snapshot has none. */
 .health-acts {
