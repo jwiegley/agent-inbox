@@ -359,6 +359,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:  # a source of its own: its failure stops no other's registration
             log_event("engine.native_failed", error=type(error).__name__.lower())
         self._note_questions(snap)
+        try:
+            self._note_boxes(snap)
+        except Exception as error:  # Health's word of a box: its failure stops nothing of the tick
+            log_event("engine.boxes_failed", error=type(error).__name__.lower())
         self._observe_steward_lines(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)

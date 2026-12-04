@@ -40,7 +40,11 @@ that a discussion binds and the chat whose newest agent message is a prose quest
 the engine folded into it (`judged_for_asking`): the scanner's pages were most of what J93 calls useless, a
 session's status lines among them. Such a page is shown as well where it ends in a yes or no, a request for a
 go-ahead, a choice or a question's box (`asksrule.closed_ask`): the scanner pages what no card and no discussion
-carries, so its session's chat is the one place where such a question can reach him, and he wants to see those. A
+carries, so its session's chat is the one place where such a question can reach him, and he wants to see those.
+But a page under the scanner's own note of a box or a form, `(... box: answer in the session.)`, asks nothing by
+this rule, whatever it reads (BOX_NOTED; J123, J99, J148; the coordinator's ruling of 2026-12-04): the note says
+that only the session's terminal answers it, so its chat's row had no button and was his only to mark. Its
+session is said to wait in Health instead (`Currency._note_boxes`; C10.1's `dialog_unread`). A
 declared chat is not judged: what a session declared, it asks. Nor is a chat of the direct route's own, which
 holds John's own conversation with a session and comes back with any reply to an ask of his. And no chat is judged
 while its newest agent turn is the reply to a message that John himself sent from the app (`answers_john`; the
@@ -315,6 +319,7 @@ def johns_write(op: str, message_id: str | None) -> bool:
 # own; a page's closed ask, by its form (`asksrule.CLOSED_CLAUSES`); the fixed rule's reading for the words that a
 # turn needs (`asksrule.WORDS_CLAUSES`: `open_question` asks, each other names the clause that the turn failed);
 # and the model's reading, yes, no, or still to come.
+BOX_NOTED = "page_box_note"  # the closed clause of a page under the scanner's note of a box or a form
 CLAUSES: tuple[str, ...] = ("not_judged", "local_only", "reply_to_john", *CLOSED_CLAUSES, *WORDS_CLAUSES,
                             "model_yes", "model_no", "model_pending")
 DECIDED_MOST = 2000  # the items whose last logged clause is remembered (`asks`), the oldest forgotten first
@@ -354,7 +359,9 @@ def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None
     it, and `discussions`, the tick's, for a shown row's own words), which is shown whatever it asks and is never
     given to the model. So is a page of the scanner's (`folded_question`) that ends in a yes or no, a request for
     a go-ahead, a choice or a question's box (`asksrule.closed_ask`): no card and no discussion carries what the
-    scanner pages, and the form of such a question is read here, with no model. For any other judged item, the
+    scanner pages, and the form of such a question is read here, with no model. But a page under the scanner's
+    own note of a box or a form asks nothing, False under the clause `page_box_note`, whatever else it reads:
+    only the session's terminal answers it (the module's rule 11). For any other judged item, the
     fixed rule's reading of its newest agent turn (`asksrule.needs_words`), unless the context has the model's
     reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the model's verdict
     for that turn where its number is kept (`asksmodel.AsksReader.verdict`); the fixed rule's for a turn that is
@@ -387,6 +394,8 @@ def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None
         return True, "reply_to_john"
     said = turn
     closed = closed_clause(said) if folded_question(item) else None
+    if closed == BOX_NOTED:  # the scanner's own note of a box: only the session's terminal answers it (J123)
+        return False, closed
     if closed is not None:
         return True, closed
     words = words_clause(said)
@@ -421,6 +430,8 @@ class Currency:
         self._questions_now: frozenset[str] = frozenset()  # the sessions with a question in the stream, this tick
         self._question_seen: dict[str, float] = {}  # by session id: the last tick at which one of its questions stood
         self._questions_since: float | None = None  # the first tick that looked: nothing is known of before it
+        # by session id, the page's key and place of the box that it is said to wait at (`_note_boxes`)
+        self._boxes_noted: dict[str, tuple[str, str]] = {}
 
     def _note_questions(self, snap: Snapshot) -> None:
         """Note, once a tick and before the chats are registered, the sessions that have a question standing: a
@@ -437,6 +448,56 @@ class Currency:
             self._question_seen[session_id] = snap.now
         self._question_seen = {session_id: at for session_id, at in self._question_seen.items()
                                if snap.now - at < 10 * QUESTION_QUIET_S}
+
+    def _note_boxes(self, snap: Snapshot) -> None:
+        """Note, once a tick and after the pages and the sessions' own calls are registered, the sessions that
+        wait at a box which no item carries (`Context.boxes_unread`; C10.1's `dialog_unread`, the coordinator's
+        ruling of 2026-12-04 on J123): a listed session of which the scanner's latest pass pages a question
+        under its own note of a box or a form (`pages.box_noted`), that page the newest agent message of the
+        session's chat, as the fold left it. Such a page makes no row (`asks_by`), so this is where the session
+        is said to wait.
+
+        A session is in at the first tick that finds it so, and that tick's time is kept. It is out when a pass
+        reads the page's place cleanly and lists the page no more, when another page takes its place, which
+        begins its own count, when a question of the session stands, a call's own item or a card, or a reading
+        shows a call of it pending, and when the catalog lists the session no more. A pass that lists no page
+        there because it could not read the place takes nothing out, nor does a tick with no pass to read.
+
+        The log has one line for each such box, `chat.box_unread`: the chat's id, the reader's reading of the
+        session then, a code of `piasks.CARD_WHY` as `card.unclaimed` has it, and the note's own word, `box` or
+        `form`; no word of the page. By it the boxes that no item carried are counted by why none did."""
+        from agent_inbox.shape.pages import box_noted  # which imports the fixed rule's module, as this one does
+        from agent_inbox.withdrawal import _as_served  # which imports this module
+        waits = self.ctx.boxes_unread
+        p = None if snap.state is None else snap.state.pass_result
+        pending = getattr(self, "_pending", None)  # the engine's other mixin's (`piasks.NativeAsks`)
+
+        def asked(session_id: str) -> bool:
+            return session_id in self._questions_now or (pending is not None and pending(session_id) is not None)
+        found: dict[str, tuple[str, str, str]] = {}  # by session id: the page's key, its place and its note
+        for page in () if p is None else p.pages:
+            note = box_noted(page)
+            if note is None or page.owner not in snap.sessions or asked(page.owner):
+                continue
+            chat = get_item(self.ctx.db, f"chat:{page.owner}")  # which holds a card's page and a discussion's never
+            if chat is not None and folded_question(chat) and chat["native"].get("dedupe_key") == page.key:
+                found[page.owner] = (page.key, chat["native"]["location"], note)
+        for session_id in list(waits):
+            key, location = self._boxes_noted[session_id]
+            # no pass to read, or one that listed no page there because it could not read the place: nothing is known
+            unread = p is None or not location_clean(_as_served(p), location)
+            if (session_id not in snap.sessions or asked(session_id)
+                    or not (unread or found.get(session_id, (None,))[0] == key)):
+                del waits[session_id], self._boxes_noted[session_id]
+        for session_id, (key, location, note) in found.items():
+            if session_id in waits:
+                continue
+            session = snap.sessions[session_id]
+            waits[session_id] = (snap.now, session.host)
+            self._boxes_noted[session_id] = (key, location)
+            why = getattr(self, "_unclaimed", None)
+            log_event("chat.box_unread", item=f"chat:{session_id}", note=note,
+                      why="not_read" if why is None else why({}, session, p.started_at, snap))
 
     def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):

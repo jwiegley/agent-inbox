@@ -59,7 +59,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES
 from agent_inbox.pairing import roster
 from agent_inbox.readers.catalog import HostState
-from agent_inbox.readers.pinative import UNREAD_AFTER_S
+from agent_inbox.readers.pinative import DIALOG_UNREAD, UNREAD_AFTER_S
 from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
@@ -468,14 +468,22 @@ def _hosts(hosts: dict[str, HostState], counts: dict[str, tuple[int, int]]) -> l
             for host, state in hosts.items()]
 
 
-def _unread_sessions(reader: object | None, now: float) -> list[dict]:
+def _unread_sessions(reader: object | None, now: float, boxes: dict[str, tuple[float, str]] | None = None) -> list[dict]:
     """C10.1's `unread_sessions`: the listed Pi sessions whose own record the reader of them cannot read, as it
     says them at `now` (`readers.pinative.PiNative.unread_sessions`), each `since` as a timestamp; none with no
     reader. It is said here and is no notice: a session that never had a turn is one of them, and would page for
-    nothing."""
-    if reader is None:
-        return []
-    return [{**one, "since": ts(one["since"])} for one in reader.unread_sessions(now)]
+    nothing.
+
+    And, with or without a reader, each session of `boxes`: one that waits at a box or a form which the scanner
+    noted under its page and which no item carries (`Context.boxes_unread`, the engine's;
+    `currency.Currency._note_boxes`), under the cause `dialog_unread`, since the tick that first saw it. A
+    session that the reader names already is named once, by the reader's own cause. The longest unread first,
+    and then by id."""
+    unread = [] if reader is None else list(reader.unread_sessions(now))
+    named = {one["session_id"] for one in unread}
+    unread += [{"session_id": session_id, "host": host, "cause": DIALOG_UNREAD, "since": since}
+               for session_id, (since, host) in (boxes or {}).items() if session_id not in named]
+    return [{**one, "since": ts(one["since"])} for one in sorted(unread, key=lambda one: (one["since"], one["session_id"]))]
 
 
 def _stewards_source(stewards: dict[str, StewardFiles]) -> str:
@@ -651,7 +659,7 @@ class Health:
                         "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
                         "stewards": read.get("stewards", _NOT_READ),
                         **_fleet_sources(self.ctx.fleet, now)},
-            "unread_sessions": _unread_sessions(self.ctx.pinative, now),
+            "unread_sessions": _unread_sessions(self.ctx.pinative, now, self.ctx.boxes_unread),
             "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
