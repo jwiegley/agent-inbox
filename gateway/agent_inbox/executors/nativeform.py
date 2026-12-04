@@ -39,23 +39,54 @@ Enter on a Pi review that would submit with a question skipped. A dialog half an
 would be at the terminal: the session waits on it.
 
 The audit's records are the native executor's own, `native-answer`, with the step answered (`step`).
+
+**A typed answer on a step** (John's words of 2026-12-03: "there's no way for me to respond by providing a more
+free-form answer"; C8.19). A question's step takes his own words where that question's own dialog has the row of
+a typed answer: a tab of Claude Code's dialog whose options have no previews, which is the dialog of one question
+with `Type something.` after its last option; and a page of pi-ask-user's batch whose entry does not say
+`allowFreeform` false, which is the box of one question (its `AskComponent`) with `Type something.` as its list's
+last row. The item's Reply is enabled there, via `native-text`, and its text comes here in the answer. Steps 1
+to 3 are as above. Then, in place of the pointer's walk to an option, the text's own steps, each as
+`executors.nativetext` has it for a dialog of one question, read on the tab or the page:
+
+- the row is reached by keys that record nothing, and seen: Down, a row a key, in the tab; in the page the
+  pointer on option 1 by its digit, one Up to the list's last row, and Enter there, which opens the page's
+  editor, seen open and empty. A row or an editor that holds words already gets no key (`typed_into`); an editor
+  that stands open and empty is used as it is;
+- the text is typed as one literal argument and must be seen there exactly; what is not seen as typed is taken
+  out again and never entered (`draft_mismatch`, or `text_left`);
+- the record is read again; then Enter, which records the words as that question's answer and shows the next
+  question or the review, and submits nothing. The proof is the screen's, as for an option: the question's tab or
+  mark ticked, and another step shown. Then `chosen`, the item back `open` at that step.
+
+What was typed is kept with the step (`formsteps.Progress.typed`), so that the review is read with it: a review
+that shows exactly those words for that question is the one the item shows, and any other words there, typed at
+the terminal, leave it to the terminal as before. The record confirms the submit with the words: Claude Code's
+`answers` gives the question the text, as it gives an option's label; pi-ask-user's entry is `answered` by a
+response of the kind `freeform` with the text. Pi's part rests on its source as read (0.17.2: `BatchAskComponent`,
+`AskComponent.showFreeformMode`, `handleEditorSubmit`, `updateHelpText`) and on the captures of a page and of the
+editor; Claude Code's on the captures of a tab and of the typed row of a dialog of one question, and on real
+records of calls of several questions that give one of them words that are no option's. No capture holds a tab's
+typed row being entered: what the screen then shows is what proves it, and anything else is `uncertain`.
 """
 import asyncio
 import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from agent_inbox import piasks
 from agent_inbox.context import Context
-from agent_inbox.executors import claudebox, native, pibox
+from agent_inbox.executors import claudebox, native, nativetext, pibox
 from agent_inbox.executors.native import (_CHOSEN, _GONE, _NOT_SENT, _UNCERTAIN, ARROWS_MOST, LOOKS_MOST, Terminal,
                                           _Stop, box_on, read_now)
+from agent_inbox.executors.pibox import squeezed
 from agent_inbox.logrule import log_event
-from agent_inbox.formsteps import Progress, fit, read_forms
+from agent_inbox.formsteps import Progress, fit, read_forms, typed_of
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.shape import claudeask, piask
-from agent_inbox.shape.piask import native_id
+from agent_inbox.shape.piask import NATIVE_TEXT, native_id
 
 
 @dataclass(frozen=True)
@@ -64,8 +95,10 @@ class Seen:
     or its title's mark says; `at`, the question whose tab or page is shown, from 0, None for the review and for
     what cannot be told; `box`, that question's box; `unfit`, why no key may be sent to what is shown, None where
     one may; `on_review`, whether the review is shown, with `review`, the label of the option that it shows for
-    each question, None where it cannot be read so, and `submit`, the row that its pointer is on, 1 for the row
-    that submits."""
+    each question, or his own words where the gateway typed them (`Progress.texts`), None where it cannot be read
+    so, and `submit`, the row that its pointer is on, 1 for the row that submits. `editor` is the words that the
+    editor of a typed answer holds, squeezed, where a Pi batch's page stands in it (C8.19): it has no `box`
+    then, and no option of it can be chosen."""
     answered: tuple[bool, ...]
     at: int | None = None
     box: object | None = None
@@ -73,6 +106,7 @@ class Seen:
     on_review: bool = False
     review: tuple[str, ...] | None = None
     submit: int | None = None
+    editor: str | None = None
 
 
 class _Moved(Exception):
@@ -85,7 +119,7 @@ class _Moved(Exception):
 
 # Claude Code's dialog.
 
-def _claude_seen(lines: list[str], asked: claudenative.Asked) -> Seen | None:
+def _claude_seen(lines: list[str], asked: claudenative.Asked, texts: tuple = ()) -> Seen | None:
     tabs = claudebox.read_tabs(lines)
     if tabs is None:
         return None
@@ -93,12 +127,46 @@ def _claude_seen(lines: list[str], asked: claudenative.Asked) -> Seen | None:
     if not claudebox.headed(tabs, asked.questions):
         return Seen(answered, unfit="other_box")
     if tabs.review is not None:
-        return Seen(answered, on_review=True, review=claudebox.reviewed(tabs, asked.questions), submit=tabs.submit)
+        return Seen(answered, on_review=True, review=claudebox.reviewed(tabs, asked.questions, texts),
+                    submit=tabs.submit)
     at = claudebox.shown_tab(tabs, asked.questions)
     if at is None:
-        return Seen(answered, unfit="other_box")
+        # A tab whose typed answer's row holds words is this call's still: told so, and no key goes to it.
+        held = [index for index in range(len(asked.questions)) if _claude_typing(lines, asked, index) is not None]
+        return Seen(answered, held[0], unfit="typed_into") if len(held) == 1 else Seen(answered, unfit="other_box")
     box = dataclasses.replace(tabs.box, header=claudebox.squeezed(asked.questions[at].header or ""))
     return Seen(answered, at, box, None if claudebox.fits(box, asked.questions[at]) is None else "other_box")
+
+
+def _claude_typing(lines: list[str], asked: claudenative.Asked, index: int) -> claudebox.Box | None:
+    """The dialog of the question `index` where the screen shows its tab, whatever its typed answer's row holds
+    (C8.19): the tab's dialog as it is read, this question's but for those words."""
+    tabs = claudebox.read_tabs(lines)
+    if tabs is None or tabs.box is None or not claudebox.headed(tabs, asked.questions):
+        return None
+    question = asked.questions[index]
+    box = dataclasses.replace(tabs.box, header=claudebox.squeezed(question.header or ""))
+    return box if claudebox.fits(dataclasses.replace(box, typed_text=None), question) in (None, "pointer") else None
+
+
+def _claude_holds(screen: list[str] | None, asked: claudenative.Asked, index: int) -> str | None:
+    """The words that the typed answer's row of the question's tab shows, squeezed, the pointer on it: the empty
+    text for its placeholder; None where the screen shows no such row to read."""
+    box, _ = box_on(screen, lambda lines: _claude_typing(lines, asked, index))
+    if box is None or box.typed is None or box.highlighted() != box.typed:
+        return None
+    return box.typed_text or ""
+
+
+async def _claude_reach(ctx: Context, session: Session, destination: str | None, terminal: Terminal,
+                        asked: claudenative.Asked, index: int, seen: Seen) -> int | None:
+    """Bring the pointer to the typed answer's row of the tab that `seen` shows, empty, and see it there, as in
+    the dialog of one question (`nativetext`'s step 3; `native.walk`); the row that the pointer stood on is
+    returned. Or stop `not_sent`, with nothing typed."""
+    box = seen.box
+    await native.walk(terminal, asked.questions[index], box.typed, box.highlighted(),
+                      lambda lines: _claude_tab(lines, asked, index))
+    return box.highlighted()
 
 
 def _claude_tab(lines: list[str], asked: claudenative.Asked, index: int) -> claudebox.Box | None:
@@ -113,24 +181,23 @@ async def _claude_point(terminal: Terminal, asked: claudenative.Asked, index: in
                       lambda lines: _claude_tab(lines, asked, index))
 
 
-async def _claude_prove(terminal: Terminal, asked: claudenative.Asked, seen: Seen,
-                        answers: tuple[str | None, ...]) -> None:
+async def _claude_prove(terminal: Terminal, asked: claudenative.Asked, seen: Seen, progress: Progress) -> None:
     """Bring the review's pointer to `Submit answers` and see it MOVE there: from that row, Down to `Cancel` and
     Up again; from `Cancel`, Up. Or stop `not_sent` (`_review_step`)."""
     at = seen.submit
     if at is None:
         raise _Stop(_NOT_SENT, "other_box")
     if at == 1:
-        at = await _review_step(terminal, asked, answers, "Down", 2)
+        at = await _review_step(terminal, asked, progress, "Down", 2)
     if at != 1:
-        await _review_step(terminal, asked, answers, "Up", 1)
+        await _review_step(terminal, asked, progress, "Up", 1)
 
 
-async def _review_step(terminal: Terminal, asked: claudenative.Asked, answers: tuple[str | None, ...], key: str,
-                       to: int) -> int:
-    """Send the arrow `key`, and see the review's pointer on the row `to`, the review still showing `answers`,
-    within LOOKS_MOST looks SETTLE_S apart; or stop `not_sent`, `arrow_stuck` where the review stands and its
-    pointer is elsewhere, `arrow_sent` where it does not or could not be looked at."""
+async def _review_step(terminal: Terminal, asked: claudenative.Asked, progress: Progress, key: str, to: int) -> int:
+    """Send the arrow `key`, and see the review's pointer on the row `to`, the review still showing the answers
+    that `progress` keeps, within LOOKS_MOST looks SETTLE_S apart; or stop `not_sent`, `arrow_stuck` where the
+    review stands and its pointer is elsewhere, `arrow_sent` where it does not or could not be looked at."""
+    answers, texts = progress.answers, progress.texts()
     if terminal.arrows >= ARROWS_MOST:
         raise _Stop(_NOT_SENT, "arrow_stuck")
     screen = await terminal.arrow(key)
@@ -139,7 +206,7 @@ async def _review_step(terminal: Terminal, asked: claudenative.Asked, answers: t
         if look:
             await asyncio.sleep(native.SETTLE_S)
             screen = await terminal.look()
-        seen, _ = box_on(screen, lambda lines: _claude_seen(lines, asked))
+        seen, _ = box_on(screen, lambda lines: _claude_seen(lines, asked, texts))
         stands = seen is not None and seen.on_review and seen.review == answers
         if stands:
             terminal.pointer = seen.submit
@@ -148,13 +215,14 @@ async def _review_step(terminal: Terminal, asked: claudenative.Asked, answers: t
     raise _Stop(_NOT_SENT, "arrow_stuck" if stands else "arrow_sent")
 
 
-def _claude_said(lines: list, asked: claudenative.Asked, answers: tuple[str, ...]) -> bool | None:
-    """Whether the transcript's `lines` hold the call's result and it gives every question the label in `answers`
-    and nothing else, with no error; None while they hold none."""
+def _claude_said(lines: list, asked: claudenative.Asked, progress: Progress) -> bool | None:
+    """Whether the transcript's `lines` hold the call's result and it gives every question the answer that
+    `progress` keeps for it, an option's label or his own words, which the record gives alike, and nothing else,
+    with no error; None while they hold none."""
     result = claudenative.result_of(lines, asked.call_id)
     if result is None:
         return None
-    wanted = {question.question: label for question, label in zip(asked.questions, answers)}
+    wanted = {question.question: answer for question, answer in zip(asked.questions, progress.answers)}
     return result["answers"] == wanted and not result["error"]
 
 
@@ -166,14 +234,20 @@ def _page(asked: pinative.Asked, index: int) -> pinative.Asked:
     return pinative.Asked(asked.call_id, asked.asked_at, question, context, options)
 
 
-def _pi_seen(lines: list[str], asked: pinative.Asked) -> Seen | None:
+def _pi_seen(lines: list[str], asked: pinative.Asked, texts: tuple = ()) -> Seen | None:
     batch = pibox.read_batch(lines)
     if batch is None:
         return None
     if len(batch.answered) != len(asked.batch):
         return Seen(batch.answered, unfit="other_box")
     if batch.page is None:
-        return Seen(batch.answered, on_review=True, review=pibox.reviewed(batch, asked.batch), submit=1)
+        return Seen(batch.answered, on_review=True, review=pibox.reviewed(batch, asked.batch, texts), submit=1)
+    if batch.box is None and batch.editor is not None and batch.page < len(asked.batch):
+        # The page stands in the editor of a typed answer: this question's, by its opening words, or another's.
+        opening = pibox.squeezed(asked.batch[batch.page][0] or "")[:pibox.OPENING_MOST]
+        if opening and batch.editor.prompt.startswith(opening):
+            return Seen(batch.answered, batch.page, None, "typed_into" if batch.editor.text else "other_box",
+                        editor=batch.editor.text)
     unfit = "other_box" if batch.box is None else pibox.fits(batch.box, _page(asked, batch.page))
     return Seen(batch.answered, batch.page, batch.box,
                 None if unfit is None else "typed_into" if unfit in ("filter", "comment") else "other_box")
@@ -190,18 +264,71 @@ async def _pi_point(terminal: Terminal, asked: pinative.Asked, index: int, wante
     await native._choose(terminal, _page(asked, index), wanted, stood, lambda lines: _pi_tab(lines, asked, index))
 
 
-async def _pi_prove(terminal: Terminal, asked: pinative.Asked, seen: Seen, answers: tuple[str | None, ...]) -> None:
+async def _pi_prove(terminal: Terminal, asked: pinative.Asked, seen: Seen, progress: Progress) -> None:
     """pi-ask-user's review has no pointer to move: it takes Enter alone, while it shows every question answered,
     which the look that read it has seen."""
 
 
-def _pi_said(lines: list, asked: pinative.Asked, answers: tuple[str, ...]) -> bool | None:
-    """Whether the file's `lines` hold the call's result and it gives every question the one title in `answers`,
-    a selection each and nothing else, not cancelled; None while they hold none."""
+def _pi_said(lines: list, asked: pinative.Asked, progress: Progress) -> bool | None:
+    """Whether the file's `lines` hold the call's result and it gives every question the answer that `progress`
+    keeps for it and nothing else, not cancelled: the one title, a selection, or, for a question that he answered
+    in his own words, those words, a response of the kind `freeform`; None while they hold none."""
     result = pinative.batch_result_of(lines, asked.call_id)
     if result is None:
         return None
-    return result["answers"] == tuple((title,) for title in answers) and result["cancelled"] is False
+    texts = progress.texts()
+    return (result["answers"] == tuple(None if text is not None else (answer,)
+                                       for answer, text in zip(progress.answers, texts))
+            and result["typed"] == texts and result["cancelled"] is False)
+
+
+def _pi_holds(screen: list[str] | None, asked: pinative.Asked, index: int) -> str | None:
+    """The words that the editor of a typed answer shows, squeezed, where the screen shows the page of the
+    question `index` of this call's batch in that editor; None where it shows none."""
+    seen, _ = box_on(screen, lambda lines: _pi_seen(lines, asked))
+    return seen.editor if seen is not None and seen.at == index else None
+
+
+async def _pi_reach(ctx: Context, session: Session, destination: str | None, terminal: Terminal,
+                    asked: pinative.Asked, index: int, seen: Seen) -> int | None:
+    """Open the editor of a typed answer of the page that `seen` shows, empty, and see it open, as in the box of
+    one question (`nativetext`'s step 3): the pointer put on option 1 by its digit, one Up, which wraps to the
+    list's last row, seen to bring it to `Type something.`, and Enter there, which opens the editor and records
+    nothing. An editor that stands open and empty already is used as it is. The option that the pointer stood on
+    is returned. Or stop `not_sent`, with nothing typed; and where Enter was sent and no editor is seen, `uncertain`
+    where the batch has gone on from the page or the record holds a result, since Enter then took a row."""
+    if seen.editor is not None:
+        return None
+    page, box = _page(asked, index), seen.box
+    stood = box.highlighted()
+
+    def read(lines: list[str]) -> pibox.Box | None:
+        return _pi_tab(lines, asked, index)
+    await native._choose(terminal, page, 1, stood, read)
+    screen = await terminal.arrow("Up")
+    fits = False
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        box, _ = box_on(screen, read)
+        fits = box is not None and native._pi_unfit(box, page) is None
+        if fits and pibox.on_freeform(box):
+            break
+    else:
+        raise _Stop(_NOT_SENT, "arrow_stuck" if fits else "arrow_sent")
+    await terminal.enter()  # on the typed answer's row, seen: it opens the page's editor and records nothing
+    for _ in range(LOOKS_MOST):
+        await asyncio.sleep(native.SETTLE_S)
+        screen = await terminal.look()
+        if _pi_holds(screen, asked, index) == "":
+            return stood
+    after, _ = box_on(screen, lambda lines: _pi_seen(lines, asked))
+    _, lines = await read_now(ctx, session, destination)
+    if pinative.batch_result_of(lines, asked.call_id) is not None or after is None or after.on_review \
+            or after.at != index or (len(after.answered) > index and after.answered[index]):
+        raise nativetext._Done(_UNCERTAIN)  # the Enter took a row after all, or cannot be seen not to have
+    raise _Stop(_NOT_SENT, "no_editor")
 
 
 @dataclass(frozen=True)
@@ -209,8 +336,10 @@ class _Form:
     """How one tool's dialog of several questions is answered: `kind`, the type of its calls; `ready`, whether a
     call is one answered so; `labels`, each question's options' labels as the record names them; `seen`, what a
     look shows; `point`, the keys that bring the pointer to an option of the question shown; `prove`, those of
-    the review before its Enter; `said`, what the record says came of the call; and `way`, the tool's lines of a
-    stop (`native._Way`)."""
+    the review before its Enter; `said`, what the record says came of the call; `way`, the tool's lines of a
+    stop (`native._Way`); and for a typed answer (C8.19), `takes`, whether the box of the question shown has the
+    row of one, `reach`, the keys that bring that row or its editor up, empty, and `holds`, the words that a
+    screen shows in it."""
     kind: type
     ready: Callable
     labels: Callable
@@ -219,14 +348,18 @@ class _Form:
     prove: Callable
     said: Callable
     way: native._Way
+    takes: Callable
+    reach: Callable
+    holds: Callable
 
 
 _CLAUDE = _Form(claudenative.Asked, claudeask.as_form,
                 lambda asked: [[label for label, _ in question.options] for question in asked.questions],
-                _claude_seen, _claude_point, _claude_prove, _claude_said, native._CLAUDE)
+                _claude_seen, _claude_point, _claude_prove, _claude_said, native._CLAUDE,
+                lambda box: box.typed is not None, _claude_reach, _claude_holds)
 _PI = _Form(pinative.Asked, piask.as_form,
             lambda asked: [[title for title, _ in options] for _, _, options in asked.batch],
-            _pi_seen, _pi_point, _pi_prove, _pi_said, native._PI)
+            _pi_seen, _pi_point, _pi_prove, _pi_said, native._PI, lambda box: box.freeform, _pi_reach, _pi_holds)
 
 
 # The step.
@@ -260,8 +393,12 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
         raise _Stop(_NOT_SENT, "changed")
     progress = fit(read_forms(ctx.db).get(item["id"]), len(form.labels(asked)))
     shaped = _shaper(ctx, session, asked, progress)
-    if not _same(item, shaped) or not any(option["key"] == answer["choice"] and option["enabled"]
-                                          for option in shaped["options"]):
+    if answer.get("text") is not None:  # his own words: by the step's Reply, enabled for a typed answer (C8.19)
+        reply = shaped["escapes"]["reply"]
+        offered = reply["enabled"] and reply["via"] == NATIVE_TEXT
+    else:
+        offered = any(option["key"] == answer["choice"] and option["enabled"] for option in shaped["options"])
+    if not _same(item, shaped) or not offered:
         raise _Stop(_NOT_SENT, "changed")
     return asked, progress
 
@@ -269,9 +406,15 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
 def _synced(progress: Progress, seen: Seen, count: int) -> Progress:
     """The kept step put where the dialog stands, as `seen` shows it: at the review, with the answers that it
     shows where it can be read; at a question, with each answer kept that the dialog still shows answered."""
+    typed = progress.typed or (False,) * len(progress.answers)
     if seen.on_review:
-        return Progress(count + 1, progress.answers if seen.review is None else seen.review)
-    return Progress(seen.at + 1, tuple(kept if done else None for kept, done in zip(progress.answers, seen.answered)))
+        if seen.review is None:
+            return Progress(count + 1, progress.answers, progress.typed)
+        # A typed answer stays one only while the review shows the words that were kept for it.
+        return Progress(count + 1, seen.review, typed_of(
+            flag and shown == kept for flag, shown, kept in zip(typed, seen.review, progress.answers)))
+    return Progress(seen.at + 1, tuple(kept if done else None for kept, done in zip(progress.answers, seen.answered)),
+                    typed_of(flag and done for flag, done in zip(typed, seen.answered)))
 
 
 async def _still(ctx: Context, session: Session, destination: str | None, asked: object, terminal: Terminal,
@@ -284,12 +427,13 @@ async def _still(ctx: Context, session: Session, destination: str | None, asked:
         raise _Stop(_NOT_SENT, form.way.blind if terminal.digits + terminal.arrows else "no_record")
 
 
-async def _advanced(terminal: Terminal, form: _Form, asked: object, index: int) -> Seen | None:
-    """After Enter on an option of the question `index`: what the screen shows once that question is ticked and
-    another step is shown, within LOOKS_MOST looks SETTLE_S apart; None where it never shows that."""
+async def _advanced(terminal: Terminal, form: _Form, asked: object, index: int, texts: tuple = ()) -> Seen | None:
+    """After Enter on an option of the question `index`, or on his own words typed there: what the screen shows
+    once that question is ticked and another step is shown, within LOOKS_MOST looks SETTLE_S apart; None where
+    it never shows that. `texts` are the typed answers that a review may show (`Progress.texts`)."""
     for _ in range(LOOKS_MOST):
         await asyncio.sleep(native.SETTLE_S)
-        seen, _ = box_on(await terminal.look(), lambda lines: form.seen(lines, asked))
+        seen, _ = box_on(await terminal.look(), lambda lines: form.seen(lines, asked, texts))
         if seen is not None and len(seen.answered) > index and seen.answered[index] \
                 and (seen.on_review or (seen.at is not None and seen.at != index)):
             return seen
@@ -298,22 +442,25 @@ async def _advanced(terminal: Terminal, form: _Form, asked: object, index: int) 
 
 async def send_step(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                     destination: str | None) -> dict:
-    """Carry `answer`, John's tap on one step of the form `item`, to the dialog of `session` (the module's
+    """Carry `answer`, John's tap on one step of the form `item`, or his own words as the answer to a question's
+    step (its `text`; the module's "A typed answer on a step"), to the dialog of `session` (the module's
     docstring), and return the receipt that the answer then has. `terminal` and `destination` are the native
-    executor's, which checked the item, the choice and the session before it handed the answer over."""
+    executor's, which checked the item, the choice or the Reply, and the session before it handed the answer
+    over."""
     form = _CLAUDE if session.tool == "claude" else _PI
-    way, item_id = form.way, item["id"]
+    way, item_id, text = form.way, item["id"], answer.get("text")
     called, stood, wanted, asked, counted = False, None, None, None, None
+    more = None if text is None else (lambda: {"typed": terminal.typed, "erased": terminal.erased})
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
             asked, progress = await _standing(ctx, item, session, destination, answer, form)
-            labels = form.labels(asked)
+            labels, texts = form.labels(asked), progress.texts()
             count = len(labels)
             counted = (progress.step, count)
-            seen, why = box_on(await terminal.look(), lambda lines: form.seen(lines, asked))
+            seen, why = box_on(await terminal.look(), lambda lines: form.seen(lines, asked, texts))
             if seen is None:
                 raise _Stop(_NOT_SENT, why)
             if not seen.on_review and seen.at is None:
@@ -325,33 +472,58 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                 raise _Stop(_NOT_SENT, "at_terminal")
             if review and seen.review != progress.answers:
                 raise _Moved(_synced(progress, seen, count))
-            if not review and seen.unfit is not None:
+            # A page that stands in its editor, open and empty, takes his words as it is; one that holds words,
+            # and every other unfit, gets no key.
+            if not review and seen.unfit is not None and not (text is not None and seen.editor == ""):
                 raise _Stop(_NOT_SENT, seen.unfit)
+            # And a box that shows no row of a typed answer, whatever the call says of it, takes none.
+            if text is not None and not review and seen.editor is None and not form.takes(seen.box):
+                raise _Stop(_NOT_SENT, "at_terminal")
             # Settled while this waited, as the tick settles an answer held past its bound: nothing is typed for it.
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
             if not native._calling(ctx, item_id, answer):
                 raise _Stop(_NOT_SENT, "unbegun")
-            called, wanted = True, int(answer["choice"])
+            called = True
             if review:
-                stood = seen.submit
-                await form.prove(terminal, asked, seen, progress.answers)
+                wanted, stood = int(answer["choice"]), seen.submit
+                await form.prove(terminal, asked, seen, progress)
                 await _still(ctx, session, destination, asked, terminal, form)
                 await terminal.enter()
-                outcome = await native._confirmed(ctx, session, destination, asked, progress.answers, form)
+                outcome = await native._confirmed(ctx, session, destination, asked, progress, form)
                 after = None
             else:
-                index, stood = progress.step - 1, seen.box.highlighted()
-                await form.point(terminal, asked, index, wanted, stood)
-                await _still(ctx, session, destination, asked, terminal, form)
+                index = progress.step - 1
+                if text is None:
+                    wanted, stood = int(answer["choice"]), seen.box.highlighted()
+                    await form.point(terminal, asked, index, wanted, stood)
+                    await _still(ctx, session, destination, asked, terminal, form)
+                    chosen = labels[index][wanted - 1]
+                else:
+                    holder = SimpleNamespace(holds=lambda screen, asked: form.holds(screen, asked, index))
+                    stood = await form.reach(ctx, session, destination, terminal, asked, index, seen)
+                    await nativetext._typed(terminal, holder, asked, text)
+                    # The screen cannot tell this call's dialog from the same questions asked again: the record can.
+                    reading, _ = await read_now(ctx, session, destination)
+                    if reading.state != "pending" or reading.asked.call_id != asked.call_id:
+                        gone = await nativetext._erased(terminal, holder, asked, text, squeezed(text))
+                        raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+                    chosen = text
                 await terminal.enter()
-                shown = await _advanced(terminal, form, asked, index)
+                answers = tuple(chosen if at == index else kept for at, kept in enumerate(progress.answers))
+                typed = typed_of((text is not None) if at == index else flag for at, flag in enumerate(
+                    progress.typed or (False,) * count))
+                given = Progress(progress.step, answers, typed)
+                shown = await _advanced(terminal, form, asked, index, given.texts())
                 outcome, after = _UNCERTAIN, None
                 if shown is not None:
-                    answers = tuple(labels[index][wanted - 1] if at == index else kept
-                                    for at, kept in enumerate(progress.answers))
-                    outcome, after = _CHOSEN, _synced(Progress(progress.step, answers), shown, count)
+                    outcome, after = _CHOSEN, _synced(given, shown, count)
+    except nativetext._Done as done:
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=done.outcome, cause=None,
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
+        return native._write(ctx, item_id, answer, done.outcome, ctx.clock.now(), digits=terminal.digits,
+                             arrows=way.arrows(terminal), step=counted, more=None if more is None else more())
     except _Moved as moved:
         log_event("native.other_step", target=item_id, answer=answer["answer_id"], step=moved.progress.step)
         return native._write(ctx, item_id, answer, _NOT_SENT, ctx.clock.now(), why="other_step",
@@ -360,15 +532,18 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
     except _Stop as stop:
         why, pointer = stop.why, None
         # A key that moved the pointer left it on another row than the one it stood on (and, in a Pi box, than
-        # the one meant): a bare Enter at the terminal would take that row, so the answer names it.
-        if terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
-                and terminal.pointer not in way.unnamed(stood, wanted):
+        # the one meant): a bare Enter at the terminal would take that row, so the answer names it. For a typed
+        # answer, only a key of the walk to its row names one, as for a box of one question (`nativetext`).
+        named = stop.why in nativetext._WALKED if text is not None else True
+        if named and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
+                and terminal.pointer not in way.unnamed(stood, stood if text is not None else wanted):
             why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
                   digits=terminal.digits, arrows=terminal.arrows)
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=way.arrows(terminal),
-                             step=counted if called else None)
+                             step=counted if called else None, more=None if more is None else more())
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=terminal.digits,
                          arrows=way.arrows(terminal), step=counted, progress=after,
-                         shaped=None if after is None else lambda: _shaper(ctx, session, asked, after))
+                         shaped=None if after is None else lambda: _shaper(ctx, session, asked, after),
+                         more=None if more is None else more())

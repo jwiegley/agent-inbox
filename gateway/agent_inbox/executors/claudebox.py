@@ -225,6 +225,7 @@ REVIEW = "Review your answers"
 _ASKED = re.compile(r" \u25cf (\S.*)")  # a question of the review
 _ASKED_MORE = re.compile(r" {3}(?!\u2192 )(\S.*)")  # its later line
 _GIVEN = re.compile(r" {3}\u2192 (\S.*)")  # and the answer under it
+_GIVEN_MORE = re.compile(r" {3,}(?!\u2192 )(\S.*)")  # the later line of an answer that wraps, set in under it
 # What each line of a question of several paragraphs stands behind in the review, the bar alone between two of
 # them (a capture of 2026-12-01, the screen's `paras-review`): what follows it is the line as any question's.
 REVIEW_BAR = " " + BARE
@@ -271,7 +272,9 @@ def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int |
     cannot be read: a blank line, each question on a line of its own and any later lines of it, its answer under
     it, a blank line, and the two rows, `1. Submit answers` and `2. Cancel`. A question of several paragraphs has
     every line of its own behind a bar (`REVIEW_BAR`), the bar alone between two paragraphs, and its answer behind
-    none; a question's lines are all behind the bar or none of them is."""
+    none; a question's lines are all behind the bar or none of them is. An answer long enough to wrap, as words of
+    John's own may be, is read with its later lines, each set in under its first; no capture holds one, and a
+    review that draws them otherwise is not read at all."""
     rest = iter(lines)
     if next(rest, None) != "":
         return None, None
@@ -291,6 +294,8 @@ def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int |
             found[-1][1] = squeezed(given[1])
         elif (more := _ASKED_MORE.fullmatch(line)) is not None and asking and found[-1][2] == behind:
             found[-1][0] += squeezed(more[1])
+        elif not behind and (more := _GIVEN_MORE.fullmatch(line)) is not None and found and found[-1][1]:
+            found[-1][1] += squeezed(more[1])
         else:
             return None, None
     else:
@@ -322,20 +327,28 @@ def shown_tab(tabs: Tabs, questions: tuple[Question, ...]) -> int | None:
     return fitting[0] if len(fitting) == 1 else None
 
 
-def reviewed(tabs: Tabs, questions: tuple[Question, ...]) -> tuple[str, ...] | None:
+def reviewed(tabs: Tabs, questions: tuple[Question, ...], typed: tuple = ()) -> tuple[str, ...] | None:
     """The answers that the review shows, the label of an option of each of the call's `questions` in their
     order; None where the dialog shows no review that can be read, where its tabs or its questions are not the
     call's, each question in its place by its opening words, or where an answer is not the label of exactly one
-    of its question's options, as a typed answer is not."""
+    of its question's options, as a typed answer is not. But where `typed` gives words for a question, the ones
+    that the gateway itself typed as its answer (C8.19), and the review shows exactly those, the answer is those
+    words."""
     if tabs.review is None or not headed(tabs, questions) or len(tabs.review) != len(questions):
         return None
     answers = []
-    for (asked, answer), question in zip(tabs.review, questions):
+    for index, ((asked, answer), question) in enumerate(zip(tabs.review, questions)):
         words = squeezed(question.question or "")
-        labels = [label for label, _ in question.options if squeezed(label) == answer]
-        if not words or not asked.startswith(words[:OPENING_MOST]) or len(labels) != 1:
+        if not words or not asked.startswith(words[:OPENING_MOST]):
             return None
-        answers.append(labels[0])
+        own = typed[index] if index < len(typed) else None
+        labels = [label for label, _ in question.options if squeezed(label) == answer]
+        if own is not None and squeezed(own) == answer:
+            answers.append(own)
+        elif len(labels) == 1:
+            answers.append(labels[0])
+        else:
+            return None
     return tuple(answers)
 
 

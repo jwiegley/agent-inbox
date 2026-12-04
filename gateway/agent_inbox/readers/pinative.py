@@ -105,6 +105,9 @@ class Asked:
     batch_multiple: tuple[bool, ...] = ()
     # Whether the box has the row of a typed answer, `Type something.`: unless the call says `allowFreeform` false.
     freeform: bool = True
+    # For each question of `batch`, in its order, whether its page has that row: unless the entry itself says
+    # `allowFreeform` false (pi-ask-user's `normalizeBatch`: `entry.allowFreeform ?? true`).
+    batch_freeform: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -250,7 +253,8 @@ def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
                  _options(args.get("options")), batch, args.get("allowMultiple") is True,
                  args.get("displayMode") == "overlay",
                  batch_multiple=tuple(asked.get("allowMultiple") is True for asked in entries),
-                 freeform=args.get("allowFreeform") is not False)
+                 freeform=args.get("allowFreeform") is not False,
+                 batch_freeform=tuple(asked.get("allowFreeform") is not False for asked in entries))
 
 
 def _text(value: object) -> str | None:
@@ -326,17 +330,20 @@ def batch_result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dic
     pi-ask-user writes a batch's result (its `runBatch`: `details` `{kind: "batch", questions, answers,
     cancelled}`): `cancelled`, and `answers`, for each entry of `details.answers`, a question each in the
     questions' order, the titles chosen, where the entry is `answered` by a `selection` and nothing else, and
-    None in its place for any other: skipped, typed, or chosen with a comment. `answers` is None where the result
-    is no batch's or gives them in no form. None where no result names the call."""
+    None in its place for any other: skipped, typed, or chosen with a comment; and `typed`, for each entry the
+    words of an answer typed, where the entry is `answered` by a response of the kind `freeform` and nothing else
+    (its `createFreeformResponse`: `{kind: "freeform", text}`), None in its place for any other. Both are None
+    where the result is no batch's or gives its answers in no form. None where no result names the call."""
     message = _result_message(lines, call_id)
     if message is None:
         return None
     details = message.get("details") if isinstance(message.get("details"), dict) else {}
     given = details.get("answers") if details.get("kind") == "batch" else None
-    answers = None
+    answers = typed = None
     if isinstance(given, list):
         answers = tuple(_batch_answer(one) for one in given)
-    return {"answers": answers,
+        typed = tuple(_batch_typed(one) for one in given)
+    return {"answers": answers, "typed": typed,
             "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None}
 
 
@@ -345,6 +352,14 @@ def _batch_answer(entry: object) -> tuple[str, ...] | None:
     if not isinstance(response, dict) or response.get("kind") != "selection" or "comment" in response:
         return None
     return _selections(response)
+
+
+def _batch_typed(entry: object) -> str | None:
+    response = entry.get("response") if isinstance(entry, dict) and entry.get("status") == "answered" else None
+    if not isinstance(response, dict) or response.get("kind") != "freeform" or "comment" in response \
+            or "selections" in response or not isinstance(response.get("text"), str):
+        return None
+    return response["text"]
 
 
 # A session of this host.

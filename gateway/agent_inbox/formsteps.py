@@ -10,7 +10,8 @@ step on every tick (`piasks`), and an answer that finds the dialog elsewhere sen
 the dialog is.
 
 Nothing here is a secret or a word of a question's but the labels of the options chosen, which the item shows
-anyway; the newest FORMS_MOST are kept. To lose it costs one tap: the item starts again at the first question, and
+anyway, and John's own words where he typed an answer to a question (C8.19), which are his and which the item
+shows too; the newest FORMS_MOST are kept. To lose it costs one tap: the item starts again at the first question, and
 the first answer finds the dialog where it is.
 """
 import json
@@ -19,7 +20,9 @@ from dataclasses import dataclass
 
 from agent_inbox.store import meta_get, meta_set
 
-FORMS = "native_forms"  # meta's key: by item id, `{"step": <n>, "answers": [<label or null>, ...]}`, oldest first
+# meta's key: by item id, `{"step": <n>, "answers": [<label, typed text or null>, ...]}`, and `"typed": [<bool>, ...]`
+# where an answer was typed, oldest first
+FORMS = "native_forms"
 FORMS_MOST = 200  # and no more of them than this: the oldest are dropped
 QUESTIONS_MOST = 9  # the questions of a call that is answered as a form: a Pi batch numbers its pages by one digit
 
@@ -29,15 +32,31 @@ class Progress:
     """Where a form stands: `step`, the question that its dialog shows, from 1, and one more than the questions for
     the review; and `answers`, for each question in order the label of the option chosen for it, as the session's
     record names it, None for one not answered yet and for one answered at the terminal, which the gateway never
-    saw chosen."""
+    saw chosen; and `typed`, for each question whether its answer is no option's label but John's own words, which
+    the gateway typed into the question's own row or editor (C8.19): empty where none is, so that a form with no
+    typed answer is what it always was."""
     step: int
     answers: tuple[str | None, ...]
+    typed: tuple[bool, ...] = ()
+
+    def texts(self) -> tuple[str | None, ...]:
+        """For each question his typed answer, None for one answered by an option or not answered."""
+        return tuple(answer if is_typed else None
+                     for answer, is_typed in zip(self.answers, self.typed or (False,) * len(self.answers)))
+
+
+def typed_of(flags: object) -> tuple[bool, ...]:
+    """`Progress.typed` of `flags`, a flag a question: the flags themselves, and none at all where none is set."""
+    flags = tuple(bool(flag) for flag in flags)
+    return flags if any(flags) else ()
 
 
 def fit(progress: Progress | None, questions: int) -> Progress:
     """`progress` where it is of a call of `questions` questions, and else the start: the first question, nothing
     answered."""
-    if progress is None or len(progress.answers) != questions or not 1 <= progress.step <= questions + 1:
+    if progress is None or len(progress.answers) != questions or not 1 <= progress.step <= questions + 1 \
+            or len(progress.typed) not in (0, questions) \
+            or any(flag and answer is None for flag, answer in zip(progress.typed, progress.answers)):
         return Progress(1, (None,) * questions)
     return progress
 
@@ -45,11 +64,12 @@ def fit(progress: Progress | None, questions: int) -> Progress:
 def _parsed(value: object) -> Progress | None:
     if not isinstance(value, dict):
         return None
-    step, answers = value.get("step"), value.get("answers")
+    step, answers, typed = value.get("step"), value.get("answers"), value.get("typed", [])
     if isinstance(step, bool) or not isinstance(step, int) or not isinstance(answers, list) \
-            or not all(one is None or isinstance(one, str) for one in answers):
+            or not all(one is None or isinstance(one, str) for one in answers) \
+            or not isinstance(typed, list) or not all(isinstance(one, bool) for one in typed):
         return None
-    return Progress(step, tuple(answers))
+    return Progress(step, tuple(answers), typed_of(typed))
 
 
 def read_forms(db: sqlite3.Connection) -> dict[str, Progress]:
@@ -70,5 +90,6 @@ def write_form(db: sqlite3.Connection, item_id: str, progress: Progress) -> None
     kept = {one: other for one, other in read_forms(db).items() if one != item_id}
     kept[item_id] = progress
     newest = list(kept.items())[-FORMS_MOST:]
-    meta_set(db, FORMS, json.dumps({one: {"step": other.step, "answers": list(other.answers)}
+    meta_set(db, FORMS, json.dumps({one: {"step": other.step, "answers": list(other.answers),
+                                          **({"typed": list(other.typed)} if other.typed else {})}
                                     for one, other in newest}, separators=(",", ":"), ensure_ascii=True))

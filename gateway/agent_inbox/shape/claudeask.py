@@ -142,8 +142,11 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     if as_form(asked):
         steps = [(_served(one.question), "\n\n".join(filter(None, (_served(one.header), _previewed(one)))) or None,
                   _titled(one.options)) for one in asked.questions]
+        # A tab is the dialog of one question, with the row of a typed answer unless its options have previews.
+        typed = tuple(not one.previews and not asked.screen for one in asked.questions)
         return shape_form(session, asked.call_id, asked.asked_at, None, steps, progress,
-                          positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked))
+                          positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked),
+                          typed=typed)
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, titled = _served(only.question), _titled(only.options)

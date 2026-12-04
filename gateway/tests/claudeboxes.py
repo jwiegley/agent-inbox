@@ -99,15 +99,16 @@ def tabs_line(headers: list[str], ticked: list[bool]) -> str:
 
 
 def tabbed(questions: list[tuple[str, str, list[tuple[str, str | None]], list[str | None]]], ticked: list[bool],
-           shown: int, *, pointer: int = 1, width: int = 200) -> list[str]:
+           shown: int, *, pointer: int = 1, width: int = 200, typed: str = "") -> list[str]:
     """The dialog of several questions with the tab of the question `shown`, from 0, in view: `questions` each
     its words, its header, its options and their previews, an empty list for none. Under the line of tabs it is
-    the dialog of that one question (`dialog`, `preview_dialog`), with the foot of a dialog of several."""
+    the dialog of that one question (`dialog`, `preview_dialog`), with the foot of a dialog of several; `typed`
+    is the words in its typed answer's row, as the dialog of one question shows them."""
     question, header, options, previews = questions[shown]
     if any(previews):
         body, foot = preview_dialog(question, header, options, previews, pointer=pointer, width=width), TAB_FOOT_NOTES
     else:
-        body, foot = dialog(question, header, options, pointer=pointer, width=width), TAB_FOOT
+        body, foot = dialog(question, header, options, pointer=pointer, width=width, typed=typed), TAB_FOOT
     return [body[0], tabs_line([one[1] for one in questions], ticked), *body[2:-1], foot]
 
 
