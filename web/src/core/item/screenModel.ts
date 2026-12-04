@@ -529,12 +529,19 @@ export class ItemScreenModel {
     }
     // A bar with controls is noted as it is drawn; the item he acted on keeps it in place while its own bar is a line.
     if (id === null || this.#live?.id !== id) this.#live = null;
-    if (id !== null && screen !== null && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
+    const his = this.#stood === id;
+    // The options he saw, on an item whose bar is another bar with controls now by no press of his here: hera's word
+    // that it is answered at its terminal alone, an update of it that could not be read among them, or that its
+    // steward has not read its labels. That bar's own buttons, Pane and Not a question, would stand where the options
+    // stood: on a phone a tap where the first option had been marked the item `Not a question` (the browser run of
+    // 2026-12-03, states.spec's item whose update cannot be read twice). The options are kept as he saw them, as
+    // below, and the bar the item has now is the screen's to lay over its head.
+    const replaced = !his && this.#live !== null && this.#live.bar.type === "options" && (bar === "needsPane" || bar === "stewardNotReady");
+    if (id !== null && screen !== null && !replaced && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
       this.#live = { id, bar: screen.bar, armedKey: armed, offlineLine: screen.offlineLine };
     // And an item that offers its controls no longer by no press of his here keeps that bar too, seen and inert:
     // nothing of what he saw is taken from under him, moved or said otherwise.
-    const his = this.#stood === id;
-    const lined = bar === "settled" || bar === "resolved" || (!his && bar === "changed");
+    const lined = bar === "settled" || bar === "resolved" || (!his && bar === "changed") || replaced;
     const kept = id !== null && this.#live !== null && lined
       ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his, step: this.#stepping === id } : null;
     this.view.set({
