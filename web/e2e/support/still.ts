@@ -5,7 +5,7 @@
 // window, its words and the label of each of its controls; and what became of the rows that stood when the watch
 // began. A row's controls may be drawn waiting meanwhile, or disabled in a row of what was (src/ui/stream/Row.tsx's
 // WasRow), which changes no label and moves nothing, and is not read as a change.
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 
 // One row in one frame: its item, the top and the height of its box, its words, and its controls' labels.
 type RowRead = [id: string, top: number, height: number, words: string, labels: string];
@@ -53,9 +53,10 @@ function taken(name: string): FrameRead[] {
 // the rows that came since, in the order they stand in at the end; `last`, every row's item at the end, in order;
 // and `stale`, what each row of what was says became of its item, at the end. `moved` are those of `changed` that
 // are of a row's box or of the rows' order, and not of what a row reads alone; and `tops`, where each row that stood
-// had the top of its box in the first frame, by its item.
+// had the top of its box in the first frame, by its item. And `wasFrames`, in how many frames a row of what was was
+// drawn for each item that had one in any: a row that leaves at once is drawn as a row of what was in none.
 export interface Watched { frames: number; stood: string[]; changed: string[]; moved: string[]; came: string[]; last: string[]; stale: Record<string, string>;
-  tops: Record<string, number> }
+  tops: Record<string, number>; wasFrames: Record<string, number> }
 
 // The watch begins on the list of `page`; the function given back ends it and says what it saw. A frame that draws
 // no row of the list at all, as one in which the list is out of the page, is a change of every row that stood.
@@ -70,7 +71,9 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
     const stood = first.rows.map((row) => row[0]), changed: string[] = [], moved: string[] = [];
     const was = new Map(first.rows.map((row) => [row[0], row]));
     const gone = new Set<string>();
+    const wasFrames: Record<string, number> = {};
     for (const frame of frames) {
+      for (const id of Object.keys(frame.stale)) wasFrames[id] = (wasFrames[id] ?? 0) + 1;
       const now = new Map(frame.rows.map((row) => [row[0], row]));
       const order = frame.rows.map((row) => row[0]).filter((id) => was.has(id) && !gone.has(id));
       const expected = stood.filter((id) => !gone.has(id));
@@ -101,8 +104,104 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
     }
     const end = frames.at(-1)?.rows.map((row) => row[0]) ?? [];
     return { frames: frames.length, stood, changed: [...new Set(changed)], moved: [...new Set(moved)], came: end.filter((id) => !stood.includes(id)), last: end, stale: frames.at(-1)?.stale ?? {},
-      tops: Object.fromEntries(first.rows.map((row) => [row[0], row[1]])) };
+      tops: Object.fromEntries(first.rows.map((row) => [row[0], row[1]])), wasFrames };
   };
+}
+
+// Those of a watch's `moved` that are of a row that stood over the row of the item `id` in the list, or of the rows'
+// order: what a row that leaves from under them must not do to them.
+export function movedOver(seen: Watched, id: string): string[] {
+  const over = seen.stood.slice(0, Math.max(0, seen.stood.indexOf(id)));
+  return seen.moved.filter((line) => line.includes(": the order of the rows") || over.some((one) => line.includes(": the row of " + one + ":") || line.endsWith(": the row of " + one + " is not drawn")));
+}
+
+// What another hand does, kept from the page until the test lets it through. hera says what became of an item on the
+// page's stream (`/v1/stream`), whenever the fleet gets to it; a case of what the page does within a time of his own
+// tap needs that word at a moment of its own choosing. Every page of `context` that is loaded from now on has a
+// stream that the test can hold (holdTheStream): at each load, before any script of the page, the page's `fetch` is
+// wrapped, so that the body of each answer to an opening of the stream is handed on as hera sends it, but while the
+// test holds it: what hera sends then is kept, in its order, and handed on when the test lets it go
+// (letTheStreamGo). The request is the page's own, signed, and hera's to answer; every other call goes on as it was.
+// The page ends a stream that has said nothing for 45 s (STREAM_IDLE_MS of src/core/net/stream.ts), so a test holds
+// one for seconds. No file of the product is changed.
+const HELD_STREAMS = "inboxE2eHeldStreams";
+
+export async function streamsCanBeHeld(context: BrowserContext): Promise<void> {
+  await context.addInitScript((name) => {
+    const real = window.fetch;
+    const state: { holding: boolean; kept: (() => void)[]; text: string } = { holding: false, kept: [], text: "" };
+    Reflect.set(window, name, {
+      hold: (): void => {
+        state.holding = true;
+        state.text = "";
+      },
+      held: (): string => state.text,
+      letGo: (): number => {
+        state.holding = false;
+        const kept = state.kept.splice(0);
+        for (const hand of kept) hand();
+        return kept.length;
+      },
+    });
+    window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      const response = await real.call(window, input, init);
+      const address = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const upstream = response.body;
+      if (new URL(address, location.href).pathname !== "/v1/stream" || !response.ok || upstream === null) return response;
+      const reader = upstream.getReader(), decoder = new TextDecoder();
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          // Handed on now, or once what is kept before it has been: a stream the page has ended meanwhile takes nothing more.
+          const on = (hand: () => void): void => {
+            const safely = (): void => {
+              try {
+                hand();
+              } catch {
+                // The page ended this stream.
+              }
+            };
+            if (state.holding) state.kept.push(safely);
+            else safely();
+          };
+          const pump = async (): Promise<void> => {
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) {
+                  on(() => controller.close());
+                  return;
+                }
+                if (state.holding) state.text += decoder.decode(value, { stream: true });
+                on(() => controller.enqueue(value));
+              }
+            } catch (fault) {
+              on(() => controller.error(fault));
+            }
+          };
+          void pump();
+        },
+        cancel: (reason) => reader.cancel(reason),
+      });
+      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    };
+  }, HELD_STREAMS);
+}
+
+// From now on what hera sends on the streams of `page` is kept from it; the context took streamsCanBeHeld before the page was loaded.
+export async function holdTheStream(page: Page): Promise<void> {
+  await page.evaluate((name) => {
+    (Reflect.get(window, name) as { hold: () => void }).hold();
+  }, HELD_STREAMS);
+}
+
+// What hera has sent on the page's streams since the test held them, as text.
+export function heldOnTheStream(page: Page): Promise<string> {
+  return page.evaluate((name) => (Reflect.get(window, name) as { held: () => string }).held(), HELD_STREAMS);
+}
+
+// What was kept is handed to the page, in its order, and its streams run on as hera sends them.
+export async function letTheStreamGo(page: Page): Promise<void> {
+  await page.evaluate((name) => (Reflect.get(window, name) as { letGo: () => number }).letGo(), HELD_STREAMS);
 }
 
 // The same watch for an item's own page: every control of its pinned panel, the options and the buttons under them,

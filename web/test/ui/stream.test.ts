@@ -1600,7 +1600,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   it("theRowsOfWhatWasAreLetGoByWhereAPointerRestsAndNoneWhileOneIsDown", () => {
     // None while a finger or a button is down; none where a mouse is over the list and was never seen to move there; else the rows wholly under
     // the height a pointer rests at, and every one where none rests on the list.
-    expect(text).toContain("const aim = useRef<{ y: number | null; touch: boolean; timer: ReturnType<typeof setTimeout> | null }>({ y: null, touch: false, timer: null });");
+    expect(text).toContain("const aim = useRef<{ y: number | null; touch: boolean; panned: boolean; tapped: { x: number; y: number } | null; timer: ReturnType<typeof setTimeout> | null }>(\n"
+      + "    { y: null, touch: false, panned: false, tapped: null, timer: null });");
     expect(text).toContain("    if (root === null || fingers.current.any) return;\n    const y = aim.current.y;\n    if (y === null && !aim.current.touch && root.matches(\":hover\")) return;\n");
     expect(text).toContain("    for (const row of root.querySelectorAll<HTMLElement>(\"li[data-was-key]\")) {\n"
       + "      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute(\"data-was-key\") ?? \"\");\n    }\n");
@@ -1610,17 +1611,32 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // It is asked after every drawing; when a pointer is lifted, in a turn of its own; when a mouse leaves the list; when a finger has been away
     // for AIM_MS, has scrolled the list, or the page is hidden.
     expect(text).toContain("const AIM_MS = 3_000;");
-    expect(text).toContain("  useEffect(() => sweeping.current());\n");
-    expect(text).toContain("      at.timer = event.pointerType === \"mouse\" ? null : setTimeout(unaimed, AIM_MS);\n      setTimeout(() => sweeping.current(), 0);");
-    expect(text).toContain("    const scrolled = (): void => {\n      if (at.touch) unaimed();\n    };\n");
+    // Let go in the drawing itself, after the rows' boxes are kept and before the drawing is painted: let go after
+    // the paint, the row another hand took stood for a frame as a row of what was, and then went.
+    expect(text).toContain("  useLayoutEffect(() => keepBoxes(list.current, boxes.current, scrolledWas.current));\n");
+    expect(text).toMatch(/useLayoutEffect\(\(\) => keepBoxes\([^\n]+\n(?:  \/\/[^\n]*\n)+  useLayoutEffect\(\(\) => sweeping\.current\(\)\);\n/);
+    expect(text).not.toContain("useEffect(() => sweeping.current())");
+    // A finger has scrolled the list only where the engine took its touch for a pan, its cancel, and the list then scrolls: the scroll of a
+    // list that closes up after his own tap, the engine's or the screen's own, is none of his, and lets nothing go.
+    expect(text).toContain("      at.timer = event.pointerType === \"mouse\" ? null : setTimeout(unaimed, AIM_MS);\n      at.panned = event.pointerType !== \"mouse\" && event.type === \"pointercancel\";\n"
+      + "      setTimeout(() => sweeping.current(), 0);");
+    expect(text).toContain("    at.touch = !mouse;\n    at.tapped = mouse ? null : { x: event.clientX, y: event.clientY };\n    at.panned = false;\n");
+    expect(text).toContain("    const scrolled = (): void => {\n      if (at.touch && at.panned) unaimed();\n    };\n");
     // A page put away takes a finger off the list and never a mouse, which rests where it was last seen when the page is shown again (J117).
     expect(text).toContain("    const hidden = (): void => {\n      if (document.visibilityState === \"hidden\" && at.touch) unaimed();\n    };");
     expect(text).not.toContain("if (document.visibilityState === \"hidden\") unaimed();");
     expect(text).toContain("    window.addEventListener(\"pointerup\", lifted);\n    window.addEventListener(\"pointercancel\", lifted);\n"
       + "    scroller?.addEventListener(\"scroll\", scrolled, { passive: true });\n    document.addEventListener(\"visibilitychange\", hidden);");
     // A pointer seen on the list rests where it was seen, a finger's tap for AIM_MS from its lift; a mouse that leaves the list rests on it no more.
-    expect(text).toContain("    at.y = event.clientY;\n    at.touch = event.pointerType !== \"mouse\";\n    if (at.timer !== null) clearTimeout(at.timer);\n    at.timer = null;\n    if (!at.touch) sweeping.current();");
-    expect(text).toContain("  const unaimedByLeaving = (event: PointerEvent): void => {\n    if (event.pointerType !== \"mouse\") return;\n    aim.current.y = null;\n    aim.current.touch = false;\n    sweeping.current();\n  };");
+    // A mouse is seen on the list only where it is one: the move an engine makes up at the point a finger last touched, at the tap or when the
+    // layout next changes under it, is no mouse of his, and ends no finger's three seconds.
+    expect(text).toContain("    const mouse = event.pointerType === \"mouse\";\n"
+      + "    if (mouse && at.tapped !== null && Math.abs(event.clientX - at.tapped.x) < 1 && Math.abs(event.clientY - at.tapped.y) < 1) return;\n    at.y = event.clientY;\n");
+    expect(text).toContain("    if (at.timer !== null) clearTimeout(at.timer);\n    at.timer = null;\n    if (!at.touch) sweeping.current();");
+    // A mouse rests where it was seen through a page that is hidden and shown again: a hidden page ends a finger's rest alone, and a leaving
+    // that the list is told of while the page is hidden, as for the cover that lies over it then, is none of his. Nor is a mouse's leaving
+    // while the last pointer seen on the list was a finger: no mouse rested there.
+    expect(text).toContain("  const unaimedByLeaving = (event: PointerEvent): void => {\n    if (event.pointerType !== \"mouse\" || aim.current.touch || document.visibilityState === \"hidden\") return;\n    aim.current.y = null;\n    aim.current.touch = false;\n    sweeping.current();\n  };");
     expect(text.match(/stable\.sweep\(/g), "the one place the list is asked to let rows go").toHaveLength(1);
     // A row of what was says its own key in the page, by which the screen names it to the list; a row that can be pressed has none.
     const row = readText("src/ui/stream/Row.tsx");

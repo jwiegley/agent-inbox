@@ -8,12 +8,12 @@
 // Each case does to the page what the day does to it with nothing pressed, and reads the list at every animation
 // frame meanwhile (support/still.ts): no row that stood has another box, other words or another label on a control
 // in any frame, and what came stands after every row that stood.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, open, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
-import { watchPanel, watchPoint, watchRows } from "./support/still";
+import { goOffline, goOnline, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
 // A routine poll of the test's own.
@@ -36,6 +36,65 @@ async function atTheList(page: Page): Promise<void> {
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
+}
+
+// The list, with rows, while dev-menu asks nothing: what a case then has the fleet ask comes at the list's end, in the order it is asked in.
+async function atTheListWithoutTheMenu(page: Page): Promise<void> {
+  await openStream(page);
+  await expect(page.getByTestId("row").first()).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(question(page, "dev-menu"), "dev-menu asks nothing yet").toHaveCount(0);
+}
+
+// The list's rows in their order: an item's row by its id, and a row of what was by `was` and its item's id.
+function order(page: Page): Promise<string[]> {
+  return page.locator('[data-testid="stream"] [data-testid="row"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item") ?? "was " + (row.getAttribute("data-was") ?? "")));
+}
+
+// The row of what was of the item `id` (src/ui/stream/Row.tsx's WasRow).
+function wasRow(page: Page, id: string): Locator {
+  return page.locator('[data-testid="row"][data-was="' + id + '"]');
+}
+
+// dev-menu asks its question while the list is shown: its row, at the list's end; `but` is the question it asked before, whose row is none of it.
+async function menuComes(page: Page, but: string | null = null): Promise<string> {
+  openForm("dev-menu");
+  const menu = question(page, "dev-menu");
+  await expect.poll(async () => ((await menu.count()) === 0 ? null : menu.getAttribute("data-item")), { message: "dev-menu's question, asked anew", timeout: ROW_WAIT_MS }).not.toBe(but);
+  return (await menu.getAttribute("data-item")) ?? "";
+}
+
+// A poll of the test's own, asked of the session `title` while the list is shown: its row, at the list's end.
+async function pollComes(page: Page, title: string, words: string): Promise<string> {
+  const asked = "ask:" + declare(title, ["--ask", words, ...KEEP_OR_NOT]);
+  scan();
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  return asked;
+}
+
+// hera has said twice what was just asked, and the rows that came have stood their settle time: they are the list's last, in the order `last`.
+async function saidTwice(page: Page, last: readonly string[]): Promise<void> {
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  expect((await order(page)).slice(-last.length), "the list's last rows, in the order they came").toEqual(last);
+}
+
+// A point beside the list, at the height `y`: in the pane, and over nothing of the list.
+async function besideTheList(page: Page, y: number): Promise<{ x: number; y: number }> {
+  const at = await page.getByTestId("stream").evaluate((root, height) => {
+    const x = Math.min(window.innerWidth - 40, root.getBoundingClientRect().right + 200), hit = document.elementFromPoint(x, height);
+    return { x, inside: hit !== null && root.contains(hit) };
+  }, y);
+  expect(at.inside, "whether the point beside the list is over the list").toBe(false);
+  return { x: at.x, y };
+}
+
+// His own answer A to the poll `id`, by a pointer brought onto its row: the row goes at his press (J100).
+async function answered(page: Page, id: string): Promise<void> {
+  const row = rowOf(page, id);
+  await row.hover();
+  await rowButton(row, "answer:A").click();
+  await expect(row).toHaveCount(0, { timeout: WRITE_WAIT_MS });
 }
 
 // The page put away and shown again, as his phone's is many times a day: with nothing new, and with a question
@@ -107,61 +166,327 @@ test("heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd", async ({ f
 });
 
 // A row hera takes, dev-menu's question answered at its terminal, with rows under it. Until 2026-12-03 the row went
-// at once and every row under it came up by its height. It stands now, as it was drawn, a row of what was: inert,
-// with a line saying that it waits no longer; and it stands through his next own answer on the list too, until the
-// list is opened anew (his second word of 2026-12-03: nothing under his pointer changes but by his own act on it).
-test("aRowHeraTakesStandsAsItWasThroughHisNextAnswer", async ({ fresh }) => {
-  test.setTimeout(240_000);
-  openForm("dev-menu");
-  const { page } = await pairIn(fresh, uniqueName("still"));
-  // A poll of the test's own, which comes at the list's end: there are rows under dev-menu's, and one of them is his to answer.
-  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the row that hera took where it stands?", ...KEEP_OR_NOT]);
-  scan();
-  await atTheList(page);
-  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
-  const menu = question(page, "dev-menu"), id = (await menu.getAttribute("data-item")) ?? "";
-  const end = await watchRows(page);
+// at once and every row under it came up by its height. From then it stood, as it was drawn, a row of what was: inert,
+// with a line saying that it waits no longer, until the list was opened anew, by his Refresh among other things. Since
+// J147 (John, 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents of the Inbox pane
+// should always be current and always be actionable") there is no Refresh, and such a row leaves by itself, by a rule
+// that keeps the one over it (StreamScreen.tsx, `sweep`): it stands for as long as a pointer rests on the list under
+// it, where its going would move what the pointer is on, and it goes when no pointer does.
+//
+// A mouse rests on the first answer of the test's poll, which stands under dev-menu's question with another poll under
+// it. hera takes the question: its row stands as a row of what was, and in every frame the control under the mouse is
+// the same and no row has another box. It stands through his own answer where the mouse rests, at which his poll goes
+// and the poll under it comes up (J100, J114), and through what that answer brings a moment later. Then the mouse
+// leaves the list for the pane: the row of what was goes, and no row over it moves.
+test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "a mouse at rest: a finger's tap is the two cases of the tap, below");
+  test.setTimeout(420_000);
   await answerMenuInThePane();
-  const was = page.locator('[data-testid="row"][data-was="' + id + '"]');
-  await expect(was, "the row of what was").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
-  await page.waitForTimeout(AFTER_MS);
-  const seen = await end();
-  still(seen, "a row hera took");
-  // The row says what became of its item. Another row may say the same in a run that asked more of the fleet before
-  // this case, as an older poll of the same session that this case's own superseded: it stands as it was too.
-  expect([seen.came, seen.stale[id]], "nothing came, and the row says what became of its item").toEqual([[], "gone: No longer waiting"]);
-  // Nothing of it can be pressed: its own control and each option's button are disabled, and it is no item's row.
-  expect(await was.locator("button, input").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the row of what was").not.toContain(false);
-  await expect(rowOf(page, id)).toHaveCount(0);
-  // His own answer on the poll: it goes at once (J100), and the row of what was stands, wherever a row that is no
-  // row of what was stands under it once the poll has gone. With none it is the list's last row then, and leaves by
-  // itself, with nothing under it to move (the case of the trailing rows, below): which of the two this list is
-  // depends on where the rows of the cases before this one stand, and was the other in Firefox's run of this file.
-  const poll = rowOf(page, asked);
-  const order = await page.locator('[data-testid="stream"] [data-testid="row"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item") ?? "was " + (row.getAttribute("data-was") ?? "")));
-  const stands = order.slice(order.indexOf("was " + id) + 1).some((row) => !row.startsWith("was ") && row !== asked);
-  const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
-  const said = (await chat.getByTestId("row-line").textContent()) ?? "";
-  await poll.hover();
-  await rowButton(poll, "answer:A").click();
-  await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
-  await expect(was, "the row of what was through his own press, in the list " + JSON.stringify(order)).toHaveCount(stands ? 1 : 0);
-  // And what his answer brings a moment later moves no row: the session's chat says what he answered, in a line of
-  // other words and often of another length, and its row keeps the box it had (src/ui/look/keptBox.ts). Until
-  // 2026-12-03 the row grew by a line, four seconds after his press, and every row under it would have moved.
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheListWithoutTheMenu(page);
+  try {
+    // What the chat of his poll's session reads as the list is opened, where it has a row then: the words its row's box is of.
+    const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
+    const stoodAs = (await chat.count()) === 0 ? null : await chat.getByTestId("row-line").textContent();
+    const menu = await menuComes(page);
+    const mine = await pollComes(page, "dev-prose", "Keep the row that hera took where it stands?");
+    const next = await pollComes(page, "dev-positron", "Is this the poll that comes up at his answer?");
+    await saidTwice(page, [menu, mine, next]);
+    const said = (await chat.getByTestId("row-line").textContent()) ?? "";
+    const answer = rowButton(rowOf(page, mine), "answer:A");
+    await answer.scrollIntoViewIfNeeded();
+    const at = await middleOf(answer);
+    await page.mouse.move(at.x, at.y);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const endPoint = await watchPoint(page, at.x, at.y), endRows = await watchRows(page);
+    await answerMenuInThePane();
+    const was = wasRow(page, menu);
+    await expect(was, "the row of what was, over the mouse").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+    await page.waitForTimeout(AFTER_MS);
+    const point = await endPoint(), seen = await endRows();
+    still(seen, "a row hera took over a mouse at rest");
+    expect([seen.came, seen.stale[menu]], "nothing came, and the row says what became of its item").toEqual([[], "gone: No longer waiting"]);
+    expect([point.changed, point.replaced, point.takes], "what changed under the mouse, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
+    // Nothing of it can be pressed: its own control and each option's button are disabled, and it is no item's row.
+    expect(await was.locator("button, input").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the row of what was").not.toContain(false);
+    await expect(rowOf(page, menu)).toHaveCount(0);
+    // His own answer where the mouse rests: his poll goes at once, the poll under it comes up, and the row of what was, over them, stands.
+    await page.mouse.click(at.x, at.y);
+    await expect(rowOf(page, mine)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await expect(was, "the row of what was, through his own answer under it").toHaveCount(1);
+    // And what his answer brings a moment later moves no row: the session's chat says what he answered, in a line of
+    // other words and often of another length, and its row keeps the box it had (src/ui/look/keptBox.ts). Until
+    // 2026-12-03 the row grew by a line, four seconds after his press, and every row under it would have moved.
+    await waitedOut(page, LIST_SETTLE_MS);
+    const after = await watchRows(page);
+    await expect(chat.getByTestId("row-line"), "the chat's row reads the session's later word").not.toHaveText(said, { timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(2_000);
+    const later = await after();
+    expect(later.moved, "what moved of any row after his answer").toEqual([]);
+    // The row says that it keeps its box wherever it reads otherwise than it did as the list was opened: by that, and by no chance of two lines of one length, it has not moved.
+    if (stoodAs !== null) {
+      const reads = await chat.getByTestId("row-line").textContent();
+      expect((await chat.getAttribute("data-held")) === "true", "whether the chat's row says that it keeps its box, reading " + JSON.stringify(reads) + " where it stood as " + JSON.stringify(stoodAs)).toBe(reads !== stoodAs);
+    }
+    await expect(was, "the row of what was, the mouse still where it was").toHaveCount(1);
+    // The mouse leaves the list: the row of what was goes, the rows under it come up, and no row over it moves.
+    const beside = await besideTheList(page, at.y);
+    const endLeft = await watchRows(page);
+    await page.mouse.move(beside.x, beside.y);
+    await expect(was, "the row of what was, the mouse beside the list").toHaveCount(0, { timeout: 2_000 });
+    await page.waitForTimeout(1_000);
+    const left = await endLeft();
+    expect(movedOver(left, menu), "what moved of the rows over it").toEqual([]);
+    expect(left.last, "the rows that stand, in their order").toEqual(left.stood.filter((id) => id !== menu));
+    await answered(page, next);
+  } finally {
+    await answerMenuInThePane();
+  }
+});
+
+// The other ways of the same rule (J147), each with a mouse. A row of what was that stands over a mouse at rest goes
+// when the mouse moves above it: what comes up is under the mouse then, and the row it is on stays. A row that another
+// hand takes UNDER a mouse at rest never stands: it is gone at once, the rows under it come up, and the row under the
+// mouse has not moved a pixel in any frame. And with the mouse beside the list, in the pane, it is gone at once too.
+// In no frame of the last two is a row of what was drawn.
+test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "a mouse at rest: a finger's tap is the two cases of the tap, below");
+  test.setTimeout(480_000);
+  await answerMenuInThePane();
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheListWithoutTheMenu(page);
+  try {
+    // The mouse rests under the row hera takes, which stands; and then moves onto the row over it.
+    const first = await menuComes(page);
+    const mine = await pollComes(page, "dev-prose", "Does the row over this one leave when the mouse moves above it?");
+    await saidTwice(page, [first, mine]);
+    const answer = rowButton(rowOf(page, mine), "answer:A");
+    await answer.scrollIntoViewIfNeeded();
+    const under = await middleOf(answer);
+    await page.mouse.move(under.x, under.y);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await answerMenuInThePane();
+    const was = wasRow(page, first);
+    await expect(was, "the row of what was, over the mouse").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
+    await page.waitForTimeout(2_000);
+    await expect(was, "the row of what was, two seconds on").toHaveCount(1);
+    const rows = await order(page), place = rows.indexOf("was " + first);
+    expect(place, "the place of the row of what was, with a row over it").toBeGreaterThan(0);
+    const box = await page.locator('[data-testid="stream"] [data-testid="row"]').nth(place - 1).boundingBox();
+    if (box === null) throw new Error("the row over the row of what was has no box");
+    const over = { x: box.x + ROW_START.x, y: box.y + ROW_START.y };
+    let endPoint = await watchPoint(page, over.x, over.y), endRows = await watchRows(page);
+    await page.mouse.move(over.x, over.y);
+    await expect(was, "the row of what was, the mouse above it").toHaveCount(0, { timeout: 2_000 });
+    await page.waitForTimeout(1_000);
+    let point = await endPoint(), seen = await endRows();
+    expect([point.changed, point.replaced], "what changed where the mouse came to rest, and the frames in which another element stood there").toEqual([[], []]);
+    expect(movedOver(seen, first), "what moved of the rows over it").toEqual([]);
+    expect(seen.last, "the rows that stand, in their order").toEqual(seen.stood.filter((id) => id !== first));
+
+    // The mouse rests on his poll, and hera takes a row under it, which has a row under it: gone at once.
+    await answer.scrollIntoViewIfNeeded();
+    const above = await middleOf(answer);
+    await page.mouse.move(above.x, above.y);
+    const second = await menuComes(page, first);
+    const next = await pollComes(page, "dev-positron", "Is this the poll that comes up under the mouse's row?");
+    await saidTwice(page, [mine, second, next]);
+    endPoint = await watchPoint(page, above.x, above.y);
+    endRows = await watchRows(page);
+    await answerMenuInThePane();
+    await expect(rowOf(page, second), "the row hera took, under the mouse").toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+    await expect(wasRow(page, second), "a row of what was, under the mouse").toHaveCount(0);
+    await page.waitForTimeout(2_000);
+    point = await endPoint();
+    seen = await endRows();
+    expect([point.changed, point.replaced], "what changed under the mouse, and the frames in which another element stood there").toEqual([[], []]);
+    // It waits, as every row does for the settle time after a row left the list or a row's text came, and then takes his press where it stood.
+    await expect(answer, "his poll's first answer, under the mouse").toBeEnabled({ timeout: 5_000 });
+    expect(await middleOf(answer), "where his poll's first answer stands").toEqual(above);
+    expect(movedOver(seen, second), "what moved of the rows over it, the mouse's own among them").toEqual([]);
+    expect(seen.last, "the rows that stand, in their order").toEqual(seen.stood.filter((id) => id !== second));
+    expect(seen.wasFrames[second] ?? 0, "the frames in which the row hera took was drawn as a row of what was").toBe(0);
+
+    // The mouse rests beside the list, and his poll's session moves on: hera takes the poll, which has a row under it. Gone at once.
+    const beside = await besideTheList(page, above.y);
+    await page.mouse.move(beside.x, beside.y);
+    await page.waitForTimeout(500);
+    endPoint = await watchPoint(page, beside.x, beside.y);
+    endRows = await watchRows(page);
+    later("dev-prose", "Never mind.", { unposted: true });
+    scan();
+    await expect(rowOf(page, mine), "the row hera took, the mouse beside the list").toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+    await page.waitForTimeout(2_000);
+    point = await endPoint();
+    seen = await endRows();
+    await expect(page.locator('[data-testid="stream"] [data-testid="row"][data-was]'), "the rows of what was, the mouse beside the list").toHaveCount(0);
+    expect([point.changed, point.replaced], "what changed under the mouse, beside the list").toEqual([[], []]);
+    expect(Object.values(seen.wasFrames).reduce((sum, frames) => sum + frames, 0), "the frames in which a row of what was was drawn").toBe(0);
+    await answered(page, next);
+  } finally {
+    await answerMenuInThePane();
+  }
+});
+
+// The same rule under a finger (J147). A finger rests nowhere: what the page knows of it is where it last tapped, and
+// he works down the list with a still hand, a tap every half second. So for three seconds after his tap (AIM_MS of
+// StreamScreen.tsx) the list holds that a finger is over that place, and a row that another hand takes ABOVE it
+// stands, as over a mouse at rest; then it goes, and the row that comes up to the place takes no tap for the settle
+// time (LIST_SETTLE_MS), as any row that came to its place. dev-menu's question and two polls of the test's come
+// while the list is shown, and are its last rows, in that order. hera takes the question while the page's stream is
+// held (support/still.ts), so that her word comes at the test's moment: he answers the first poll by a tap, the
+// second comes up under his finger, and then the page hears of the question. Its row stands as a row of what was
+// until three seconds after his finger lifted, and nothing under it moves meanwhile; it goes then, and a tap at the
+// second poll's first answer inside the settle time finds it waiting and sends nothing; one after it answers the poll.
+interface Tapped { menu: string; first: string; second: string; sent: string[] }
+interface Swept { lift: number; wasFirst: number | null; goneAt: number | null; tops: number[]; downs: [number, string][]; scrolls: number[]; x: number; y: number }
+const SWEPT = "__stillSwept";
+async function tappedUnderARowHeraTook(page: Page): Promise<Tapped> {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const found = /\/v1\/items\/([^/]+)\/answer$/.exec(new URL(request.url()).pathname);
+    if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
+  });
+  // A list longer than his screen, scrolled to its end: twelve notices stand over what comes.
+  await longStream(page, 12);
+  await atTheListWithoutTheMenu(page);
+  const menu = await menuComes(page);
+  const first = await pollComes(page, "dev-prose", "Is this the poll he answers by his tap, under the row hera takes?");
+  const second = await pollComes(page, "dev-positron", "Is this the poll that stands under his finger then?");
+  await saidTwice(page, [menu, first, second]);
+  // Both polls on his screen, each with its answers: the second is a Positron item's, whose text the page reads once its row is there.
+  await rowButton(rowOf(page, first), "answer:A").scrollIntoViewIfNeeded();
+  await rowOf(page, second).scrollIntoViewIfNeeded();
+  await expect(rowButton(rowOf(page, second), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await rowButton(rowOf(page, second), "answer:A").scrollIntoViewIfNeeded();
+  await expect(rowButton(rowOf(page, first), "answer:A"), "the first poll's answer, on his screen").toBeInViewport();
+  await expect(rowButton(rowOf(page, second), "answer:A"), "the second poll's answer, on his screen").toBeInViewport();
+  await waitedOut(page, LIST_SETTLE_MS + 700);
+  // In the page: each finger as it lifts and as it comes down, with what stood under it; and at every frame whether
+  // the question's row of what was is drawn, and where the second poll's row stands while it is.
+  await page.evaluate(([name, id, poll]) => {
+    const seen: Swept = { lift: 0, wasFirst: null, goneAt: null, tops: [], downs: [], scrolls: [], x: 0, y: 0 };
+    Reflect.set(window, String(name), seen);
+    document.addEventListener("scroll", () => seen.scrolls.push(performance.now()), { capture: true });
+    window.addEventListener("pointerup", () => {
+      if (seen.lift === 0) seen.lift = performance.now();
+    }, { capture: true });
+    window.addEventListener("pointerdown", (event) => {
+      const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button") ?? null, row = control?.closest('[data-testid="row"]') ?? null;
+      seen.downs.push([performance.now(), (row?.getAttribute("data-item") ?? "no row") + " " + (control?.getAttribute("data-action") ?? "no control") + (control !== null && control.disabled ? " disabled" : "")]);
+    }, { capture: true });
+    const read = (): void => {
+      const was = document.querySelector('[data-testid="row"][data-was="' + String(id) + '"]'), now = performance.now();
+      const answer = document.querySelector('[data-testid="row"][data-item="' + String(poll) + '"] [data-action="answer:A"]')?.getBoundingClientRect() ?? null;
+      if (was !== null) {
+        seen.wasFirst ??= now;
+        const top = Math.round((answer?.top ?? -1) * 10) / 10;
+        if (!seen.tops.includes(top)) seen.tops.push(top);
+      } else if (seen.wasFirst !== null && seen.goneAt === null) {
+        seen.goneAt = now;
+        seen.x = answer === null ? 0 : answer.left + answer.width / 2;
+        seen.y = answer === null ? 0 : answer.top + answer.height / 2;
+      }
+      if (seen.goneAt === null) requestAnimationFrame(read);
+    };
+    requestAnimationFrame(read);
+  }, [SWEPT, menu, second] as const);
+  // hera takes the question, and the page does not hear of it yet.
+  await holdTheStream(page);
+  await answerMenuInThePane();
+  await expect.poll(async () => (await heldOnTheStream(page)).split("\n\n").some((said) => said.includes('"id":"' + menu + '"') && said.includes('"state":"resolved_elsewhere"')),
+    { message: "hera's word that the question was answered elsewhere, kept from the page", timeout: 30_000 }).toBe(true);
+  await page.waitForTimeout(500);
+  await expect(rowOf(page, menu), "the question's row, the page not having heard").toHaveCount(1);
+  // His tap: his answer to the first poll, which goes at once; the second comes up under his finger.
+  const at = await middleOf(rowButton(rowOf(page, first), "answer:A"));
+  await page.touchscreen.tap(at.x, at.y);
+  await expect(rowOf(page, first)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
   await waitedOut(page, LIST_SETTLE_MS);
-  const after = await watchRows(page);
-  await expect(chat.getByTestId("row-line"), "the chat's row reads the session's later word").not.toHaveText(said, { timeout: ROW_WAIT_MS });
-  await page.waitForTimeout(2_000);
-  const later = await after();
-  expect(later.moved, "what moved of any row after his answer").toEqual([]);
-  await expect(chat, "the chat's row says that it keeps its box").toHaveAttribute("data-held", "true");
+  // The page hears that hera took the question, over his finger.
+  await letTheStreamGo(page);
+  await expect.poll(async () => ((await swept(page)).wasFirst === null ? JSON.stringify({ ...(await swept(page)), rows: (await order(page)).slice(-4) }) : "drawn"),
+    { message: "the row of what was, over his tap: drawn, or what the page saw instead", timeout: 2_000 }).toBe("drawn");
+  return { menu, first, second, sent };
+}
+const swept = (page: Page): Promise<Swept> => page.evaluate((name) => Reflect.get(window, name) as Swept, SWEPT);
+
+test("aRowHeraTakesOverHisTapStandsThreeSecondsAndATapOnTheRowThatComesUpThenIsHeldForTheSettleTime", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "a finger's tap: a mouse at rest is the two cases before this one");
+  test.setTimeout(300_000);
+  const AIM_MS = 3_000;
+  await answerMenuInThePane();
+  await streamsCanBeHeld(fresh);
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    const { menu, first, second, sent } = await tappedUnderARowHeraTook(page);
+    // It goes three seconds after his finger lifted, by itself; the second poll's first answer is tapped where it then stands, at once.
+    await page.waitForFunction((name) => (Reflect.get(window, name) as Swept).goneAt !== null, SWEPT, { timeout: AIM_MS + 5_000, polling: "raf" });
+    const gone = await swept(page);
+    await page.touchscreen.tap(gone.x, gone.y);
+    await page.waitForTimeout(LIST_SETTLE_MS + 400);
+    await page.touchscreen.tap(gone.x, gone.y);
+    await expect(rowOf(page, second)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    const seen = await swept(page);
+    const stood = Math.round((seen.goneAt ?? 0) - seen.lift), early = Math.round((seen.downs[1]?.[0] ?? 0) - (seen.goneAt ?? 0));
+    expect(seen.downs[0]?.[1], "what his first tap landed on").toBe(first + " answer:A");
+    expect(seen.tops, "where the second poll's first answer stood while the row of what was did: one place").toHaveLength(1);
+    expect(stood, "how long after his finger lifted the row of what was went, of " + JSON.stringify({ wasFirst: Math.round((seen.wasFirst ?? 0) - seen.lift) })).toBeGreaterThanOrEqual(AIM_MS - 50);
+    expect(stood, "how long after his finger lifted the row of what was went").toBeLessThan(AIM_MS + 1_000);
+    expect(seen.y, "the middle of the second poll's first answer once the row over it went: it came up, from a top of " + String(seen.tops[0])).toBeLessThan(seen.tops[0] ?? 0);
+    test.skip(early >= LIST_SETTLE_MS - 40, "the tap came " + String(early) + " ms after the row went: this machine cannot tap inside the settle time now");
+    expect([seen.downs[1]?.[1], seen.downs[2]?.[1]], "what the tap " + String(early) + " ms after the row went landed on, and what the one after the settle time landed on")
+      .toEqual([second + " answer:A disabled", second + " answer:A"]);
+    await expect.poll(() => sent, { message: "what was sent: his answer to each poll, once", timeout: WRITE_WAIT_MS }).toEqual([first, second]);
+    await expect(wasRow(page, menu)).toHaveCount(0);
+  } finally {
+    await answerMenuInThePane();
+  }
+});
+
+// And a scroll of his ends the three seconds: a finger that scrolls the list has moved on from where it tapped, and
+// what it brings under itself is his own doing. The same list and the same tap, and then his finger scrolls the list,
+// well inside the three seconds: the row of what was is gone at once. The list had scrolled before that by no finger:
+// it is scrolled to its end, and the row his tap took let the engine bring the scroller back. That scroll is none of
+// his, and the row of what was stood through it, in both cases.
+test("aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "a finger's tap: a mouse at rest is the two cases before these");
+  test.setTimeout(300_000);
+  const AIM_MS = 3_000;
+  await answerMenuInThePane();
+  await streamsCanBeHeld(fresh);
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    const { menu, second } = await tappedUnderARowHeraTook(page);
+    // His finger scrolls the list, as the engine tells the page of it: the touch comes down and moves, the engine takes it for a pan and cancels it, and the list scrolls.
+    const finger = { pointerId: 33, pointerType: "touch", isPrimary: true }, row = rowOf(page, second).getByTestId("row-open"), on = await middleOf(row);
+    await row.dispatchEvent("pointerdown", { ...finger, clientX: on.x, clientY: on.y });
+    await row.dispatchEvent("pointermove", { ...finger, clientX: on.x, clientY: on.y + 12 });
+    await row.dispatchEvent("pointercancel", { ...finger, clientX: on.x, clientY: on.y + 12 });
+    const scrolled = await page.getByTestId("stream").evaluate((root) => {
+      const scroller = root.closest(".scroll");
+      if (scroller === null) return null;
+      const before = scroller.scrollTop;
+      scroller.scrollBy(0, -24);
+      return before - scroller.scrollTop;
+    });
+    expect(scrolled, "how far the list was scrolled").toBeGreaterThan(0);
+    await page.waitForFunction((name) => (Reflect.get(window, name) as Swept).goneAt !== null, SWEPT, { timeout: AIM_MS + 5_000, polling: "raf" });
+    const seen = await swept(page), stood = Math.round((seen.goneAt ?? 0) - seen.lift);
+    test.skip(stood >= AIM_MS - 300, "the scroll came " + String(stood) + " ms after his finger lifted: this machine cannot scroll inside the three seconds now");
+    await expect(wasRow(page, menu), "the row of what was, the list scrolled").toHaveCount(0);
+    await answered(page, second);
+  } finally {
+    await answerMenuInThePane();
+  }
 });
 
 // A question that changes where it stands: the first step of dev-menu's form answered at its terminal, so that the
 // item asks its second question under the same id. Until 2026-12-03 the row read the new question where it stood, its
 // answers relabelled under his finger. It stands now as it was, inert, saying that it changed; and the item's row,
-// with the new words and the new answers, is at the end.
+// with the new words and the new answers, is at the end. Since J147 a row of what was stands only where a pointer
+// rests on the list, on it or under it (the cases above): a mouse rests on the question's own row here, as his does
+// on the question he reads.
 test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fresh }) => {
   test.setTimeout(240_000);
   await answerMenuInThePane();
@@ -171,6 +496,11 @@ test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fr
     await atTheList(page);
     const menu = question(page, "dev-menu"), id = (await menu.getAttribute("data-item")) ?? "";
     const first = (await menu.getByTestId("row-line").textContent()) ?? "";
+    await menu.scrollIntoViewIfNeeded();
+    const box = await menu.boundingBox();
+    if (box === null) throw new Error("the question's row has no box");
+    await page.mouse.move(box.x + ROW_START.x, box.y + ROW_START.y);
+    await waitedOut(page, LIST_SETTLE_MS);
     const end = await watchRows(page);
     paneKeys("dev-menu", ["Enter"]);
     scan();
@@ -195,7 +525,7 @@ test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fr
 // stood higher and came down again as the text returned. Here the text is held back while the page is put away and
 // shown again, and then let go: the Positron row reads its first line alone and then its text again, which is the
 // one thing the purge takes; no row, that one among them, has another box in any frame, and no other row reads
-// otherwise.
+// otherwise, but another Positron item's, whose text is away as this one's is.
 test("aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves", async ({ fresh }) => {
   test.setTimeout(240_000);
   const { page } = await pairIn(fresh, uniqueName("still"));
@@ -210,13 +540,13 @@ test("aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves", async ({ f
   await openStream(page);
   const row = rowOf(page, id);
   // The Positron row is drawn whole, with rows under it. It may have come while the list was shown, at the end and
-  // out of view, where the page reads no text for it: his Refresh sorts it into the questions, the newest of them
-  // and so the first, once hera has said both of its revisions.
+  // out of view, where the page reads no text for it: a list opened anew sorts it into the questions, the newest of
+  // them and so the first, once hera has said both of its revisions.
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
   await row.scrollIntoViewIfNeeded();
   await expect(rowButton(row, "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
-  await refreshList(page);
+  await openListAnew(page);
   await row.scrollIntoViewIfNeeded();
   await expect(rowButton(row, "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
   await waitedOut(page, LIST_SETTLE_MS);
@@ -236,7 +566,9 @@ test("aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves", async ({ f
   const seen = await end();
   expect(seen.frames, "the frames read").toBeGreaterThan(10);
   expect(seen.moved, "the rows whose box changed, or whose order did").toEqual([]);
-  expect(seen.changed.filter((line) => !line.includes("the row of " + id + ": its ")), "what changed of any row but the Positron row").toEqual([]);
+  // Another Positron item's row, as the chat of a session whose poll a case before this one answered, reads its first line alone meanwhile too.
+  const away = /: its words \[(Positron item \| \] -> \[.*|.*\] -> \[Positron item \| )\]$/;
+  expect(seen.changed.filter((line) => !line.includes("the row of " + id + ": its ") && !away.test(line)), "what changed of any row but a Positron row whose text was away").toEqual([]);
   expect(seen.changed.length, "the Positron row read otherwise while its text was away").toBeGreaterThan(0);
   expect(seen.last, "the rows at the end, as they stood").toEqual(seen.stood);
 });
@@ -473,8 +805,8 @@ test("aSecondTapWhereHeAnsweredAnswersNothingInsideTheSettleTimeAndTheRowNowTher
   });
   await atTheList(page);
   const press = (x: number, y: number): Promise<void> => (test.info().project.name.includes("phone") ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
-  // In the page: each press as it comes down, with its time and the row and control under it.
-  await page.evaluate(() => {
+  // In the page: each press as it comes down, with its time and the row and control under it. The page is loaded anew for each pair of taps, and is told again then.
+  const listen = (): Promise<void> => page.evaluate(() => {
     const kept: [number, string][] = [];
     Reflect.set(window, "__stillTaps", kept);
     window.addEventListener("pointerdown", (event) => {
@@ -493,7 +825,8 @@ test("aSecondTapWhereHeAnsweredAnswersNothingInsideTheSettleTimeAndTheRowNowTher
     await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(rowOf(page, under)).toBeVisible({ timeout: ROW_WAIT_MS });
     await page.waitForTimeout(SECOND_WORD_MS);
-    await refreshList(page);
+    await openListAnew(page);
+    await listen();
     await expect(rowButton(rowOf(page, under), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
     await waitedOut(page, LIST_SETTLE_MS);
     const order = await page.locator('[data-testid="stream"] [data-testid="row"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item")));

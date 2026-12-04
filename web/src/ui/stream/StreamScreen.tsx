@@ -372,8 +372,22 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // - where a mouse is over the list and was never seen to move there, none: where it rests is not known;
   // - every one, where no pointer rests on the list: a mouse that left it, a finger that scrolled it or has been
   //   away for AIM_MS, a finger's page that was put away.
+  // The cover of a hidden page lies over the list, and an engine may tell the list that the mouse left it for the
+  // cover: that is no leaving of his (`unaimedByLeaving`; and the hiding itself, at `hidden`, below).
+  // And a finger has scrolled the list only where the engine took its touch for a pan (the touch's cancel, `panned`),
+  // and the list then scrolls. The list scrolls by other hands too: a row that leaves a scrolled list at his own
+  // tap lets the engine bring the scroller back, and the screen gives it the place it had (look/keptBox.ts). Such a
+  // scroll, read as his, let every row of what was go a moment after his tap, a row another hand then took over his
+  // finger among them (measured in the browser, 2026-12-04: gone 0.6 s after his tap, for a scroll he never made).
+  // And a mouse is seen on the list only where it is one: an engine that gives a tap the mouse events of old tells
+  // the page of a mouse at the very point the finger touched, at the tap or when the layout next changes under it
+  // (WebKit, measured the same day, 0.7 s after the tap, as the row of what was came). Read as a mouse at rest, it
+  // ended the finger's three seconds and held every row of what was above the tap for good. A mouse's move at the
+  // point a finger last touched is no mouse's (`tapped`), and a mouse that leaves while the last pointer seen was
+  // a finger never rested there.
   // And a press on a row that has just come up is held by the list's stillness, as it was (stream/stillness.ts).
-  const aim = useRef<{ y: number | null; touch: boolean; timer: ReturnType<typeof setTimeout> | null }>({ y: null, touch: false, timer: null });
+  const aim = useRef<{ y: number | null; touch: boolean; panned: boolean; tapped: { x: number; y: number } | null; timer: ReturnType<typeof setTimeout> | null }>(
+    { y: null, touch: false, panned: false, tapped: null, timer: null });
   const sweep = (): void => {
     const root = list.current;
     if (root === null || fingers.current.any) return;
@@ -393,8 +407,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   };
   const sweeping = useRef(sweep);
   sweeping.current = sweep;
-  // After every drawing, and whenever a pointer stops resting on the list.
-  useEffect(() => sweeping.current());
+  // After every drawing (below, once the rows' boxes are kept), and whenever a pointer stops resting on the list.
   useEffect(() => {
     const at = aim.current;
     const unaimed = (): void => {
@@ -404,10 +417,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     const lifted = (event: PointerEvent): void => {
       if (at.timer !== null) clearTimeout(at.timer);
       at.timer = event.pointerType === "mouse" ? null : setTimeout(unaimed, AIM_MS);
+      at.panned = event.pointerType !== "mouse" && event.type === "pointercancel";
       setTimeout(() => sweeping.current(), 0);
     };
     const scrolled = (): void => {
-      if (at.touch) unaimed();
+      if (at.touch && at.panned) unaimed();
     };
     // A page that is put away takes a finger off the list, and not a mouse: a mouse rests where it was last seen
     // through the page's hiding and its showing again, and what is under it then must be what was (J117; found in
@@ -432,14 +446,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // A pointer seen on the list rests where it was seen; a mouse that leaves the list rests on it no more.
   const aimed = (event: PointerEvent): void => {
     const at = aim.current;
+    const mouse = event.pointerType === "mouse";
+    if (mouse && at.tapped !== null && Math.abs(event.clientX - at.tapped.x) < 1 && Math.abs(event.clientY - at.tapped.y) < 1) return;
     at.y = event.clientY;
-    at.touch = event.pointerType !== "mouse";
+    at.touch = !mouse;
+    at.tapped = mouse ? null : { x: event.clientX, y: event.clientY };
+    at.panned = false;
     if (at.timer !== null) clearTimeout(at.timer);
     at.timer = null;
     if (!at.touch) sweeping.current();
   };
   const unaimedByLeaving = (event: PointerEvent): void => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType !== "mouse" || aim.current.touch || document.visibilityState === "hidden") return;
     aim.current.y = null;
     aim.current.touch = false;
     sweeping.current();
@@ -505,6 +523,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   scrolledWas.current = scrolledBefore(list.current);
   useLayoutEffect(() => forget(boxes.current), [layout]);
   useLayoutEffect(() => keepBoxes(list.current, boxes.current, scrolledWas.current));
+  // The rows of what was that may go (`sweep`) are let go here, in the drawing that made them, before it is painted:
+  // a row that another hand takes where no pointer rests under it is then never shown as a row of what was. Let go
+  // once the drawing was painted, as it first was, the row stood dimmed for a frame, under its line, and then went:
+  // a flash (measured in the browser, 2026-12-04: one frame). After the boxes are kept, which say where a row stands.
+  useLayoutEffect(() => sweeping.current());
 
   // The row a link brought the page to (the addendum, section 6), once its
   // item's row is among those shown: the group that holds it is opened first,

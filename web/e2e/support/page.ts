@@ -548,6 +548,19 @@ export function sectionOf(found: Locator): Promise<string | null> {
   });
 }
 
+// The list opened anew, by a load of the page at the stream: sorted into its
+// sections, newest first, with nothing under NEW (J91), at its top. Since
+// J147 there is no Refresh, and nothing waits on a fresh open to go or to be
+// shown: a case that needs the sorted list, as one whose rows must stand in
+// an order it knows, loads the page as he does when he comes to it. What a
+// test put on the page's window is gone with the page it was put on.
+export async function openListAnew(page: Page): Promise<void> {
+  await page.goto("/stream");
+  await live(page);
+  await expect(page.getByTestId("stream")).toBeVisible();
+  await expect(page.getByTestId("section-new")).toHaveCount(0);
+}
+
 // John's own Refresh (J91): the list is drawn anew, sorted into its
 // sections, with nothing under NEW, and stands at its top. Nothing waits on
 // it to go: a row John has dealt with is gone at his press (J100).

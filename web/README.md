@@ -1779,8 +1779,11 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `returnInTheLetterSheetsFieldSendsOnceALetterIsChosen` | polish | the same for the letter sheet of `dev-steward`'s question, opened by the link to its tag (no row of the Inbox since J125), on a device of the test's own: with a condition typed and no letter chosen, Return sends nothing and the sheet stands under `Choose a letter first.`; with the letter A chosen, Return in the field sends one answer, A with the condition by the path `screen`, and the sheet closes; the answer is undone inside its hold, and the screen, which had gone on to an item of the Inbox, comes back to the question though it is no row (the Undo's return is for the item he un-answered) | all four, and Firefox |
 | `aPagePutAwayAndShownAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | John's word of 2026-12-03 (what he sees never changes under him; what is new goes to the end), read at every animation frame: the page put away for 2 s and shown again with nothing new, and put away, a poll declared meanwhile, and shown again: no row that stood has another box, other words or another label on a control in any frame, and the poll stands after every row, under `NEW` (on main's source before the change it fails: four rows down a row's height, 91 ms after the page is shown) | webkit-phone, chromium-desktop |
 | `heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | the same with hera lost and found again, dev-menu's question having come meanwhile: the rows stand through both, and the question is at the end, under `NEW` | webkit-phone, chromium-desktop |
-| `aRowHeraTakesStandsAsItWasThroughHisNextAnswer` | still | the same rule for a row hera takes, dev-menu's question answered at its terminal with a declared poll under it, read at every animation frame: no row that stood has another box, other words or another label in any frame; the row is a row of what was, every control of it disabled, reading `No longer waiting`; at his own answer on the poll, the poll goes at once and the row of what was with it; and in the frames after it, while the session's chat says what he answered, no row has another box: the chat's row keeps the one it had (`data-held`), and no engine moves the scroller | webkit-phone, chromium-desktop |
-| `aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd` | still | the same for a question that changes under its item's id, the first step of dev-menu's form answered at its terminal: the row that stood stands as it was, reading the first step's words and `Changed: see the end`, and the item's row with the second step's words is at the end, under `NEW` | webkit-phone, chromium-desktop |
+| `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList` | still | J147's rule for a row hera takes over a mouse at rest: dev-menu's question and two polls come while the list is shown, the mouse rests on the first poll's answer, and the question is answered at its terminal: its row stands as a row of what was, every control of it disabled, reading `No longer waiting`, and in every frame the control under the mouse is the same and no row has another box; it stands through his own answer where the mouse rests, at which his poll goes and the next comes up, and through the frames after it, while the session's chat says what he answered and keeps its box (`data-held`, wherever it reads otherwise than when the list was opened); and when the mouse leaves the list for the pane it goes, and no row over it moves | chromium-desktop, firefox-desktop |
+| `aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce` | still | the rule's other ways, each with a mouse: a row of what was over a mouse at rest goes when the mouse moves onto the row over it, and nothing where the mouse came to rest changes; a row hera takes UNDER the mouse's row is gone at once, the row under the mouse not moved in any frame and its control his again after the settle time; and with the mouse beside the list a poll hera takes is gone at once; in no frame of the last two is a row of what was drawn (let go after the paint it was drawn in one) | chromium-desktop, firefox-desktop |
+| `aRowHeraTakesOverHisTapStandsThreeSecondsAndATapOnTheRowThatComesUpThenIsHeldForTheSettleTime` | still | the rule under a finger, on a list longer than the screen and scrolled to its end, hera's word of the question kept from the page until the test lets it through (`streamsCanBeHeld`): he answers the first poll by a tap, the second comes up, and the page then hears that hera took the question over his tap: its row stands, the second poll's answer in one place meanwhile, until 3 s after his finger lifted (`AIM_MS`), through the scroll the engine makes as the list closes up; it goes then, the poll comes up, a tap at its answer at once finds it waiting and sends nothing, and one after the settle time answers it | webkit-phone |
+| `aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList` | still | the same list and tap, and then his finger scrolls the list, as the engine tells the page of it (the touch down, moved and cancelled for a pan, and the list scrolled): the row of what was is gone at once, well inside the three seconds | webkit-phone |
+| `aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd` | still | the same for a question that changes under its item's id, the first step of dev-menu's form answered at its terminal while a mouse rests on its row (J147: a row of what was stands only where a pointer rests on it or under it): the row that stood stands as it was, reading the first step's words and `Changed: see the end`, and the item's row with the second step's words is at the end, under `NEW` | webkit-phone, chromium-desktop |
 | `aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves` | still | the same rule for a Positron row whose text the page let go of when it was put away (C1.6), the read of the text held for 2 s by the test's own route: with the row above four others, the page is put away and shown again, and in no frame has a row another box or the rows another order; the row offers no answer meanwhile and is whole again at the end (without `keepBoxes` it fails: the row 154 px to 64 px at 38 ms, four rows 90 px up, and down again at 2 s) | webkit-phone, chromium-desktop |
 | `anItemsOptionsStandAsTheyWereWhenItsQuestionChangesAndTheNewOnesComeAtHisPress` | still | the same rule on an item's own page, every control of its panel read at every animation frame (`watchPanel`): the first step of dev-menu's form answered at its terminal while its page is open: no control of the panel has another box or other words in any frame, each is disabled, `Changed` with Show new version is laid over the screen's head and reaches no control, and his press there brings the second step's options | webkit-phone, chromium-desktop |
 | `anItemsOptionsStandAsTheyWereWhenHeraTakesItAndItsLineIsOverTheScreensHead` | still | the same for dev-menu's question answered at its terminal while its page is open: the options stand as they were, disabled, and the line the item closed on, with its Next, is over the screen's head (without `kept.seen` the options go and the bar's first control stands 107 px lower) | webkit-phone, chromium-desktop |
@@ -6034,7 +6037,29 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   and `aRowHeraReadsAgainIsNoRowOfWhatWasAndIsNotLetGo` of
   `test/core/stream/stable.test.ts`, and the wiring by its words in
   `theRowsOfWhatWasAreLetGoByWhereAPointerRestsAndNoneWhileOneIsDown` of
-  `test/ui/stream.test.ts`.
+  `test/ui/stream.test.ts`; and in the browser by four cases of
+  `e2e/still.spec.ts`, two with a mouse and two with a finger, whose
+  first runs found three faults of the rule as it was first written, each
+  put right with them, and a fourth that another run had found the same
+  night. The rows were let go once the drawing that made
+  them was painted, so a row another hand took where no pointer rested
+  under it stood for one frame as a row of what was, dimmed under its
+  line, and then went: they are let go in the drawing itself now, before
+  it is painted (a layout effect, after the rows' boxes are kept). A page
+  that was hidden let every one go: the row under a mouse at rest was
+  another when the page was shown again
+  (`whatStandsUnderARestingPointerIsChangedByNoHandButHis` went red); a
+  hidden page ends a finger's rest alone now (f84dffbc), and besides, a
+  leaving that the list is told of while the page is hidden, as for the
+  cover that lies over it then, is no leaving of his. A list's scroll was read as his finger's whoever made
+  it, and a list scrolled to its end scrolls by itself as it closes up
+  after his own tap: a row another hand then took over his finger went
+  0.6 s after the tap; a scroll is his only after a touch that the
+  engine took for a pan (its cancel). And WebKit tells the page of a
+  mouse at the point a finger tapped, when the layout next changes
+  there: read as a mouse at rest, it ended the finger's three seconds
+  and held the rows above the tap for good; a mouse's move at the point
+  a finger last touched is no mouse's.
 - **A row that is painted does not go, and does not ask another question,
   by anything but his own press** (the same word of John's, 2026-12-03;
   the coordinator's default of that day). Read frame by frame in
@@ -6182,8 +6207,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheListIsOpenedAnew` and
   `aRowThatComesToOfferAnswersStandsAsItWasAndItsNewRowIsAtTheEnd` of
   `test/core/stream/stable.test.ts`, `test/ui/keptBox.test.ts`, and in
-  the browser by `aRowHeraTakesStandsAsItWasThroughHisNextAnswer` of
-  `e2e/still.spec.ts`, which reads every frame after his answer.
+  the browser by
+  `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList`
+  of `e2e/still.spec.ts`, which reads every frame after his answer.
 - **No engine anchors the list's scroller** (`.scroll:has(> .stream)`,
   `overflow-anchor: none`, in `stream.css`). Read in Playwright's WebKit
   with every write of the page traced: at each step of the undo strip's
