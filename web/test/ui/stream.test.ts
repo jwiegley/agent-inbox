@@ -1661,6 +1661,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/view, list: stable, local, rowCopies, openGroups: openGroups\.value,[^;]+settled: reach === "live" \|\| reach === "backoff" \|\| reach === "unpaired", ready: \(item\) => !session\.rowTextComing\(item\),\n\s+stored: \(id\) => session\.stored\(id\),/);
     // And once a wait of the list's own has had its time the screen is drawn again, by the timer the stillness's waits share.
     expect(text).toContain("const waits = [writes.still.waitsFor(now()), stable.waitsFor(now())].filter((one): one is number => one !== null);");
+    // And a drawing made in a wait's last moments is drawn again at once: it drew its rows waiting, and by its effect nothing waits (the look's
+    // settleIn, held by look.test.ts). Without it such a row stood with its buttons held until something else drew the screen.
+    expect(text).toContain("const drawnWaiting = writes.still.waitsFor(now()) !== null || stable.waitsFor(now()) !== null;\n  useEffect(() => {");
+    expect(text).toContain("const left = settleIn(drawnWaiting, waits.length === 0 ? null : Math.min(...waits));\n    if (left === null) return;");
+    expect(text.indexOf("writes.drew(screen, "), "the stillness is told of the drawing before its waits are read").toBeLessThan(text.indexOf("const drawnWaiting = "));
     expect(text).not.toMatch(/DrawnStream|KEPT_FOR_MS|FADE_MS|setHolding|releaseHeld|departedSince|fading/);
     // The pointers down are core's record (stream/pointers.ts, held by pointers.test.ts), told of each that comes down with its type and
     // whether it is the first of it. A lift the page never hears leaves none counted as down (N7): a capture lost at its element is a lift,
@@ -1788,7 +1793,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const controls = rowControls(row, { writes, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });");
     expect(text).not.toMatch(/busy:|rowActions\(/);
     expect(text).toContain("void signalOf(writes.busy).value;");
-    expect(text).toContain("const left = waits.length === 0 ? null : Math.min(...waits);");
+    expect(text).toContain("const left = settleIn(drawnWaiting, waits.length === 0 ? null : Math.min(...waits));");
     // The list's stillness is told where a pointer is seen over the list, moving or coming down, and over which row.
     expect(text).toContain('event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;');
     // And the screen notes at what height a pointer rests on the list (`aimed`), for the rows of what was that may leave by themselves.
