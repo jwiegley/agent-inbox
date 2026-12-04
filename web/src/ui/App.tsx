@@ -589,6 +589,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
   // How many items the Inbox lists: the number of its badge and of the page's title (John's word of 2026-12-03).
   const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;
+  // How many items the list shows, under his filter: what the pane beside the list is cleared by (below).
+  const streamShowing = session === null ? null : signalOf(session.stream.view).value.showing;
   // The tag of the item the path names, and the arrival owed to the tag the
   // page was opened at: a link's, whose row the stream arrives at, once (the
   // look's addendum, section 6). It is kept for the page's life, here and not
@@ -624,9 +626,12 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });
   if (route.value.name !== "item") stoodOverRows.current = { id: null, had: false };
   else if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: stoodOverRows.current.had };
-  if (frontId !== null && (streamListed ?? 0) > 0) stoodOverRows.current.had = true;
+  // It is the list as it shows that counts, here and below: under a filter that hides every row the list reads empty
+  // beside the pane as at an empty Inbox, and the pane is cleared alike (the lead's ruling of 2026-12-03). The title
+  // and the badge keep the whole number, and the filter's bar says how many it hides.
+  if (frontId !== null && (streamShowing ?? 0) > 0) stoodOverRows.current.had = true;
   useEffect(() => {
-    if (session === null || onItsWay === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
+    if (session === null || onItsWay === null || layout.value === "one" || route.value.name !== "item" || streamShowing !== 0) return undefined;
     if (!stoodOverRows.current.had) return undefined;
     // A write on its way may yet be refused and its item given back to this pane (S5.7), so it is waited for. One that
     // waits in the outbox is not: hera may be out of reach for hours, and the entry stood for as long.
@@ -647,7 +652,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     };
     timer = setTimeout(clear, wait);
     return () => clearTimeout(timer);
-  }, [session, onItsWay, layout.value, route.value.name, streamListed, frontId]);
+  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId]);
   const passCount = walked.value.count;
   // The entry follows the pass (the parity plan's decision 7; John's J56).
   // What the item's screen has said of this pass tells which item is in

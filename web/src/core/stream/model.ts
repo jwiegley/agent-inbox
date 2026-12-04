@@ -63,6 +63,9 @@ export interface StreamView {
   // How many items the Inbox lists, whatever the filter: the number of its title and of its badge (John's word of
   // 2026-12-03: "If the inbox is empty, there should be no content on the right and no badge"). Null before hera's first word.
   listed: number | null;
+  // How many of them the list shows, under the filter: `listed` less what the filter hides. It is what the page reads
+  // to know that the list beside the pane shows nothing (App.tsx), where the title and the badge keep the whole number.
+  showing: number | null;
   // Each section's header, from the newest counts: the words alone before
   // the first sync, and for a gateway that sends the section no number.
   headers: Record<Section, string>;
@@ -389,10 +392,12 @@ export class StreamModel {
     // list under it. They are among `listed`, as they were among the gateway's `unread`.
     const onHost = new Map<string, number>();
     for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + rowsIn([row]).length);
+    const sections = eachSection(shown, (rows) => under(filter, rows));
     return {
-      sections: eachSection(shown, (rows) => under(filter, rows)),
+      sections,
       title: L.inboxTitle(listed, Object.fromEntries(onHost)),
       listed,
+      showing: counts === null ? null : rowsIn(inOrder(sections)).length,
       headers: { questions: L.questionsHeader(of("questions")), chats: L.chatsHeader(of("chats")), notices: L.noticesHeader(of("notices")) },
       filter,
       filterBar,
