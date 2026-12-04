@@ -11,8 +11,11 @@
   "says how long it took, the head of its text), the log's lines, whether the untracked file and the",
   "file outside the project are as they were, and the screen afterwards. The two `steer` runs sent no",
   "key of the gateway's: the message that the item says it sends (`sent`) was typed by the test's own",
-  "hand. Every command and every typed line is made up; the test's directory, which Pi draws in its",
-  "foot, is a made-up path of its length."
+  "hand. The two `chat` runs are a message from the session's chat screen through the signed API",
+  "(`chats`: its text, what its chat then says of its delivery, the gateway's own commands), with",
+  "agent-deck stood in for by a runner that types the text and Enter into the pane",
+  "(`typed_by_agent_deck`). Every command and every typed line is made up; the test's directory,",
+  "which Pi draws in its foot, is a made-up path of its length."
  ],
  "runs": [
   {
@@ -52,7 +55,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 29,
+     "ms": 37,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -100,7 +103,7 @@
     },
     {
      "by": "executor",
-     "ms": 39,
+     "ms": 48,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -148,13 +151,13 @@
     },
     {
      "by": "executor",
-     "ms": 49,
+     "ms": 58,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 58,
+     "ms": 68,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -202,7 +205,7 @@
     },
     {
      "by": "executor",
-     "ms": 371,
+     "ms": 382,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -370,7 +373,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 15,
+     "ms": 19,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -418,13 +421,13 @@
     },
     {
      "by": "executor",
-     "ms": 25,
+     "ms": 32,
      "does": "key",
      "key": "Down"
     },
     {
      "by": "executor",
-     "ms": 335,
+     "ms": 344,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -472,7 +475,7 @@
     },
     {
      "by": "executor",
-     "ms": 345,
+     "ms": 356,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -520,13 +523,13 @@
     },
     {
      "by": "executor",
-     "ms": 355,
+     "ms": 368,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 365,
+     "ms": 379,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -574,7 +577,7 @@
     },
     {
      "by": "executor",
-     "ms": 679,
+     "ms": 692,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -749,7 +752,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 17,
+     "ms": 19,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -797,13 +800,13 @@
     },
     {
      "by": "executor",
-     "ms": 28,
+     "ms": 31,
      "does": "key",
      "key": "Up"
     },
     {
      "by": "executor",
-     "ms": 340,
+     "ms": 344,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -851,7 +854,7 @@
     },
     {
      "by": "executor",
-     "ms": 351,
+     "ms": 357,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -899,13 +902,13 @@
     },
     {
      "by": "executor",
-     "ms": 361,
+     "ms": 369,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 371,
+     "ms": 381,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -944,7 +947,7 @@
       "",
       "",
       "CONFIRM  action warden held bash action \u2014 destructive: git clean (removes untracked files)",
-      "\u2500\u2500 \u2807 Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "\u2500\u2500 \u280f Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
       "",
       "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
       "/home/dev/scratch/warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-war...",
@@ -953,7 +956,7 @@
     },
     {
      "by": "executor",
-     "ms": 684,
+     "ms": 695,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1132,7 +1135,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 16,
+     "ms": 21,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1180,7 +1183,7 @@
     },
     {
      "by": "executor",
-     "ms": 28,
+     "ms": 34,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1228,13 +1231,13 @@
     },
     {
      "by": "executor",
-     "ms": 38,
+     "ms": 44,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 48,
+     "ms": 52,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1282,7 +1285,7 @@
     },
     {
      "by": "executor",
-     "ms": 359,
+     "ms": 373,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1334,8 +1337,8 @@
    ],
    "receipt": {
     "state": "sent",
-    "code": "menu_closed",
-    "text": "Sent: the menu closed"
+    "code": "dialog_closed",
+    "text": "Sent: the dialog closed"
    },
    "item_after": [
     "answered",
@@ -1384,7 +1387,7 @@
     "",
     " Removing victim.txt",
     "",
-    " Elapsed 1.8s",
+    " Elapsed 1.7s",
     "",
     "",
     " Warning: No rules file detected (pi-warden.md, rules.files, AGENTS.md, CLAUDE.md, README.md). Run /warden init to",
@@ -1444,7 +1447,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 16,
+     "ms": 17,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1492,7 +1495,7 @@
     },
     {
      "by": "executor",
-     "ms": 27,
+     "ms": 30,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1540,13 +1543,13 @@
     },
     {
      "by": "executor",
-     "ms": 36,
+     "ms": 40,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 46,
+     "ms": 51,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1594,7 +1597,7 @@
     },
     {
      "by": "executor",
-     "ms": 359,
+     "ms": 365,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1646,8 +1649,8 @@
    ],
    "receipt": {
     "state": "sent",
-    "code": "menu_closed",
-    "text": "Sent: the menu closed"
+    "code": "dialog_closed",
+    "text": "Sent: the dialog closed"
    },
    "item_after": [
     "answered",
@@ -1802,13 +1805,13 @@
     },
     {
      "by": "executor",
-     "ms": 27,
+     "ms": 56,
      "does": "key",
      "key": "Down"
     },
     {
      "by": "executor",
-     "ms": 341,
+     "ms": 367,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1856,7 +1859,7 @@
     },
     {
      "by": "executor",
-     "ms": 352,
+     "ms": 379,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1904,13 +1907,13 @@
     },
     {
      "by": "executor",
-     "ms": 362,
+     "ms": 390,
      "does": "key",
      "key": "Enter"
     },
     {
      "by": "executor",
-     "ms": 373,
+     "ms": 402,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -1949,7 +1952,7 @@
       "",
       "",
       "CONFIRM  action warden held bash action \u2014 destructive: git clean (removes untracked files)",
-      "\u2500\u2500 \u2827 Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "\u2500\u2500 \u2807 Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
       "",
       "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
       "/home/dev/scratch/warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-war...",
@@ -1958,7 +1961,7 @@
     },
     {
      "by": "executor",
-     "ms": 684,
+     "ms": 716,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -2132,7 +2135,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 20,
+     "ms": 22,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -2180,13 +2183,13 @@
     },
     {
      "by": "executor",
-     "ms": 31,
+     "ms": 36,
      "does": "key",
      "key": "Down"
     },
     {
      "by": "executor",
-     "ms": 345,
+     "ms": 350,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -2234,7 +2237,7 @@
     },
     {
      "by": "executor",
-     "ms": 358,
+     "ms": 364,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -2282,7 +2285,7 @@
     },
     {
      "by": "executor",
-     "ms": 372,
+     "ms": 376,
      "does": "key",
      "key": "Enter"
     },
@@ -2327,7 +2330,7 @@
       "",
       "",
       "SKIPPED rules",
-      "\u2500\u2500 \u2838 Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "\u2500\u2500 \u283c Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
       "",
       "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
       "/home/dev/scratch/warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-war...",
@@ -2336,7 +2339,7 @@
     },
     {
      "by": "executor",
-     "ms": 703,
+     "ms": 702,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -2506,7 +2509,7 @@
    "gateway": [
     {
      "by": "executor",
-     "ms": 17,
+     "ms": 21,
      "does": "look",
      "screen": [
       "0 0 %0",
@@ -2742,6 +2745,176 @@
     "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
     "/home/dev/scratch/warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-war...",
     "\u219316 R1.7k W1.7k CH96.9% 0.9%/200k (auto)                                                                          faux-1"
+   ]
+  },
+  {
+   "name": "chat-into-dialog",
+   "about": "a message from the chat screen, through the signed API, while the dialog stands: once before the reader's first round and once in it; no command of the gateway's, nothing typed, the dialog as it was",
+   "hand": [
+    "typed: Do the scripted step."
+   ],
+   "reading": [
+    "none",
+    null
+   ],
+   "item": null,
+   "gateway": [],
+   "keys": [],
+   "receipt": null,
+   "item_after": null,
+   "audit": [],
+   "results": [],
+   "log": [
+    {
+     "event": "conductor.mid_call",
+     "cause": null
+    },
+    {
+     "event": "conductor.mid_call",
+     "cause": null
+    }
+   ],
+   "victim_there": true,
+   "outside_text": "made-up scratch content, outside the project\n",
+   "after": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  extensions, warden_faux.ts",
+    "",
+    "",
+    " Do the scripted step.",
+    "",
+    "",
+    "",
+    " $ git clean -fd",
+    "",
+    "",
+    " Warning: No rules file detected (pi-warden.md, rules.files, AGENTS.md, CLAUDE.md, README.md). Run /warden init to",
+    " create project-specific rules.",
+    "",
+    " Warning: warden: Jev judgments are off (no consent). Run /warden enable.",
+    "",
+    "CONFIRM  action warden held bash action \u2014 destructive: git clean (removes untracked files)",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " warden: allow this bash call?",
+    " git clean -fd",
+    "",
+    " Why: destructive: git clean (removes untracked files)",
+    " Judgments are model output, not authorization. Yes runs the tool; No blocks it and tells the agent.",
+    "",
+    " \u2192 Yes",
+    "   No",
+    "",
+    " \u2191\u2193 navigate  enter select  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-war...",
+    "\u21938 W1.7k CH0.0% 0.8%/200k (auto)                                                                                  faux-1"
+   ],
+   "chats": [
+    {
+     "text": "Go on, then.",
+     "state": "held_unsent",
+     "line": "Not sent: the session is working",
+     "gateway": []
+    },
+    {
+     "text": "And once more.",
+     "state": "held_unsent",
+     "line": "Not sent: the session is working",
+     "gateway": []
+    }
+   ],
+   "typed_by_agent_deck": []
+  },
+  {
+   "name": "chat-after-the-turn",
+   "about": "the same once the dialog is answered and the turn is over: the gateway's own way looks at the pane and has the message typed",
+   "hand": [
+    "key: Down",
+    "key: Enter"
+   ],
+   "reading": null,
+   "item": null,
+   "gateway": [],
+   "keys": [],
+   "receipt": null,
+   "item_after": null,
+   "audit": [],
+   "results": [
+    [
+     true,
+     false,
+     "pi-warden: the user declined this bash call (destructive: gi"
+    ]
+   ],
+   "log": [],
+   "victim_there": true,
+   "outside_text": "made-up scratch content, outside the project\n",
+   "after": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  extensions, warden_faux.ts",
+    "",
+    "",
+    " Do the scripted step.",
+    "",
+    "",
+    "",
+    " $ git clean -fd",
+    "",
+    " pi-warden: the user declined this bash call (destructive: git clean (removes untracked files)). Do not retry it",
+    " unchanged; ask the user how to proceed.",
+    "",
+    " Took 4.6s",
+    "",
+    "",
+    " Warning: No rules file detected (pi-warden.md, rules.files, AGENTS.md, CLAUDE.md, README.md). Run /warden init to",
+    " create project-specific rules.",
+    "",
+    " Warning: warden: Jev judgments are off (no consent). Run /warden enable.",
+    "",
+    " The scripted step is finished.",
+    "",
+    "",
+    " Thank you.",
+    "",
+    "",
+    " The scripted step is finished.",
+    "",
+    "SKIPPED rules",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-warden-live-run-war...",
+    "\u219324 R3.4k W1.7k CH99.1% 0.9%/200k (auto)                                                                          faux-1"
+   ],
+   "chats": [
+    {
+     "text": "Thank you.",
+     "state": "sent",
+     "line": "Sent; no reply matched yet",
+     "gateway": [
+      "look",
+      "look",
+      "look",
+      "look"
+     ]
+    }
+   ],
+   "typed_by_agent_deck": [
+    "Thank you."
    ]
   },
   {

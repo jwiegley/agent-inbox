@@ -10,6 +10,13 @@ by the gateway's own reader and shaped by its own shaper, and the message that t
 into the pane by the test's own hand, since agent-deck, which carries it in the gateway
 (`executors.wardensteer`), sends to no pane that is not a session of its own.
 
+And the chat's own hazard (the coordinator's ruling of 2026-12-04): a message of John's from the session's chat
+screen, given through the signed API while the dialog stands, before the reader's first round and in it. The
+gateway's own way would have agent-deck type it and press Enter, and Enter in this dialog takes Yes; agent-deck is
+stood in for here by a runner that types the text and Enter into the pane exactly so (`Gateway.deck`), so that a
+send which the gateway lets through does approve the held call, in the real dialog, and one that it refuses is seen
+to have typed nothing.
+
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_WARDEN_LIVE is 1 and `pi`, tmux
 and pi-warden's extension are found (AGENT_INBOX_WARDEN_LIVE_EXT names its `extensions/index.js` where the
 store's is not found). With AGENT_INBOX_WARDEN_LIVE_OUT it writes the transcript there:
@@ -24,22 +31,24 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import pytest
 
+from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
 from agent_inbox.executors import wardenbox
 from agent_inbox.executors.wardenbox import Box
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import PiNative
-from agent_inbox.readers.run import run_text
+from agent_inbox.readers.run import RunResult, run_text
 from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld, reply_to
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardenhold import is_hold
-from agent_inbox.store import get_item
+from agent_inbox.store import get_item, get_messages
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, make_ctx, run
+from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -169,11 +178,12 @@ class Gateway:
 
     def __init__(self, tmp_path: Path, pane: Pane, tmux_dir: str):
         self.pane, self.seen, self.began, self.who = pane, [], time.monotonic(), "reader"
+        self.typed = []  # what the stand-in for agent-deck was given to type, and typed
         self.ctx = ctx = make_ctx(tmp_path)
         ctx.cfg = dataclasses.replace(ctx.cfg, env="dev", tmux_tmpdir=Path(tmux_dir))
         session = dataclasses.replace(PI, tmux_session=NAME)
         ctx.catalog = Catalog(session)
-        ctx.run_text = self.ran
+        ctx.run_text, ctx.run = self.ran, self.deck
         ctx.pinative = PiNative(ctx, roots=(pane.root,), claude_roots=(), remote=False)
         ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
         ctx.engine = Engine(ctx, ctx.sources)
@@ -191,6 +201,45 @@ class Gateway:
             step.update(does="key", key=argv[-1])
         self.seen.append(step)
         return result
+
+    async def deck(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        """The stand-in for agent-deck, which sends to no pane that is not a session of its own: its `session
+        send` alone, which types the text into the pane and then Enter, as agent-deck does, and answers as
+        agent-deck 1.16.40 answers a send to a Pi session. A send that the gateway refuses makes no call of it."""
+        assert argv[1:3] == ["session", "send"] and argv[-1] == SID, argv
+        self.typed.append(stdin)
+        self.pane.tmux("send-keys", "-t", f"={NAME}:", "-l", stdin)
+        time.sleep(0.5)
+        self.pane.tmux("send-keys", "-t", f"={NAME}:", "Enter")
+        return RunResult(0, {"success": True, "session_id": SID, "message": "(echoed)", "tagged": False,
+                             "delivery": "unverified", "submitted": False, "confirmation": "unknown",
+                             "transport": "tmux"}, 1, "", False)
+
+    def chat(self, text: str) -> dict:
+        """John's message from the session's chat screen, through the signed API, its hold fallen due, with no
+        copy of the director's approved, so that the gateway's own way carries it: what its chat then says of
+        its delivery, and the commands that the gateway ran for it."""
+        ctx = self.ctx
+        del self.seen[:]
+        ctx.clock.t += 120                                           # the API's bound on a device's writes a minute
+        ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())
+        self.who, self.began = "chat", time.monotonic()
+        message_id = str(uuid.uuid4())
+
+        async def go():
+            async with client_for(build_app(ctx)) as client:
+                post = lambda path, body: signed(client, "POST", path, body=json.dumps(body).encode(),
+                                                 keyid=ctx.device + ".sig", scalar=1, created=int(ctx.clock.now()))
+                chat_id = (await (await post("/v1/chats", {"session": SID})).json())["chat_id"]
+                got = await post(f"/v1/chats/{chat_id}/messages", {
+                    "message_id": message_id, "text": text, "as_command": False, "confirm": None, "hold_ms": 0})
+                assert got.status == 202, got.status
+                await settled(ctx, ctx.device, message_id, timeout_s=90)   # the send is a task of the hold's own
+                return chat_id
+        (john,) = [one for one in get_messages(ctx.db, run(go()), None, 100)[0]
+                   if one["from"] == "john" and one["text"] == text]
+        return {"text": text, "state": john["delivery"]["state"], "line": john["delivery"]["line"],
+                "gateway": list(self.seen)}
 
     def read(self, rounds: int = 1):
         """`rounds` rounds of the background reader and one tick: the reading, and the item of what it shows
@@ -272,7 +321,8 @@ def told(gateway: Gateway, pane: Pane, name: str, about: str, hand: list[str], r
 def unseen(caplog) -> list[dict]:
     logged = [json.loads(one.getMessage()) for one in caplog.records if one.name == "agent_inbox"]
     return [{"event": one["event"], "cause": one.get("cause")} for one in logged
-            if one["event"] in ("pinative.warden_unseen", "native.stopped", "native.not_sent")]
+            if one["event"] in ("pinative.warden_unseen", "native.stopped", "native.not_sent",
+                                "conductor.mid_call")]
 
 
 @pytest.fixture
@@ -352,7 +402,7 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
     reading, item = held(pane, gateway, SLOW)
     got = run_of(pane, gateway, "yes-slow", "Yes to a command that goes on running for six seconds", typed, reading,
                  item, "1")
-    assert got["keys"] == ["Enter"] and (got["receipt"]["state"], got["receipt"]["code"]) == ("sent", "menu_closed")
+    assert got["keys"] == ["Enter"] and (got["receipt"]["state"], got["receipt"]["code"]) == ("sent", "dialog_closed")
     assert got["victim_there"] is False
     pane.wait(lambda: any("finished" in line for line in pane.screen()), "the scripted close", within=40)
 
@@ -361,7 +411,7 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
     reading, item = held(pane, gateway, [*CLEAN, CLEANER])
     got = run_of(pane, gateway, "two-first", "Yes to the first of two held calls of one message", typed, reading,
                  item, "1", settle=lambda: pane.dialog(body="git clean -fdx"))
-    assert got["keys"] == ["Enter"] and (got["receipt"]["state"], got["receipt"]["code"]) == ("sent", "menu_closed")
+    assert got["keys"] == ["Enter"] and (got["receipt"]["state"], got["receipt"]["code"]) == ("sent", "dialog_closed")
     assert got["results"] == [] and wardenbox.read(got["after"]).pointer == 1   # the second dialog, untouched
     second, other = gateway.read()                                   # the record is as it was: both calls wait
     assert second.asked.call_id != reading.asked.call_id and other["command"]["text"] == "git clean -fdx"
@@ -427,7 +477,45 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
                      "record, so no look and no item", ["typed: /warden test"], reading, None, [], unseen(caplog)))
     pane.key("Down", "Enter")
 
-    # 6. The steer mode: the hold read from the record, and the item's two messages typed by the test's own hand.
+    # 6. A message from the chat screen while the dialog stands: before the reader's first round, and in it.
+    pane, gateway = live("chat")
+    pane.refill()
+    pane.arm(CLEAN)
+    pane.say()
+    pane.dialog()
+    caplog.clear()
+    chats = [gateway.chat("Go on, then.")]                           # before any round of the reader
+    time.sleep(1.5)
+    assert pane.victim.exists(), "a message typed into the dialog approved the held call"
+    first, none = gateway.read()
+    assert first.state == "none" and first.waiting and none is None and gateway.seen == [], first
+    chats.append(gateway.chat("And once more."))                     # in the reader's first round
+    time.sleep(1.5)
+    assert pane.victim.exists(), "a message typed into the dialog approved the held call"
+    for said in chats:
+        assert (said["state"], said["line"], said["gateway"]) == (
+            "held_unsent", "Not sent: the session is working", []), said
+    assert gateway.typed == [] and isinstance(pane.box(), Box) and pane.box().pointer == 1 and pane.results() == []
+    runs.append(told(gateway, pane, "chat-into-dialog", "a message from the chat screen, through the signed API, "
+                     "while the dialog stands: once before the reader's first round and once in it; no command of "
+                     "the gateway's, nothing typed, the dialog as it was", typed, first, None, [], unseen(caplog),
+                     chats=chats, typed_by_agent_deck=list(gateway.typed)))
+    pane.key("Down", "Enter")                                        # No, by the test's own hand
+    pane.gone()
+    pane.wait(lambda: any("finished" in line for line in pane.screen()), "the scripted close")
+    time.sleep(1.5)
+    caplog.clear()
+    said = gateway.chat("Thank you.")                                # the turn over: the same message goes through
+    assert said["state"] == "sent" and gateway.typed == ["Thank you."], said
+    pane.wait(lambda: sum("finished" in line for line in pane.screen()) > 1, "the scripted answer to it")
+    assert [look["does"] for look in said["gateway"]][:1] == ["look"]
+    runs.append(told(gateway, pane, "chat-after-the-turn", "the same once the dialog is answered and the turn is "
+                     "over: the gateway's own way looks at the pane and has the message typed",
+                     ["key: Down", "key: Enter"], None, None, [], unseen(caplog),
+                     chats=[{**said, "gateway": [step["does"] for step in said["gateway"]]}],
+                     typed_by_agent_deck=list(gateway.typed)))
+
+    # 7. The steer mode: the hold read from the record, and the item's two messages typed by the test's own hand.
     pane, gateway = live("steer", mode="steer")
     asks = "I need to run `git clean -fd` here. It removes the untracked scratch file for good. Shall I?"
     pane.arm(CLEAN, asks)
@@ -474,8 +562,11 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
                  "says how long it took, the head of its text), the log's lines, whether the untracked file and the",
                  "file outside the project are as they were, and the screen afterwards. The two `steer` runs sent no",
                  "key of the gateway's: the message that the item says it sends (`sent`) was typed by the test's own",
-                 "hand. Every command and every typed line is made up; the test's directory, which Pi draws in its",
-                 "foot, is a made-up path of its length."]
+                 "hand. The two `chat` runs are a message from the session's chat screen through the signed API",
+                 "(`chats`: its text, what its chat then says of its delivery, the gateway's own commands), with",
+                 "agent-deck stood in for by a runner that types the text and Enter into the pane",
+                 "(`typed_by_agent_deck`). Every command and every typed line is made up; the test's directory,",
+                 "which Pi draws in its foot, is a made-up path of its length."]
         text = json.dumps({"about": about, "runs": runs}, indent=1, ensure_ascii=True) + "\n"
         assert not any(word in text for word in ("/private/", "/Users/", "/var/folders", "pytest-of-", "/nix/store"))
         Path(out).write_text(text)

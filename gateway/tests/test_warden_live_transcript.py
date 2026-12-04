@@ -12,6 +12,7 @@ from agent_inbox.executors.nativewarden import DECLINED, outcome_of
 from agent_inbox.executors.wardenbox import NO, YES, Box
 from agent_inbox.shape.wardendialog import WARDEN_DIALOG_RULE
 from agent_inbox.shape.wardenhold import APPROVES, DECLINES, WARDEN_RULE
+from agent_inbox.vocab import NATIVE_NOT_SENT
 
 LIVE = json.loads((Path(__file__).parent / "fixtures" / "warden_live.json").read_text())
 RUNS = {run["name"]: run for run in LIVE["runs"]}
@@ -20,12 +21,13 @@ ANSWERED = {
     "yes": (YES, YES, ["Enter"], ("recorded", None)),
     "no": (NO, YES, ["Down", "Enter"], ("recorded", None)),
     "moved": (YES, NO, ["Up", "Enter"], ("recorded", None)),
-    "yes-slow": (YES, YES, ["Enter"], ("sent", "menu_closed")),
-    "two-first": (YES, YES, ["Enter"], ("sent", "menu_closed")),
+    "yes-slow": (YES, YES, ["Enter"], ("sent", "dialog_closed")),
+    "two-first": (YES, YES, ["Enter"], ("sent", "dialog_closed")),
     "two-second": (NO, YES, ["Down", "Enter"], ("recorded", None)),
     "write-no": (NO, YES, ["Down", "Enter"], ("recorded", None)),
 }
 REFUSED = {"rows-cut": ("retrying", "other_box"), "answered-at-the-terminal": ("refused", "changed")}
+CHAT = ("chat-into-dialog", "chat-after-the-turn")
 STEER = ("steer-decline", "steer-approve")
 
 
@@ -35,8 +37,8 @@ def looked(step):
     return wardenbox.read(step["screen"][1:])
 
 
-def test_the_transcript_holds_the_twelve_runs_and_only_made_up_words():
-    assert list(RUNS) == [*ANSWERED, *REFUSED, "demo", *STEER]
+def test_the_transcript_holds_the_fourteen_runs_and_only_made_up_words():
+    assert list(RUNS) == [*ANSWERED, *REFUSED, "demo", *CHAT, *STEER]
     text = json.dumps(LIVE)
     assert not any(word in text for word in ("/Users/", "/private/", "/nix/store", "pytest-of-"))
 
@@ -125,6 +127,23 @@ def test_the_look_alike_of_warden_test_was_never_looked_at_and_made_no_item():
     demo = RUNS["demo"]
     assert demo["reading"] == ["none", None] and demo["item"] is None and demo["gateway"] == []
     assert wardenbox.read(demo["after"]) == "head"                   # and today's reader refuses it as it stood
+
+
+def test_a_message_from_the_chat_screen_typed_nothing_into_the_dialog_and_went_through_once_the_turn_was_over():
+    into, after = (RUNS[name] for name in CHAT)
+    # The dialog stood, the reader had kept nothing of it yet or a call at work: both messages refused by the record
+    assert into["reading"] == ["none", None] and into["item"] is None and into["gateway"] == []
+    assert [(said["state"], said["line"], said["gateway"]) for said in into["chats"]] == 2 * [
+        ("held_unsent", NATIVE_NOT_SENT["working"], [])]
+    assert into["log"] == 2 * [{"event": "conductor.mid_call", "cause": None}]
+    assert into["typed_by_agent_deck"] == [] and into["results"] == [] and into["victim_there"] is True
+    box = wardenbox.read(into["after"])                              # as it opened: one Enter from its Yes
+    assert isinstance(box, Box) and box.pointer == YES and box.said[0] == "git clean -fd"
+    # The same route with the turn over: the pane looked at, the message typed, and Pi took it as a prompt
+    (said,) = after["chats"]
+    assert said["state"] == "sent" and said["gateway"][0] == "look" and set(said["gateway"]) == {"look"}
+    assert after["typed_by_agent_deck"] == ["Thank you."] and " Thank you." in after["after"]
+    assert after["log"] == [] and wardenbox.read(after["after"]) is None and after["victim_there"] is True
 
 
 def test_the_holds_two_messages_did_what_they_say_under_the_real_pi_warden():
