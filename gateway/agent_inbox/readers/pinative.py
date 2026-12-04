@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME
 from agent_inbox.logrule import log_event
+from agent_inbox.readers import wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -276,8 +277,13 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     the whole file. A line longer than LINE_MOST, one that is no JSON object, and a `message` entry with no message
     hold something unknown, which may have been a question or its answer: after such a line the state is unknown
     again until the next assistant's or user's message. The reading is `unknown` where the state is; else `pending`
-    with the first call of the newest assistant's message that is not answered; else `none`."""
+    with the first call of the newest assistant's message that is not answered; else `none`.
+
+    And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
+    about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
+    the answer is the user's next message."""
     pending: dict[str, Asked | GoalAsked] = {}
+    turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
     draft = None  # the newest entry of a goal draft, as `_draft` reads it
     drafts: dict[str, tuple] = {}  # by the id of a pending goal call: the draft that was open when it was made
@@ -285,6 +291,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         entry = _entry(line)
         if entry is None:
             known, cause = False, "bad-line"
+            turn.reset()
             continue
         if entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             draft = _draft(entry.get("data"))
@@ -293,7 +300,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         message = entry.get("message")
         if not isinstance(message, dict):
             known, cause = False, "bad-line"
+            turn.reset()
             continue
+        turn.note(entry, message)
         role = message.get("role")
         if role in _ENDS:
             known = True
@@ -305,7 +314,10 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         return unknown(cause)
     # A goal call stands only while its own draft is the newest and open still
     pending = {call_id: asked for call_id, asked in pending.items() if drafts.get(call_id, draft) == draft}
-    return Reading("pending", next(iter(pending.values()))) if pending else NONE
+    if pending:
+        return Reading("pending", next(iter(pending.values())))
+    held = turn.held()
+    return NONE if held is None else Reading("pending", held)
 
 
 def _draft(data: object) -> tuple | None:
