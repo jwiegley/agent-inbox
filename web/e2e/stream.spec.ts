@@ -2576,6 +2576,58 @@ test("aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey", async ({ f
   await takeSelectReports(guard, browserName, 1);
 });
 
+// How many hosts are out of reach at once in the case below, as on the day John saw them.
+const HOSTS_LOST = 9;
+
+// John, 2026-12-03, with nine hosts lost at once: "why is there a weird "... ... ... ..." at the top of the Inbox pane?"
+// Each unreachable host had a segment of its own in the freshness line, and nine of them on one line were each cut to
+// their ellipsis. Two or more are one segment now, `9 hosts unreachable` (5b163848; `hostsUnreachable` of
+// src/core/lines.ts), and Health names each. A sync whose health names nine hosts out of reach beside hera's own: the
+// line says them in that one segment, names none of them, is one line as tall as it was, and no segment of it is cut,
+// at a phone's width and at a desktop's. The stream's opening is held meanwhile, since a stream that is heard gives
+// the page hera's own health in the sync's place: so the line begins `Offline \u00B7 last synced` and the time, which
+// is longer than the `Live` he read it under. hera's own sync and stream again, and the segment is gone.
+test("nineHostsOutOfReachAreOneSegmentOfTheFreshnessLineCutNowhere", async ({ page }) => {
+  await openStream(page);
+  const line = page.getByTestId("freshness");
+  await live(page);
+  // The line's segments by their words; those cut at their end; on how many lines they stand; and how tall the line is.
+  const read = (): Promise<{ texts: string[]; cut: string[]; lines: number; height: number }> => line.evaluate((fresh) => {
+    const segments = [...fresh.querySelectorAll(".freshness-seg")];
+    return {
+      texts: segments.map((one) => one.textContent ?? ""), cut: segments.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent ?? ""),
+      lines: new Set(segments.map((one) => Math.round(one.getBoundingClientRect().top))).size, height: fresh.getBoundingClientRect().height,
+    };
+  });
+  const before = await read();
+  expect([before.cut, before.lines], "the line as hera gives it: whole, on one line").toEqual([[], 1]);
+  const end = await alter(page, SYNCS, (answer) => {
+    const sync = objectOf(answer), health = objectOf(sync["health"]);
+    const lost = Array.from({ length: HOSTS_LOST }, (_, place) => ({ host: "dev-lost-" + String(place + 1), reachable: false, since: sync["server_time"], open_items: 0, blocking_items: 0 }));
+    return { ...sync, health: { ...health, hosts: [...(Array.isArray(health["hosts"]) ? health["hosts"] as unknown[] : []), ...lost] } };
+  });
+  const held = (): undefined => undefined;
+  await page.route(STREAMS, held);
+  try {
+    // The page, hidden and shown, syncs anew, and its stream's opening waits unanswered.
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    await expect(line).toContainText(L.hostsUnreachable(HOSTS_LOST), { timeout: LIVE_WAIT_MS });
+    await expect(line).toHaveText(/^Offline \u00B7 last synced \d\d:\d\d \u00B7 9 hosts unreachable$/);
+    const lost = await read();
+    expect(lost.texts.filter((text) => /unreachable|dev-lost/.test(text)), "the hosts out of reach, in one segment that names none").toEqual([" \u00B7 " + String(HOSTS_LOST) + " hosts unreachable"]);
+    expect(lost.cut, "the segments cut to an ellipsis, of " + JSON.stringify(lost.texts)).toEqual([]);
+    expect([lost.lines, lost.height], "the line is one line, as tall as it was").toEqual([1, before.height]);
+  } finally {
+    await end();
+    await page.unroute(STREAMS, held);
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+  }
+  await live(page);
+  await expect(line).not.toContainText("hosts unreachable", { timeout: LIVE_WAIT_MS });
+});
+
 // Nothing above the list's scroller changes height while rows can be pressed (the ruling Q28). The list's heading
 // carries hera's counts, and the freshness line a segment for each thing amiss: each wrapped where its words were
 // longer than the list is wide, and every row stood lower by a line. Each keeps to one line now, cut at its end, its
