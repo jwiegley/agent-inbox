@@ -12,7 +12,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
@@ -1026,7 +1026,7 @@ test("aListThatComesByItselfAtAFormsEndTakesNoTapForTheRestTimeAndTheRowThereAft
 // `showing`; App.tsx): dev-menu's routine question is in the pane, and the filter is set to the polls that are risky,
 // of which the fleet has none (its risky item is a permission's yes or no), so that it hides every row: the pane is
 // clear. The title keeps the whole number, and the filter's bar says what it hides.
-test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fresh }, info) => {
+test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the projects that draw the list beside the item");
   test.setTimeout(240_000);
   await answerMenuInThePane();
@@ -1054,6 +1054,8 @@ test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fres
     await page.getByTestId("filter-clear").click();
     await expect(rows).toHaveCount(listed);
     await expect(item).toHaveCount(0);
+    // The filter was drawn once: WebKit's own reports for its four selects, and no other.
+    await takeSelectReports(guard, browserName, 1);
   } finally {
     settleMenu();
   }
