@@ -6031,7 +6031,12 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   again are rows of their own under `NEW`. Until then it left its place by
   itself, and every row under it came up by a row, and by one more for
   each row it stood open with. Only his own answers, which take its last
-  items into the outbox, take the group out at the press. A row of what was is no item's: it carries no `data-item`, no key
+  items into the outbox, take the group out at the press. And inside a
+  group that still is one, while he has it open, the row of an item that
+  another hand takes stands where it stood as a row of what was
+  (`#inside`), so that the rows under it, in the group and after it, do
+  not come up; the group's line counts the items that wait in it
+  (`GroupSlot.count`), and a group he shuts keeps no such row. A row of what was is no item's: it carries no `data-item`, no key
   moves through it and no write is of it. Of a Positron item it is kept
   through a purge as the row of that item without its text, made anew of
   the item's withheld form, so that no word of it is drawn or kept

@@ -61,6 +61,8 @@ class Bench {
   stored = new Map<string, Item>();
   // The ids of the items whose text is on its way.
   coming = new Set<string>();
+  // The keys of the unreachable hosts' groups that John has open.
+  open = new Set<string>();
 
   // What each taking drew before the one that is made: the rule is held against it at every taking of every case (`ruled`).
   #before: StableRows | null = null;
@@ -70,7 +72,7 @@ class Bench {
     const opened = !this.list.drawn;
     const rows = this.list.take({
       sections: this.model.view.get().sections, local: this.local, fullSwipe: true, nowMs: this.now, timeZone: LA, settled: this.settled,
-      shown: (item) => this.copies.get(item.id) ?? item, ready: (item) => !this.coming.has(item.id), stored: (id) => this.stored.get(id) ?? null,
+      shown: (item) => this.copies.get(item.id) ?? item, ready: (item) => !this.coming.has(item.id), stored: (id) => this.stored.get(id) ?? null, openGroups: this.open,
     });
     // The steps of the taking made nothing the rule had to put right, and what is drawn keeps the rule against what was drawn.
     expect(this.list.refused, "the rows the taking's last step had to put at the end").toBe(0);
@@ -932,6 +934,70 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.health = null;
     bench.reopen();
     expect(all(bench.take()).some((slot) => slot.type === "group")).toBe(false);
+  });
+
+  // The same rule inside a group that still is one (the lead's word of 2026-12-03, for the gap the group's own change left): while the group stood
+  // open, the row of an item that another hand took left it, the group read one item fewer, and the rows under that row, in the group and after
+  // it, came up by a row. The row stands inside the group now, a row of what was, until the list is opened anew or he shuts the group.
+  it("anItemAnotherHandTakesStandsInsideItsOpenGroupAsARowOfWhatWas", () => {
+    const groupOf = (rows: StableRows): GroupSlot => {
+      const found = all(rows).find((slot): slot is GroupSlot => slot.type === "group" && slot.was === null && slot.items.length >= 2);
+      if (found === undefined) throw new Error("no unreachable host's group holds two rows");
+      return found;
+    };
+    const began = (): { bench: Bench; group: GroupSlot; before: StableRows } => {
+      const bench = new Bench();
+      bench.health = basicHealth();
+      // A second question of the unreachable host's, so that its group holds two.
+      bench.alter(poll, (item) => ({ ...item, asker: { ...item.asker, host: "clio" } }));
+      const group = groupOf(bench.take());
+      bench.open = new Set([group.key]);
+      return { bench, group, before: bench.take() };
+    };
+    const { bench, group, before } = began();
+    const [first, second] = group.items.map((slot) => slot.id) as [string, string];
+    expect([group.items.length, group.count, group.items.map((slot) => slot.stale)]).toEqual([2, 2, [null, null]]);
+    // hera took the first, answered at its terminal: its row stands where it stood, inert; the group counts the one that waits.
+    bench.leave(first, "Answered at the terminal");
+    const after = bench.take();
+    const stood = groupOf(after);
+    expect([stood.key, stood.count, stood.items.map((slot) => [slot.id, slot.stale]), keys(after)]).toEqual([group.key, 1, [[first, "gone"], [second, null]], keys(before)]);
+    expect(stood.items[0]!.key).not.toBe(first);
+    // No key moves to it, and it stands through every later drawing.
+    expect(bench.list.keyedIds(bench.open).filter((id) => id === first || id === second)).toEqual([second]);
+    expect(groupOf(bench.take()).items.map((slot) => slot.key)).toEqual(stood.items.map((slot) => slot.key));
+    // He shuts the group, his own press: no row of it is drawn, and none of what was is kept for when he opens it again.
+    bench.open = new Set();
+    bench.take();
+    bench.open = new Set([group.key]);
+    const reopened = all(bench.take()).find((slot): slot is GroupSlot => slot.type === "group" && slot.key === group.key);
+    expect(reopened?.items.map((slot) => [slot.id, slot.stale])).toEqual([[second, null]]);
+
+    // An item that leaves a group which is shut leaves no row: none was drawn.
+    const shut = began();
+    shut.bench.open = new Set();
+    shut.bench.take();
+    shut.bench.leave(first, "Answered at the terminal");
+    expect(all(shut.bench.take()).flatMap((slot) => (slot.type === "group" && slot.key === group.key ? [slot.items.map((item) => item.id), slot.count] : []))).toEqual([[second], 1]);
+
+    // His own answer takes a row out of the open group at the press (J100); and where it was the last that waited, the group goes with it,
+    // the row of what was inside it too, and no group of what was stands in its place.
+    const own = began();
+    own.bench.local = marks({ queued: [first] });
+    expect(all(own.bench.take()).flatMap((slot) => (slot.type === "group" && slot.key === group.key ? [slot.items.map((item) => [item.id, item.stale])] : []))).toEqual([[[second, null]]]);
+    const last = began();
+    last.bench.leave(first, "Answered at the terminal");
+    last.bench.take();
+    last.bench.local = marks({ queued: [second] });
+    expect(all(last.bench.take()).some((slot) => slot.type === "group" && (slot.key === group.key || slot.was === group.key))).toBe(false);
+
+    // The host is found again while a row of what was stands inside: the group stands as it was, that row as it was, and the one that waits is at the end.
+    const found = began();
+    found.bench.leave(first, "Answered at the terminal");
+    found.bench.take();
+    found.bench.health = null;
+    const was = all(found.bench.take()).find((slot): slot is GroupSlot => slot.type === "group" && slot.was === group.key);
+    expect([was?.count, was?.stale, was?.items.map((slot) => [slot.id, slot.stale])]).toEqual([1, "changed", [[first, "gone"], [second, "changed"]]]);
   });
 
   it("aGroupWhoseItemsHeraTookStandsAsItWasAndLeavesByItselfOnlyAtTheListsEnd", () => {
