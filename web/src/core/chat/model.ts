@@ -144,6 +144,16 @@
 // - when hera asks for a confirmation, which comes over the bottom by
 //   hera's answer and no press of his.
 //
+// For how long the bottom waits after a move is the clock's to keep, by
+// whose move it was (still.ts; J139, as the stream's list and the item's
+// screen keep it): the settle time for a move that his own act made, the
+// first drawing of a chat he opened and its listing, a send of his that was
+// taken, hera's question about it, and a text of his that comes back; and
+// the rest time for one that came by hera's word and no act of his, her
+// chips, a message of the session's, the control under the composer made
+// another by the stream, the Pane button, her reason against a send, and
+// the words of his own replies changed on another screen (`#set`).
+//
 // `view.waits` says that the controls that start a write wait, the
 // confirmation's Send among them, and the model sets the view again once
 // they no longer do. A chip's word also takes no tap while the list shows a
@@ -564,6 +574,12 @@ export class ChatModel {
   // whatever stands there after it, and each text the model joined to one
   // the composer held, though the composer stands at its six rows.
   #ownMoves = 0;
+  // Whether the move that the next setting of the view finds is his own: a send of his that was taken (`#left`), or a text of his that came back to his composer
+  // (`#comesBack`, `#joined`).
+  #hisMove = false;
+  // What of the bottom's face only hera's word changes (`#herasFaceOf`), as the view last set had it; and whether that view was of a listed chat.
+  #herasFace: string;
+  #wasListed: boolean;
   // The clock of Send's own wait: the bottom's rule (still.ts), kept for
   // Send, and moved only when the model itself joins a text to one the
   // composer held (`joined`).
@@ -637,6 +653,8 @@ export class ChatModel {
     this.still.moved();
     const first = this.#drawn();
     this.#face = this.#faceOf(first);
+    this.#herasFace = this.#herasFaceOf(first);
+    this.#wasListed = first.listed;
     this.view = new Cell<ChatView>({ ...first, waits: this.still.waits(), sendWaits: this.#sendWaits() });
     this.#unwatch = this.still.watch(() => this.#set());
     this.#placeAsComposer();
@@ -689,9 +707,13 @@ export class ChatModel {
   // (replies.ts, `watchOwnReplies`). The words changed where they stood, and
   // the bottom moved: its controls that start a write wait their time from
   // here, a reply of the new words among them.
+  //
+  // His editor stands in Settings, on another screen or in another tab: the
+  // words changed here by no act of his on this screen, and the wait is the
+  // longer one (still.ts).
   ownRepliesChanged(): void {
     if (this.#closed) return;
-    this.still.moved();
+    this.still.moved(true);
   }
 
   // No screen draws the model from now on: whoever keeps it kept it for the
@@ -1394,10 +1416,15 @@ export class ChatModel {
   // of the bottom (`faceOf`), though it already offered Next and nothing of
   // it changes: the next setting of the view begins the wait, once, with
   // the view whole.
+  //
+  // That move is his own: his send made it, and what it guards is the second
+  // tap of his own double tap. The next setting of the view is told so
+  // (`#hisMove`), and begins the shorter wait.
   #left(message: Outgoing): void {
     if (message.fromComposer) this.#setDraft(afterSending(message.text, this.#draft));
     this.#justSent = true;
     this.#ownMoves += 1;
+    this.#hisMove = true;
   }
 
   // hera dropped the hold of `message` on John's Undo: it leaves the list,
@@ -1471,6 +1498,9 @@ export class ChatModel {
   // starts a write there waits its time, the question's own Send first
   // (`confirmPrompt`). The clock's watchers are told, the model among them,
   // which sets the view with the question and its wait at once.
+  //
+  // It is hera's answer to his own Send, a round trip after his press, as a
+  // list that his press opens is his: the wait is the settle time (still.ts).
   #ask(question: ChatPrompt, message: Outgoing): void {
     this.#pending = message;
     this.#prompt = question;
@@ -1787,6 +1817,8 @@ export class ChatModel {
     this.#queuedSeen = false;
     const drawn = this.#drawn();
     this.#face = this.#faceOf(drawn);
+    this.#herasFace = this.#herasFaceOf(drawn);
+    this.#wasListed = drawn.listed;
     const view: ChatView = { ...drawn, waits: false, sendWaits: false };
     if (!sameView(view, this.view.get())) this.view.set(view);
   }
@@ -2248,8 +2280,13 @@ export class ChatModel {
   // here, one handed back or taken back out of the outbox (`putBack`), an
   // Undo's (`undone`) and a chip's word that stays with John (`keep`); and
   // one that joins text the composer held is said so (`joined`).
+  //
+  // A text comes back in answer to a send or an Undo of his own, a round
+  // trip after his press, or as his own words from another window: what it
+  // moves of the bottom is his move, and waits the settle time (`#hisMove`).
   #comesBack(text: string): void {
     const held = this.#draft !== "";
+    this.#hisMove = true;
     if (this.#setDraft(putBefore(text, this.#draft)) && held) this.#joined();
   }
 
@@ -2262,9 +2299,13 @@ export class ChatModel {
   // view begins the bottom's wait, and the view is set again once both have
   // had their time. A text into an empty composer is no such join: Send was
   // disabled there, and the text goes under the id it was kept with.
+  //
+  // The bottom's wait for it is the settle time, as for a send that was
+  // taken: the text is his own, come back or kept (`#hisMove`).
   #joined(): void {
     this.#sendStill.moved();
     this.#ownMoves += 1;
+    this.#hisMove = true;
   }
 
   // Puts `text` before what the composer holds, on a line of its own, with
@@ -2349,12 +2390,28 @@ export class ChatModel {
   // the model's watch of the clock then sets the view, as it does when
   // whatever else shares the bottom moved it. Nothing calls this once the
   // model is closed.
+  //
+  // Whose move it was decides the wait (still.ts; J139). Two moves are his
+  // own, and wait the settle time. The chat he opened is listed, or listed
+  // no more: its messages come as the answer to his opening, as a list he
+  // opens does (stream/stillness.ts), whatever comes with them in that
+  // setting. And a send of his was taken (`#left`), or a text came back
+  // into his composer in answer to a send or an Undo of his (`#comesBack`),
+  // unless what only hera's word changes is another in the same setting
+  // (`#herasFaceOf`). Every other move came by no act of his at that
+  // moment, hera's chips, a message of the session's, the control under the
+  // composer made another by the stream, the Pane button, and her reason
+  // against a send: it waits the rest time.
   #set(typing: boolean = false): void {
-    const drawn = this.#drawn(), face = this.#faceOf(drawn);
+    const drawn = this.#drawn(), face = this.#faceOf(drawn), heras = this.#herasFaceOf(drawn);
     const moved = face !== this.#face && !typing;
+    const his = drawn.listed !== this.#wasListed || (this.#hisMove && heras === this.#herasFace);
     this.#face = face;
+    this.#herasFace = heras;
+    this.#wasListed = drawn.listed;
+    if (!typing) this.#hisMove = false;
     if (moved) {
-      this.still.moved();
+      this.still.moved(!his);
       return;
     }
     const view: ChatView = { ...drawn, waits: this.still.waits(), sendWaits: this.#sendWaits() };
@@ -2395,5 +2452,14 @@ export class ChatModel {
   #faceOf(view: Drawn): string {
     return JSON.stringify([view.listed, view.bottom.type, view.offersPane, view.quickReplies, newestAgentFace(view.entries), composerRows(view.draft), this.#ownMoves,
       view.standing]);
+  }
+
+  // What of that face no act of his changes in a chat that stays listed:
+  // whether the bottom offers Pane, the newest agent message, and the reason
+  // that stands against a send. A send of his changes none of them; where
+  // one is another in the setting that follows his send, hera's word came
+  // with it.
+  #herasFaceOf(view: Drawn): string {
+    return JSON.stringify([view.offersPane, newestAgentFace(view.entries), view.standing]);
   }
 }

@@ -85,6 +85,7 @@ import type { FlowDeps } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
 import { HerasClock } from "../../../src/core/net/herasClock";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
 import { openDb, requested, wipeRevoked } from "../../../src/core/store/db";
 import type { ChannelPort } from "../../../src/core/ports";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -414,7 +415,11 @@ describe("the plan's own cases", () => {
     health = HEALTH;
     model.heardHera();
     expect([view(model).standing, view(model).waits]).toEqual([null, true]);
+    // Hera's switch went by her own word: the rest time, and not the settle time (J139).
+    expect(model.still.until).toBe(clock.now() + REST_MS);
     await settled();
+    expect(view(model).waits).toBe(true);
+    await clock.advance(REST_MS - SETTLE_MS);
     expect(view(model).waits).toBe(false);
   });
 
@@ -2636,12 +2641,19 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     // A second question joins 100 ms before the tap, under the same chips; the list draws and commits it.
     incoming(model, message("m-2005", 5, { text: "Shall I force-push to main?" }));
     expect([ids(model).at(-1), view(model).quickReplies.includes("Yes"), view(model).waits]).toEqual(["m-2005", true, true]);
-    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    // The session said it, by no act of his: the wait is the rest time (J139), and a chip at the settle time's end is inside it still.
+    expect(model.still.until).toBe(clock.now() + REST_MS);
     drawn.commit(view(model).entries, view(model).listed);
     await clock.advance(100);
     await model.sendQuickReply("Yes", drawn.takeAtTap());
     expect(posts(), "a chip inside the wait names no question John has not read").toHaveLength(0);
     await clock.advance(SETTLE_MS - 100);
+    expect(view(model).waits).toBe(true);
+    await model.sendQuickReply("Yes", drawn.takeAtTap());
+    expect(posts(), "nor does one at the settle time's end, which is his own act's time").toHaveLength(0);
+    await clock.advance(REST_MS - SETTLE_MS - 1);
+    expect(view(model).waits).toBe(true);
+    await clock.advance(1);
     expect(view(model).waits).toBe(false);
     await model.sendQuickReply("Yes", drawn.takeAtTap());
     expect([posts().length, sentBody(-1).text, sentBody(-1).shown_message_id]).toEqual([1, "Yes", "m-2005"]);
@@ -2712,8 +2724,9 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     incoming(model, message(A, 2010, { chat: CHAT, at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text: "one\ntwo\nthree",
       delivery: delivery("sent", "Sent") }));
     expect(view(model)).toMatchObject({ draft: "mine", bottom: { type: "send" }, line: null });
+    // hera listed the message at a time of her own: the rest time (J139).
     expect([view(model).waits, model.still.until, view(model).sendWaits], "three rows left the composer: the bottom moved, and Send is not held")
-      .toEqual([true, clock.now() + SETTLE_MS, false]);
+      .toEqual([true, clock.now() + REST_MS, false]);
     expect(model.still.until).toBeGreaterThan(before);
   });
 
@@ -2905,6 +2918,69 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     expect([posts().length, sentBody(-1).text]).toEqual([1, "half a thought"]);
   });
 
+  // J139 for a chat's bottom (the lead's word of 2026-12-04), as the stream's list and the item's screen keep it: a move
+  // that his own act made is waited out for the settle time, 300 ms, and one that came by no act of his, by hera's word,
+  // for the rest time, 600 ms. Each kind of move, with the end of its wait to the millisecond.
+  it("aMoveOfHisOwnWaitsTheSettleTimeAndOneThatHerasWordMadeTheRestTime", async () => {
+    expect([SETTLE_MS, REST_MS]).toEqual([300, 600]);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/chats/" + CHAT + "/messages", page(rawMessagesOf(CHAT)));
+    // His own: the chat he opened, at its first drawing, and as its messages come in answer to the opening.
+    const model = new ChatModel(item("chat-handover"), deps);
+    expect([view(model).waits, model.still.until]).toEqual([true, clock.now() + SETTLE_MS]);
+    await clock.advance(1000);
+    await model.load();
+    expect([view(model).listed, view(model).waits, model.still.until]).toEqual([true, true, clock.now() + SETTLE_MS]);
+    await clock.advance(1000);
+    // His own: another screen draws the model, as when a pane over the chat has gone.
+    model.drawnAnew();
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    await clock.advance(1000);
+    // His own: a send of his that hera took.
+    model.typed("Skip them and migrate.");
+    await model.send(tap(model));
+    expect([posts().length, view(model).bottom.type, view(model).waits, model.still.until]).toEqual([1, "next", true, clock.now() + SETTLE_MS]);
+    await clock.advance(1000);
+    // His own: a text of his that comes back into the composer.
+    model.takeBack("And the cache size?", null);
+    expect([view(model).draft, view(model).waits, model.still.until]).toEqual(["And the cache size?", true, clock.now() + SETTLE_MS]);
+    await clock.advance(1000);
+    model.typed("");
+    expect(view(model)).toMatchObject({ bottom: { type: "doneForNow" }, waits: false });
+
+    // Hera's: a message of the session's joins.
+    incoming(model, message("m-2099", 2099, { chat: CHAT, at: time(40), text: "Shall I go on?" }));
+    expect([ids(model).includes("m-2099"), view(model).waits, model.still.until]).toEqual([true, true, clock.now() + REST_MS]);
+    await clock.advance(SETTLE_MS);
+    expect(view(model).waits).toBe(true);
+    await clock.advance(REST_MS - SETTLE_MS);
+    expect(view(model).waits).toBe(false);
+    // Hera's: other chips.
+    snapshots.set(CHAT, withChat(item("chat-handover", { rev: 2 }), { quick_replies: ["Go on"] }));
+    model.changed(NOTHING);
+    expect([view(model).quickReplies, model.still.until]).toEqual([["Go on"], clock.now() + REST_MS]);
+    await clock.advance(1000);
+    // Hera's: the chat is out of the stream, and Next stands where Done for now stood.
+    snapshots.set(CHAT, withChat(item("chat-handover", { rev: 3, stream: null }), { quick_replies: ["Go on"] }));
+    model.changed(NOTHING);
+    expect([view(model).bottom.type, view(model).waits, model.still.until]).toEqual(["next", true, clock.now() + REST_MS]);
+    await clock.advance(1000);
+    // Hera's word in the same setting as a send of his that was taken: the rest time, the longer of the two.
+    model.typed("One more.");
+    f.on("POST", POST, { status: 202, json: { ...ACCEPTED, message_id: A } });
+    nextIds.push(A);
+    const sent = model.send(tap(model));
+    incoming(model, message("m-2100", 2100, { chat: CHAT, at: time(41), text: "And then?" }));
+    await sent;
+    expect(model.still.until).toBeGreaterThanOrEqual(clock.now() + REST_MS - 1);
+    // And his own typing is no move at all.
+    await clock.advance(1000);
+    const before = model.still.until;
+    model.typed("x");
+    model.typed("");
+    expect([view(model).waits, model.still.until]).toEqual([false, before]);
+  });
+
   // W7's Task 22 (the fix wave's m25, first half): under a chat that takes no text the bottom offers Pane where a
   // session asks the chat, before Not a question and the leaving, which stand further along for it. Its coming and its
   // going follow the item's asker, and each is a move of the bottom: the writes there wait their time.
@@ -2920,16 +2996,21 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     snapshots.set(CHAT, { ...asked, rev: asked.rev + 1 });
     model.changed(NOTHING);
     expect(view(model)).toMatchObject({ bottom: { type: "needsPane" }, offersPane: true, waits: true });
-    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    // The button came by hera's word: the rest time (J139), in which the settle time's end takes nothing either.
+    expect(model.still.until).toBe(clock.now() + REST_MS);
     await model.leave();
     expect(posts(), "the leaving inside the wait writes nothing").toHaveLength(0);
     await settled();
+    expect(view(model).waits).toBe(true);
+    await model.leave();
+    expect(posts(), "nor at the settle time's end").toHaveLength(0);
+    await clock.advance(REST_MS - SETTLE_MS);
     expect(view(model).waits).toBe(false);
     // Its going is such a move too.
     snapshots.set(CHAT, { ...unasked, rev: asked.rev + 2 });
     model.changed(NOTHING);
     expect(view(model)).toMatchObject({ offersPane: false, waits: true });
-    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    expect(model.still.until).toBe(clock.now() + REST_MS);
     // A chat that takes text has its composer there, and offers no Pane in its bottom, whoever asks it.
     const talking = await open(item("chat-discussion"), rawMessagesOf(TALK));
     expect([item("chat-discussion").asker.session_id === null, view(talking).bottom.type, view(talking).offersPane]).toEqual([false, "doneForNow", false]);
@@ -4037,7 +4118,12 @@ describe("ChatModelContractTests.swift", () => {
     expect(drawn.takeAtTap()?.shown_message_id).toBe("m-2004");
     expect(view(model).prompt).toEqual({ type: "command" });
     f.on("POST", POST, { status: 202, json: ACCEPTED });
-    await settled();                                                                       // the confirmation's Send has waited its time
+    // The confirmation's Send has waited its time: the rest time, since a message of the session's joined under it by no act of his (J139). At the settle
+    // time's end, his own act's time, it takes nothing yet.
+    await settled();
+    await model.confirmPrompt();
+    expect(posts(), "the confirmation's Send inside the rest time sends nothing").toHaveLength(1);
+    await clock.advance(REST_MS - SETTLE_MS);
     await model.confirmPrompt();
     const [first, second] = [sentBody(-2), sentBody(-1)];
     expect([first.as_command, first.shown_message_id]).toEqual([false, "m-2002"]);

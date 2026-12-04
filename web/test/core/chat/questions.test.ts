@@ -33,6 +33,7 @@ import { ConditionSheet } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { openDb } from "../../../src/core/store/db";
@@ -291,6 +292,65 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
     expect([only().waits, clock.pending]).toEqual([false, 0]);
     expect((await questions.tapOption(POLL, "1"))!.type).toBe("held");
     expect(posts()).toHaveLength(1);
+  });
+
+  // J139 for a chat's bottom (the lead's word of 2026-12-04). A chat's list says that it rests (`rests`): what hera's
+  // word moves of its questions is waited out for the rest time, 600 ms, and what his own act moves, his answer, his
+  // taking of a new version and his focus in the composer, for the settle time, 300 ms. A list that does not say so,
+  // as a detail's, waits the settle time for every move.
+  it("aChatsListWaitsTheRestTimeForWhatHerasWordMovedAndTheSettleTimeForHisOwnAct", async () => {
+    expect([SETTLE_MS, REST_MS]).toEqual([300, 600]);
+    const resting = (): OpenQuestions => {
+      still = new BottomStill(clock.now);
+      return new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still, setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout, rests: true });
+    };
+    const chat = chatItem();
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    // The question pinned as the chat's screen first draws: hera's items, and no act of his on the list.
+    questions = resting();
+    questions.refresh(chat, false);
+    await settle();
+    expect([only().screen.bar.type, only().waits, still.until]).toEqual(["options", true, clock.now() + REST_MS]);
+    await clock.advance(SETTLE_MS);
+    expect([only().waits, await questions.tapOption(POLL, "1")]).toEqual([true, null]);
+    await clock.advance(REST_MS - SETTLE_MS - 1);
+    expect(only().waits).toBe(true);
+    await clock.advance(1);
+    expect(only().waits).toBe(false);
+    // His own: he begins to write, and the panel is collapsed.
+    await clock.advance(1000);
+    questions.refresh(chat, true);
+    expect([only().collapsed !== null, only().waits, still.until]).toEqual([true, true, clock.now() + SETTLE_MS]);
+    await clock.advance(1000);
+    questions.refresh(chat, false);
+    expect([only().collapsed, still.until]).toEqual([null, clock.now() + SETTLE_MS]);
+    await clock.advance(1000);
+    // Hera's: the question is answered elsewhere, and its bar is the resolved line.
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    const closed = { rev: 2, seq: 1050, stream: null, state: "answered", reason };
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", closed));
+    await session.changed(changeWith(poll(closed)));
+    questions.refresh(chat, false);
+    expect([only().screen.bar.type, only().waits, still.until]).toEqual(["resolved", true, clock.now() + REST_MS]);
+
+    // His own: his answer, whose settled line comes at once.
+    await synced([chatItem(), poll()]);
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    questions = resting();
+    questions.refresh(chat, false);
+    await settle();
+    await clock.advance(REST_MS);
+    expect((await questions.tapOption(POLL, "1"))!.type).toBe("held");
+    questions.refresh(chat, false);
+    expect([only().screen.bar.type, only().waits, still.until]).toEqual(["settled", true, clock.now() + SETTLE_MS]);
+
+    // A list that does not say that it rests, a detail's: the settle time, whoever moved it.
+    await synced([chatItem(), poll()]);
+    questions = listOf();
+    questions.refresh(chat, false);
+    await settle();
+    expect([only().waits, still.until]).toEqual([true, clock.now() + SETTLE_MS]);
   });
 
   // The clock is the whole bottom's: when anything else there moves, the

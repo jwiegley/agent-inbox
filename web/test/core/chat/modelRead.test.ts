@@ -50,6 +50,7 @@ import { answerBar } from "../../../src/core/item/answerBar";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
@@ -923,7 +924,12 @@ describe("the plan's own cases", () => {
     snapshots.set(CHAT, withChat(item("chat-handover", { rev: 2 }), { quick_replies: ["Go on"] }));
     model.changed(NOTHING);
     expect(view(model)).toMatchObject({ quickReplies: ["Go on"], waits: true });
+    // That move came by hera's word and by no act of his: it is waited out for the rest time, and not for the settle time (J139).
     await clock.advance(SETTLE_MS);
+    expect(view(model).waits).toBe(true);
+    await clock.advance(REST_MS - SETTLE_MS - 1);
+    expect(view(model).waits).toBe(true);
+    await clock.advance(1);
     expect(view(model).waits).toBe(false);
     // A snapshot that changes nothing of the bottom moves nothing.
     snapshots.set(CHAT, withChat(item("chat-handover", { rev: 3 }), { quick_replies: ["Go on"], turn: "agent", live_line: WORKING }));
