@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from agent_inbox import stewardlines
+from agent_inbox import settings, stewardlines
 from agent_inbox.audit import CALLING, approvals
 from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
@@ -616,7 +616,9 @@ class Health:
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
         context has none; the executors' writes in hand; each active device's build; the latest reconciliation,
-        null before the first; and, last, the web mode's two, `web`, the bundle served and its origin (`_web`), and
+        null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), one read by
+        the store's key, so that every page hears a change of it by its next health frame; and, last, the web
+        mode's two, `web`, the bundle served and its origin (`_web`), and
         `proxy`, whether every request came with its forwarded address (`_proxy`), both null in `addresses` mode.
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
         builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
@@ -646,6 +648,7 @@ class Health:
             "executors": _executors(db) if self._executors is None else dict(self._executors),
             "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,
+            "auto_approve": settings.auto_approve(db),
             "web": _web(self.ctx),
             "proxy": _proxy(self.ctx),
         }

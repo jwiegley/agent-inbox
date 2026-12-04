@@ -127,7 +127,8 @@ def client_for(app: web.Application) -> TestClient:
 # item is one of them only in its unheld form: its held form names a `message_id` and no `write_id` (C3.3).
 _NAMES_A_WRITE = {
     "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat)|chats|chats/[^/]+/done|"
-                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|builds/approve|push/test)"),
+                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|builds/approve|push/test|"
+                       r"settings/auto-approve)"),
     "PUT": re.compile(r"/v1/push/subscription"),
     "DELETE": re.compile(r"/v1/(?:holds/[^/]+|push/subscription)")}
 

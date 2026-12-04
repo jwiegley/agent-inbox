@@ -100,6 +100,7 @@ def test_stream_of_reads_the_state_not_the_stored_stream_and_changes_nothing():
 TEXTS = [
     ("answered", 0, "answered", {"key": "A", "secs": 9}, "Answered A · 9 s"),
     ("answered", 1, "answered", {"key": "A", "via": "Watch"}, "Answered A from the Watch"),
+    ("answered", 2, "answered", {"key": "1"}, "Auto-approved 1 \u00b7 14:20"),  # Auto-approve's (C8.22)
     ("answered_text", 0, "answered", {}, "Answered (text)"),
     ("answered_chat", 0, "answered", {}, "Continued in the chat"),  # phase 2A: a held Chat recorded (C8.8)
     ("answered_chat", 1, "answered", {"key": "3"}, "Answered 3, then chat"),  # and a No, then chat's, its No's key

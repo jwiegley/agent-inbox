@@ -53,12 +53,49 @@ answer is not kept for another try (C8.21 is for an answer of John's; `native._w
 why, and the page, or he, answers it as any other. An Enter that is never confirmed is `uncertain`, as his own is.
 A task that a stop cuts off is settled by the next start, or the next tick, as any native answer cut off is
 (`native.settle_cut_off`): `Not sent` where no key was sent, `uncertain` where one may have been.
+
+**Auto-approve** (C8.22; John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve' which, when checked,
+will cause all questions that simply ask for Approval to be automatically approved without presenting them to me";
+and his choice of its scope the same evening, "All but protected"). While the setting is on
+(`settings.auto_approve_on`, read from the store at each asking), a second kind of item is the gateway's own to
+answer, by everything above: taken in the write that would have stored it `open`, answered `by` `policy` with no
+hold, carried by the native executor, tried once, and an ordinary question with its buttons where the delivery
+fails. Its acceptance is the audit's APPROVE_OP, and its close says that it was approved by the gateway and when
+(`native._moved`, which knows an approval from a submit by the item: a review is a form, and an approval none),
+so that the History lists what went through.
+
+**Which question** (`approve_only`). Exactly this, and nothing near it:
+
+- the item of a session's own call, as above, of kind `poll` or `yesno`, in state `open`; never a question read
+  from a terminal's screen (a Code Mode session's, C8.20), whose words are what a screen drew and no record's;
+- no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
+- with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them;
+- of which exactly one approves and the other declines, in either order: each by its label's first word or
+  words, whatever their case (APPROVING, DECLINING), ended there (`Approved` and `Okay` begin with no word of
+  either list). Two that approve, two that decline, a label that begins with neither list: never. The answer is
+  the approving option's key;
+- `routine` or `risky`, by name: never `protected`, and never a level that this build does not know;
+- with no `marks.needs_pane`, and not a conductor's or a steward's, as above;
+- and untouched: with no answer on it, his or the gateway's, however that answer ended, and not one that came
+  back after he marked it read (`marks.returned`) or that its steward says is still open (`marks.still_open`).
+  A question that he answered, held, took back or put off has had his eye, and is his.
+
+The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
+one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
+does not know is asked of John as it always was, and that is the safe side to err on: the rule approves nothing
+that it cannot name.
+
+**Off at once.** `take` reads the setting, and `_carry` reads it once more before it hands the answer to the
+executor: an approval taken while the setting was on, whose task begins after it was turned off, is `Not sent`
+and its item an ordinary question. An answer already with the executor goes on to its end.
 """
 import asyncio
 import copy
 import json
+import re
 import sqlite3
 
+from agent_inbox import settings
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import ts
@@ -68,6 +105,7 @@ from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import display_digest, display_doc
+from agent_inbox.readers import claudenative
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, txn
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
@@ -81,6 +119,24 @@ _KINDS = ("poll", "yesno")
 # carries such an answer is left for John.
 CAME_TO_NOTHING = ("cancelled", "dropped", "refused", "uncertain", "not_applied", "unconfirmed", "undelivered")
 _SUBMIT_KEY = "1"  # the review's one option, as its shaper keys it
+
+APPROVE_OP = "auto-approve"  # the audit's record of a question that the gateway took to approve by itself (C8.22)
+# The words that a label begins with where its option approves, and where it declines or puts off (C8.22): each
+# read at the label's start, whatever its case, and ended there. The second holds `shape.cards`' `_REFUSING`.
+APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "continue", "ok", "accept")
+DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decline", "stop", "skip", "abort",
+             "defer", "pause")
+_LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know
+_APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
+
+
+def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
+    """What matches a label that begins with one of `words`, whatever its case, the word ended there."""
+    return re.compile(r"(?:%s)\b" % "|".join(r"\s+".join(map(re.escape, word.split())) for word in words),
+                      re.IGNORECASE)
+
+
+_APPROVES, _DECLINES = _begins(APPROVING), _begins(DECLINING)
 
 
 def submit_only(item: dict) -> str | None:
@@ -105,6 +161,33 @@ def submit_only(item: dict) -> str | None:
     if answer is not None and answer["receipt"]["state"] in CAME_TO_NOTHING:
         return None
     return only["key"]
+
+
+def approve_only(item: dict) -> str | None:
+    """The key of the option of `item` that approves, where `item` is a question that Auto-approve answers (the
+    module's "Which question"); None for any other item. It says nothing of the setting, which `take` asks."""
+    call_id = (item.get("native") or {}).get("tool_use_id")
+    if not item["id"].startswith("page:") or not isinstance(call_id, str) or not call_id:
+        return None
+    if claudenative.SCREEN_MARK in call_id:
+        return None
+    if item["kind"] not in _KINDS or item["state"] != "open" or item["form"] is not None:
+        return None
+    if said(item) or item["risk"]["level"] not in _LEVELS:
+        return None
+    marks = item["marks"]
+    if marks["needs_pane"] is not None or marks["returned"] or marks["still_open"] or item["answer"] is not None:
+        return None
+    options = item["options"] or []
+    if len(options) != 2 or tuple(one["key"] for one in options) != _APPROVE_KEYS:
+        return None
+    if not all(one["enabled"] is True and isinstance(one["label"], str) for one in options):
+        return None
+    approving = [one for one in options if _APPROVES.match(one["label"])]
+    declining = [one for one in options if _DECLINES.match(one["label"])]
+    if len(approving) != 1 or len(declining) != 1 or approving[0] is declining[0]:
+        return None
+    return approving[0]["key"]
 
 
 def _tried(db: sqlite3.Connection) -> dict[str, dict]:
@@ -139,17 +222,20 @@ def _writable(ctx: Context, item: dict, now: float) -> bool:
 
 
 def take(ctx: Context, item: dict, now: float) -> dict | None:
-    """`item`, as it is about to be stored, taken by the gateway to submit by itself, as a copy: `sending`, out of
-    the stream, with the gateway's own answer (the module's "The answer"); None for an item that is not such a
-    review (`submit_only`), for one that was tried already as it reads or TRIES_MOST times ("Once"), while the
+    """`item`, as it is about to be stored, taken by the gateway to answer by itself, as a copy: `sending`, out of
+    the stream, with the gateway's own answer (the module's "The answer"); None for an item that is neither a
+    review that the gateway submits (`submit_only`) nor, while Auto-approve is on, a question that it approves
+    (`approve_only`), for one that was tried already as it reads or TRIES_MOST times ("Once"), while the
     switches refuse an answer to it, and where no event loop runs to carry the answer.
 
     In the caller's transaction, with the write of the item that it returns: the try is kept and the acceptance
-    recorded here, so that they stand or fall with that write. The caller then hands the stored item to
-    `dispatch`, once its transaction is over."""
-    key = submit_only(item)
+    recorded here, AUDIT_OP for a review and APPROVE_OP for an approval, so that they stand or fall with that
+    write. The caller then hands the stored item to `dispatch`, once its transaction is over."""
+    key, op = submit_only(item), AUDIT_OP
     if key is None:
-        return None
+        key, op = approve_only(item), APPROVE_OP
+        if key is None or not settings.auto_approve_on(ctx.db):
+            return None
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -174,9 +260,9 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
     tried[item_id] = {"reading": reading, "tries": tries}
     with txn(db):
         meta_set(db, TRIED, json.dumps(dict(list(tried.items())[-TRIED_MOST:]), separators=(",", ":")))
-        append_audit(db, audit_body(AUDIT_OP, now, device_id=GATEWAY_DEVICE, answer_id=answer_id, target=item_id,
+        append_audit(db, audit_body(op, now, device_id=GATEWAY_DEVICE, answer_id=answer_id, target=item_id,
                                     verdict="accepted", display_digest=display_digest(out), tries=tries), now)
-    log_event("ownsubmit.taken", target=item_id, answer=answer_id, tries=tries)
+    log_event("ownsubmit.taken", target=item_id, answer=answer_id, tries=tries, op=op)
     return out
 
 
@@ -205,6 +291,10 @@ async def _carry(ctx: Context, item_id: str, write: dict) -> None:
         item = get_item(ctx.db, item_id)
         if item is None or item["state"] != "sending" or not holds_answer(item, GATEWAY_DEVICE, answer_id):
             log_event("ownsubmit.not_sent", target=item_id, answer=answer_id)
+            return
+        if item["form"] is None and not settings.auto_approve_on(ctx.db):  # turned off since it was taken
+            log_event("ownsubmit.switched_off", target=item_id, answer=answer_id)
+            native._write(ctx, item_id, write, native._NOT_SENT, ctx.clock.now(), why="unbegun")
             return
         await native.send_native_answer(ctx, item, write)
     except Exception as error:
