@@ -12,6 +12,8 @@
 // "The specs that restart the gateway"): it runs in `chromium-desktop`
 // alone, serial, behind zzzz-harness.spec.ts. Before its first test the fake
 // Home Assistant is started, a browser of its own is paired as the phone,
+// that phone's page waits until hera holds each question that stands open
+// in a pane of the fleet's (heraHoldsWhatStands, below, says why),
 // and the gateway is started again with the fake's lines and
 // `ha_iphone = "<the phone's name>"`; after its last, whatever happened,
 // answers are enabled, the breaker is reset, the fake is stopped, the
@@ -173,12 +175,30 @@ function kept<T>(value: T | null, what: string): T {
   return value;
 }
 
+// hera holds what the fleet holds open, before the hook stops the gateway: each of dev-menu's and dev-permission's
+// forms that stands open in its pane is a question's row on `page`, a paired page, and a row is drawn of an item in
+// hera's store alone. The notifier settles what the store holds as it turns on (`turn_on` of
+// gateway/agent_inbox/notify/policy.py) and posts nothing for it, which is what step 1 holds; a question that hera
+// first stores after that is an arrival, and gets its one card 20 s later, as it should. In a run that begins with
+// this file the hook stopped the gateway some 3.5 s after the setup had started it and the fleet, inside hera's
+// first tick of 5 s (TICK_S of gateway/agent_inbox/engine.py): one run in ten, dev-menu's question was in the store
+// by then and dev-permission's dialog, asked 0.7 s before the gateway's first reading, was not; the new gateway
+// stored it 46 ms after the notifier had turned on, and step 1 found its card on the phone (the run of 2026-12-04,
+// read from its store and its log). The fault was the hook's order, and no race of the gateway's.
+async function heraHoldsWhatStands(page: Page): Promise<void> {
+  await openStream(page);
+  for (const title of [MENU, PERMISSION]) {
+    if (!paneText(title).includes(OPEN[title] ?? "")) continue;
+    await expect(question(page, title), "the question of " + title + ", whose form stands open in its pane, as hera holds it before the gateway is stopped").toBeVisible({ timeout: ROW_WAIT_MS });
+  }
+}
+
 test.beforeAll(async ({}, info) => {
   if (!runsHere(info.project.name)) return;
   test.setTimeout(TURN_ON_MS);
   original = tomlNow();
   ha = await startFakeHa();
-  phone = await phoneProfile();
+  phone = await phoneProfile(heraHoldsWhatStands);
   await restartGateway(withHa(ha.lines, phone.name));
 });
 

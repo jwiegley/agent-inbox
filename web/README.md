@@ -871,7 +871,9 @@ spec calls `restartGateway(withHa(fake.lines, phone.name))` after it, where
 (`gateway/README.md`, "In the web mode"), and `withoutHa(toml)` removes
 them all. `phoneProfile()` is that phone: a Chromium profile of its own,
 paired under `uniqueName("phone")` with its page then closed, as
-`{ deviceId, name, close }`, whose `close()` revokes the device. The phone
+`{ deviceId, name, close }`, whose `close()` revokes the device;
+`phoneProfile(first)` hands the paired page to `first` before it is
+closed. The phone
 is read and tapped through `dev-fleet tap`, which needs no running fake and
 posts to the run's gateway in plain HTTP: `standing()` is the notifications
 that stand, each a `Card` (`tag`, `level`, `title`, `body`, `buttons`);
@@ -2388,9 +2390,17 @@ the page is the worker's own, which shows what each tap left. The file is
 one of those that restart the gateway (above, "The specs that restart the
 gateway"): `chromium-desktop` alone, serial, behind `zzzz-harness.spec.ts`.
 Before its first test it starts the fake (`startFakeHa`), pairs a browser
-of its own as the phone (`phoneProfile`) and starts the gateway again with
+of its own as the phone (`phoneProfile`), waits on that phone's page until
+each of `dev-menu`'s and `dev-permission`'s forms that stands open in its
+pane is a question's row, which is to say an item in hera's store
+(`heraHoldsWhatStands`), and starts the gateway again with
 the fake's lines and `ha_iphone = "<the phone's name>"`
-(`restartGateway(withHa(...))`); after its last, whatever happened, it
+(`restartGateway(withHa(...))`). The wait is the hook's order and step 1
+needs it: the notifier settles what the store holds as it turns on, and a
+question that hera first stores after that is an arrival with a card of
+its own; in a run that began with this file the gateway was stopped inside
+hera's first tick, one run in ten before `dev-permission`'s dialog was
+stored, and step 1 found that card. After its last, whatever happened, it
 enables answers, resets the breaker, stops the fake, starts the gateway
 again on the `gateway.toml` that the setup wrote, and revokes the phone,
 and then holds that the file is the setup's and holds no `ha_` line.
