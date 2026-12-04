@@ -1184,13 +1184,25 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).toContain("  const beganTag = walked.value.tag;\n");
     expect(shell).toContain("  const passCount = walked.value.count;\n");
     // Between the two stands the clearing of the pane at an empty Inbox (58b301de): beside the list only, on an item's route, once the Inbox lists
-    // nothing and no write of his is on its way or queued; after a wait, and not from under his typing; by the way to the stream's own route. A
+    // nothing and no write of his is on its way; after a wait, and not from under what he is writing; by the way to the stream's own route. A
     // form's item is cleared too, and waits longer: its step waits up to 15 s on its own screen for its next one (screenModel's `#endStep`), so it
     // is given 16 s. Until 5b163848 a form was left alone for good, and one he answered from its row while the pane showed it stood there over an
     // empty Inbox (John, 2026-12-03: "I'm still seeing an entry on the right even when the Inbox has nothing left in it to click on").
-    expect(shell).toContain("if (session === null || marksNow === null || layout.value === \"one\" || route.value.name !== \"item\" || streamListed !== 0) return undefined;\n"
-      + "    if (!stoodOverRows.current.had) return undefined;\n"
-      + "    if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;\n");
+    expect(shell).toContain("if (session === null || onItsWay === null || layout.value === \"one\" || route.value.name !== \"item\" || streamListed !== 0) return undefined;\n"
+      + "    if (!stoodOverRows.current.had) return undefined;\n");
+    // A write on its way is waited for, since it may be refused and its item given back to the pane; one that waits in the outbox is not, hera
+    // being out of reach for as long as she is (the browser run of 2026-12-03: a chat stood beside an empty Inbox while one answer waited).
+    // Whether one is on its way is read as one word, and the wait depends on that word and not on the marks, which are made anew at every try of an
+    // answer that waits: the wait was begun again at each and never had its time.
+    // And only while hera is in reach: out of reach, a write in its hold stays on its way for as long as she is, and so did the entry.
+    expect(shell).toContain('const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";');
+    expect(shell).toContain("    if (onItsWay) return undefined;\n");
+    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamListed, frontId]);");
+    expect(shell).not.toContain("marksNow.queued");
+    // And his writing is a text field with the focus that holds something (viewport.ts's isWriting, held by viewport.test.ts): an empty composer
+    // with the caret in it, as a sent message leaves it, holds the screen no more, nor does a ticked checkbox.
+    expect(shell).toContain("const typing = isWriting(document.activeElement);\n      if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);");
+    expect(shell).not.toMatch(/at instanceof HTML(TextArea|Input)Element/);
     expect(shell).toContain("    const wait = frontId !== null && session.stored(frontId)?.form != null ? INBOX_ZERO_FORM_CLEAR_MS : INBOX_ZERO_CLEAR_MS;\n");
     expect(shell).not.toContain("session.stored(frontId)?.form != null) return undefined;");
     expect(shell).toContain("const INBOX_ZERO_CLEAR_MS = 1_500;");

@@ -97,6 +97,8 @@ interface Arranged {
   submits: Item[];
   // The items in the stream that are no rows by John's rule of what the Inbox lists (J123, J125), newest first, the ones being sent left out.
   unlisted: Item[];
+  // The ids of the items whose answer waits in the outbox: the list draws no row of one (J100; stable.ts), and no number counts one.
+  waiting: ReadonlySet<string>;
 }
 
 // A section's rows, each section's own list.
@@ -104,7 +106,7 @@ function emptySections(): Record<Section, StreamRow[]> {
   return { questions: [], chats: [], notices: [] };
 }
 
-const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [], unlisted: [] };
+const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [], unlisted: [], waiting: new Set<string>() };
 
 // Newest `since` first, then by id (J82, and again J94 of 2026-12-01, which
 // turned back J91's oldest first): what was asked last stands first in its
@@ -163,7 +165,8 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
     return rows;
   };
 
-  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits, unlisted };
+  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits, unlisted,
+    waiting: local.queued };
 }
 
 // The items the rows stand for, in order, each group's in its place; the outbox's row stands for none.
@@ -374,14 +377,18 @@ export class StreamModel {
     // Every number is counted from the rows the Inbox lists (John's word of 2026-12-03: a badge of 1 stood over an
     // empty list). Until then a section's number was the gateway's (C2.6), which counts items the Inbox no longer
     // lists: one answered and held, one that can only be answered at its terminal, what a steward merely says.
+    // And an item whose answer waits in the outbox is no row (J100; stable.ts draws none), so it is in no number: with
+    // hera out of reach, the last question answered left `Inbox 1` and a badge of 1 over a list that read `Nothing
+    // waiting`, and the pane was never cleared, for as long as she stayed away (the browser run of 2026-12-03).
     const counts = latest.counts;
-    const of = (section: Section): number | null => (counts === null ? null : itemsOf(shown[section]).length);
-    const listed = counts === null ? null : itemsOf(inOrder(shown)).length;
+    const rowsIn = (rows: readonly StreamRow[]): Item[] => itemsOf(rows).filter((item) => !latest.waiting.has(item.id));
+    const of = (section: Section): number | null => (counts === null ? null : rowsIn(shown[section]).length);
+    const listed = counts === null ? null : rowsIn(inOrder(shown)).length;
     // The title names each unreachable host with the number of its items, as it did from the gateway's counts
     // (C2.6): counted now from the rows too, the items gathered in that host's groups, so that it agrees with the
     // list under it. They are among `listed`, as they were among the gateway's `unread`.
     const onHost = new Map<string, number>();
-    for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + row.items.length);
+    for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + rowsIn([row]).length);
     return {
       sections: eachSection(shown, (rows) => under(filter, rows)),
       title: L.inboxTitle(listed, Object.fromEntries(onHost)),

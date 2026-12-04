@@ -2,7 +2,7 @@
 // counts as a text field, what one measurement gives, what the watch writes on
 // the root and when it measures again, and the offset of a swiped row.
 import { beforeEach, describe, expect, it } from "vitest";
-import { isTextField, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setHeld, setKept, setSwipe, watchViewport } from "../../src/ui/viewport";
+import { isTextField, isWriting, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setHeld, setKept, setSwipe, watchViewport } from "../../src/ui/viewport";
 import type { ViewportEnv } from "../../src/ui/viewport";
 import { TestClock } from "../support/clock";
 import { readText } from "../support/node";
@@ -286,5 +286,15 @@ describe("the phone keyboard rule", () => {
       expect(isTextField(el), JSON.stringify(el)).toBe(false);
     // Each of the seven types that take text, by name.
     for (const type of ["text", "search", "url", "tel", "email", "password", "number"]) expect(isTextField({ tagName: "INPUT", type }), type).toBe(true);
+  });
+
+  // What holds a screen from being cleared at an empty Inbox (App.tsx): his writing, a text field with the focus that holds something. The caret
+  // resting in an empty field is none, as in a chat's composer once its message is sent; nor is a checkbox, whatever it holds.
+  it("whatCountsAsHisWriting", () => {
+    for (const el of [{ tagName: "TEXTAREA", value: "a draft" }, { tagName: "INPUT", value: "x" }, { tagName: "INPUT", type: "search", value: "lane" }, { tagName: "DIV", isContentEditable: true, textContent: "words" }])
+      expect(isWriting(el), JSON.stringify(el)).toBe(true);
+    for (const el of [{ tagName: "TEXTAREA", value: "" }, { tagName: "TEXTAREA", value: "  \n " }, { tagName: "INPUT", value: "" }, { tagName: "DIV", isContentEditable: true, textContent: "" },
+      { tagName: "INPUT", type: "checkbox", value: "on" }, { tagName: "BUTTON", value: "send", textContent: "Send" }, { tagName: "DIV", textContent: "a row's words" }, { tagName: "TEXTAREA" }, null])
+      expect(isWriting(el), JSON.stringify(el)).toBe(false);
   });
 });

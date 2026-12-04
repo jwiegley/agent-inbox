@@ -416,6 +416,12 @@ describe("StreamModelContractTests.swift", () => {
     // Ten are listed: the eleven less the one this device's own answer is out for, which leaves at the press (J100).
     const m = modelOf({ counts, local: marks({ sending: ["qna:2b3b5c56de32"] }) });
     expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 10 \u00B7 2 on clio", "QUESTIONS 6", "CHATS 2", "NOTICES 2"], 10]);
+    // And less each whose answer waits in the outbox, hera out of reach: the list draws no row of one (J100), so no number counts it. The browser
+    // run of 2026-12-03 read `Inbox 1` and a badge of 1 over a list that said `Nothing waiting`, with the last question answered offline.
+    const waits = modelOf({ counts, local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"] }) });
+    expect([numbers(view(waits)), view(waits).listed, waits.orderedIds.includes("qna:4a5b6c7d8e9f")]).toEqual([["Inbox 9 \u00B7 2 on clio", "QUESTIONS 5", "CHATS 2", "NOTICES 2"], 9, true]);
+    const one = modelOf({ items: [decodeItem(parseJson(fixture("c17-poll")))], counts, local: marks({ queued: ["qna:2b3b5c56de32"] }) });
+    expect([view(one).title, view(one).listed]).toEqual(["Inbox", 0]);
     // The bar's numbers are the rows the filter hides, of the 10 shown without it; a filter changes no number of the list's.
     m.setFilter(f({ host: "andoria-08" }));
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 8 hidden (4 blocking) \u00B7 Clear");
