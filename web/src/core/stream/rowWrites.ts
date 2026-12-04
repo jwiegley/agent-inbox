@@ -200,12 +200,13 @@ export class RowWrites {
   // reads for the key: the model, the groups that are open, the device's
   // marks, and where the focus and the selected row are on the page. A row
   // whose writes have just grown where it stands is to a key as one just
-  // drawn anew for a changed version: the key only selects it.
+  // drawn anew for a changed version: the key only selects it. So is every
+  // row while the list that came by no press of his holds (the stillness's `holds`).
   key(action: KeyAction, selection: StreamSelection, p: Omit<StreamKeyParams, "item" | "unreachable" | "changed">): StreamKeyEffect {
     const now = this.#now();
     const effect = selection.effect(action, {
       model: p.model, openGroups: p.openGroups, local: p.local, focused: p.focused, inView: p.inView,
-      item: (id) => this.item(id), unreachable: (id) => this.grouped(id), changed: (id) => this.still.changed(id, now) || this.still.grew(id, now),
+      item: (id) => this.item(id), unreachable: (id) => this.grouped(id), changed: (id) => this.still.changed(id, now) || this.still.grew(id, now) || this.still.holds(now),
     });
     if (effect?.type === "answer") this.answer(effect.id, effect.key, { by: "key" });
     else if (effect?.type === "read") this.write(effect.id, { type: "read" }, { by: "key" });

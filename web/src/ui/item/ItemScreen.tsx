@@ -178,6 +178,8 @@ export interface ItemScreenProps {
   onBack: () => void;
   // The route's tag names no item this page can show: the stream is shown in its place.
   onGone: () => void;
+  // This screen, the page's one pane, gives way to the list by itself: its pass ended by no press of his here at that moment (the model's `view.unasked`). Said before `onBack` is asked for.
+  onGaveWay?: () => void;
   // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
   // screen has gone. The page has the history's entry follow what is said here.
   onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
@@ -449,6 +451,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // the pass ended on, and in one pane the screen gives way to the list, by
   // the way back, asked for as that drawing is committed. The drawing in
   // between draws no line of an end.
+  // Where that pass ended by no press of his on this screen at that moment (`view.unasked`: a form's steps ended, or
+  // hera's word came some time after his press), the page is told first, in the effect before the one that asks for
+  // the way back, so that the list which comes holds its rows as one that came by itself (stream/stillness.ts).
+  const givesWay = props.single === true && view?.closedOut === true && view.unasked;
+  useLayoutEffect(() => {
+    if (givesWay) page.current.onGaveWay?.();
+  }, [givesWay]);
   const leaves = props.single === true && view?.closedOut === true;
   useLayoutEffect(() => {
     if (leaves) page.current.onBack();

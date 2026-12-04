@@ -854,7 +854,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // which opens Health. Wider, the list beside the item has the line.
   const status = framed && single && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={openHealth} bar />;
   const item = framed && session !== null && beganTag !== null && ((pinned: ComponentChildren, room?: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream} onGaveWay={() => place.gaveWay()}
       onShows={(shown) => {
         inFront.value = shown === null ? null : { ...shown, under: { tag: beganTag, pass: handed.pass } };
       }} pinned={pinned} room={room} status={status} keys={itemKeys} size={type.value} inspector={inspectorToggle} single={single} />

@@ -190,6 +190,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
     write: (op, shown) => session.flow.write(op, shown),
   }, now), [session, now]);
+  // A list that the item's screen gave way to by itself, in one column, with no press of his at that moment (the
+  // page's ReturnPlace says so, once): its rows hold for the stillness's REST_MS from their first drawing, a tap among
+  // them (`cameUnasked`). Said as this screen is first drawn, before any drawing of it is noted.
+  const cameUnasked = useRef<boolean | null>(null);
+  if (cameUnasked.current === null) {
+    cameUnasked.current = place.unasked();
+    if (cameUnasked.current) writes.still.cameUnasked(now());
+  }
   // A press on a row's own button that the list's stillness refused though
   // the row had stood its settle time, under a pointer at rest or as a later
   // click of a double click, is never silent (John's word of 2026-12-02): the
