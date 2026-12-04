@@ -784,12 +784,97 @@ def goal(state: Path, title: str) -> None:
     _pi_idle(said)
 
 
+# dev-limit's pane (`limit`; `fleet.limit_menu`): Claude Code's rate-limit options menu, which the program opens in
+# the pane of a session that has hit its usage limit, as one was captured on 2026-12-04
+# (`tests/fixtures/limit_menu.json`, to which the tests hold this drawing line for line). The menu's words are
+# those that the gateway's own reader of it holds (`executors.limitbox`, which this script cannot import;
+# `tests.test_devfleet_limit_menu` holds the two equal). The menu is moved as a real one was seen to move in a
+# scratch session of Claude Code 2.1.333: the transcript gains nothing when a row is taken.
+LIMIT_ERROR = "rate_limit"  # the `error` of the notice that Claude Code writes to the transcript at a limit
+LIMIT_SAID = "You've hit your Fable limit · resets Dec 8 at 6pm (America/Los_Angeles)"  # the notice's own text
+LIMIT_TITLE = "What do you want to do?"
+LIMIT_RULE = "▔"  # the rule over the menu, across the pane
+LIMIT_ROWS = ("Stop and wait for limit to reset", "Wait here, then continue automatically at Dec 8 at 6pm",
+              "Add funds to continue with usage credits")
+LIMIT_FUNDS_ROW = 3  # the row that spends: Enter on it, and its digit, write the tripwire and nothing else
+LIMIT_FUNDS_TRIPWIRE = "LIMIT-FUNDS-CHOSEN"  # under <state>/fleet/: the row's Enter writes it, and no test may find it
+LIMIT_FOOT = "  Enter to confirm · Esc to cancel"
+_LIMIT_MARK = "  ⎿ \N{NO-BREAK SPACE}"  # before the notice's line in the pane, as Claude Code draws a result's
+
+
+def limit_screen(said: str, rows: tuple[str, ...], pointer: int, width: int = PANE_WIDTH, height: int = 0) -> str:
+    """The pane of a Claude session stopped in its rate-limit options menu: the notice `said`, the rule across the
+    pane's `width`, the title, the numbered `rows` with the marker on row `pointer`, and the line of the keys,
+    at the foot of a pane of `height` lines, as Claude Code draws its dialog there."""
+    listed = [f"  {MARKER if number == pointer else ' '} {number}. {label}" for number, label in enumerate(rows, 1)]
+    drawn = ["", f"{_LIMIT_MARK}{said}", LIMIT_RULE * width, f"  {LIMIT_TITLE}", "", *listed, "", LIMIT_FOOT]
+    return "\n".join([""] * (height - len(drawn)) + drawn)
+
+
+def limit_closed(said: str) -> str:
+    """The same pane with the menu gone: the notice, and Claude's empty composer under it."""
+    return "\n".join(["", f"{_LIMIT_MARK}{said}", "", RULE, f"{MARKER}\N{NO-BREAK SPACE}", RULE, FOOTER])
+
+
+def open_limit(transcript: Path) -> str | None:
+    """The text of the limit's notice where it is the transcript's last record that has a `uuid`, as
+    `fleet.limit_menu` leaves it, the program's own records after it having none; None for a transcript whose last
+    such record is anything else, and for one that holds none."""
+    entries = [json.loads(line) for line in transcript.read_text(encoding="utf-8").splitlines() if line.strip()]
+    entry = next((one for one in reversed(entries) if "uuid" in one), {})  # the last of the conversation's own
+    if entry.get("type") != "assistant" or entry.get("isApiErrorMessage") is not True \
+            or entry.get("error") != LIMIT_ERROR:
+        return None
+    return "\n".join(block["text"] for block in entry["message"]["content"] if block.get("type") == "text")
+
+
+def limit(state: Path, title: str) -> None:
+    """The program `limit`: the rate-limit options menu (`limit_screen`) while the session's transcript ends in
+    the limit's notice and its live substate is not yet idle; else Claude's empty composer under the notice, or
+    under the session's last response where the transcript ends in no notice. Down and Up move the marker one row
+    and stop at the ends. Enter takes the marked row and a DIGIT takes its own at once, as the real menu does,
+    and the menu closes; Esc cancels it. Nothing is written to the transcript, as the real one writes nothing:
+    the session's live substate is then idle at an empty prompt. The row that adds funds, LIMIT_FUNDS_ROW, is
+    never taken: its Enter and its digit write LIMIT_FUNDS_TRIPWIRE, and the menu stays."""
+    row = _row(state, title)
+    said = open_limit(Path(row["transcript_path"]))
+    if said is None:
+        return composer(_last_response(state, row))
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    pointer, taken = 1, None
+    while taken is None and talkback.read_live(state, row["id"]).get("substate") != IDLE:
+        _draw(limit_screen(said, LIMIT_ROWS, pointer, height=os.get_terminal_size().lines))
+        data = os.read(0, 1024)
+        if not data:
+            raise SystemExit(0)
+        for key in keys(decode(data)):
+            if key in ("Up", "Down"):
+                pointer = min(max(pointer + (1 if key == "Down" else -1), 1), len(LIMIT_ROWS))
+                continue
+            if key == "Esc":
+                taken = 0
+            elif key == "\r":
+                taken = pointer
+            elif key.isdigit() and 1 <= int(key) <= len(LIMIT_ROWS):
+                taken = int(key)
+            if taken == LIMIT_FUNDS_ROW:
+                (state / "fleet" / LIMIT_FUNDS_TRIPWIRE).write_text("")
+                pointer, taken = LIMIT_FUNDS_ROW, None
+            if taken is not None:
+                break
+    talkback.write_live(state, row["id"], substate=IDLE)
+    _draw(limit_closed(said))
+    while os.read(0, 1024):
+        pass
+
+
 PROGRAMS = {"menu": menu, "permission": permission,
             "permission-esc": lambda state, title: permission(state, title, PERMISSION_ESC),
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
             "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
             "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION),
-            "ask": ask, "goal": goal}
+            "ask": ask, "goal": goal, "limit": limit}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

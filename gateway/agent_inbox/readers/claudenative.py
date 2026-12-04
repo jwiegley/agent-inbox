@@ -149,6 +149,72 @@ class Asked:
     screen: bool = False
 
 
+LIMIT_ERROR = "rate_limit"  # the `error` of the record that Claude Code writes for a request refused at the usage limit
+# The types of a transcript's records that are no part of the conversation, and that stand after a limit's notice
+# without ending it (C8.24): the program's own bookkeeping, as Claude Code 2.1.333 writes it, and of its `system`
+# records those of these subtypes. Any other record after the notice ends it: a line of the conversation, a type
+# that this list does not hold, and a line that cannot be read.
+LIMIT_SKIPPED = ("artifact-autoreact-ledger", "last-prompt", "mode", "permission-mode", "repl-mode",
+                 "session-owner", "atis-latch", "tools-used", "attachment", "file-history-snapshot", "api-request",
+                 "api-request-shape", "api-request-blob")
+LIMIT_SKIPPED_SYSTEM = ("stop_hook_summary", "turn_duration", "api_retry")
+
+
+@dataclass(frozen=True)
+class Limit:
+    """A session at its usage limit, as its transcript says it (C8.24): the newest record of the conversation is
+    the program's own notice of the limit, an assistant's line that it flags `isApiErrorMessage` with the `error`
+    LIMIT_ERROR, and nothing of the conversation follows it. `record_id` is the line's `uuid`, `at` its time where
+    that can be read, and `said` its one text, the notice's own words, None where it has no one text. It says
+    only that the session stopped there: whether the menu that asks what to do stands open is the screen's to
+    say (`readers.pinative.PiNative._limit_screened`)."""
+    record_id: str
+    at: float | None
+    said: str | None
+
+
+LIMIT_CALL = "limit-"  # the head of the id that the menu's question goes by, before its notice's `uuid`
+
+
+@dataclass(frozen=True)
+class LimitAsked:
+    """The rate-limit options menu, open on the screen of a session whose transcript says that it is at its limit
+    (C8.24): `call_id`, LIMIT_CALL and the notice's `uuid`, the id that its item is made of; `asked_at`, the
+    notice's time; `said`, the notice's own words, the record's; and what the screen drew, `title`, the menu's
+    title, and `rows`, its rows' labels in their order. The rows are Claude Code's own words, made when the menu
+    opened; none is the session's."""
+    call_id: str
+    asked_at: float | None
+    said: str | None
+    title: str
+    rows: tuple[str, ...]
+
+
+def _limit_of(entry: dict) -> Limit | None:
+    """The limit that `entry`, an assistant's line of the conversation, is the notice of; None for any other line,
+    and for one with no `uuid` to know it by."""
+    if entry.get("isApiErrorMessage") is not True or entry.get("error") != LIMIT_ERROR:
+        return None
+    record_id = entry.get("uuid")
+    if not isinstance(record_id, str) or not record_id:
+        return None
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    texts = [block.get("text") for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+    said = texts[0].strip() if len(texts) == 1 and isinstance(texts[0], str) and texts[0].strip() else None
+    at = entry.get("timestamp")
+    return Limit(record_id, zoned_seconds(at) if isinstance(at, str) else None, said)
+
+
+def _beside_limit(entry: dict | None) -> bool:
+    """Whether `entry`, a line that is no line of the conversation, may stand after a limit's notice without
+    ending it (LIMIT_SKIPPED, LIMIT_SKIPPED_SYSTEM); false for a line that could not be read."""
+    if entry is None:
+        return False
+    kind = entry.get("type")
+    return kind in LIMIT_SKIPPED or (kind == "system" and entry.get("subtype") in LIMIT_SKIPPED_SYSTEM)
+
+
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
     """Where the gateway of `cfg` reads transcripts: Claude's own two trees in production (CLAUDE_ROOTS); in
     development one directory of the development fleet's under the state directory, so that no gateway but
@@ -184,7 +250,16 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
 
     `unknown` where a line could not be read so; else `pending` with the first question of the newest turn that no
     result names; else `none` where the file was left, or the tail shows the whole of the newest turn; else
-    `unknown`."""
+    `unknown`.
+
+    And the usage limit (C8.24): an assistant's line that is the program's notice of the limit (`_limit_of`) ends
+    its turn by itself, as a message that ended by itself does, whether or not it carries a `message.id`, and is
+    kept as the reading's `limit` for as long as nothing of the conversation follows it: an assistant's or a
+    user's line that is no sidechain's ends it, and so does any other record but the program's own bookkeeping
+    (`_beside_limit`), a line that cannot be read among them: one that could be a line of the conversation
+    leaves the reading `unknown`, with no limit, as it does any reading. The notice ends a script that asked,
+    too: no dispatch stands beside a limit. A session of another host sends only the lines of
+    the conversation, so there only those end it."""
     turn: str | None = None  # the newest turn's `message.id`
     asked: dict[str, Asked] = {}
     results: set[str] = set()
@@ -194,8 +269,11 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     since_bad = 0  # the assistant's lines read since the line that could not be
     left = False
     script: list | None = None  # the newest script that asks: [call id, time, code, dispatched, answers since]
+    limit: Limit | None = None  # the limit's notice that nothing of the conversation has followed
     for line in lines:
         if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
+            if limit is not None and not _beside_limit(_entry_of(line, LINE_MOST)):
+                limit = None
             continue
         entry = _entry_of(line, LINE_MOST)
         if entry is None:
@@ -205,11 +283,18 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         if kind not in ("assistant", "user"):
             if isinstance(entry.get("continuedInSessionId"), str):
                 left, asked, doubt = True, {}, False
+            if not _beside_limit(entry):
+                limit = None
             continue
         if entry.get("isSidechain") is True:
             continue
+        limit = _limit_of(entry) if kind == "assistant" else None
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
+        if limit is not None:  # the notice began a turn of its own, and ended it: nothing is open
+            turn, asked, shown, left, doubt, script = None, {}, True, False, False, None
+            seen = True
+            continue
         if kind == "user":
             if isinstance(content, list):
                 named = [block["tool_use_id"] for block in content if isinstance(block, dict)
@@ -243,7 +328,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     if live:
         return Reading("pending", live[0])
     reading = NONE if left or shown else unknown("no-turn-start")
-    return reading if dispatch is None else Reading(reading.state, None, reading.cause, dispatch)
+    if dispatch is None and limit is None:
+        return reading
+    return Reading(reading.state, None, reading.cause, dispatch, limit)
 
 
 def _script_of(entry: dict, content: list) -> list | None:

@@ -72,6 +72,13 @@ a tweak or a sisyphus goal. Its record is where the development gateway's own re
 (`panes.goal`), so that the development gateway reads the pending draft itself, makes its item, and answers it in
 the pane by Down, Up and Enter (C8.23). It too is there only between `goal_draft` and `end_goal_draft`.
 
+**The limit-menu session** (`limit_menu`, `end_limit_menu`; `dev-fleet limit-menu`) is one more session of that
+kind, dev-limit: a Claude session at its usage limit. Its transcript, where the development gateway's own reader
+of transcripts looks, ends in the program's own notice of the limit (`limit_notice`), and its pane draws Claude
+Code's rate-limit options menu as one was captured (`panes.limit`), so that the development gateway reads the menu
+itself under that witness, makes its item, and answers it in the pane by Down, Up and Enter (C8.24). The row that
+adds funds only writes a tripwire there. It too is there only between `limit_menu` and `end_limit_menu`.
+
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
 resolves to none as unset and dials /tmp's server, hera's live one. Every function refuses a production configuration,
@@ -172,6 +179,8 @@ class Fixture:
             return "Enter to select"
         if self.pane == "goal":
             return "Enter select"
+        if self.pane == "limit":
+            return "Enter to confirm"
         if self.pane == "permission":
             return panes.PERMISSION_QUESTION
         return self.response.split("\n")[-1]
@@ -246,6 +255,9 @@ GOAL_REQUESTS = {None: "/goal Tidy the fixture store", "tweak": "/goal-tweak Lis
 # The goal-draft session (the module's docstring): no fixture of FLEET, and started by `goal_draft` alone.
 GOAL_DRAFT = Fixture("dev-goal", "de0e0007-1794100000", "goal", "", "dev-fleet", None, GOAL_REQUESTS[None],
                      panes.GOAL_SAID, None)
+# The limit-menu session (the module's docstring): no fixture of FLEET, and started by `limit_menu` alone.
+LIMIT_MENU = Fixture("dev-limit", "de0e0008-1794100000", "limit", "interactive-menu", "dev-fleet", None,
+                     "Go on with the fixture plan.", panes.LIMIT_SAID, None)
 
 
 @dataclass(frozen=True)
@@ -351,6 +363,8 @@ def write_fleet(cfg: Config) -> None:
     (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     _transcript(cfg, OWN_CALL).unlink(missing_ok=True)  # a past fleet's own-call session, which this one lists none of
     shutil.rmtree(_goal_directory(cfg), ignore_errors=True)  # and its goal-draft session's record
+    _transcript(cfg, LIMIT_MENU).unlink(missing_ok=True)  # and its limit-menu session's transcript and tripwire
+    (cfg.state_dir / "fleet" / panes.LIMIT_FUNDS_TRIPWIRE).unlink(missing_ok=True)
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
     for steward, files in stewards.items():
@@ -800,6 +814,8 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
         raise FleetError(f"{title} is opened by dev-fleet own-call, not by dev-fleet menu")
     if title == GOAL_DRAFT.title:
         raise FleetError(f"{title} is opened by dev-fleet goal-draft, not by dev-fleet menu")
+    if title == LIMIT_MENU.title:
+        raise FleetError(f"{title} is opened by dev-fleet limit-menu, not by dev-fleet menu")
     fixture = _fixture(title)
     call = _call(fixture)
     if call is None:
@@ -998,6 +1014,98 @@ def _goal_runs(cfg: Config) -> bool:
     if not cfg.tmux_tmpdir.is_dir():
         return False
     return _tmux(cfg, "has-session", "-t", f"={_target(GOAL_DRAFT)}").returncode == 0
+
+
+def limit_notice(said: str, *, parent: str | None, session_uuid: str, now: float) -> dict:
+    """The record that Claude Code writes to a transcript when a request is refused for the usage limit, as the
+    coordinator read one off a real transcript on 2026-12-04 by its keys and its fixed fields: an assistant's
+    record whose message is the program's own, of the model `<synthetic>`, with the one text `said`, flagged
+    `isApiErrorMessage` with the `error` `rate_limit`. The other keys that the real one has beside those are here
+    with made-up values: no reader of the gateway's reads them."""
+    record = talkback.assistant_record([{"type": "text", "text": said}], parent=parent, session_uuid=session_uuid,
+                                       now=now, stop="stop_sequence")
+    record["message"]["model"] = "<synthetic>"
+    return {**record, "isApiErrorMessage": True, "error": panes.LIMIT_ERROR, "apiError": "fixture",
+            "apiErrorParams": {}, "apiErrorStatus": 429, "apiErrorType": "fixture", "quotaLimits": [],
+            "failedResponseHadNoToolCall": True, "requestId": "req_" + uuid.uuid4().hex}
+
+
+def limit_menu(cfg: Config) -> None:
+    """A fresh limit of the limit-menu session's, dev-limit's (the module's docstring), with its menu open: the
+    session made where the fleet lists none, its row and its output added to fleet.json and its pane started on
+    the fleet's tmux server; else a new turn of its transcript and its pane started again. The turn is the
+    fixture's request, as John's prompt; the notice of the limit (`limit_notice`), a record of its own id each
+    time; and after it one record of the program's own that is no part of the conversation, as a real transcript
+    has them there. The transcript holds the notice before the row lists the session. A fleet that is not up and
+    a menu of its still open are each a FleetError, and nothing is written."""
+    _development(cfg)
+    if _running(cfg) != {fixture.title for fixture in FLEET}:
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    fixture = LIMIT_MENU
+    doc, transcript = _fleet_doc(cfg), _transcript(cfg, LIMIT_MENU)
+    listed = any(row.get("id") == fixture.id for row in doc["sessions"])
+    if listed and _limit_runs(cfg) and talkback.read_live(cfg.state_dir, fixture.id).get("substate") != panes.IDLE:
+        raise FleetError(f"{fixture.title} has its menu still open: answer it first, or end it with "
+                         "dev-fleet limit-menu --end")
+    if not listed:
+        transcript.unlink(missing_ok=True)  # what an ended session left, where its end was cut short
+    thread, now = _uuid(fixture, "thread"), time.time()
+    for directory in reversed([parent for parent in transcript.parents
+                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+    request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
+    notice = limit_notice(panes.LIMIT_SAID, parent=request["uuid"], session_uuid=thread, now=now)
+    ledger = {"type": "artifact-autoreact-ledger", "v": 1, "sessionId": thread, "accountUuid": _uuid(fixture, "account"),
+              "artifacts": []}
+    if not transcript.exists():
+        _write(transcript, "")  # mode 0600, as each fixture's transcript is written
+    talkback.append(transcript, [request, notice, ledger])
+    if not listed:
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        doc["sessions"].append(_row(cfg, fixture, at))
+        doc["outputs"][fixture.id] = {"content": panes.LIMIT_SAID, "timestamp": at}
+        _write_doc(cfg, doc)
+    talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, response=panes.LIMIT_SAID)
+    program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
+    if _limit_runs(cfg):
+        began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
+    else:
+        began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *program)
+    if began.returncode:
+        raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
+    deadline = time.monotonic() + DRAWN_WITHIN_S
+    while fixture.drawn not in _pane_text(cfg, fixture):
+        if time.monotonic() >= deadline:
+            raise FleetError(f"the pane of {fixture.title} did not draw within {DRAWN_WITHIN_S:g} s")
+        time.sleep(DRAWN_POLL_S)
+
+
+def end_limit_menu(cfg: Config) -> None:
+    """The limit-menu session taken away whole, whatever stands in its pane: its tmux session killed, its row and
+    its output out of fleet.json, its live state, its transcript and its tripwire removed. With none there,
+    nothing is done."""
+    _development(cfg)
+    if _limit_runs(cfg):
+        _tmux(cfg, "kill-session", "-t", _target(LIMIT_MENU))
+    try:
+        doc = _fleet_doc(cfg)
+    except FleetError:
+        doc = None
+    if doc is not None and any(row.get("id") == LIMIT_MENU.id for row in doc["sessions"]):
+        doc["sessions"] = [row for row in doc["sessions"] if row.get("id") != LIMIT_MENU.id]
+        doc.get("outputs", {}).pop(LIMIT_MENU.id, None)
+        _write_doc(cfg, doc)
+    (cfg.state_dir / talkback.LIVE / f"{LIMIT_MENU.id}.json").unlink(missing_ok=True)
+    (cfg.state_dir / "fleet" / panes.LIMIT_FUNDS_TRIPWIRE).unlink(missing_ok=True)
+    _transcript(cfg, LIMIT_MENU).unlink(missing_ok=True)
+
+
+def _limit_runs(cfg: Config) -> bool:
+    """Whether the limit-menu session's tmux session runs on the fleet's server."""
+    if not cfg.tmux_tmpdir.is_dir():
+        return False
+    return _tmux(cfg, "has-session", "-t", f"={_target(LIMIT_MENU)}").returncode == 0
 
 
 def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> str:
@@ -1461,7 +1569,7 @@ def _pane_text(cfg: Config, fixture: Fixture) -> str:
 
 
 def _fixture(title: str) -> Fixture:
-    fixture = next((fixture for fixture in (*FLEET, OWN_CALL, GOAL_DRAFT) if fixture.title == title), None)
+    fixture = next((fixture for fixture in (*FLEET, OWN_CALL, GOAL_DRAFT, LIMIT_MENU) if fixture.title == title), None)
     if fixture is None:
         raise FleetError(f"no fixture session {title}: the fleet's are {', '.join(f.title for f in FLEET)}")
     return fixture
@@ -1519,10 +1627,11 @@ def _transcripts(cfg: Config) -> Path:
 
 
 def _transcript(cfg: Config, fixture: Fixture) -> Path:
-    """The fixture's transcript: under the fleet's own directory of them; but the own-call session's where the
-    development gateway's own reader of transcripts looks, in a project's directory under its one root
-    (`readers.claudenative.roots_of`), since that session is the one whose call the gateway reads itself."""
-    if fixture.pane == "ask":
+    """The fixture's transcript: under the fleet's own directory of them; but the own-call session's and the
+    limit-menu session's where the development gateway's own reader of transcripts looks, in a project's directory
+    under its one root (`readers.claudenative.roots_of`), since those are the sessions that the gateway reads
+    itself."""
+    if fixture.pane in ("ask", "limit"):
         return cfg.state_dir / "fleet" / "claude" / "projects" / "dev-fleet" / f"{_uuid(fixture, 'thread')}.jsonl"
     return _transcripts(cfg) / f"{_uuid(fixture, 'thread')}.jsonl"
 

@@ -997,6 +997,27 @@ def dev_fleet_goal_draft(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(act)
 
 
+@command("dev-fleet limit-menu", "open the rate-limit options menu of dev-limit's, a fixture Claude session at "
+                                 "its usage limit, which the development gateway reads and answers itself, or "
+                                 "with --end take the session away",
+         (("--end",), {"action": "store_true", "help": "take dev-limit away whole: its pane, its row and its "
+                                                       "transcript"}))
+def dev_fleet_limit_menu(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh limit on the fixture fleet's limit-menu session, dev-limit (`devfleet.fleet.limit_menu`), with
+    its menu in its pane; the session is started where the fleet has none. Print `dev-limit: the limit's menu is
+    open` and return 0. With `--end`, take the session away (`devfleet.fleet.end_limit_menu`), print `dev-limit:
+    ended` and return 0. Every refusal of the fleet's is said on stderr with a return of 1."""
+    def act() -> int:
+        if args.end:
+            fleet.end_limit_menu(cfg)
+            print(f"{fleet.LIMIT_MENU.title}: ended")
+            return 0
+        fleet.limit_menu(cfg)
+        print(f"{fleet.LIMIT_MENU.title}: the limit's menu is open")
+        return 0
+    return _dev_fleet(act)
+
+
 @command("dev-fleet own-call", "open a fresh question of dev-approve's, a fixture session whose own call the "
                                "development gateway reads and answers itself, or with --end take the session away",
          (("--protected",), {"action": "store_true", "help": "the form whose question names a protected act, which "

@@ -1,0 +1,612 @@
+{
+ "about": [
+  "The gateway's own executor against a real Claude Code, 2026-12-04: tests/test_limit_live.py, run by",
+  "hand with AGENT_INBOX_LIMIT_LIVE=1 on hera: Claude Code in a scratch folder, in a tmux session on a",
+  "server of the test's own, its rate-limit options menu opened by the program's own local command",
+  "/rate-limit-options with no limit hit, and no prompt sent to a model. The transcript that witnesses",
+  "a limit is the test's own, made up. Each run: what the test's own hand did at the terminal (`hand`),",
+  "the reader's reading and the item it made, the answer's status, every tmux command that the gateway",
+  "ran for the tap in order (`gateway`: a look with what the gateway's reader of the menu read from",
+  "its screen, None for no menu, a cause for one not whole, else title, rows and pointer; or a key;",
+  "`ms` from the tap), the keys alone (`keys`), the answer's receipt, the item afterwards, the",
+  "audit's records without their ids, the log's lines, and what the pane showed afterwards. No screen",
+  "is kept, the program drawing the account's own lines above its prompt, and of a row that no tap",
+  "takes only its number: the scratch menu's second row said something of the account."
+ ],
+ "runs": [
+  {
+   "name": "unknown-row",
+   "about": "a row whose label the gateway does not know: refused, nothing typed",
+   "hand": [
+    "typed: /rate-limit-options"
+   ],
+   "reading": [
+    "pending",
+    null
+   ],
+   "item": {
+    "kind": "poll",
+    "ask": "What do you want to do?",
+    "risk": [
+     "protected",
+     "limit-menu"
+    ],
+    "options": [
+     [
+      "Stop and wait for limit to reset",
+      true
+     ],
+     [
+      "(row 2: none that a tap takes; its words are left out)",
+      false
+     ]
+    ]
+   },
+   "status": 422,
+   "gateway": [],
+   "keys": [],
+   "receipt": null,
+   "item_after": [
+    "open",
+    "blocking",
+    null
+   ],
+   "audit": [],
+   "transcript_unchanged": true,
+   "log": [],
+   "after": {
+    "read": [
+     "What do you want to do?",
+     [
+      "Stop and wait for limit to reset",
+      "(row 2: none that a tap takes; its words are left out)"
+     ],
+     1
+    ],
+    "at_prompt": false
+   }
+  },
+  {
+   "name": "stop",
+   "about": "Stop and wait, the pointer on row 1",
+   "hand": [
+    "typed: /rate-limit-options"
+   ],
+   "reading": [
+    "pending",
+    null
+   ],
+   "item": {
+    "kind": "poll",
+    "ask": "What do you want to do?",
+    "risk": [
+     "protected",
+     "limit-menu"
+    ],
+    "options": [
+     [
+      "Stop and wait for limit to reset",
+      true
+     ],
+     [
+      "(row 2: none that a tap takes; its words are left out)",
+      false
+     ]
+    ]
+   },
+   "status": 202,
+   "gateway": [
+    {
+     "by": "executor",
+     "ms": 17,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 30,
+     "does": "key",
+     "key": "Down"
+    },
+    {
+     "by": "executor",
+     "ms": 343,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      2
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 353,
+     "does": "key",
+     "key": "Up"
+    },
+    {
+     "by": "executor",
+     "ms": 665,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 676,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 686,
+     "does": "key",
+     "key": "Enter"
+    },
+    {
+     "by": "executor",
+     "ms": 695,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 1006,
+     "does": "look",
+     "unseen": null,
+     "read": null
+    },
+    {
+     "by": "executor",
+     "ms": 1317,
+     "does": "look",
+     "unseen": null,
+     "read": null
+    }
+   ],
+   "keys": [
+    "Down",
+    "Up",
+    "Enter"
+   ],
+   "receipt": {
+    "state": "sent",
+    "code": "menu_closed",
+    "text": "Sent: the menu closed"
+   },
+   "item_after": [
+    "answered",
+    null,
+    "answered"
+   ],
+   "audit": [
+    {
+     "op": "native-answer",
+     "status": "calling",
+     "reason": null,
+     "digits": null,
+     "arrows": null,
+     "pointer": null
+    },
+    {
+     "op": "native-answer",
+     "status": "answered",
+     "reason": null,
+     "digits": 0,
+     "arrows": 2,
+     "pointer": null
+    }
+   ],
+   "transcript_unchanged": true,
+   "log": [],
+   "after": {
+    "read": null,
+    "at_prompt": true
+   }
+  },
+  {
+   "name": "moved",
+   "about": "Stop and wait, after a hand at the terminal left the pointer on row 2",
+   "hand": [
+    "typed: /rate-limit-options",
+    "key: Down"
+   ],
+   "reading": [
+    "pending",
+    null
+   ],
+   "item": {
+    "kind": "poll",
+    "ask": "What do you want to do?",
+    "risk": [
+     "protected",
+     "limit-menu"
+    ],
+    "options": [
+     [
+      "Stop and wait for limit to reset",
+      true
+     ],
+     [
+      "(row 2: none that a tap takes; its words are left out)",
+      false
+     ]
+    ]
+   },
+   "status": 202,
+   "gateway": [
+    {
+     "by": "executor",
+     "ms": 17,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      2
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 28,
+     "does": "key",
+     "key": "Up"
+    },
+    {
+     "by": "executor",
+     "ms": 338,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 347,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 358,
+     "does": "key",
+     "key": "Enter"
+    },
+    {
+     "by": "executor",
+     "ms": 368,
+     "does": "look",
+     "unseen": null,
+     "read": [
+      "What do you want to do?",
+      [
+       "Stop and wait for limit to reset",
+       "(row 2: none that a tap takes; its words are left out)"
+      ],
+      1
+     ]
+    },
+    {
+     "by": "executor",
+     "ms": 679,
+     "does": "look",
+     "unseen": null,
+     "read": null
+    },
+    {
+     "by": "executor",
+     "ms": 989,
+     "does": "look",
+     "unseen": null,
+     "read": null
+    }
+   ],
+   "keys": [
+    "Up",
+    "Enter"
+   ],
+   "receipt": {
+    "state": "sent",
+    "code": "menu_closed",
+    "text": "Sent: the menu closed"
+   },
+   "item_after": [
+    "answered",
+    null,
+    "answered"
+   ],
+   "audit": [
+    {
+     "op": "native-answer",
+     "status": "calling",
+     "reason": null,
+     "digits": null,
+     "arrows": null,
+     "pointer": null
+    },
+    {
+     "op": "native-answer",
+     "status": "answered",
+     "reason": null,
+     "digits": 0,
+     "arrows": 1,
+     "pointer": null
+    }
+   ],
+   "transcript_unchanged": true,
+   "log": [],
+   "after": {
+    "read": null,
+    "at_prompt": true
+   }
+  },
+  {
+   "name": "answered-at-the-terminal",
+   "about": "the menu answered at the terminal between the item's making and the tap",
+   "hand": [
+    "typed: /rate-limit-options",
+    "key: Enter"
+   ],
+   "reading": [
+    "pending",
+    null
+   ],
+   "item": {
+    "kind": "poll",
+    "ask": "What do you want to do?",
+    "risk": [
+     "protected",
+     "limit-menu"
+    ],
+    "options": [
+     [
+      "Stop and wait for limit to reset",
+      true
+     ],
+     [
+      "(row 2: none that a tap takes; its words are left out)",
+      false
+     ]
+    ]
+   },
+   "status": 202,
+   "gateway": [
+    {
+     "by": "executor",
+     "ms": 17,
+     "does": "look",
+     "unseen": null,
+     "read": null
+    }
+   ],
+   "keys": [],
+   "receipt": {
+    "state": "retrying",
+    "code": "no_box",
+    "text": "Answered 1, not delivered yet: the question is not on the session's screen; trying again"
+   },
+   "item_after": [
+    "delivering",
+    null,
+    null
+   ],
+   "audit": [],
+   "transcript_unchanged": true,
+   "log": [
+    {
+     "event": "native.stopped",
+     "cause": "no_box"
+    }
+   ],
+   "after": {
+    "read": null,
+    "at_prompt": true
+   },
+   "reading_after": [
+    "none",
+    null
+   ],
+   "item_later": [
+    "resolved_elsewhere",
+    null,
+    "answered_in_pane"
+   ]
+  },
+  {
+   "name": "narrowed",
+   "about": "the pane made 30 columns wide: the menu's rows and its foot wrap",
+   "hand": [
+    "typed: /rate-limit-options",
+    "resized the pane to 30x44"
+   ],
+   "reading": [
+    "pending",
+    null
+   ],
+   "item": {
+    "kind": "poll",
+    "ask": "What do you want to do?",
+    "risk": [
+     "protected",
+     "limit-menu"
+    ],
+    "options": [
+     [
+      "Stop and wait for limit to reset",
+      true
+     ],
+     [
+      "(row 2: none that a tap takes; its words are left out)",
+      false
+     ]
+    ]
+   },
+   "status": 202,
+   "gateway": [
+    {
+     "by": "executor",
+     "ms": 25,
+     "does": "look",
+     "unseen": null,
+     "read": "foot"
+    }
+   ],
+   "keys": [],
+   "receipt": {
+    "state": "retrying",
+    "code": "other_box",
+    "text": "Answered 1, not delivered yet: the screen shows another question; trying again"
+   },
+   "item_after": [
+    "delivering",
+    null,
+    null
+   ],
+   "audit": [],
+   "transcript_unchanged": true,
+   "log": [
+    {
+     "event": "native.stopped",
+     "cause": "other_box"
+    }
+   ],
+   "after": {
+    "read": "foot",
+    "at_prompt": false
+   },
+   "reading_after": [
+    "unknown",
+    "screen-unfit"
+   ],
+   "item_later": [
+    "delivering",
+    null,
+    null
+   ]
+  },
+  {
+   "name": "shortened",
+   "about": "the pane made 16 lines high: one row of two is shown, the frame whole",
+   "hand": [
+    "typed: /rate-limit-options",
+    "resized the pane to 108x16"
+   ],
+   "reading": [
+    "pending",
+    null
+   ],
+   "item": {
+    "kind": "poll",
+    "ask": "What do you want to do?",
+    "risk": [
+     "protected",
+     "limit-menu"
+    ],
+    "options": [
+     [
+      "Stop and wait for limit to reset",
+      true
+     ],
+     [
+      "(row 2: none that a tap takes; its words are left out)",
+      false
+     ]
+    ]
+   },
+   "status": 202,
+   "gateway": [
+    {
+     "by": "executor",
+     "ms": 766,
+     "does": "look",
+     "unseen": null,
+     "read": "short"
+    }
+   ],
+   "keys": [],
+   "receipt": {
+    "state": "retrying",
+    "code": "other_box",
+    "text": "Answered 1, not delivered yet: the screen shows another question; trying again"
+   },
+   "item_after": [
+    "delivering",
+    null,
+    null
+   ],
+   "audit": [],
+   "transcript_unchanged": true,
+   "log": [
+    {
+     "event": "native.stopped",
+     "cause": "other_box"
+    }
+   ],
+   "after": {
+    "read": "short",
+    "at_prompt": false
+   },
+   "reading_after": [
+    "unknown",
+    "screen-unfit"
+   ],
+   "item_later": [
+    "delivering",
+    null,
+    null
+   ]
+  }
+ ]
+}

@@ -155,6 +155,9 @@ class Reading:
     asked: Asked | None = None
     cause: str | None = None
     dispatch: object | None = None
+    # A Claude transcript's alone: the notice of the usage limit that is the newest record of its conversation
+    # (`readers.claudenative.Limit`; C8.24), whatever the state, which is of the transcript's own calls.
+    limit: object | None = None
 
 
 UNKNOWN = Reading("unknown")
@@ -1381,9 +1384,12 @@ class PiNative:
         from agent_inbox.readers import claudenative  # which imports this module
         if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, GoalAsked):
             return await self._goal_screened(session, reading)
+        dispatch = reading.dispatch if session.tool == "claude" else None
+        if reading.limit is not None:  # a Claude session at its usage limit, by its transcript's own word (C8.24):
+            # the notice ended its turn, so no call and no script's question stands beside it (`claudenative.judge`)
+            return await self._limit_screened(session, reading)
         self._goal_unseen.pop(session.id, None)
         self._goal_unread.pop(session.id, None)
-        dispatch = reading.dispatch if session.tool == "claude" else None
         if dispatch is None or reading.state == "pending":
             self._scripted.pop(session.id, None)
             self._screens.pop(session.id, None)
@@ -1449,6 +1455,78 @@ class PiNative:
         elif self._goal_unread.get(session.id, ("",))[0] != asked.call_id:  # this call's first look of the kind
             self._goal_unread[session.id] = (asked.call_id, self._ctx.clock.now(), session.host)
         return found
+
+    # The rate-limit options menu (C8.24): the transcript says that the session is at its limit, the screen that
+    # the menu stands open and can be answered.
+
+    async def _limit_screened(self, session: Session, reading: Reading) -> Reading:
+        """The reading to keep for `session`, a Claude session whose transcript's newest record of the
+        conversation is the notice of its usage limit (`reading.limit`; `readers.claudenative.Limit`). No pane is
+        looked at on no such word of the record. Under it the pane is looked at, once a round, by one command
+        that sends no key (`executors.native.Terminal.look`), and read as Claude Code draws its rate-limit
+        options menu (`executors.limitbox.read`):
+
+        - the menu whole, under its own title: `pending`, the question with its rows as the screen drew them
+          (`readers.claudenative.LimitAsked`);
+        - no menu there at all, as after John chose at the terminal: the transcript's own reading;
+        - a menu that is not whole, or a dialog of the same frame under another title: `unknown`,
+          `screen-unfit`;
+        - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at:
+          `unknown`, `screen-unread`.
+
+        Only the first is a question (J99). The log has one line when a limit's menu is first not seen so, with
+        the session's id and the cause, and the session is one of Health's unread sessions once
+        DIALOG_UNREAD_AFTER_S have passed since the first of a run of looks that each showed a menu not whole or
+        could not be had, as for a goal draft's dialog (`_goal_screened`); a look that read the pane and found no
+        menu ends such a run."""
+        from agent_inbox.readers import claudenative  # which imports this module
+        self._scripted[session.id] = reading
+        limit = reading.limit
+        call_id = claudenative.LIMIT_CALL + limit.record_id
+        try:
+            found, cause = await self._limit_on_screen(session, reading, call_id)
+        except Exception as error:
+            log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
+            found, cause = dataclasses.replace(unknown("screen-unread"), limit=limit), "look-failed"
+        if cause is None:
+            self._goal_unseen.pop(session.id, None)
+            self._goal_unread.pop(session.id, None)
+            return found
+        if self._goal_unseen.get(session.id) != (call_id, cause):
+            self._goal_unseen[session.id] = (call_id, cause)
+            if cause != _NO_DIALOG:
+                log_event("pinative.limit_unseen", session=session.id, cause=cause)
+        if cause == _NO_DIALOG:  # the pane was read and holds no menu: nothing waits on him there
+            self._goal_unread.pop(session.id, None)
+        elif self._goal_unread.get(session.id, ("",))[0] != call_id:  # this limit's first look of the kind
+            self._goal_unread[session.id] = (call_id, self._ctx.clock.now(), session.host)
+        return found
+
+    async def _limit_on_screen(self, session: Session, reading: Reading, call_id: str) -> tuple[Reading, str | None]:
+        """The reading that the session's pane gives now of the limit that `reading` witnesses
+        (`_limit_screened`), and why it is no question, as the log says it, None where it is one."""
+        from agent_inbox.executors import limitbox, native  # which import this module
+        from agent_inbox.readers import claudenative
+        limit = reading.limit
+        unread = dataclasses.replace(unknown("screen-unread"), limit=limit)
+        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+            return unread, "no_terminal"
+        destination = None
+        if session.host != HERA:
+            destination = self._ctx.catalog.destination(session.host)
+            if destination is None or DESTINATION.fullmatch(destination) is None:
+                return unread, "no_terminal"
+        screen = await native.Terminal(self._ctx, session, destination).look()
+        why = native.unseen(screen)
+        if why is not None:
+            return unread, why
+        box = limitbox.read(screen[1:])
+        if box is None:
+            return dataclasses.replace(reading, dispatch=None), _NO_DIALOG
+        if isinstance(box, str) or box.title != limitbox.TITLE:
+            return dataclasses.replace(unknown("screen-unfit"), limit=limit), box if isinstance(box, str) else "title"
+        asked = claudenative.LimitAsked(call_id, limit.at, limit.said, box.title, box.rows)
+        return Reading("pending", asked, None, None, limit), None
 
     async def _goal_on_screen(self, session: Session, asked: GoalAsked) -> tuple[Reading, str | None]:
         """The reading that the session's pane gives of the pending goal draft `asked` now (`_goal_screened`),

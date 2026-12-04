@@ -114,7 +114,7 @@ from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import claudeask, escapes, goaldraft
+from agent_inbox.shape import claudeask, escapes, goaldraft, limitmenu
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT
@@ -263,6 +263,9 @@ _CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog an
 _MISMATCH = "draft_mismatch"  # a typed answer that the box did not show as typed, erased and never entered (C8.19)
 # A goal draft's Confirm that pi-goal-x then refused (C8.23): Enter was sent, and nothing was made or changed
 _NOT_DONE = "not_done"
+# The codes of what an answer did that only the screen showed, its session's record gaining nothing of it: the
+# rate-limit options menu seen gone after Enter (C8.24). Such an answer is `sent`, never `recorded`.
+_SEEN_ONLY = ("menu_closed",)
 
 
 class _Stop(Exception):
@@ -407,11 +410,16 @@ class Terminal:
         return screen
 
     async def look(self) -> list[str] | None:
-        """The pane's lines, the first of them its flags; None for a look that failed."""
+        """The pane's lines, the first of them its flags, and then each line of the pane and no other, here as
+        from another host (`_screen_of`): a reader that counts a pane's lines counts these (`limitbox.read`).
+        None for a look that failed."""
         if self._destination is not None:
             return self._seen(await self._step("look"))
         got = await self._local(look_argv(self._pane or target_of(self._name)))
-        return self._seen(None if got is None else got.split("\n"))
+        if got is None:
+            return self._seen(None)
+        lines = got.split("\n")
+        return self._seen(lines[:-1] if lines[-1] == "" else lines)  # tmux ends its last line too
 
     async def digit(self, digit: str) -> list[str] | None:
         """Send `digit`, and look once the box has had SETTLE_S to draw itself; None where either failed."""
@@ -611,6 +619,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if goaldraft.is_goal(item):  # a goal draft's dialog (C8.23): arrows and Enter, by what the screen shows
         from agent_inbox.executors import nativegoal  # which builds on this module
         return await nativegoal.send_choice(ctx, item, answer, session, terminal, destination)
+    if limitmenu.is_limit(item):  # the rate-limit options menu (C8.24): arrows and Enter, as a goal draft's
+        from agent_inbox.executors import nativelimit  # which builds on this module
+        return await nativelimit.send_choice(ctx, item, answer, session, terminal, destination)
     if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
@@ -916,6 +927,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
     `step` the question chosen and how many the call asks, for `chosen`'s line (C8.18); `done` is the code of
     what an answer did, where its record says more than that it was taken, a goal draft's (C8.23)."""
     tz = ctx.cfg.tz
+    if outcome == _ANSWERED and done in _SEEN_ONLY:  # the screen's word alone: sent, and never `recorded`
+        return line_receipt("sent", done, now, tz)
     if outcome == _ANSWERED:
         return line_receipt("recorded", done, now, tz)
     if outcome == _NOT_DONE:

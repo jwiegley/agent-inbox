@@ -232,6 +232,9 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("sent", None): "Sent to {steward}",
     # one question of a session's own call of several, chosen in its dialog: the item is open again at the next (C8.18)
     ("sent", "chosen"): "✓ Chosen {n} of {m}",
+    # a row of a Claude session's rate-limit options menu, taken: the menu was seen gone, and its session's
+    # record gains nothing that says so (C8.24)
+    ("sent", "menu_closed"): "Sent: the menu closed",
     ("applied", None): "✓ Applied",
     # and the steward's own word for it, its DECISIONS.md line, added whenever it comes; with a comma and no middle
     # dot (the coordinator's ruling of 2026-12-02, from John's review of the page: no chains of dots)

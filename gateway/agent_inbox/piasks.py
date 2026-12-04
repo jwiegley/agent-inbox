@@ -95,6 +95,7 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.goaldraft import shape_goal_draft
+from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.sources import Snapshot
@@ -148,9 +149,10 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
             progress: Progress | None = None) -> dict:
     """The item of the call `asked` of `session`: a Claude session's `AskUserQuestion` call by its own shaper
     (C8.14), a Pi session's `ask_user` call by its own (C8.13), and its goal draft's call, whose dialog the
-    reader saw whole, by that one's (C8.23); a call of several questions at the step that `progress` says
-    (C8.18)."""
+    reader saw whole, by that one's (C8.23); a Claude session's rate-limit options menu by its own (C8.24); a
+    call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
+        shape_limit_menu if isinstance(asked, claudenative.LimitAsked) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else shape_pi_ask
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
 
