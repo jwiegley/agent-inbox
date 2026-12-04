@@ -38,11 +38,11 @@ import { openHistory, syncNow, SYNCS } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
-import { askSteward, dropSteward, paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
+import { askSteward, dropSteward, openForm, paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, listedIds, member, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, listedIds, member, openByLink, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch,
   WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -120,16 +120,6 @@ async function loggedAnswers(page: Page): Promise<unknown[]> {
     .map((value) => ({ key: member(value, "key"), path: member(value, "path") }));
 }
 
-// The stream filtered to its polls, so that the pass, which walks the stream under its filter, comes to no chat:
-// a chat is drawn by its own screen (ChatScreen: `chat`, `chat-back`), on which these tests could read nothing of
-// the question whose answer is undone.
-async function onlyPolls(page: Page): Promise<void> {
-  await page.getByTestId("filter-open").click();
-  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-  await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("filter-bar")).toBeVisible();
-}
-
 // In the page: every line the strip reads from now on, in order. hera
 // settles an answer it has sent at its next tick, which may follow the send
 // at once, so the line of the receipt between is one that a poll may miss.
@@ -187,10 +177,9 @@ test("theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs", async ({ fresh, guar
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("letters"));
   await openStream(page, HOLD_S);
-  await expect(question(page, "dev-steward")).toBeVisible({ timeout: ROW_WAIT_MS });
-  await onlyPolls(page);
+  await expect(question(page, "dev-steward"), "the steward's question is no row of the Inbox").toHaveCount(0);
   const before = paneText("conductor-dev-steward");
-  await openItem(page, "dev-steward");
+  await openByLink(page, STEWARD_QUESTION);
   const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
   // Cmd-Return sends a sheet, and Ctrl-Return as it does.
   const sendKey = info.project.name.startsWith("chromium") ? "Control+Enter" : "Meta+Enter";
@@ -241,10 +230,8 @@ test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard, br
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("send"));
   await openStream(page, HOLD_S);
-  const steward = question(page, "dev-steward"), item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
   const changed = page.getByTestId("bar-changed");
-  await expect(steward).toBeVisible({ timeout: ROW_WAIT_MS });
-  await onlyPolls(page);
   const before = paneText("conductor-dev-steward");
 
   // The question read whole is answered with hera's item under another title, and with the digest that is that
@@ -257,7 +244,7 @@ test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard, br
     shown = await digestOf(earlier);
     return earlier;
   });
-  await open(page, steward, "changed");
+  await openByLink(page, STEWARD_QUESTION, "changed");
   await changed.click();
   await expect(item).toHaveAttribute("data-bar", "options");
   await end();
@@ -323,7 +310,7 @@ test("dropsConfirmationOpensOnCancelAndReturnThereDropsNothing", async ({ page, 
   const seen = watch(profile.context);
   await page.route((url) => url.pathname.endsWith("/drop"), (route) => route.abort());
   await openStream(page);
-  await openItem(page, "dev-steward");
+  await openByLink(page, STEWARD_QUESTION);
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet");
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
   await page.getByTestId("item-menu").click();
@@ -355,7 +342,7 @@ test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ 
   const seen = watch(profile.context);
   await page.route((url) => url.pathname.startsWith("/v1/items/" + STEWARD_QUESTION + "/"), (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
   await openStream(page);
-  await openItem(page, "dev-steward");
+  await openByLink(page, STEWARD_QUESTION);
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), opener = page.getByTestId("item-menu");
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
   await page.waitForTimeout(HAND_MS);
@@ -386,32 +373,40 @@ test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ 
 // A confirmed Drop, for real, and undone inside its hold (J100 and J104; the coordinator's ruling of 2026-12-02:
 // "The row leaves at the confirmed Drop like any other dealt-with row, and returns on Undo"). On a device of the
 // test's own, under a hold of HOLD_S seconds: Drop is chosen from the menu of the steward's question and confirmed.
-// The strip reads the Drop with its Undo; the item's screen has gone on from the question; and beside the list its
-// row is gone. The strip's Undo, inside the hold: hera cancels the hold, the screen is back on the question, which
-// takes a Reply again, and beside the list the rows stand as they stood. The one write is the Drop, and nothing of
-// it reaches the steward's pane: the question stands for the tests after this one.
-test("aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack", async ({ fresh }, info) => {
+// The strip reads the Drop with its Undo, and the item's screen has gone on from the question. The strip's Undo,
+// inside the hold: hera cancels the hold, the screen is back on the question, which takes a Reply again, and beside
+// the list the rows stand as they stood. The one write is the Drop, and nothing of it reaches the steward's pane:
+// the question stands for the tests after this one. Only a steward's question has a Drop, and it is no row of the
+// Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward messages altogether"): it is
+// opened by the link to its tag, no row of it leaves or returns, and the Undo brings the screen back to it though
+// the pass never walks it (b134b5ee). Until that day the case held its row too, and was named for both.
+test("aConfirmedDropTakesItsScreenAndAnUndoPutsItBack", async ({ fresh }, info) => {
   test.setTimeout(OWN_DEVICE_MS);
+  // A question of the Inbox's own, for the screen to go on to.
+  openForm("dev-menu");
   const beside = !info.project.name.endsWith("-phone");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("drop"));
   await openStream(page, HOLD_S);
-  const steward = question(page, "dev-steward"), item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
-  await expect(steward).toBeVisible({ timeout: ROW_WAIT_MS });
-  const before = paneText("conductor-dev-steward"), rows = await listedIds(page);
-  await open(page, steward);
-  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
+  const before = paneText("conductor-dev-steward");
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await openByLink(page, STEWARD_QUESTION);
+  // The list as it stands beside the question, which is no row of it: dev-menu's question among its rows.
+  if (beside) await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  const rows = beside ? await listedIds(page) : [];
+  expect(rows).not.toContain(STEWARD_QUESTION);
   await page.waitForTimeout(HAND_MS);
   await page.getByTestId("item-menu").click();
   await page.getByTestId("menu-drop").click();
   await expect(sheet).toHaveAttribute("data-sheet", "drop");
   await page.getByTestId("drop-confirm").click();
   await expect(sheet).toHaveCount(0);
-  // Confirmed: the strip says it, with its Undo; the screen has gone on from the question; and its row has left the list.
+  // Confirmed: the strip says it, with its Undo; and the screen has gone on from the question.
   await expect(page.getByTestId("strip-line")).toHaveText("Drop \u00B7 dev-1");
   await expect(undo).toBeVisible();
   await expect(page.locator('[data-testid="item"][data-item="' + STEWARD_QUESTION + '"]'), "the screen went on from the question at the confirmed Drop").toHaveCount(0);
-  if (beside) await expect(rowOf(page, STEWARD_QUESTION), "the row leaves at the confirmed Drop").toHaveCount(0);
+  await expect(rowOf(page, STEWARD_QUESTION), "the question has no row").toHaveCount(0);
   await expect.poll(() => seen.responses("POST", write("drop")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   const hold = String(member(seen.responses("POST", write("drop"))[0]?.json, "hold_id"));
 
@@ -421,10 +416,7 @@ test("aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack", async ({ fres
     .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: STEWARD_QUESTION }) }]);
   await expect(item, "the Undo brings the screen back to the question").toHaveAttribute("data-item", STEWARD_QUESTION, { timeout: WRITE_WAIT_MS });
   await expect(page.getByTestId("escape-reply")).toBeEnabled({ timeout: WRITE_WAIT_MS });
-  if (beside) {
-    await expect(rowOf(page, STEWARD_QUESTION)).toBeVisible();
-    expect(await listedIds(page), "the list as it stood before the Drop").toEqual(rows);
-  }
+  if (beside) expect(await listedIds(page), "the list as it stood before the Drop, the question no row of it").toEqual(rows);
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(itemWrites(seen), "the one write, the Drop, undone inside its hold").toEqual([write("drop")]);
   expect(paneText("conductor-dev-steward"), "nothing of the undone Drop reaches the steward's pane").toBe(before);
@@ -435,7 +427,7 @@ test("theStewardsQuestionFromMoreToApplied", async ({ page, profile }, info) => 
   test.skip(info.project.name !== "chromium-desktop", "the last project alone: the steward's question is asked once for each fleet");
   const seen = watch(profile.context);
   await openStream(page);
-  await openItem(page, "dev-steward");
+  await openByLink(page, STEWARD_QUESTION);
   const item = page.getByTestId("item"), line = page.getByTestId("strip-line"), sheet = page.getByTestId("sheet");
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
 
@@ -540,6 +532,28 @@ test("theStewardsDecisionIsUndoneForReal", async ({ fresh }, info) => {
 // whose Send waits for a letter; a letter with a condition is sent as one answer that holds both, by the path
 // `screen`. The fleet closes the question as the test ends, whether or not the steward had applied the letter
 // by then. A device of the test's own, under no hold.
+// The steward's question `asked`, opened on its own screen from its panel on its steward's detail in the Fleet, by
+// the panel's title, a link of the page's own: the way to it inside the page since J125 (John's word of
+// 2026-12-03: "Just omit all conductor and steward messages altogether"), by which it is no row of the Inbox and
+// is read on its steward's own screen. With `fromTheStream`, the Fleet is opened first and the steward's row in
+// it; without, the steward's detail is in front already. `panelBar` is the bar the panel stands under meanwhile:
+// an open question's, or `changed` where the question changed under a panel that was drawn (what he sees does not
+// change under him: the panel keeps the version it drew, and says so).
+async function openFromItsStewardsDetail(page: Page, asked: string, fromTheStream: boolean, panelBar: string = "options"): Promise<void> {
+  if (fromTheStream) {
+    await expect(rowOf(page, asked), "the steward's question is no row of the Inbox").toHaveCount(0);
+    await openFleet(page);
+    await conductorRow(page, STEWARD).getByTestId("row-open").click();
+  }
+  const detail = page.getByTestId("steward-detail"), item = page.getByTestId("item");
+  await expect(detail).toHaveAttribute("data-steward", STEWARD);
+  const panel = detail.locator('[data-testid="detail-panel"][data-item="' + asked + '"]');
+  await expect(panel).toHaveAttribute("data-bar", panelBar, { timeout: ROW_WAIT_MS });
+  await panel.getByTestId("detail-panel-open").click();
+  await expect(item).toHaveAttribute("data-item", asked);
+  await expect(item).toHaveAttribute("data-bar", "options");
+}
+
 test("aStewardsLetterWithAConditionIsSentFromItsDetailsPanel", async ({ fresh }, info) => {
   test.skip(info.project.name !== "chromium-desktop", "the last project alone, behind the tests that spend dev-1: the fleet asks the steward's question again only while none is open");
   test.setTimeout(OWN_DEVICE_MS);
@@ -548,13 +562,14 @@ test("aStewardsLetterWithAConditionIsSentFromItsDetailsPanel", async ({ fresh },
     expect(id, "the id the fleet printed for the question it asked").toMatch(/^dev-\d+$/);
     const asked = "stq:" + STEWARD + ":" + id, answer = "/v1/items/" + asked + "/answer";
     const { page, seen } = await ownDevice(fresh, 0);
-    await expect(rowOf(page, asked), "the question the steward asked again is in the stream").toBeVisible({ timeout: ROW_WAIT_MS });
+    // The question the steward asked again is no row of the Inbox (J125): it is on its steward's detail, once hera has said it.
+    await expect(rowOf(page, asked), "the steward's question is no row of the Inbox").toHaveCount(0);
     await openFleet(page);
     await conductorRow(page, STEWARD).getByTestId("row-open").click();
     const detail = page.getByTestId("steward-detail"), sheet = page.getByTestId("sheet");
     await expect(detail).toHaveAttribute("data-steward", STEWARD);
     const panel = detail.locator('[data-testid="detail-panel"][data-item="' + asked + '"]'), reply = panel.getByTestId("escape-reply");
-    await expect(panel).toHaveAttribute("data-bar", "options", { timeout: ACT_WAIT_MS });
+    await expect(panel).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
     await expect(panel.getByTestId("option")).toHaveCount(2);
     await expect(reply).toHaveText("Reply (letter, condition)");
     for (const absent of ["escape-more", "escape-chat", "bar-noise", "more-options"]) await expect(panel.getByTestId(absent), absent).toHaveCount(0);
@@ -589,9 +604,10 @@ test("aStewardsLetterWithAConditionIsSentFromItsDetailsPanel", async ({ fresh },
 // sheet's letter and condition are the sheet's own, and the sheet goes with its screen: so each change of them is
 // kept by the item's id, in the session's memory, and a new sheet of that item opens on what is kept. The steward
 // asks again; on the question's own screen Reply is opened, the letter B chosen and a condition typed; the
-// browser's Back, with the sheet open, leaves the item for the stream, and no sheet stands there; the item opened
-// again from its row, Reply shows the letter B chosen and the condition as typed. Nothing was sent: no write to
-// any item was made. The other half, a Positron steward's question, whose letter and condition go at a purge, no
+// browser's Back, with the sheet open, leaves the item for the screen it was opened from, and no sheet stands
+// there; the item opened again from there, Reply shows the letter B chosen and the condition as typed. Nothing was
+// sent: no write to any item was made. The screen it is opened from is its steward's detail in the Fleet, by its
+// panel's title: until J125 (John's word of 2026-12-03) it was its row in the stream, and it is no row now. The other half, a Positron steward's question, whose letter and condition go at a purge, no
 // fleet of this run can ask: the fleet's steward is no Positron session, and a question declared for dev-positron
 // carries no letters, a declared question having no Reply (C8.12). `aPositronItemsKeptWordsGoAtThePurge` of
 // test/core/item/sheets.test.ts holds it. A device of the test's own, under no hold.
@@ -602,9 +618,9 @@ test("aLetterAndAConditionOutliveTheBrowsersBack", async ({ fresh }, info) => {
   try {
     const asked = "stq:" + STEWARD + ":" + id;
     const { page, seen } = await ownDevice(fresh, 0);
-    const row = rowOf(page, asked), item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
-    const reply = page.getByTestId("escape-reply");
-    await open(page, row);
+    const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
+    const reply = item.getByTestId("escape-reply");
+    await openFromItsStewardsDetail(page, asked, true);
     await reply.click();
     await expect(sheet).toHaveAttribute("data-sheet", "condition");
     await letter(page, "B").click();
@@ -612,15 +628,15 @@ test("aLetterAndAConditionOutliveTheBrowsersBack", async ({ fresh }, info) => {
     await expect(letter(page, "B")).toHaveAttribute("aria-pressed", "true");
     await expect(field).toHaveValue(KEPT_CONDITION);
 
-    // The browser's Back, with the sheet open: the stream, with no item and no sheet.
+    // The browser's Back, with the sheet open: the steward's detail again, with no item and no sheet.
     await page.goBack();
     await expect(item).toHaveCount(0);
     await expect(sheet).toHaveCount(0);
-    await expect(page.getByTestId("stream")).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe("/stream");
+    await expect(page.getByTestId("steward-detail")).toHaveAttribute("data-steward", STEWARD);
+    expect(new URL(page.url()).pathname).not.toMatch(/^\/item\//);
 
     // The item opened again, and Reply: the letter and the condition are there.
-    await open(page, row);
+    await openFromItsStewardsDetail(page, asked, false);
     await reply.click();
     await expect(sheet).toHaveAttribute("data-sheet", "condition");
     await expect(letter(page, "B"), "the letter chosen before the Back").toHaveAttribute("aria-pressed", "true");
@@ -640,8 +656,8 @@ test("aLetterAndAConditionOutliveTheBrowsersBack", async ({ fresh }, info) => {
 // src/core/item/sheets.ts, `sameServedDigest` of src/core/digest.ts). A sheet's words are kept by the item's id,
 // and a letter is kept with the version it was chosen on: it comes back only on a version that hera served under
 // the same digest, since on any other the words it was chosen for may have changed under the same key. The steward
-// asks again; on the question's own screen the letter A is chosen with a condition, and the item is left by the
-// browser's Back. The question then changes under the same item: the read of it whole is served with another ask
+// asks again; on the question's own screen, opened from its panel on its steward's detail in the Fleet (it is no row
+// of the Inbox since J125), the letter A is chosen with a condition, and the item is left by the browser's Back. The question then changes under the same item: the read of it whole is served with another ask
 // and a higher `rev`, under the digest that is that version's own (the client's function says what a digest must
 // be), and so is the item in the page's next sync, to which that version is joined as an event after hera's own.
 // The item opened again shows the other question, and Reply opens with no letter chosen and the condition as
@@ -655,9 +671,9 @@ test("aLetterChosenOnAQuestionThatChangedIsNotKept", async ({ fresh }, info) => 
   try {
     const asked = "stq:" + STEWARD + ":" + id, whole = "/v1/items/" + asked;
     const { page, seen } = await ownDevice(fresh, 0);
-    const row = rowOf(page, asked), item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
-    const reply = page.getByTestId("escape-reply"), send = page.getByTestId("sheet-send"), question = page.getByTestId("panel-question");
-    await open(page, row);
+    const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
+    const reply = item.getByTestId("escape-reply"), send = page.getByTestId("sheet-send"), question = item.getByTestId("panel-question");
+    await openFromItsStewardsDetail(page, asked, true);
     const first = (await question.textContent()) ?? "";
     expect(first, "the question as the steward asked it").not.toBe("");
     await reply.click();
@@ -689,7 +705,7 @@ test("aLetterChosenOnAQuestionThatChangedIsNotKept", async ({ fresh }, info) => 
     await syncNow(page);
 
     // The item opened again shows the other question; Reply opens with no letter chosen, the condition there as typed, and Send waits.
-    await open(page, row);
+    await openFromItsStewardsDetail(page, asked, false, "changed");
     await expect(question).toHaveText(OTHER_ASK);
     expect(first).not.toBe(OTHER_ASK);
     await reply.click();
@@ -735,13 +751,14 @@ test("sentThenAppliedShowsOnAStewardsDetailPanel", async ({ fresh }, info) => {
   try {
     const asked = "stq:" + STEWARD + ":" + id, answer = "/v1/items/" + asked + "/answer";
     const { page, seen } = await ownDevice(fresh, 0);
-    await expect(rowOf(page, asked), "the question the steward asked again is in the stream").toBeVisible({ timeout: ROW_WAIT_MS });
+    // The question the steward asked again is no row of the Inbox (J125): it is on its steward's detail, once hera has said it.
+    await expect(rowOf(page, asked), "the steward's question is no row of the Inbox").toHaveCount(0);
     await openFleet(page);
     await conductorRow(page, STEWARD).getByTestId("row-open").click();
     const detail = page.getByTestId("steward-detail");
     await expect(detail).toHaveAttribute("data-steward", STEWARD);
     const panel = detail.locator('[data-testid="detail-panel"][data-item="' + asked + '"]');
-    await expect(panel).toHaveAttribute("data-bar", "options", { timeout: ACT_WAIT_MS });
+    await expect(panel).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
     const strip = await recordStrip(page), bar = await recordPanel(page, asked);
 
     // The letter A, tapped on the panel: one answer, which hera takes.

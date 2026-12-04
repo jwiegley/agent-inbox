@@ -618,7 +618,7 @@ export function openItem(page: Page, title: string): Promise<string> {
 // 2026-12-03: "Just omit all conductor and steward messages altogether") and one that needs its terminal (J123).
 // The tag is read off the page's own store, which keeps every item hera has given it, a row or not, awaited until
 // it holds the item: so it serves a profile that synced long before the test began. The page is loaded anew by
-// the link. The item's id is given back.
+// the link, and is awaited until it is live again. The item's id is given back.
 export async function openByLink(page: Page, id: string, bar: string = "options"): Promise<string> {
   const tagIn = (value: unknown): string | null => {
     if (typeof value !== "object" || value === null) return null;
@@ -634,6 +634,8 @@ export async function openByLink(page: Page, id: string, bar: string = "options"
   await page.goto("/item/" + String(await tagOf()));
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
   await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
+  // The page was loaded anew: it hears hera again before the test writes anything, as after `openStream`.
+  await live(page);
   return id;
 }
 
