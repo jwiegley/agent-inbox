@@ -20,7 +20,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
-from agent_inbox.devfleet import fakeha, fakepush, fleet, review
+from agent_inbox.devfleet import fakeha, fakepush, fleet, review, wardenfleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
@@ -993,6 +993,33 @@ def dev_fleet_goal_draft(args: argparse.Namespace, cfg: Config) -> int:
             return 0
         fleet.goal_draft(cfg, mode="tweak" if args.tweak else "sisyphus" if args.sisyphus else None)
         print(f"{fleet.GOAL_DRAFT.title}: a goal draft waits for confirmation")
+        return 0
+    return _dev_fleet(act)
+
+
+@command("dev-fleet warden", "open a call that pi-warden holds in dev-warden's, a fixture Pi session: in "
+                             "pi-warden's own dialog, which the development gateway reads and answers itself, or "
+                             "with --steer held with no dialog, or with --end take the session away",
+         (("--steer",), {"action": "store_true", "help": "held with no dialog: the agent asks, and a message answers"}),
+         (("--two",), {"action": "store_true", "help": "two held calls of one message, each in its own dialog"}),
+         (("--end",), {"action": "store_true", "help": "take dev-warden away whole: its pane, its row and its record"}))
+def dev_fleet_warden(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh held call on the fixture fleet's pi-warden session, dev-warden
+    (`devfleet.wardenfleet.hold`): in pi-warden's approval dialog, with `--two` two held calls of one message,
+    with `--steer` held with no dialog and asked about by the agent; the session is started where the fleet has
+    none. Print `dev-warden: a held call waits for approval` and return 0. With `--end`, take the session away
+    (`devfleet.wardenfleet.end`), print `dev-warden: ended` and return 0. `--end` with another flag, and
+    `--steer` with `--two`, are refused, `dev-fleet warden takes --end alone, and --steer without --two`, before
+    anything is written; that and every refusal of the fleet's is said on stderr with a return of 1."""
+    def act() -> int:
+        if (args.end and (args.steer or args.two)) or (args.steer and args.two):
+            raise fleet.FleetError("dev-fleet warden takes --end alone, and --steer without --two")
+        if args.end:
+            wardenfleet.end(cfg)
+            print(f"{wardenfleet.WARDEN.title}: ended")
+            return 0
+        wardenfleet.hold(cfg, steer=args.steer, two=args.two)
+        print(f"{wardenfleet.WARDEN.title}: a held call waits for approval")
         return 0
     return _dev_fleet(act)
 

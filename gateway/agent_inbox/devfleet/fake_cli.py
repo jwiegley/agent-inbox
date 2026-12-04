@@ -26,7 +26,10 @@ passes it:
   exactly, appended to the session's transcript as a human prompt, and the session's reply after it as the
   assistant's turn that ends, the fixture steward's (`fixture_steward.respond`) or a scripted one
   (`talkback.scripted_reply`), and made its live `response`; and answered as agent-deck 1.16.38 answers a submitted
-  send, `delivery` `submitted`, `submitted` true, untagged. One send fails where its typing would begin, exit 1 with
+  send, `delivery` `submitted`, `submitted` true, untagged. A send to a Pi session, the fleet's dev-warden at a
+  hold (`wardenfleet`), is typed the same and answered as agent-deck 1.16.40 answers one, whose composer it cannot
+  read: `delivery` `unverified`, `submitted` false; nothing is written here, since that session's own pane writes
+  what it was sent to its record (`wardenpanes.hold`). One send fails where its typing would begin, exit 1 with
   nothing on stdout, nothing typed and no record written, while the fleet's one-use switch is armed for its session
   (`<state>/fleet/send-fails/<id>`, which `fleet.fail_next_send` writes): that send takes the switch off again,
   and a send refused before that point leaves it armed. It is how the fleet shows a send whose outcome its caller
@@ -276,6 +279,9 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
             or _tmux(state, "send-keys", "-t", target, "Enter").returncode):
         raise Failed(f"typing into the pane of {session_id} failed")
     sent = {"success": True, "session_id": session_id, "session_title": row["title"], "message": text, "tagged": False}
+    if row.get("tool") == "pi":  # as agent-deck 1.16.40 answers a send to a Pi session, whose composer it cannot read;
+        # the pane's own program writes what was typed to the session's record (`wardenpanes.hold`)
+        return {**sent, "delivery": "unverified", "submitted": False, "confirmation": "unknown", "transport": "tmux"}
     if _queued(state, session_id, text):
         return {**sent, "delivery": "queued", "submitted": False}
     _talk_back(state, row, text)
