@@ -8,7 +8,7 @@
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";
-import { AutoApproveModel, autoApproveDrawn } from "../../../src/core/settings/autoApprove";
+import { AutoApproveModel, autoApproveDrawn, saidAtOpening } from "../../../src/core/settings/autoApprove";
 import * as L from "../../../src/core/lines";
 import type { AutoApprove } from "../../../src/core/wire/settings";
 import { settle } from "../../support/clock";
@@ -160,7 +160,7 @@ describe("hera's Auto-approve, as Settings holds it", () => {
 
 describe("what the box draws", () => {
   const ON: AutoApprove = { enabled: true, changed_at: "2026-11-07T22:20:06.000Z", changed_by: DEVICE };
-  const drawn = (over: Partial<Parameters<typeof autoApproveDrawn>[0]>) => autoApproveDrawn({ known: ON, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
+  const drawn = (over: Partial<Parameters<typeof autoApproveDrawn>[0]>) => autoApproveDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
 
   it("isAsHeraHasItAndTakesAPressOnlyWhileSheIsHeardAndHasSaid", () => {
     expect(drawn({})).toEqual({ checked: true, disabled: false, busy: false, line: null, attention: false });
@@ -179,6 +179,28 @@ describe("what the box draws", () => {
   it("isNothingAtAllUntilHeraHasSaidThatSheHasTheSetting", () => {
     for (const over of [{}, { heard: false }, { busy: true }, { line: "Malformed request." }, { heard: false, line: OFFLINE }]) expect(drawn({ known: null, ...over })).toBeNull();
     expect(drawn({ known: OFF })).not.toBeNull();
+  });
+
+  // J117: a Settings that is drawn never gains the block. Whether hera had said is asked once, as the screen opens
+  // (`saidAtOpening`); a showing that began without the block draws none whatever she says while it stands, so that no
+  // setting under it moves by no press of his; and the screen's next opening has it from its first drawing.
+  it("isNeverGainedByASettingsThatIsDrawnAndIsThereAtItsNextOpening", async () => {
+    const { hera, model } = await page();
+    // Settings opens before hera has said: no block.
+    const first = saidAtOpening(model);
+    const showing = (atOpening: boolean) => autoApproveDrawn({ known: model.known.get(), atOpening, busy: model.busy.get(), line: model.line.get(), heard: true, offlineLine: OFFLINE });
+    expect([first, showing(first)]).toEqual([false, null]);
+    // She says it while that screen stands, turned on by another device even: the screen that is drawn still has none.
+    model.heard(hera.health());
+    expect(showing(first)).toBeNull();
+    model.heard({ enabled: true, changed_at: "2026-11-07T22:20:09.000Z", changed_by: "0f0e0d0c0b0a" });
+    expect([model.known.get()?.enabled, showing(first)]).toEqual([true, null]);
+    // The next opening asks again, and has the block from its first drawing, as she has it.
+    const second = saidAtOpening(model);
+    expect([second, showing(second)]).toEqual([true, { checked: true, disabled: false, busy: false, line: null, attention: false }]);
+    // A showing that began with the block keeps it through everything, and no pairing's model is no block.
+    for (const over of [{ heard: false }, { busy: true }, { line: "Malformed request." }]) expect(drawn(over)).not.toBeNull();
+    expect([saidAtOpening(null), drawn({ atOpening: false })]).toEqual([false, null]);
   });
 
   it("isNamedAsJohnNamedIt", () => {

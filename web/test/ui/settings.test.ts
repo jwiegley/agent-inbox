@@ -449,7 +449,7 @@ describe("hera's Auto-approve, in Settings", () => {
   // The block of what the model holds, with what its hand was handed noted.
   function blockOf(over: Partial<Shown> = {}): { nodes: El[]; noted: boolean[] } {
     const noted: boolean[] = [];
-    const drawn = autoApproveDrawn({ known: ON, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
+    const drawn = autoApproveDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
     if (drawn === null) throw new Error("hera has said nothing of the setting: Settings draws no block");
     return { nodes: expand(AutoApproveBlock({ drawn, onSet: (enabled) => void noted.push(enabled) })) as El[], noted };
   }
@@ -513,7 +513,13 @@ describe("hera's Auto-approve, in Settings", () => {
     // no box and no line (J99, J123). The view then has every other part where it stands without the block.
     const control = readText("src/ui/settings/AutoApprove.tsx");
     expect(control).toContain("if (drawn === null) return null;\n  return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} />;");
-    expect(autoApproveDrawn({ known: null, busy: false, line: null, heard: true, offlineLine: OFFLINE })).toBeNull();
+    expect(autoApproveDrawn({ known: null, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE })).toBeNull();
+    // J117: whether hera had said is asked once as the showing opens, for the pairing's model, and handed to every drawing of it:
+    // a Settings that is drawn never gains the block, which would move every setting under it.
+    expect(control).toContain("const atOpening = useMemo(() => saidAtOpening(model), [model]);");
+    expect(control).toContain("autoApproveDrawn({ known: signalOf(model.known).value, atOpening, busy:");
+    expect(control.match(/saidAtOpening\(/g)).toHaveLength(1);
+    expect(autoApproveDrawn({ known: ON, atOpening: false, busy: false, line: null, heard: true, offlineLine: OFFLINE })).toBeNull();
     expect(withId(viewOf(model(), { autoApprove: null }).nodes, "auto-approve")).toEqual([]);
   });
 });

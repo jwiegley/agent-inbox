@@ -515,7 +515,7 @@ describe("the engine's changes (7.4, 7.6 item 5)", () => {
     await settle();
     const model = app.autoApprove.get()!;
     expect([app.syncState.get().name, app.health.get()?.auto_approve, model.known.get()]).toEqual(["live", null, null]);
-    const drawn = (): unknown => autoApproveDrawn({ known: model.known.get(), busy: model.busy.get(), line: model.line.get(), heard: true, offlineLine: "Offline" });
+    const drawn = (): unknown => autoApproveDrawn({ known: model.known.get(), atOpening: true, busy: model.busy.get(), line: model.line.get(), heard: true, offlineLine: "Offline" });
     expect(drawn()).toBeNull();
     await model.open();
     await model.set(true);

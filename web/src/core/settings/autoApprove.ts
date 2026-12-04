@@ -143,6 +143,13 @@ export class AutoApproveModel {
   }
 }
 
+// Whether hera has said that she has the setting, which a showing of
+// Settings asks once, as it opens, and keeps for as long as it is drawn
+// (`autoApproveDrawn`'s `atOpening`). False with no pairing's model.
+export function saidAtOpening(model: Pick<AutoApproveModel, "known"> | null): boolean {
+  return model !== null && model.known.get() !== null;
+}
+
 // The box as a drawing shows it: whether it is ticked, as hera has it;
 // whether it takes a press; whether its write runs; and the one line under
 // its words, with whether that line is hera's refusal or the connection's
@@ -161,8 +168,16 @@ export interface AutoApproveDrawn { checked: boolean; disabled: boolean; busy: b
 // its room with it: ticked as she has it; as she last had it, disabled,
 // under the connection's line, while she is not heard; and disabled, as it
 // stands, while its write runs.
-export function autoApproveDrawn(shown: { known: AutoApprove | null; busy: boolean; line: string | null; heard: boolean; offlineLine: string }): AutoApproveDrawn | null {
+//
+// And null for the whole of a showing of Settings that began without the
+// block (`atOpening` false: hera had not said when the screen was opened,
+// `saidAtOpening`). The block stands near the screen's top, and coming into
+// a Settings that is drawn it would move every setting under it by no press
+// of his (J117: what he sees does not change until he has acted). So a
+// screen that is drawn never gains it: it is there from the screen's next
+// opening, which is the first after hera's word.
+export function autoApproveDrawn(shown: { known: AutoApprove | null; atOpening: boolean; busy: boolean; line: string | null; heard: boolean; offlineLine: string }): AutoApproveDrawn | null {
   const { known, busy, heard } = shown;
-  if (known === null) return null;
+  if (known === null || !shown.atOpening) return null;
   return { checked: known.enabled, disabled: !heard || busy, busy, line: shown.line ?? (heard ? null : shown.offlineLine), attention: shown.line !== null };
 }
