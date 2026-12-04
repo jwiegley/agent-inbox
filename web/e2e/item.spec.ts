@@ -28,7 +28,10 @@
 // opened from a row, which the browser's Back leaves, through a reload too,
 // and a reload after the pass moved, which shows the item it moved to (case
 // 35); and the depth of a new item's context in the time log, which is its
-// own and never the one before's (the review's N15).
+// own and never the one before's (the review's N15). And a press made in a
+// document's first moments, before its first sync is in, on an item opened
+// by its link: it waits for the page to be live and goes through as any
+// answer, where it was refused as one made offline (src/core/app/arrival.ts).
 //
 // The run has one fleet, which the four projects use one after another: the
 // steward's question is asked once for each fleet, so no test here lets an
@@ -1363,4 +1366,84 @@ test("aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared", asy
   await page.waitForTimeout(3 * ZERO_CLEAR_MS);
   expect(new URL(page.url()).pathname, "the path, three clearing times on").toBe(path);
   await expect(item).toHaveAttribute("data-item", id);
+});
+
+// The name, on a page's window, of the strip's lines as a document drew them, each once, in their order, from its start.
+const STRIP_LINES = "inboxE2eStripLines";
+
+// In the page, before any script of its own: every line the strip draws is kept, in order.
+function noteStripLines(name: string): void {
+  const lines: string[] = [];
+  Reflect.set(window, name, lines);
+  let last: string | null = null;
+  new MutationObserver(() => {
+    const now = document.querySelector('[data-testid="strip-line"]')?.textContent ?? null;
+    if (now === last) return;
+    last = now;
+    if (now !== null && now !== "") lines.push(now);
+  }).observe(document, { subtree: true, childList: true, characterData: true });
+}
+
+// A press in a document's first moments (src/core/app/arrival.ts). Found on the live site on 2026-12-04: a page
+// opened by a link to an item, a press on an answer right after, and `Offline: answer it when hera is reachable.`
+// on the strip, with hera in reach. A document draws its items from the cache at once and is live only when its
+// first sync is in and its stream open; on the fixture that is nearly always before an option takes its first
+// press, so here the first sync's answer is kept back, as a long stream over a phone's network keeps it, and the
+// press is made at the earliest moment the page takes one: Playwright presses the option as soon as it is drawn
+// and takes a press, which is the settle time of its first drawing after the document's start. The dialog is a
+// risky item's, whose answer never waits in the outbox: before, the press was refused.
+//
+// The press waits: nothing is on the strip, the bar says nothing of offline, and nothing is sent. Once the sync is
+// in the answer goes as any answer goes, under `Answered` with its Undo, and is recorded; and no line of the strip
+// ever said Offline, Queued or Sending.
+test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fresh }) => {
+  test.setTimeout(WAIT_TEST_MS);
+  openForm("dev-permission");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("early"));
+  await openStream(page);
+  const id = await openItem(page, "dev-permission");
+  const tag = ITEM_PATH.exec(new URL(page.url()).pathname)?.[1] ?? "";
+  expect(tag, "the tag in the path of the item's route").not.toBe("");
+  const line = page.getByTestId("freshness"), strip = page.getByTestId("strip-line");
+  const answers = (): string[] => itemWrites(seen).filter((path) => path.endsWith("/answer"));
+  const stripLines = (): Promise<string[]> => page.evaluate((name) => [...(Reflect.get(window, name) as string[])], STRIP_LINES);
+  expect(answers(), "nothing was answered before the load").toEqual([]);
+
+  // The next document keeps its strip's lines, and its syncs are answered only once `give` is called.
+  await page.addInitScript(noteStripLines, STRIP_LINES);
+  let give: () => void = () => undefined;
+  const given = new Promise<void>((go) => {
+    give = go;
+  });
+  const kept = async (route: Route): Promise<void> => {
+    await given;
+    await route.continue();
+  };
+  await page.route("**/v1/sync*", kept);
+  try {
+    await paced(page);
+    // The item's own address, as a notification's link opens it: the press does not wait for the load to end.
+    await page.goto("/item/" + tag, { waitUntil: "commit" });
+    await option(page, "1").click({ timeout: LIVE_WAIT_MS });
+    await expect(line, "the page is on its way to hera, and not live").not.toHaveAttribute("data-state", "live");
+    // It waits, well inside its bound: nothing is said and nothing is sent.
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await expect(line).not.toHaveAttribute("data-state", "live");
+    expect([await stripLines(), answers()], "the strip's lines and the answers sent while the page was on its way").toEqual([[], []]);
+    await expect(page.getByTestId("bar-offline"), "no line of the page says that an answer made now is made offline").toHaveCount(0);
+
+    // The sync is in: the answer goes, as any answer, and is recorded.
+    give();
+    await expect(strip).toHaveText("Answered Yes \u00B7 dev-permission", { timeout: LIVE_WAIT_MS });
+    await expect(page.getByTestId("strip-undo")).toBeVisible();
+    await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    await expect(strip).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+    await paneHolds("dev-permission", "The fixture tests pass.");
+    expect(answers(), "the one answer, to the item pressed").toEqual(["/v1/items/" + id + "/answer"]);
+    expect(await stripLines(), "every line the strip drew, from the document's start").toEqual(["Answered Yes \u00B7 dev-permission", "\u2713 Recorded"]);
+  } finally {
+    give();
+    await page.unroute("**/v1/sync*", kept);
+  }
 });

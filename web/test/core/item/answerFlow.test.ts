@@ -2764,3 +2764,147 @@ describe("the answer flow: this client's own", () => {
     expect([sending(open), open.flow.strip.get()]).toEqual([[], outcome(open, "Offline: answer it when hera is reachable.", YESNO)]);
   });
 });
+
+// A tap made while the page is on its way to hera (app/arrival.ts): the
+// engine is not live yet, so the flow is told that it is offline, and the
+// session gives the flow what such a tap waits for. Found on the live site,
+// 2026-12-04: a page opened by a link to an item, and a press on an answer
+// in its first moments, which the strip refused with `Offline: answer it
+// when hera is reachable.` a moment before hera answered. Here the arrival
+// is a promise the case ends, and what the engine came to is `knobs.offline`
+// as the case sets it before that.
+describe("the answer flow: a tap made while the page is on its way to hera", () => {
+  const RISKY_OFFLINE = "Offline: answer it when hera is reachable.";
+  // A world whose page is on its way: offline, with one arrival that `arrive` ends, hera heard then or not; and how often the flow asked what a tap waits for.
+  async function onItsWay(): Promise<World & { arrive: (heard: boolean) => void; asked: () => number }> {
+    let end: () => void = () => {}, open = true, asked = 0;
+    const arrival = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const w = await world({ arriving: () => {
+      asked += 1;
+      return open ? arrival : null;
+    } });
+    w.knobs.offline = true;
+    return { ...w, asked: () => asked, arrive: (heard) => {
+      w.knobs.offline = !heard;
+      open = false;
+      end();
+    } };
+  }
+  const lines = (w: World): [string, string][] => [...w.flow.marks.get().sendingLines];
+
+  it("aRiskyAnswerWaitsForTheArrivalAndIsThenSentAsAnyAnswer", async () => {
+    const w = await onItsWay();
+    w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    // In the caller's own turn the item is marked, as a write's is from its tap: the screen goes on from it, and nothing offers it a second answer.
+    expect([sending(w), lines(w), queued(w)]).toEqual([[YESNO], [[YESNO, "Sending 1"]], []]);
+    await settle();
+    // Nothing is said, kept or sent while it waits: no `Offline` on the strip, no entry of the outbox, no call.
+    expect([w.flow.strip.get(), await w.outbox.all(), w.f.requests, w.asked()]).toEqual([null, [], [], 1]);
+    w.arrive(true);
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    const strip = w.flow.strip.get();
+    expect([posts(w.f).length, sending(w), strip?.undoable, strip?.text.startsWith("Answered "), strip?.target]).toEqual([1, [YESNO], true, true, YESNO]);
+    expect(await w.outbox.all()).toEqual([]);
+  });
+
+  it("whereTheArrivalFindsHeraOutOfReachTheTapIsTakenAsItAlwaysWas", async () => {
+    // A risky answer is refused with the line of an answer that may not wait, and its mark goes.
+    const w = await onItsWay();
+    const refusedOne = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    expect(sending(w)).toEqual([YESNO]);
+    w.arrive(false);
+    expect(await refusedOne).toEqual({ type: "refused", line: RISKY_OFFLINE });
+    expect([sending(w), queued(w), w.f.requests, w.flow.strip.get()]).toEqual([[], [], [], outcome(w, RISKY_OFFLINE, YESNO)]);
+    // A routine one waits in the outbox, under the Queued strip.
+    const v = await onItsWay();
+    const kept = v.flow.answer(show(sample(POLL)), "2", null, "screen");
+    v.arrive(false);
+    expect(await kept).toEqual({ type: "queued" });
+    expect([sending(v), queued(v), v.f.requests, v.flow.strip.get()]).toEqual([[], [POLL], [], queuedStrip(v, POLL)]);
+    expect((await v.outbox.all()).map((entry) => [entry.target, entry.key])).toEqual([[POLL, "2"]]);
+  });
+
+  it("aSecondTapOnTheItemMeanwhileIsRefusedWithTheFirstOnesLineAndNoStrip", async () => {
+    const w = await onItsWay();
+    w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    const first = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    // Another answer to it is refused at once, with nothing awaited of the arrival.
+    expect(await w.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "refused", line: "Sending 1" });
+    expect([w.asked(), w.flow.strip.get(), sending(w)]).toEqual([1, null, [YESNO]]);
+    w.arrive(true);
+    expect(await first).toEqual({ type: "held", holdId: H });
+    expect(posts(w.f).map((at) => bodyOf(w.f, at).choice)).toEqual(["1"]);
+  });
+
+  it("aTapTheDeviceHasSomethingAgainstDoesNotWait", async () => {
+    const w = await onItsWay();
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect(await w.flow.answer(show(sample(DIALOG)), "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
+    expect([w.asked(), sending(w), w.f.requests]).toEqual([0, [], []]);
+    w.flow.close();
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: "This device was revoked." });
+    expect(w.asked()).toBe(0);
+  });
+
+  it("whereHeraIsHeardNothingIsAskedAndTheTapIsTakenInTheCallersTurn", async () => {
+    const w = await onItsWay();
+    w.knobs.offline = false;
+    const open = gate(w.f, "POST", ANSWER, accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    // With nothing awaited: the strip and the mark stand as the call returns.
+    expect([w.asked(), sending(w), w.flow.strip.get()?.text]).toEqual([0, [POLL], POLL_LINE]);
+    open.open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+  });
+
+  it("aMarkReadWaitsUnderItsMarkAndAMoreUnderNone", async () => {
+    const w = await onItsWay();
+    w.f.on("POST", "/v1/items/" + YESNO + "/read", accepted(H, { op: "read", target: YESNO }));
+    w.f.on("POST", "/v1/items/" + STQ + "/more", accepted(H2, { op: "more", target: STQ }));
+    const reading = w.flow.write({ type: "read" }, show(sample(YESNO)));
+    const more = w.flow.write({ type: "more" }, show(sample(STQ)));
+    // A Mark read marks its item, as it does from its tap; a More marks none, as it never did.
+    expect([sending(w), lines(w), w.flow.strip.get()]).toEqual([[YESNO], [[YESNO, "Sending"]], null]);
+    w.arrive(true);
+    expect([await reading, await more]).toEqual([{ type: "held", holdId: H }, { type: "held", holdId: H2 }]);
+    expect(posts(w.f).map((at) => w.f.requests[at]?.path)).toEqual(["/v1/items/" + YESNO + "/read", "/v1/items/" + STQ + "/more"]);
+    // And out of reach it is refused with `Offline`, as it always was.
+    const v = await onItsWay();
+    const lost = v.flow.write({ type: "read" }, show(sample(YESNO)));
+    v.arrive(false);
+    expect(await lost).toEqual({ type: "refused", line: OFFLINE });
+    expect([sending(v), v.f.requests, v.flow.strip.get()]).toEqual([[], [], outcome(v, OFFLINE, YESNO)]);
+  });
+
+  it("aReplyWaitsAndIsSentOrIsNotSentAsTheArrivalFindsHera", async () => {
+    const replyable = item("c17-poll-r6");
+    const w = await onItsWay();
+    w.f.on("POST", "/v1/items/" + replyable.id + "/reply", accepted(H, { op: "reply", target: replyable.id }));
+    const replying = w.flow.reply(show(replyable), "Both, one migration.");
+    expect([sending(w), lines(w), w.flow.strip.get()]).toEqual([[replyable.id], [[replyable.id, "Sending"]], null]);
+    w.arrive(true);
+    expect(await replying).toEqual({ type: "held", holdId: H });
+    expect(posts(w.f).map((at) => w.f.requests[at]?.path)).toEqual(["/v1/items/" + replyable.id + "/reply"]);
+    const v = await onItsWay();
+    const unsent = v.flow.reply(show(replyable), "Both, one migration.");
+    v.arrive(false);
+    expect(await unsent).toEqual({ type: "refused", line: "Not sent \u00B7 Send" });
+    expect([sending(v), v.f.requests]).toEqual([[], []]);
+    // A text the device refuses by itself is refused at once: it waits for nothing.
+    const u = await onItsWay();
+    expect(await u.flow.reply(show(replyable), "   ")).toMatchObject({ type: "refused" });
+    expect(u.asked()).toBe(0);
+  });
+
+  it("aFlowClosedMeanwhileRefusesTheTapAndMarksNothing", async () => {
+    const w = await onItsWay();
+    const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    w.flow.close();
+    w.arrive(true);
+    expect(await answering).toEqual({ type: "refused", line: "This device was revoked." });
+    expect([sending(w), w.f.requests]).toEqual([[], []]);
+  });
+});

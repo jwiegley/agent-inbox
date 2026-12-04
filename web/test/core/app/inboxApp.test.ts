@@ -1272,14 +1272,22 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     await app.start(true);
     await settle();
     const session = app.session.get()!;
-    // The stream is the cache's before hera has answered, and hera is not yet heard: a write is refused there.
+    // The stream is the cache's before hera has answered, and hera is not yet heard: the engine is on its way to her, and a write made
+    // there waits for it (app/arrival.ts). Until 2026-12-04 it was refused at once with `Offline`, a moment before hera answered. The
+    // item is marked from the press, and nothing is said or sent.
     expect([session.stream.orderedIds, session.synced.get()]).toEqual([[POLL], true]);
     const poll = new ItemCopies().show(session.stored(POLL)!);
-    expect(await session.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "Offline" });
-    // A page of the sync, then a frame of the stream, each after the app's own cells.
+    f.on("POST", "/v1/items/" + POLL + "/read", held(POLL));
+    const early = session.flow.write({ type: "read" }, poll);
+    await settle();
+    const reads = (): number => f.requests.filter((request) => request.method === "POST" && request.path === "/v1/items/" + POLL + "/read").length;
+    expect([session.arriving, [...session.flow.marks.get().sending], session.flow.strip.get(), reads()]).toEqual([true, [POLL], null, 0]);
+    // A page of the sync, then a frame of the stream, each after the app's own cells. The engine is live: the write that waited goes, and
+    // the poll he marked read is no row of the list.
     first.open(page({ events: [itemEvent(1050, "prose-yesno")], next: 1050, head: 1050 }));
     await settle();
-    expect([app.counts.get(), [...session.stream.orderedIds].sort()]).toEqual([COUNTS, [POLL, YESNO].sort()]);
+    expect([(await early).type, session.arriving, reads()]).toEqual(["held", false, 1]);
+    expect([app.counts.get(), [...session.stream.orderedIds].sort()]).toEqual([COUNTS, [YESNO]]);
     streams[0]!.push(sseOf(itemEvent(1051, "c17-poll", { stream: null, state: "answered" })));
     await settle();
     expect([session.stored(POLL)?.state, session.stream.orderedIds]).toEqual(["answered", [YESNO]]);

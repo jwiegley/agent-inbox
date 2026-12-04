@@ -506,7 +506,7 @@ export class ItemScreenModel {
         this.#stepped = { id: item.id, at: this.#deps.now() };
       }
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
-        local: this.#session.local.get(), offline: !live, about: this.#aboutOf(item, live && !idle) });
+        local: this.#session.local.get(), offline: !live && !this.#session.arriving, about: this.#aboutOf(item, live && !idle) });
       shown = version.item.withheld ? null : version;
       // The words of a question that was not delivered come after their notice, and move its acts: the controls wait anew then.
       const words = screen.bar.type === "notice" && typeof screen.bar.undelivered?.question === "string";
