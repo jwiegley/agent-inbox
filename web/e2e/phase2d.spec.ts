@@ -46,6 +46,18 @@
 // its pane is answered and its one pass is made, and lets it go on. It leaves
 // dev-menu at its prompt with no card, no hold on dev-limited, the steward's
 // question open and unanswered, and no declared question standing.
+//
+// Known, and left as it is (the lead's word of 2026-12-04): row 7 depends on
+// what ran before it in the run. With e2e/chat.spec.ts before this file in
+// one run of chromium-desktop, row 7 fails where it reads the drawn badge
+// after its declaration: hera's sync counts one more than before, which the
+// row has just held (`syncedBadge`), 3, and the badge the page draws reads
+// `4 blocking or time-sensitive`, once 5. Seen three times in three such
+// runs, at fdb7ce35 too, before the changes of that day to the chat's
+// bottom; this file alone passes, 14 of 14. So after chat.spec the page
+// counts one or two items more in its badge than hera's `counts.badge`
+// does. Which items, and whether the page's count or the row's reading is
+// at fault, is not traced. The other projects were not run so.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { firstLine } from "../src/core/stream/row";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
