@@ -267,9 +267,6 @@ export function rowState(dimmed: string | null, unopened: boolean): string | nul
 // J91. The head over the rows that came, or came again, while the list was shown: they stand after everything that was drawn.
 export const newRows = "NEW";
 
-// J91. The list's own control that sorts it anew, what came since into its sections.
-export const refreshList = "Refresh";
-
 // J91. What the list says while it gathers what its first drawing shows.
 export const gatheringList = "Loading";
 

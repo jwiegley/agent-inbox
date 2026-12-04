@@ -36,7 +36,7 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
-import { AnswerBar, sharedEscapeReason } from "../../src/ui/item/AnswerBar";
+import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
@@ -544,9 +544,6 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } } }), actions);
     expect([byTestId(typed, "escape-reply").props.disabled, withId(typed, "escape-chat").length, withId(typed, "escape-reason").length,
       all(typed, (el) => el.props.class === "option-reason").length]).toEqual([undefined, 0, 0, 0]);
-    // Two reasons that differ stand each under its own escape, as one alone does.
-    const esc = (reason: string) => ({ title: "x", enabled: false, reason });
-    expect([sharedEscapeReason([esc("a"), esc("b"), null]), sharedEscapeReason([esc("a"), null, null]), sharedEscapeReason([null, esc("a"), esc("a")])]).toEqual([null, null, "a"]);
     // Offline, the line stands over the options.
     const offline = barOf(screenOf(item("c17-poll"), { offline: true }), actions);
     expect([textOf(byTestId(offline, "bar-offline")), ids(offline).indexOf("bar-offline") < ids(offline).indexOf("bar-options")]).toEqual(["Offline: sends within 10 min of reconnecting", true]);

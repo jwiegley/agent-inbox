@@ -306,9 +306,9 @@ const constants: [string, string][] = [
   // John's own word (J58, for his J50): the heading of Health's list of the alarms he acknowledged. Entered in C11.7 at W7's close.
   ["acknowledgedAlarms", "Acknowledged in the last 30 days"],
   // J91 (2026-12-01): the lines of the list that stands still. A row closed where it stands says what became of it; what came since stands under its own
-  // head at the end; and the list has its own Refresh. The words are this client's, to be entered in C11.7 with the ruling.
+  // head at the end. The list's own Refresh went with its button (3b4ef7c2), and its word with it. The words are this client's, to be entered in C11.7
+  // with the ruling.
   ["newRows", "NEW"],
-  ["refreshList", "Refresh"],
   ["gatheringList", "Loading"],
   // John's word of 2026-12-03 (what he sees does not change under him): what became of the item of a row that stands as it was (stream/stable.ts). The
   // words are this client's, to be entered in C11.7 with the ruling.
