@@ -24,7 +24,7 @@ def test_refusal_table_is_c11_1():
     # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
     # and `placeholder_text`; phase 2B's `session_not_listed`; phase 2C's nine of the notification answer intake; web
     # push's three
-    assert len(REFUSALS) == 84
+    assert len(REFUSALS) == 85
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -105,7 +105,8 @@ def test_refusals_are_c11_1_row_for_row():
     # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder; phase 2B:
     # session_not_listed; phase 2C: the intake's nine (ha_action to ha_device, unknown_tag, the three nonce refusals);
     # web push: push_off, push_host_refused, no_subscription
-    assert len(rows) == 84  # a typed answer's two (C8.19): secret_text, unseen_text
+    # a typed answer's two (C8.19): secret_text, unseen_text; a hold's Reply (C8.25): command_reply
+    assert len(rows) == 85
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -510,7 +511,7 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 
 def test_phase_2a_refusals():
     # 69 in phase 2A; phase 2B: session_not_listed; phase 2C: the intake's nine; web push: its three
-    assert len(REFUSALS) == 84 and len(contract_table("11.1")) == 84
+    assert len(REFUSALS) == 85 and len(contract_table("11.1")) == 85
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
     assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
@@ -579,7 +580,7 @@ def test_doing_lines_are_c11_9_row_for_row():
 
 
 def test_session_not_listed_is_c11_1s_row():
-    assert len(REFUSALS) == 84 and len(contract_table("11.1")) == 84  # phase 2C: the intake's nine; web push's three
+    assert len(REFUSALS) == 85 and len(contract_table("11.1")) == 85  # phase 2C: the intake's nine; web push's three
     assert REFUSALS["session_not_listed"] == (404, "Session not listed.")
     assert list(REFUSALS)[list(REFUSALS).index("not_a_steward") + 1] == "session_not_listed"
 
@@ -600,7 +601,7 @@ def test_the_fleet_headers_failure_lines_name_the_sources_health_serves():
 # checks, the three words of `ha-refused`, C11.5's replacements, C11.11's notification lines and the breaker's causes.
 
 def test_the_intakes_refusals_are_c11_1s_rows():
-    assert len(REFUSALS) == 84 == len(contract_table("11.1"))
+    assert len(REFUSALS) == 85 == len(contract_table("11.1"))
     assert {code: REFUSALS[code] for code in ("ha_action", "ha_secret", "ha_source", "ha_user", "ha_device",
                                               "unknown_tag", "nonce_invalid", "nonce_used", "nonce_expired")} == {
         "ha_action": (400, "Notification answer refused: its action is not the inbox's."),

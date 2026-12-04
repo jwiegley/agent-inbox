@@ -73,6 +73,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "use_answer_bar": (422, "Use the answer bar."),
     "confirm_control": (422, "Confirm: {effect}."),
     "confirm_command": (422, "Send as a command?"),
+    # a Reply to a call that pi-warden held (C8.25), which is typed into Pi's composer as a message
+    "command_reply": (422, "A reply that begins with / or ! would run as a command in Pi. Reword it, or answer at "
+                           "the terminal."),
     "needs_confirmation": (422, "Confirm first."),
     "text_too_long": (422, "Too long: at most {n} characters."),  # `n` the limit that refused it (sanitize.outbound)
     "empty_text": (422, "Nothing to send."),

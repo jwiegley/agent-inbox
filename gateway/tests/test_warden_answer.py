@@ -220,12 +220,35 @@ def test_his_own_words_are_sent_as_the_message_in_place_of_a_fixed_one(tmp_path)
 
 
 @pytest.mark.parametrize("words", ["!rm -rf build", "/warden off", "  /compact", " !ls"])
-def test_words_that_pis_composer_would_run_as_a_command_are_never_typed(tmp_path, words):
+def test_words_that_pis_composer_would_run_as_a_command_are_refused_when_they_are_written(tmp_path, words):
+    # The coordinator's ruling of 2026-12-04, from the browser cases: taken and then found undeliverable, such a
+    # Reply left him a notice whose Try again could never succeed. Refused at the write, his text stays in the sheet
     ctx, deck, item = made(tmp_path)
-    status, _ = reply(ctx, item, words)
-    assert status == 202 and deck.calls == []                        # not even the record is read for them
-    stopped(ctx, deck, "at_terminal")
-    assert records(ctx) == []
+    before = state(ctx)
+    status, body = reply(ctx, item, words)
+    assert status == 422 and body["error"]["code"] == "command_reply"
+    assert body["error"]["reason"] == ("A reply that begins with / or ! would run as a command in Pi. "
+                                        "Reword it, or answer at the terminal.")
+    assert deck.calls == [] and deck.sent == [] and records(ctx) == []
+    assert state(ctx) == before and get_item(ctx.db, ID)["answer"] is None   # nothing held, nothing kept: open still
+    assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+    status, _ = reply(ctx, item, "Leave it; " + words.strip()[1:])   # reworded, the same sheet's Reply goes through
+    assert status == 202 and len(deck.sent) == 1
+
+
+def test_the_typed_row_of_a_sessions_own_question_takes_such_words_as_before(tmp_path):
+    # Only a hold's Reply goes into Pi's composer. A box's typed row takes a path as the answer that it is
+    from tests import test_typed_answer as boxes
+    ctx, pane = boxes.made(tmp_path)
+    status, _ = boxes.reply(ctx, "/srv/made-up/build")
+    assert status == 202 and ("type", "/srv/made-up/build") in pane.keys
+
+
+@pytest.mark.parametrize("words", ["!rm -rf build", "/warden off", "  /compact", " !ls"])
+def test_the_executor_types_no_such_words_whatever_let_them_through(tmp_path, words):
+    ctx, deck, item = made(tmp_path)
+    assert wardensteer._message(item, {"choice": "3", "text": words}) is None
+    assert wardensteer._message(item, {"choice": "3", "text": "Leave it."}) == "Leave it."
 
 
 # The checks under the lock: each ends the answer with nothing sent.

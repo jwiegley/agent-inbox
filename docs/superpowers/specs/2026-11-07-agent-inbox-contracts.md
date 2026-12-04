@@ -3350,7 +3350,7 @@ No dialog opens. The held call's result is an error that tells the agent to go a
 - its command, for one held call, is that call: the command that it would run, cut at 500 characters as pi-warden cuts one, or its tool and the path that it would write. Several held calls of one turn are one item, with no command of its own;
 - its context is `Why pi-warden held it: ` and the result's own reasons, then `**The agent asks:**` and the agent's last message; several held calls are listed there, each with its command or path and its reasons;
 - its options are `Approve` and `Decline`, keyed 1 and 2. Each says under its label the one message that a tap on it sends, `Sends: <the message>`. Approve's is `Yes, approved: go ahead and run the held bash call exactly as it was.`, naming the tool only where it is one that pi-warden guards by name (`bash`, `write`, `edit`, `powershell`, `ctx_execute`, `ctx_batch_execute`, `ctx_execute_file`) and else `the held call`, and for several `Yes, approved: go ahead and run the held calls exactly as they were.`; Decline's is `No. Leave that call unrun.`, for several `No. Leave those calls unrun.`. No word of the session's is ever typed back into it;
-- it takes a typed answer: John's own words are sent as the message in place of a fixed one, unless they begin, after any spaces, with `!` or `/`, which Pi's composer would run as a command: those are refused, `at_terminal`;
+- it takes a typed answer: John's own words are sent as the message in place of a fixed one, unless they begin, after any spaces, with `!` or `/`, which Pi's composer would run as a command: such a Reply is refused when it is written, 422 `command_reply` (C11.1), nothing held and nothing kept, so that his text stays where he wrote it (the coordinator's ruling of 2026-12-04: taken and then found undeliverable, it left a notice whose Try again could never succeed). The executor types no such words either, whatever let them through: `at_terminal`;
 - its risk is `protected`, rule `warden-hold` (C1.2): a floor of its own, whatever its words, since Approve lets a call run that pi-warden held because it may be destructive. Auto-approve (C8.22) never takes it;
 - while it stands, no chat of its session is a row of the stream beside it: the agent's question is that chat's newest message, and the item is its one row. It leaves `Answered at the terminal` (rule 13) when a reading shows the hold no more.
 
@@ -3630,6 +3630,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `use_answer_bar` | 422 | `Use the answer bar.` |
 | `confirm_control` | 422 | `Confirm: {effect}.` (C11.6) |
 | `confirm_command` | 422 | `Send as a command?` |
+| `command_reply` | 422 | `A reply that begins with / or ! would run as a command in Pi. Reword it, or answer at the terminal.` |
 | `needs_confirmation` | 422 | `Confirm first.` |
 | `text_too_long` | 422 | `Too long: at most {n} characters.` |
 | `empty_text` | 422 | `Nothing to send.` |
