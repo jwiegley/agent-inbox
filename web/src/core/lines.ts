@@ -1727,6 +1727,12 @@ export function approveCommit(short: string): string {
 // C11.1 (`review_altered`); Lines.swift. In place of Approve while a diff of the review is altered: the line hera would answer an approval with, shown before any is sent.
 export const reviewAltered = "Masked or invisible content in the diff: approve it at hera's terminal.";
 
+// Own (the lead's word of 2026-12-04). At the review's foot where there is nothing he can approve from the page, in Approve's place. Before a first
+// approval, which no device makes: where it is made, with the command as the gateway's README gives it for the notice of an unapproved copy
+// (`To approve it, at hera's terminal: agent-inbox approve-router`; with no commit it approves the head the review shows). And at the approved head.
+export const reviewFirstApproval = "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router";
+export const nothingToApprove = "Nothing to approve.";
+
 // C3.5; Lines.swift. Under a diff that hera cut.
 export const diffTruncated = "Diff truncated at 256 KiB";
 
@@ -1791,6 +1797,11 @@ export const installToTurnPushOn = "Install the app to the Home Screen to turn w
 
 // Own, 3. In place of that setting where the browser refuses the permission.
 export const webPushBlocked = "Web push is blocked for this site in the browser's settings";
+
+// Own (the lead's word of 2026-12-04). After hera's line that web push is not set up on her, in Settings: what sets it up, the four steps of the
+// gateway's README under "Web push", "Turning it on at hera", each by its own name there, and where they stand whole.
+export const webPushSetUp = "To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, "
+  + "set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\".";
 
 // The design, 10.2. Asks hera for a test push.
 export const sendATest = "Send a test";

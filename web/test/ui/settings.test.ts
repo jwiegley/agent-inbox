@@ -402,13 +402,17 @@ describe("web push's block (10.2)", () => {
     for (const [view, wanted, checked, disabled, line] of [
       [{ name: "off" }, ["push", "push-toggle"], false, false, null],
       [{ name: "blocked" }, ["push", "push-toggle", "push-line"], false, false, "Web push is blocked for this site in the browser's settings"],
-      [{ name: "serverOff", line: "Web push is not set up on hera." }, ["push", "push-toggle", "push-line"], false, true, "Web push is not set up on hera."],
       [{ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, ["push", "push-toggle", "push-line"], false, true, "Offline \u00B7 last synced 14:20:05"]] as const) {
       const { nodes } = blockOf(view);
       expect([nodes[0]!.props["data-view"], ids(nodes)], view.name).toEqual([view.name, wanted]);
       expect([byTestId(nodes, "push-toggle").props.checked, byTestId(nodes, "push-toggle").props.disabled], view.name).toEqual([checked, disabled]);
       expect(withId(nodes, "push-line").map((el) => textOf(el)), view.name).toEqual(line === null ? [] : [line]);
     }
+    // Where hera has no push key the block is its line alone: no checkbox that cannot be pressed (J141), and after her line what sets push up.
+    const off = blockOf({ name: "serverOff", line: "Web push is not set up on hera." }).nodes;
+    expect([off[0]!.props["data-view"], ids(off)]).toEqual(["serverOff", ["push", "push-line"]]);
+    expect(all(off, (el) => el.tag === "input" || el.tag === "label" || el.props.disabled !== undefined)).toEqual([]);
+    expect(textOf(byTestId(off, "push-line"))).toBe("Web push is not set up on hera. To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\".");
   });
 
   it("theLineIsANoteInAStatusThatIsAlwaysThere", () => {

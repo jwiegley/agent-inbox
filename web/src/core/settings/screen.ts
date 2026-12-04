@@ -372,18 +372,22 @@ export interface PushDrawn {
 // The block of `view`, with the model's `line` and whether the model is
 // `busy`; null for a browser that has no push at all, which has no block.
 // Where push needs the installed app, the line that says so stands alone.
-// Else the checkbox: disabled where hera has not said that push can be
-// turned on or off (`serverOff`, `unknown`), and while the model is busy,
-// when `Send a test` waits too. The line is the model's whenever it has
-// one, hera's own for the last act she refused; else the view's own, and
-// under `blocked` the line that says where the permission is.
+// And where hera has no push key (`serverOff`), which nothing he does on the
+// page changes, there is no checkbox (J141; the lead's word of 2026-12-04:
+// it stood there disabled): her line that web push is not set up on hera,
+// and after it what sets it up, from the gateway's README (`webPushSetUp`).
+// Else the checkbox: disabled where hera has not yet said whether push can
+// be turned on or off (`unknown`), and while the model is busy, when `Send
+// a test` waits too. The line is the model's whenever it has one, hera's own
+// for the last act she refused; else the view's own, and under `blocked`
+// the line that says where the permission is.
 export function pushDrawn(view: PushView, line: string | null, busy: boolean): PushDrawn | null {
   const none = { install: null, toggle: null, state: null, test: null, line: null };
   const box = (on: boolean, disabled: boolean): PushDrawn["toggle"] => ({ on, disabled: disabled || busy, busy });
   switch (view.name) {
     case "unsupported": return null;
     case "needsInstall": return { ...none, view: view.name, install: L.installToTurnPushOn };
-    case "serverOff": return { ...none, view: view.name, toggle: box(false, true), line: line ?? view.line };
+    case "serverOff": return { ...none, view: view.name, line: (line ?? view.line) + " " + L.webPushSetUp };
     case "unknown": return { ...none, view: view.name, toggle: box(false, true), line: line ?? view.line };
     case "blocked": return { ...none, view: view.name, toggle: box(false, false), line: line ?? L.webPushBlocked };
     case "off": return { ...none, view: view.name, toggle: box(false, false), line };

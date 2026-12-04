@@ -744,7 +744,8 @@ describe("the chat's pinned bottom", () => {
   });
 
   // John's item of 2026-11-30: while a switch of hera's stands against the chat's sends, the composer says the reason
-  // before he types, whole and in its own place by the field, and Send and the chips take nothing.
+  // before he types, whole and in its own place by the field, and Send takes nothing. The chips stood there disabled
+  // until 2026-12-04; since then neither strip is drawn under such a switch (J141; core/chat/replies.ts).
   it("aReasonThatStandsIsSaidByTheFieldAndSendIsOff", () => {
     const reason = "Answers paused on conductor until you approve the refresh.";
     const { nodes } = bottom(viewOf({ draft: "Skip them.", bottom: { type: "send" }, standing: reason }));
@@ -758,10 +759,13 @@ describe("the chat's pinned bottom", () => {
       .toEqual([[true, undefined], "chat-standing", "Skip them.", undefined]);
     // The line keeps its own place under it, for whatever else the model says.
     expect(textOf(byTestId(bottom(viewOf({ standing: reason, line: "Offline \u00B7 last synced 22:20" })).nodes, "chat-line"))).toBe("Offline \u00B7 last synced 22:20");
-    // With an empty composer the reason stands all the same, before any word is typed, and the chips are drawn waiting.
+    // With an empty composer the reason stands all the same, before any word is typed; and the chat's own chips are not drawn, whose
+    // words would go nowhere: no chip that cannot be pressed stands beside the reason.
     const empty = bottom(viewOf({ quickReplies: ["Yes", "No"], standing: reason })).nodes;
-    expect(ids(empty)).toEqual(["chat-bottom", "chat-pins", "chips", "chip", "chip", "replies", "composer", "send", "chat-standing", "chat-line", "done-for-now"]);
-    expect(all(empty, (el) => el.props["data-testid"] === "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    expect(ids(empty)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-standing", "chat-line", "done-for-now"]);
+    expect(all(empty, (el) => el.props["data-testid"] === "chip" || el.props["data-testid"] === "chips" || el.props["data-testid"] === "reply")).toEqual([]);
+    // Without the reason they are drawn, and take a tap.
+    expect(all(bottom(viewOf({ quickReplies: ["Yes", "No"] })).nodes, (el) => el.props["data-testid"] === "chip").map(held)).toEqual([[undefined, undefined], [undefined, undefined]]);
     // No reason, no element, and Send is described by nothing.
     const none = bottom(viewOf({ draft: "x", bottom: { type: "send" } })).nodes;
     expect([ids(none).includes("chat-standing"), byTestId(none, "send").props["aria-describedby"]]).toEqual([false, undefined]);
@@ -837,7 +841,7 @@ describe("the chat's pinned bottom", () => {
     expect(withId(bottom(viewOf({ quickReplies: ["Yes", "No"], bottom: { type: "next" }, entries: sentOn })).nodes, "chip").map(held)).toEqual([[undefined, undefined],
       [undefined, undefined]]);
     const source = readText("src/ui/chat/ChatBottom.tsx");
-    expect(source).toContain('<Chips words={view.quickReplies} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />');
+    expect(source).toContain('<Chips words={chipsDrawn(view)} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />');
     expect(source).not.toMatch(/showsAHold|entries/);
   });
 

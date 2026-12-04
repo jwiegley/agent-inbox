@@ -262,6 +262,10 @@ const constants: [string, string][] = [
   ["commits", "Commits"],
   ["files", "Files"],
   ["reviewAltered", "Masked or invisible content in the diff: approve it at hera's terminal."],
+  // The review's foot where nothing can be approved from the page (the lead's word of 2026-12-04): before a first approval, with the command of the
+  // gateway's own notice of an unapproved copy (its README, "The notice of an unapproved router copy"), and at the approved head.
+  ["reviewFirstApproval", "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router"],
+  ["nothingToApprove", "Nothing to approve."],
   ["diffTruncated", "Diff truncated at 256 KiB"],
   ["reload", "Reload"],
   ["fullSwipe", "Full swipe to answer"],
@@ -292,6 +296,8 @@ const constants: [string, string][] = [
   ["breakerResetAtTerminal", "Reset it at hera's terminal: agent-inbox breaker reset"],
   ["reloadDropsDraft", "Reload and lose the Positron draft?"],
   ["webPushBlocked", "Web push is blocked for this site in the browser's settings"],
+  // After hera's line that web push is not set up on her: the README's four steps under "Web push", "Turning it on at hera", each by its name there.
+  ["webPushSetUp", "To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\"."],
   ["installHint", "Install: Add to Home Screen, Add to Dock, or the browser's Install"],
   ["webPush", "Web push"],
   ["homeAssistant", "Home Assistant"],

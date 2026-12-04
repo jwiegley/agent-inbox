@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
 import { ChatModel } from "../../../src/core/chat/model";
 import type { ChatView } from "../../../src/core/chat/model";
-import { chipsSettle, chipsWait, ownReplies, watchOwnReplies } from "../../../src/core/chat/replies";
+import { chipsDrawn, chipsSettle, chipsWait, ownReplies, watchOwnReplies } from "../../../src/core/chat/replies";
 import type { OwnReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -119,14 +119,25 @@ describe("the chat's own chips", () => {
       expect(chipsWait(view({ ...chips, entries: chatEntries([...handover.slice(0, 2), johns(settled)], "UTC") }), false), settled).toBe(false);
     // A message of John's waits in the outbox, where the list shows none of it (W7's Task 22).
     expect(chipsWait(view({ ...chips, queued: true }), false)).toBe(true);
-    // And while a switch of hera's stands against the chat's sends: a chip's word would go nowhere, and neither would one of John's own.
-    expect(chipsWait(view({ ...chips, standing: "Answers paused on hera." }), false)).toBe(true);
     // They settle, and are drawn as ready, only where the bottom's wait is all that holds them.
     expect([chipsSettle(view(chips), false), chipsSettle(view({ ...chips, waits: true }), false)]).toEqual([false, true]);
     expect([chipsSettle(view({ ...chips, waits: true }), true), chipsSettle(view({ ...chips, waits: true, queued: true }), false),
-      chipsSettle(view({ ...chips, waits: true, standing: "Answers paused on hera." }), false),
-      chipsSettle(view({ ...chips, waits: true, entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") }), false)]).toEqual([false, false, false, false]);
-    expect(ownReplies(view({ standing: "Answers paused on hera." }), false, LIST, false)).toEqual({ words: LIST, disabled: true, settling: false });
+      chipsSettle(view({ ...chips, waits: true, entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") }), false)]).toEqual([false, false, false]);
+  });
+
+  // While a switch of hera's stands against the chat's sends, a chip's word would go nowhere, and neither would one of John's own. Until 2026-12-04
+  // both strips stood there disabled, beside a Send that was off; that is no wait, and nothing he does in the chat ends it, so neither is drawn
+  // (J141 as the lead applied it).
+  it("neitherStripIsDrawnWhileASwitchOfHerasStandsAgainstTheChatsSends", () => {
+    const standing = "Answers paused on hera.", chips = { quickReplies: ["Yes", "No"] };
+    expect([chipsDrawn(view(chips)), chipsDrawn(view({ ...chips, standing })), chipsDrawn(view({ standing }))]).toEqual([["Yes", "No"], [], []]);
+    // John's own strip, in every state that would else draw it: empty, waiting, with his text.
+    for (const over of [{}, { waits: true }, { draft: "And the cache size?", bottom: { type: "send" } as const }, { bottom: { type: "next" } as const }])
+      expect(ownReplies(view({ ...over, standing }), false, LIST, false), JSON.stringify(over)).toEqual({ words: [], disabled: false, settling: false });
+    // The reason gone, both are as they were.
+    expect(ownReplies(view({}), false, LIST, false)).toEqual({ words: LIST, disabled: false, settling: false });
+    // What is not drawn is held by nothing: the chips' waits read of the bottom, a send, a hold and the outbox alone.
+    expect([chipsWait(view({ ...chips, standing }), false), chipsSettle(view({ ...chips, waits: true, standing }), false)]).toEqual([false, true]);
   });
 });
 

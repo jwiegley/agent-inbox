@@ -126,7 +126,9 @@ export function ReviewDrawn({ screen, timeZone, heading, pinned, question, onBac
             <div class="side-foot">
               <Button variants={["primary"]} testid="review-approve" busy={foot.waits} onClick={(event) => onApprove(event.currentTarget)}>{L.approve}</Button>
             </div>
-          ) : <p class="quote" data-tone="attention" data-testid="review-altered">{foot.line}</p>}
+          ) : foot.type === "nothing"
+            ? <p class="quote" data-testid="review-nothing">{foot.line}</p>
+            : <p class="quote" data-tone="attention" data-testid={foot.type === "altered" ? "review-altered" : "review-first"}>{foot.line}</p>}
         </footer>
       )}
       {question}

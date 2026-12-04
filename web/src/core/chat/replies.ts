@@ -21,6 +21,15 @@
 // point 6). The words stand meanwhile: a strip that takes no tap is drawn
 // so, and not taken away, so that nothing moves.
 //
+// But while a switch of hera's stands against the chat's sends
+// (chat/standing.ts), which is no wait and ends by nothing he does in the
+// chat, neither strip is drawn: John's own and the chat's own (`ownReplies`,
+// `chipsDrawn`; J141 as the lead applied it on 2026-12-04: a control he
+// cannot use is not drawn). Until then both stood there disabled, beside a
+// Send that was off and the reason by the field. The reason's coming and
+// going is a move of the chat's bottom, which the model holds its controls
+// for (`ChatModel`'s face).
+//
 // The chat's own chips, hera's words, wait by the same rule where it bears
 // on them (`chipsWait`): while the bottom's controls wait, while a send is
 // on its way, through its hold, by the one function that says the list
@@ -51,17 +60,22 @@ export interface OwnReplies { words: string[]; disabled: boolean; settling: bool
 // offers options, and `sending` whether a write of the bottom's own is
 // under way.
 export function ownReplies(view: ChatView, pinnedOffersOptions: boolean, list: readonly string[], sending: boolean): OwnReplies {
-  const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions && list.length > 0;
-  const held = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.bottom.type === "needsPane" || !view.listed || view.standing !== null;
+  const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions && list.length > 0 && view.standing === null;
+  const held = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.bottom.type === "needsPane" || !view.listed;
   return { words: drawn ? [...list] : [], disabled: drawn && (held || view.waits), settling: drawn && view.waits && !held };
+}
+
+// The chat's own chips as a drawing of `view` has them, hera's words in her
+// order: none while a switch of hera's stands against the chat's sends,
+// under which a chip's word would go nowhere (the head of this file).
+export function chipsDrawn(view: ChatView): readonly string[] {
+  return view.standing === null ? view.quickReplies : [];
 }
 
 // Whether the chat's own chips, in a drawing of `view`, take no tap and are
 // drawn waiting: the bottom's controls wait, a write of the bottom's own is
 // under way (`sending`), the list shows a message of John's in its hold, or
-// a message of his waits in the outbox; and while a switch of hera's stands
-// against the chat's sends (chat/standing.ts), under which a chip's word
-// would go nowhere.
+// a message of his waits in the outbox.
 export function chipsWait(view: ChatView, sending: boolean): boolean {
   return view.waits || chipsHeld(view, sending);
 }
@@ -75,7 +89,7 @@ export function chipsSettle(view: ChatView, sending: boolean): boolean {
 
 // Whether something other than the bottom's settle time holds the chat's own chips (`chipsWait`).
 function chipsHeld(view: ChatView, sending: boolean): boolean {
-  return sending || showsAHold(view.entries) || view.queued || view.standing !== null;
+  return sending || showsAHold(view.entries) || view.queued;
 }
 
 // Tells `changed` each time `settings`, the session's, come to hold another

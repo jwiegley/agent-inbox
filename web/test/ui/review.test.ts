@@ -223,13 +223,28 @@ describe("the review's foot (C3.5; the addendum, 4.1)", () => {
     expect([withId(nodes, "review-approve"), "data-approvable" in root.props]).toEqual([[], false]);
   });
 
-  it("withNeitherTheScreenHasNoFootAndItsScrollerIsItsLast", () => {
-    // Before the first approval, and at the approved head.
-    for (const view of [{ ...READ, approved: null, approvable: null }, { ...READ, head: READ.approved, approvable: null }]) {
-      const { nodes, root } = drawnOf(view);
-      expect(partsOf(root)).toEqual(["bar", "scroll scroll--last side-scroll"]);
-      expect([withId(nodes, "review-approve"), withId(nodes, "review-altered"), all(nodes, (el) => el.tag === "footer")]).toEqual([[], [], []]);
-    }
+  // Before the first approval and at the approved head there is nothing he can approve from the page. The screen stood there with no foot and no
+  // word; it now says which it is, in Approve's place (the lead's word of 2026-12-04).
+  it("beforeAFirstApprovalTheFootSaysWhereItIsMadeAndAtTheApprovedHeadThatNothingIsToApprove", () => {
+    const first = drawnOf({ ...READ, approved: null, approvable: null });
+    const foot = first.root.children.at(-1) as El;
+    expect([foot.tag, foot.props.class, ids([foot])]).toEqual(["footer", "panel", ["review-first"]]);
+    const line = byTestId(first.nodes, "review-first");
+    expect([line.tag, line.props.class, line.props["data-tone"], textOf(line)]).toEqual(["p", "quote", "attention", "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router"]);
+    expect([withId(first.nodes, "review-approve"), withId(first.nodes, "review-altered"), "data-approvable" in first.root.props]).toEqual([[], [], false]);
+    const head = drawnOf({ ...READ, head: READ.approved, approvable: null });
+    const under = head.root.children.at(-1) as El;
+    expect([under.tag, under.props.class, ids([under])]).toEqual(["footer", "panel", ["review-nothing"]]);
+    const said = byTestId(head.nodes, "review-nothing");
+    expect([said.tag, said.props.class, said.props["data-tone"], textOf(said)]).toEqual(["p", "quote", undefined, "Nothing to approve."]);
+    expect([withId(head.nodes, "review-approve"), withId(head.nodes, "review-altered"), withId(head.nodes, "review-first")]).toEqual([[], [], []]);
+  });
+
+  it("aReviewThatIsNotReadHasNoFootAndItsScrollerIsItsLast", () => {
+    const { nodes, root } = drawnOf({ ...READ, loaded: false, head: null, approved: null, approvable: null, commits: [], files: [] });
+    expect(partsOf(root)).toEqual(["bar", "scroll scroll--last side-scroll"]);
+    expect([withId(nodes, "review-approve"), withId(nodes, "review-altered"), withId(nodes, "review-first"), withId(nodes, "review-nothing"), all(nodes, (el) => el.tag === "footer")])
+      .toEqual([[], [], [], [], []]);
   });
 });
 

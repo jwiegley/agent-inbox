@@ -11,6 +11,7 @@
 // in Los Angeles. Every character outside ASCII is written as its escape: the
 // middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
+import * as L from "../../../src/core/lines";
 import type { PushView } from "../../../src/core/push";
 import { deviceRows, homeAssistantPath, TIME_LOG_FILE } from "../../../src/core/settings/rules";
 import { HOLD_RANGE, LogExport, ReplyEditor, TIME_LOG_TYPE, doubleChosen, holdChosen, pushDrawn, pushTurnsOff, settingsScreen, swipeChosen,
@@ -371,9 +372,23 @@ describe("what the web push block draws of each view (10.2)", () => {
       test: { busy: false }, line: null });
     // hera's host and state are shown as served.
     expect(pushDrawn({ name: "on", host: "fcm.googleapis.com", state: "failing" }, null, false)!.state).toBe("fcm.googleapis.com \u00B7 failing");
-    for (const name of ["serverOff", "unknown"] as const)
-      expect(pushDrawn({ name, line: "Web push is not set up on hera." }, null, false), name).toEqual({ view: name, install: null, toggle: { on: false, disabled: true, busy: false },
-        state: null, test: null, line: "Web push is not set up on hera." });
+    // hera has not yet said whether push can be turned on: the checkbox waits, disabled, under her line or the connection's.
+    expect(pushDrawn({ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, null, false)).toEqual({ view: "unknown", install: null,
+      toggle: { on: false, disabled: true, busy: false }, state: null, test: null, line: "Offline \u00B7 last synced 14:20:05" });
+  });
+
+  // hera has no push key, which nothing he does on the page changes: there is no checkbox, where one stood disabled until 2026-12-04 (J141), and her
+  // line that web push is not set up is followed by what sets it up, the four steps of the gateway's README.
+  it("whereHeraHasNoPushKeyThereIsNoCheckboxAndTheLineSaysWhatSetsItUp", () => {
+    const drawn = pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, null, false);
+    expect(drawn).toEqual({ view: "serverOff", install: null, toggle: null, state: null, test: null,
+      line: "Web push is not set up on hera. To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\"." });
+    expect(drawn!.line).toBe("Web push is not set up on hera. " + L.webPushSetUp);
+    // Busy or not, there is nothing to hold; and a line of the model's own, her word for a later call, is followed by the same.
+    expect(pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, null, true)!.toggle).toBeNull();
+    expect(pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, "Too many requests: wait 41 s.", false)!.line).toBe("Too many requests: wait 41 s. " + L.webPushSetUp);
+    // Each step is named as the README names it.
+    for (const step of ["agent-inbox vapid new", "agent-inbox-vapid-key", "push_contact in gateway.toml", "restart the gateway", "\"Web push\""]) expect(L.webPushSetUp, step).toContain(step);
   });
 
   it("theModelsLineIsTheLineWheneverItHasOne", () => {
@@ -389,7 +404,7 @@ describe("what the web push block draws of each view (10.2)", () => {
     expect(pushDrawn(ON, null, true)).toMatchObject({ toggle: { on: true, disabled: true, busy: true }, test: { busy: true } });
     expect(pushDrawn({ name: "off" }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
     expect(pushDrawn({ name: "blocked" }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
-    expect(pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
+    expect(pushDrawn({ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
   });
 
   it("aTapTurnsPushOffOnlyWhereItIsOn", () => {

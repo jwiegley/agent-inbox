@@ -55,7 +55,7 @@
 import type { ComponentChildren, Ref, VNode } from "preact";
 import { leaveWord, offersNotAQuestion } from "../../core/chat/bottom";
 import type { ChatView } from "../../core/chat/model";
-import { chipsSettle, chipsWait } from "../../core/chat/replies";
+import { chipsDrawn, chipsSettle, chipsWait } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
@@ -115,7 +115,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   return (
     <div class="chat-bottom" data-testid="chat-bottom" data-part="bottom">
       <div class="chat-pins" data-testid="chat-pins">{props.pinned}</div>
-      <Chips words={view.quickReplies} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />
+      <Chips words={chipsDrawn(view)} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />
       <Replies words={props.replies.words} disabled={props.replies.disabled} settling={props.replies.settling} tap={props.tapWord} />
       {bottom.type === "needsPane" ? (
         <section class="panel">

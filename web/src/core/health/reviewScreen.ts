@@ -48,8 +48,13 @@ export function showReview(review: Pick<ReviewModel, "load">, shows: boolean): v
 export interface ReviewCommitRow { commit: string; subject: string; short: string; at: string; age: string | null }
 
 // What stands at the screen's foot: Approve, which waits while an approval
-// is out; or, in its place, the line of a review that holds an altered diff.
-export type ReviewFoot = { type: "approve"; waits: boolean } | { type: "altered"; line: string };
+// is out; or, in its place, the line of a review that holds an altered diff;
+// or, where there is nothing he can approve from here, the line that says
+// which of two things that is (the lead's word of 2026-12-04: the screen
+// stood there with no control and no word): before a first approval, where
+// it is made (`first`); and at the approved head, that nothing is to
+// approve (`nothing`).
+export type ReviewFoot = { type: "approve"; waits: boolean } | { type: "altered"; line: string } | { type: "first"; line: string } | { type: "nothing"; line: string };
 
 // The screen, as one value.
 export interface ReviewScreenModel {
@@ -70,15 +75,20 @@ export interface ReviewScreenModel {
 // The screen of `view` at `nowMs`, the page's clock in milliseconds since
 // the epoch. At the foot (C3.5): Approve while the model offers a head; else,
 // while a diff of the review is altered, the line hera would answer an
-// approval with, since only the terminal approves such a review; else
-// nothing, as before the first approval and at the approved head.
+// approval with, since only the terminal approves such a review; else, of a
+// review that was read and has a head, the line for a copy that was never
+// approved, which no device approves first, or for a head that is the
+// approved one; else nothing, as before the review is read.
 export function reviewScreen(view: ReviewView, nowMs: number): ReviewScreenModel {
   const commits = view.commits.map((one): ReviewCommitRow => {
     const made = parseWireTime(one.at);
     return { commit: one.commit, subject: one.subject, short: L.shortCommit(one.commit), at: one.at, age: made === null ? null : ageShort(made, nowMs) };
   });
   const foot: ReviewFoot | null = view.approvable !== null ? { type: "approve", waits: view.approving }
-    : view.altered ? { type: "altered", line: L.reviewAltered } : null;
+    : view.altered ? { type: "altered", line: L.reviewAltered }
+      : !view.loaded || view.head === null ? null
+        : view.approved === null ? { type: "first", line: L.reviewFirstApproval }
+          : view.head === view.approved ? { type: "nothing", line: L.nothingToApprove } : null;
   return { title: L.routerCopy, line: view.line, approvable: view.approvable === null ? null : L.shortCommit(view.approvable), commits, files: view.files, foot };
 }
 
