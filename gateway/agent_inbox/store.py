@@ -637,7 +637,12 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
     refused with a ValueError rather than stored over the item. When nothing but `seq` and `rev` differs from the
     stored item, that item is returned and nothing is appended. Otherwise the item takes the next `rev` and one
     `item` event, whose seq becomes its own and whose data is its snapshot (C2.1, C1.6). `closed_at` is set when
-    the item's `stream` becomes null and cleared when it returns."""
+    the item's `stream` becomes null and cleared when it returns.
+
+    But an item that is out of the stream, and stays out, is stored with no event where its snapshot is the same
+    (C2.1; the coordinator's ruling of 2026-12-04): what changed is nothing that an event carries, its context,
+    or for a Positron item its words, and an event of it would be a frame to every open page for a row that
+    shows none of it. The item keeps its `seq` and its `rev`, and the store holds what was given."""
     item = {**item, "display_digest": display_digest(item), "tag": tag_of(item["id"], tag_key)}
     with txn(db):
         row = db.execute("SELECT rev, closed_at, data FROM items WHERE id = ?", (item["id"],)).fetchone()
@@ -645,6 +650,11 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
             stored = json.loads(row["data"])
             if _same_but_seq_and_rev(item, stored):
                 return stored
+            # (the snapshot holds the stream, so one that is the same was out of it before too)
+            if item["stream"] is None and _same_but_seq_and_rev(snapshot(item), snapshot(stored)):
+                quiet = {**item, "seq": stored["seq"], "rev": stored["rev"]}
+                db.execute("UPDATE items SET data = ? WHERE id = ?", (_json(quiet), item["id"]))
+                return json.loads(_json(quiet))
         seq = append_event(db, "item", item["id"], {}, now)  # a placeholder, until the snapshot knows its seq
         item.update(seq=seq, rev=1 if row is None else row["rev"] + 1)
         db.execute("UPDATE events SET data = ? WHERE seq = ?", (_json(snapshot(item)), seq))

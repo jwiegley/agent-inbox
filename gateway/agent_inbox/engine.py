@@ -1186,6 +1186,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     key = _asking_key(db, page.key)
                     folded = self._folding(_with_prose(chat, message, location, page.key), before, snap,
                                            message["text"], key)
+                    folded = _as_shaped(folded, before, copycaps.of(db).handover)
                     written = self._store(folded, before, now)
                     put_message(db, message, now, key, written["positron"])
         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
@@ -1428,6 +1429,30 @@ def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str
         if not holds_message(db, newest):
             return chat
     return _with_reply(chat, message, chat["chat"]["turn"], bring_back=False)
+
+
+def _as_shaped(folded: dict, before: dict | None, handover: bool) -> dict:
+    """`folded`, a chat with a prose question's page folded into it (`_with_prose`), reading as its discussions'
+    shaper will have it at the next shaping, where it stays out of the stream: a chat that discussions fill
+    (`source` `discussion`), under a copy that carries no marker `handover`, stored out of the stream as `before`
+    and still out of it, keeps the `since`, the ask, the risk, `chat.last_agent_at` and the chips that `before`
+    has, as a copy. Without the marker such a chat reads those from its discussions' own newest message at each
+    shaping (C8.3, "Without the marker"; `Engine._register_chat`), so the page's would stand only until the next
+    change of its session's row, and each page of a session at work made two events of a chat that John had
+    dismissed, the second undoing the first (the coordinator's ruling of 2026-12-04). The fold itself is the
+    page's all the same: its place, its kind and its key in `native`.
+
+    Any other chat is returned as it is: one that the fold brings into the stream, or that is in it, shows its
+    page's ask as before; under the marker the shaper reads from the chat's newest message of any source
+    (`_reading_newest`), which is the page; and a chat that no discussion fills has no shaper to disagree."""
+    if (handover or before is None or before["stream"] is not None or folded["stream"] is not None
+            or before["source"] != "discussion"):
+        return folded
+    out = copy.deepcopy(folded)
+    out.update(since=before["since"], ask=before["ask"], risk=copy.deepcopy(before["risk"]))
+    out["chat"].update(last_agent_at=before["chat"]["last_agent_at"],
+                       quick_replies=copy.deepcopy(before["chat"]["quick_replies"]))
+    return out
 
 
 def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages: list[tuple[str, dict]]) -> dict:
