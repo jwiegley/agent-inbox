@@ -1184,9 +1184,13 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._store(self._folding(_asking_at(chat, location, page.key), before, snap), before, now)
                 else:
                     key = _asking_key(db, page.key)
-                    folded = self._folding(_with_prose(chat, message, location, page.key), before, snap,
-                                           message["text"], key)
-                    folded = _as_shaped(folded, before, copycaps.of(db).handover)
+                    handover = copycaps.of(db).handover
+                    # A tap from a discussion's chat is typed under its discussion's newest question while the
+                    # copy has no marker (C8.3, C8.4): the page's ask stands there with no chips to invite one.
+                    chips = handover or chat["source"] != "discussion"
+                    folded = self._folding(_with_prose(chat, message, location, page.key, chips=chips), before,
+                                           snap, message["text"], key)
+                    folded = _as_shaped(folded, before, handover)
                     written = self._store(folded, before, now)
                     put_message(db, message, now, key, written["positron"])
         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
@@ -1284,7 +1288,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             item = _reading_newest(self.ctx.db, item, messages)
         if _turn_of(self.ctx.db, item["id"]) == "agent":  # a send of the direct route's waits for its reply (C3.4)
             item = {**item, "chat": {**item["chat"], "turn": "agent"}}
-        item = _fold_kept(self.ctx.db, stored, item, messages)
+        item = _fold_kept(self.ctx.db, stored, item, messages, handover=handover)
         merged = merge(stored, item)
         if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
             merged = self._entering(merged, snap, *_newest_said(item, messages))
@@ -1455,7 +1459,8 @@ def _as_shaped(folded: dict, before: dict | None, handover: bool) -> dict:
     return out
 
 
-def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages: list[tuple[str, dict]]) -> dict:
+def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages: list[tuple[str, dict]], *,
+               handover: bool = False) -> dict:
     """`chat`, a discussion's chat as it is shaped again with `messages`, keeping the fold of the prose question
     that the scanner paged and the engine folded into the stored chat, `stored` (`_with_prose`, `_asking_at`): the
     page's location, the kind `question` and the page's key in `native`, as a copy. The shaper reads the discussion
@@ -1471,7 +1476,20 @@ def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages
     is, when anything stands after that message: an agent's message or one of John's among `messages`, the
     shaping's own, or a message of John's that the store holds, his reply by either route; and when the page was
     withdrawn, the stored chat closed `Answered at the terminal` by rule 3. So `_with_reply` goes on clearing the
-    kind for a reply, and a shaping with no reply and no newer message clears nothing."""
+    kind for a reply, and a shaping with no reply and no newer message clears nothing.
+
+    **And with the fold, the reading** (the coordinator's ruling of 2026-12-04 on J132), under a copy that
+    carries no marker `handover`: while the fold is kept the chat also keeps what the store holds of what it reads
+    from its newest agent message, its `since`, its ask, its risk and `chat.last_agent_at`, as copies. The
+    shaper reads those from its discussions' own newest message at each shaping (C8.3, "Without the marker"), so
+    a listed chat showed its page's ask until its session's row next changed, then its discussion's older one,
+    and the next page's after that: one row, three readings, by no act of his or of the session's. Now the row
+    has one reading, which only a newer message changes. **But no chips under a page's ask:** a tap from such a
+    chat is still typed under its discussion's newest question (C8.4), so where the stored reading is the
+    page's, its time the newest message's, the chat has no chips at all; `_fold_prose` stores none either. A
+    chat that the fold left out of the stream holds its discussion's own reading (`_as_shaped`), and keeps that
+    whole, its chips with it: they stand under the question that a tap of them answers. Under the marker the
+    chat reads from its newest message of any source already (`_reading_newest`), and only the fold is kept."""
     native = None if stored is None else stored["native"]
     if native is None or native.get("kind") != "question" or chat["native"].get("kind") is not None:
         return chat
@@ -1491,6 +1509,11 @@ def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages
         return chat
     out = copy.deepcopy(chat)
     out["native"].update(location=native.get("location"), kind="question", dedupe_key=key)
+    if not handover:
+        paged = stored["chat"]["last_agent_at"] == message["at"]  # the stored reading is the page's own
+        out.update(since=stored["since"], ask=stored["ask"], risk=copy.deepcopy(stored["risk"]))
+        out["chat"].update(last_agent_at=stored["chat"]["last_agent_at"],
+                           quick_replies=[] if paged else copy.deepcopy(stored["chat"]["quick_replies"]))
     return out
 
 
@@ -1627,11 +1650,12 @@ def _noted_clean(clean: dict[str, float], p: PassResult) -> dict[str, float]:
     return out
 
 
-def _with_prose(chat: dict, message: dict, location: str, key: str) -> dict:
+def _with_prose(chat: dict, message: dict, location: str, key: str, *, chips: bool = True) -> dict:
     """`chat` with a prose question's `message` (`pages.prose_message`), its page's key `key`, as a copy (§4.3 row 10,
     CC-9): while no agent message of the chat is newer, John's turn; the question's location, its kind, `question`,
     and its page's key in `native`, which withdrawal's rule 3 and `_folded` read; and its `since`, its ask, its chips
-    and its risk the message's, as a page of prose took them (`shape_page`). Rule 3 thus holds only while the question
+    and its risk the message's, as a page of prose took them (`shape_page`), but no chips where `chips` says that
+    none may stand under the ask (`_fold_prose`). Rule 3 thus holds only while the question
     is the chat's newest agent message (Task 6's review). And back in its run when it was done for now or answered in
     the pane (§7.3), no longer parked."""
     out = copy.deepcopy(chat)
@@ -1643,7 +1667,7 @@ def _with_prose(chat: dict, message: dict, location: str, key: str) -> dict:
         out.update(since=message["at"], ask=ask,
                    risk=assess(ask=ask, options=[], command=None,
                                context=None if prose_parts(text)[0] is None else around_ask(text)))
-        out["chat"].update(last_agent_at=message["at"], quick_replies=quick_replies(ask))
+        out["chat"].update(last_agent_at=message["at"], quick_replies=quick_replies(ask) if chips else [])
     if out["state"] in _BROUGHT_BACK:
         out = reopen(out)
     out["stream"] = stream_of(out)
