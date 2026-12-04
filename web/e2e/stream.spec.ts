@@ -62,7 +62,7 @@ import {
   ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
-import { openListAnew, sectionOf } from "./support/page";
+import { dump, openListAnew, sectionOf } from "./support/page";
 import { holdBack, refuse } from "./support/parity";
 import { placeFrames, watchPlace, watchPlaceFromLoad } from "./support/placed";
 
@@ -124,7 +124,8 @@ const SYNCS = "**/v1/sync*";
 const STREAMS = "**/v1/stream*";
 // Four hosts out of reach, as a sync's counts name them (three were no longer than a phone's list is wide once the Agenda look set the heading's
 // name at a row's size), and for how many seconds the scanner is then said to have been silent.
-const HOSTS_DOWN = { "clio": 2, "dev-host-a": 3, "dev-host-b": 1, "dev-host-c": 4 };
+// A host out of reach whose name alone is longer than a phone's list is wide: the heading names it (S5.3).
+const HOST_DOWN = "dev-host-whose-name-is-longer-than-a-phone-is-wide";
 const SILENT_S = 720;
 
 // The path of the write `verb` of the item `id`.
@@ -2639,16 +2640,23 @@ test("nineHostsOutOfReachAreOneWholeSegmentOfTheFreshnessLine", async ({ page })
 // carries hera's counts, and the freshness line a segment for each thing amiss: each wrapped where its words were
 // longer than the list is wide, and every row stood lower by a line. Each keeps to one line now, cut at its end, its
 // whole text still in the page. The longest wording the fleet can be made to give, by a sync whose health says the
-// scanner silent and the notifications down and whose counts name four hosts out of reach, the stream's opening
-// held so that the line reads Offline besides; and the shortest, Live. And the notice line is in the page while it
-// is empty, with no height; and a failed pairing's line, which stands over the list, takes no room from it.
-test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ page, guard, browserName }, info) => {
+// scanner silent and the notifications down and a host of a long name out of reach, with two notices of that host's
+// joined, the stream's opening held so that the line reads Offline besides; and the shortest, Live. The heading
+// counts the list's rows (J126), so it names a host out of reach only for the rows it holds of it: until then a
+// sync's counts alone named four here, with no row of any. And the notice line is in the page while it is empty,
+// with no height; and a failed pairing's line, which stands over the list, takes no room from it. The page keeps
+// the notices it was given, so the case pairs a profile of its own.
+test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: the list at its narrowest");
   openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("head"));
   await openStream(page);
   const rows = page.getByTestId("row"), line = page.getByTestId("freshness"), title = page.getByTestId("stream-title");
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(question(page, "dev-steward")).toBeVisible({ timeout: ROW_WAIT_MS });
+  // hera has said the fleet's questions, the steward's among them: the page holds it, and the Inbox lists no row of it (J125 and J131, John's
+  // word of 2026-12-03: "Just omit all conductor and steward messages altogether"). Until then this case waited for its row.
+  await expect.poll(async () => (await dump(page)).includes(STEWARD_QUESTION), { message: "the steward's question, in the page's store", timeout: ROW_WAIT_MS }).toBe(true);
+  await expect(question(page, "dev-steward"), "no row of the steward's question").toHaveCount(0);
   // The list is filtered to its polls: none of them is a Positron item's, whose row changes its height as its text
   // goes with a hidden page and comes back.
   await page.getByTestId("filter-open").click();
@@ -2677,12 +2685,32 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   expect([short.titleCut, short.lineCut], "the heading and the line at their shortest are whole").toEqual([false, false]);
 
   // The longest: the page, hidden and shown, syncs anew, and its stream's opening waits unanswered.
+  // Two notices of the host out of reach, each the wire sample of a notice with an id, a tag and a digest of its own (support/page.ts, longStream):
+  // under the filter their host's group is no row of the list, and the heading counts them.
+  const read: unknown = JSON.parse(fixture("history-read"));
+  const sample = objectOf(read);
+  const away = await Promise.all([1, 2].map(async (n) => {
+    const number = n.toString(16);
+    const item = {
+      ...sample, id: "page:" + number.padStart(32, "e"), tag: number.padStart(16, "e"), native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "e") }, state: "open", stream: "rest", reason: null,
+      asker: { ...objectOf(sample["asker"]), host: HOST_DOWN, conductor: null, steward: null },
+    };
+    return { ...item, display_digest: await digestOf({ item }) };
+  }));
   const end = await alter(page, SYNCS, (answer) => {
     const sync = objectOf(answer), health = objectOf(sync["health"]), counts = objectOf(sync["counts"]);
-    const scanner = objectOf(health["scanner"]);
+    const scanner = objectOf(health["scanner"]), next = Number(sync["next"]);
+    const events = [
+      ...(Array.isArray(sync["events"]) ? sync["events"] as unknown[] : []),
+      ...away.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
+    ];
+    const more = (name: string): Record<string, number> => (typeof counts[name] === "number" ? { [name]: counts[name] + away.length } : {});
     return {
-      ...sync, counts: { ...counts, unreachable: { ...objectOf(counts["unreachable"]), ...HOSTS_DOWN } },
-      health: { ...health, scanner: { ...scanner, silent_s: SILENT_S }, notifier: { state: "down", since: sync["server_time"], sent_today: 0, limit: 0, mode: "normal" } },
+      ...sync, events, counts: { ...counts, ...more("unread"), ...more("rest"), ...more("notices"), unreachable: { ...objectOf(counts["unreachable"]), [HOST_DOWN]: away.length } },
+      health: {
+        ...health, scanner: { ...scanner, silent_s: SILENT_S }, notifier: { state: "down", since: sync["server_time"], sent_today: 0, limit: 0, mode: "normal" },
+        hosts: [...(Array.isArray(health["hosts"]) ? health["hosts"] as unknown[] : []), { host: HOST_DOWN, reachable: false, since: sync["server_time"], open_items: away.length, blocking_items: 0 }],
+      },
     };
   });
   const held = (): undefined => undefined;
@@ -2691,8 +2719,8 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   await setVisibility(page, "visible");
   await expect(line).toContainText("Scanner silent " + String(SILENT_S / 60) + " min", { timeout: LIVE_WAIT_MS });
   // The whole of each text is in the page, for a reader's software, though the screen cuts it.
-  await expect(line).toHaveText(/^Offline.* \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 Notifications down since \d\d:\d\d$/);
-  await expect(title).toHaveText(/^Inbox \d+ \u00B7 2 on clio \u00B7 3 on dev-host-a \u00B7 1 on dev-host-b \u00B7 4 on dev-host-c$/);
+  await expect(line).toHaveText(new RegExp("^Offline.* \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 " + HOST_DOWN + " unreachable (now|since \\d\\d:\\d\\d) \u00B7 Notifications down since \\d\\d:\\d\\d$"));
+  await expect(title).toHaveText(new RegExp("^Inbox \\d+ \u00B7 2 on " + HOST_DOWN + "$"));
   const long = await drawn();
 
   // And the shortest again: hera's own sync and stream.
@@ -2702,7 +2730,7 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   await setVisibility(page, "visible");
   await live(page);
   await expect(line).not.toContainText("Scanner silent");
-  await expect(title).not.toContainText("dev-host-b");
+  await expect(title).not.toContainText(HOST_DOWN);
   const states = await stood.all(), [first] = states;
   if (first === undefined) throw new Error("the list was not read");
   const said = "of " + JSON.stringify({ short, long, states });
