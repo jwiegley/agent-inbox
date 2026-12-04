@@ -923,10 +923,20 @@ test("aSecondTapWhereHeAnsweredAnswersNothingInsideTheSettleTimeAndTheRowNowTher
 //
 // Beside the list, from 700, the same end clears the pane and no list comes: what stands where he pressed is no
 // control, and a press of a mouse at rest there sends nothing.
+//
+// The second tap follows the first by 250 ms in webkit-phone and by 450 ms in chromium-phone. Chromium counts a
+// second tap at one point within its double-tap interval as a double click (measured on a blank page with the
+// suite's browsers: the click's `detail` is 2 at a gap of 250 ms and 1 at 400 and at 700; WebKit's is 1 always),
+// and the stillness takes no later click of a double click, whatever the time: there a tap 255 ms after the
+// refused one, 670 ms after the list came, sent nothing, and the next one answered. Chromium with a finger is the
+// stricter of the two by that count, and no rule of the stillness is changed for it (the lead's word of
+// 2026-12-04): the case taps past the interval there.
 test("aListThatComesByItselfAtAFormsEndTakesNoTapForTheRestTimeAndTheRowThereAfterIt", async ({ fresh }) => {
   test.setTimeout(240_000);
   const REST_MS = 600;
   const phone = test.info().project.name.includes("phone");
+  // From the first tap to the second: past the rest time's end in either engine, and in Chromium past its double-tap interval too.
+  const NEXT_TAP_MS = test.info().project.name.startsWith("chromium") ? 450 : REST_MS + 120 - (REST_MS - 190) - 60;
   await answerMenuInThePane();
   menuOf("form");
   let held = false;
@@ -1001,7 +1011,7 @@ test("aListThatComesByItselfAtAFormsEndTakesNoTapForTheRestTimeAndTheRowThereAft
     // In one column: a tap at the poll's first answer inside the rest time, and one after it.
     await page.waitForTimeout(REST_MS - 190);
     await page.touchscreen.tap(came.x, came.y);
-    await page.waitForTimeout(REST_MS + 120 - (REST_MS - 190) - 60);
+    await page.waitForTimeout(NEXT_TAP_MS);
     await page.touchscreen.tap(came.x, came.y);
     await page.waitForTimeout(2_000);
     const made = (await taps()).slice(1).map(([at, what]) => [Math.round(at - came.at), what] as const);
@@ -1068,6 +1078,13 @@ test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fres
 // from its coming (REST_MS of src/core/stream/stillness.ts, `byOther`), as it takes no click of a mouse at rest: a
 // tap on its answer some 400 ms after it began to move sends nothing, and one some 700 ms after answers it. A row
 // that his own answer brings up keeps its 300 ms (the case of the second tap, above).
+//
+// In chromium-phone the second tap comes no sooner than 400 ms after the first, some 800 ms after the row came up:
+// Chromium counts a second tap at one point within its double-tap interval as a double click (the click's `detail`
+// is 2 at a gap of 250 ms and 1 at 400 and at 700, measured on a blank page with the suite's browsers; WebKit's is
+// 1 always), and the stillness takes no later click of a double click, so that a tap at 700 ms, under 300 ms after
+// the refused one, sent nothing there. Chromium with a finger is the stricter by that count, and no rule of the
+// stillness is changed for it (the lead's word of 2026-12-04).
 test("aTapOnARowThatCameUpByAnotherHandsDoingIsHeldForTheRestTime", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger, and no pointer that rests on the list");
   test.setTimeout(240_000);
@@ -1147,7 +1164,8 @@ test("aTapOnARowThatCameUpByAnotherHandsDoingIsHeldForTheRestTime", async ({ fre
     expect(sent, "what the tap inside the rest time sent").toEqual([]);
     await expect(poll).toBeVisible();
     // And one 700 ms after it came up, past the rest time, answers the poll: the tap that was refused left nothing behind that a later one waits on.
-    await live(at + 700);
+    // In Chromium it is besides no sooner than 400 ms after the first, which its count would else make the second click of a double click.
+    await live(at + (info.project.name.startsWith("chromium") ? Math.max(700, (first?.[0] ?? 0) + 400) : 700));
     await tap();
     await expect(poll, "the poll, answered by the second tap").toHaveCount(0, { timeout: WRITE_WAIT_MS });
     await expect.poll(() => sent, { timeout: WRITE_WAIT_MS, message: "the answers sent: the poll's, once" }).toEqual([asked]);
