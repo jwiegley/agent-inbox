@@ -428,7 +428,12 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
     a remote that lists a row under a hera session's id, which the catalog's merge lays over hera's, takes no send (the
     whole-branch review's F7). Then the caller's own check of that row, `before`, where it gave one, is awaited, and a
     code that it returns is the send's refusal (`send`). A send to a remote's session before its supervised test says
-    that its outcome may be unconfirmed (`remote_unproven`, C11.4)."""
+    that its outcome may be unconfirmed (`remote_unproven`, C11.4).
+
+    A gap, named and not closed (the coordinator's ruling of 2026-12-04): the approved copy's send below is not
+    held to a Pi session's own record as the gateway's own way is (`_mid_call`), so a copy that is approved one
+    day must refuse a Pi session in the middle of a call itself before this route types into one; none is
+    approved today, and every such send goes by `_own_way`."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
@@ -501,7 +506,9 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
     for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a Pi
-    session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); the
+    session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); a
+    Pi session is in the middle of a call by its own record, read afresh here under the session's lock
+    (`working`; `_mid_call`), whatever agent-deck lists it as and whatever the reader last kept of it; the
     session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
     since the reply is known by its being another (`_own_poll`); the write is no longer wanted, or the kill switch
     or the breaker is set (`_baselined`). The baseline kept is marked `own_way`, with the Claude conversation that
@@ -539,7 +546,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         return _settle(ctx, send_id, attempt, "refused", _ONE_WRITER, ctx.clock.now())
     # The session's own record first: where the gateway reads it, the reply is known from it (`_own_poll`), by the
     # line that it ended with before the send. Else agent-deck's reading of the last response, as before.
-    recorded = await _record_lines(ctx, current)
+    read = await _record_read(ctx, current)
+    if current.tool == "pi" and _mid_call(read):
+        # A call with no result: a command at work, or one that pi-warden holds in its dialog, where the Enter
+        # after typed text would take the row that the dialog points at. Nothing of John's is typed into it.
+        log_event("conductor.mid_call", send=send_id, op=attempt.op)
+        return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
+    recorded = None if read is None else read[1]
     if recorded is None:
         said = await read_output(ctx.cfg, ctx.run, current, None)
         if said.outcome != "read":
@@ -766,9 +779,29 @@ def prompts_of(lines: list, tool: str | None, text: str) -> int:
 
 
 async def _record_lines(ctx: Context, session: Session) -> list | None:
-    """The lines of the end of the session's own record, read afresh as the gateway's answer to a session's
-    question reads it (`executors.native.read_now`): a Pi session's file, a Claude session's transcript; None for
-    a session of a tool that keeps none that the gateway reads, and where no line of it could be read."""
+    """The lines of the end of the session's own record, read afresh (`_record_read`); None for a session of a
+    tool that keeps none that the gateway reads, and where no line of it could be read."""
+    read = await _record_read(ctx, session)
+    return None if read is None else read[1]
+
+
+def _mid_call(read: "tuple[Reading, list] | None") -> bool:
+    """Whether a Pi session's record, as `_record_read` gave it, shows the session in the middle of a call: the
+    newest assistant message has a call with no result (`Reading.waiting`, `readers.wardenheld.Turn.waiting`),
+    or one of the session's own questions is pending by the record, which is a call with no result too. A call
+    that pi-warden held and the agent then asked about is none: it has its result, and the session is at its
+    prompt. A record that could not be read, and one whose state is not known, shows no call."""
+    if read is None:
+        return False
+    reading = read[0]
+    return bool(reading.waiting) or (reading.state == "pending" and not isinstance(reading.asked, WardenHeld))
+
+
+async def _record_read(ctx: Context, session: Session) -> "tuple[Reading, list] | None":
+    """The session's own record read afresh, as the gateway's answer to a session's question reads it
+    (`executors.native.read_now`): its reading and the lines of its end, of a Pi session's file or a Claude
+    session's transcript; None for a session of a tool that keeps none that the gateway reads, and where no line
+    of it could be read."""
     from agent_inbox.executors.native import read_now  # the executor of a session's own question
     if session.tool not in _RECORDED:
         return None
@@ -780,7 +813,7 @@ async def _record_lines(ctx: Context, session: Session) -> list | None:
     reading, lines = await read_now(ctx, session, destination)
     if not lines and reading.state == "unknown":
         return None
-    return lines
+    return reading, lines
 
 
 async def _prompts(ctx: Context, session: Session, text: str) -> int | None:
