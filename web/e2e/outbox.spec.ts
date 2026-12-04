@@ -164,9 +164,10 @@ test("aRoutineAnswerGivenOfflineGoesWhenHeraAnswers", async ({ page, profile, gu
   expect(given, "the tap's time").toBeGreaterThanOrEqual(from - CLOCK_SLACK_MS);
   expect(given, "the tap's time").toBeLessThanOrEqual(until + CLOCK_SLACK_MS);
   // Back on the stream the question has no row: John has answered it (J100), and its answer waits. The pass went on at
-  // his tap (J104): to the item that follows the question in the list, whose page is left by its Back; or, where the
-  // question stood last, as one does that the fleet asked once the list was drawn (what comes is placed at the list's
-  // end), to nothing, and the pane is empty already (J126). Which of the two is the fleet's timing, and no matter here.
+  // his tap (J104): to the item that follows the question in the list, the fleet's chat as a rule, whose page is left
+  // by its Back; or, where the question was the list's only row, the page having opened before hera had served the
+  // fleet's other rows, to nothing: the pane is empty, and is cleared to the list as after any last answer (J126).
+  // Which of the two is the fleet's timing, and no matter here.
   await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the page of the question he answered").toHaveCount(0);
   if (await page.getByTestId("item-back").or(page.getByTestId("chat-back")).count() > 0) await backToTheStream(page);
   await expect(page.getByTestId("stream")).toBeVisible();
