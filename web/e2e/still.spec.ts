@@ -666,3 +666,102 @@ test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fres
     settleMenu();
   }
 });
+
+// A tap on a row that another hand has just moved (the lead's ruling of 2026-12-04). On a phone no pointer rests on
+// the list, and a row of what was leaves by itself (John's word of that night: no Refresh, the list keeps itself):
+// dev-menu's question is answered at its terminal, its row goes, and the test's poll under it comes up by a row,
+// under no finger. It took a tap from the list's settle time on, 300 ms; it is held now for the rest time, 600 ms
+// from its coming (REST_MS of src/core/stream/stillness.ts, `byOther`), as it takes no click of a mouse at rest: a
+// tap on its answer some 400 ms after it began to move sends nothing, and one some 700 ms after answers it. A row
+// that his own answer brings up keeps its 300 ms (the case of the second tap, above).
+test("aTapOnARowThatCameUpByAnotherHandsDoingIsHeldForTheRestTime", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger, and no pointer that rests on the list");
+  test.setTimeout(240_000);
+  const REST_MS = 600;
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      const found = /\/v1\/items\/([^/]+)\/answer$/.exec(new URL(request.url()).pathname);
+      if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
+    });
+    await openStream(page);
+    const menu = question(page, "dev-menu");
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    // The test's poll comes while the list is shown, and so at its end, under dev-menu's row.
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Is a tap held on the row that comes up by itself?", ...KEEP_OR_NOT]);
+    scan();
+    const poll = rowOf(page, asked), answer = rowButton(poll, "answer:A");
+    await expect(answer).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const order = await page.locator('[data-testid="stream"] [data-testid="row"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item")));
+    expect(order.indexOf((await menu.getAttribute("data-item")) ?? ""), "dev-menu's row stands over the poll's").toBeLessThan(order.indexOf(asked));
+    // In the page: each press as it comes down, with its time and what stood under it; and the first frame in which the poll's row stands higher.
+    await page.evaluate(() => {
+      const kept: [number, string][] = [];
+      Reflect.set(window, "__heldTaps", kept);
+      window.addEventListener("pointerdown", (event) => {
+        const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button") ?? null, row = control?.closest('[data-testid="row"]') ?? null;
+        kept.push([performance.now(), (row?.getAttribute("data-item") ?? "no row") + " " + (control?.getAttribute("data-action") ?? "no control") + (control !== null && control.disabled ? " disabled" : "")]);
+      }, { capture: true });
+    });
+    const cameUp = page.evaluate((id) => new Promise<number | null>((done) => {
+      const row = (): Element | null => document.querySelector('[data-testid="row"][data-item="' + id + '"]');
+      const stood = row()?.getBoundingClientRect().top ?? 0, began = performance.now();
+      const read = (): void => {
+        const top = row()?.getBoundingClientRect().top;
+        if (top !== undefined && top < stood - 1) done(performance.now());
+        else if (performance.now() - began > 90_000) done(null);
+        else requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }), asked);
+    // hera takes dev-menu's question: answered at its terminal. Its row goes by itself, and the poll's comes up.
+    await answerMenuInThePane();
+    const at = await cameUp;
+    if (at === null) throw new Error("the poll's row had not come up 90 s after dev-menu's question was answered at its terminal");
+    const tap = async (): Promise<void> => {
+      const box = await answer.boundingBox();
+      if (box === null) throw new Error("the poll's first answer has no box");
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    // The first frame, at or after the page's time `from`, in which the poll's answer is drawn live: its time in the page.
+    const live = (from: number): Promise<number> => page.evaluate(([id, when]) => new Promise<number>((done) => {
+      const read = (): void => {
+        const button = document.querySelector('[data-testid="row"][data-item="' + String(id) + '"] [data-action="answer:A"]');
+        const now = performance.now();
+        if (button instanceof HTMLButtonElement && !button.disabled && now >= Number(when)) done(now);
+        else requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }), [asked, from] as const);
+    // The row's settle time is over when its answer is drawn live again, and that is drawn when the time is over, by the screen's own timer: not
+    // seconds later, at the next drawing something else asks for (the timer was once set as the drawing was committed, from a reading taken then,
+    // and a row whose time a second drawing had begun anew stood held until hera's next word).
+    expect((await live(at)) - at, "ms from the row's coming up to its answer drawn live").toBeLessThan(LIST_SETTLE_MS + 700);
+    // A tap 400 ms after the row came up: past the settle time, and inside the rest time.
+    await live(at + 400);
+    await tap();
+    const taps = async (): Promise<(readonly [number, string])[]> => (await page.evaluate(() => Reflect.get(window, "__heldTaps") as [number, string][])).map(([when, what]) => [Math.round(when - at), what] as const);
+    const first = (await taps())[0];
+    test.skip(first === undefined || first[0] >= REST_MS - 40, "the first tap came down " + String(first?.[0]) + " ms after the row came up, too late to fall inside the rest time: the machine's load, and nothing of the page's");
+    // That tap, on an answer drawn live, is not taken: the row was moved by another hand less than the rest time ago.
+    await page.waitForTimeout(150);
+    expect(sent, "what the tap inside the rest time sent").toEqual([]);
+    await expect(poll).toBeVisible();
+    // And one 700 ms after it came up, past the rest time, answers the poll: the tap that was refused left nothing behind that a later one waits on.
+    await live(at + 700);
+    await tap();
+    await expect(poll, "the poll, answered by the second tap").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await expect.poll(() => sent, { timeout: WRITE_WAIT_MS, message: "the answers sent: the poll's, once" }).toEqual([asked]);
+    const both = await taps();
+    expect(both.map(([, what]) => what), "what the two taps landed on: the poll's answer, drawn live, both times").toEqual([asked + " answer:A", asked + " answer:A"]);
+    expect(both[1]?.[0] ?? 0, "ms from the row's coming up to the tap that answered").toBeGreaterThanOrEqual(REST_MS);
+    test.info().annotations.push({ type: "taps", description: JSON.stringify(both) });
+  } finally {
+    settleMenu();
+  }
+});

@@ -23,6 +23,9 @@ import { listable } from "../../support/session";
 
 const LA = "America/Los_Angeles";
 
+// A row as a drawing tells the stillness of it.
+type PlacedRowOf = { id: string; place: number; moves: number; writes: readonly string[]; blocks: string };
+
 // The sample is taken as a row of the Inbox (support/session.ts's `listable`): three of stream-basic's samples are no
 // rows as they are served, since J123 and J125 (John's words of 2026-12-03), and the cases here hold another rule.
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -607,11 +610,11 @@ describe("the list's stillness after its own rows move (U13)", () => {
     list.pass(LIST_SETTLE_MS);
     list.draw();
     // No pointer was ever seen, and the rows have stood their settle time and not their rest time: a click by a pointer is taken by no row, and the finger's by its own.
-    list.still.touched(POLL, 40, 300);
+    list.still.touched(POLL, 40, 300, list.now);
     expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK), list.takes(POLL, { by: "button", clicks: 2 })]).toEqual([true, false, false]);
     // Down again at the very point, on the row that stands there now: John's own answer took the first row, and the second came up under the finger's place.
     list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
-    list.still.touched(SECOND, 40, 300);
+    list.still.touched(SECOND, 40, 300, list.now);
     expect([list.waiting(SECOND), list.takes(SECOND, CLICK)]).toEqual([true, false]);
     list.pass(LIST_SETTLE_MS - 1);
     expect(list.takes(SECOND, CLICK)).toBe(false);
@@ -623,12 +626,12 @@ describe("the list's stillness after its own rows move (U13)", () => {
     list.pass(LIST_SETTLE_MS);
     expect(list.takes(SECOND, CLICK)).toBe(false);
     // A finger that comes down on no row, and one on a row that is not drawn, moves onto none.
-    list.still.touched(null, 40, 300);
-    list.still.touched("qna:000000000000", 40, 300);
+    list.still.touched(null, 40, 300, list.now);
+    list.still.touched("qna:000000000000", 40, 300, list.now);
     expect([POLL, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false]);
     // A row's changed version withholds a tap as it withholds every press.
     list.update([{ ...first, rev: first.rev + 1, display_digest: "c".repeat(64) }, second, third]);
-    list.still.touched(POLL, 40, 300);
+    list.still.touched(POLL, 40, 300, list.now);
     expect(list.takes(POLL, CLICK)).toBe(false);
     list.pass(CHANGED_SETTLE_MS);
     expect(list.takes(POLL, CLICK)).toBe(true);
@@ -648,7 +651,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
       return list;
     };
     const tap = (list: List, id: string): boolean => {
-      list.still.touched(id, 40, 300);
+      list.still.touched(id, 40, 300, list.now);
       return list.takes(id, CLICK);
     };
     for (const ms of [100, LIST_SETTLE_MS, 384, 500, REST_MS - 1]) {
@@ -740,6 +743,61 @@ describe("the list's stillness after its own rows move (U13)", () => {
     more.swept();
     more.note([row("a", 0), row("b", 1), row("d", 2)], at, 3);
     expect([more.waiting("a", at), more.waiting("b", at)]).toEqual([true, true]);
+  });
+
+  // The lead's ruling of 2026-12-04, for what the rule's own browser case read on a phone: a row of what was left by itself above a row, the
+  // row came up 91 px under no finger, and took a tap from the settle time's end, 300 ms. A row that another hand has just moved takes no tap
+  // for the rest time, 600 ms, as it takes no click of a pointer at rest; a row his own answer brought up keeps 300 ms, tap or click (J139).
+  it("aTapOnARowThatAnotherHandHasJustMovedIsHeldForTheRestTimeAndOneHisOwnAnswerBroughtUpForTheSettleTime", () => {
+    // The first row is gone, by `local` his own answer or by none another hand's; `ms` later a finger comes down on the row that came up.
+    const tapped = (local: LocalState, ms: number): { list: List; taken: boolean } => {
+      const list = settled([first, second, third]);
+      list.update(local === NO_MARKS ? [second, third] : [first, second, third], local);
+      list.pass(ms);
+      list.still.touched(SECOND, 40, 300, list.now);
+      return { list, taken: list.takes(SECOND, CLICK) };
+    };
+    const others = NO_MARKS, his: LocalState = { ...NO_MARKS, sending: new Set([POLL]) };
+    // Another hand's: nothing at 100, 300, 400 or 599 ms; taken at 600, 700 and 1,000 ms.
+    expect([100, LIST_SETTLE_MS, 400, REST_MS - 1, REST_MS, 700, 1_000].map((ms) => tapped(others, ms).taken)).toEqual([false, false, false, false, true, true, true]);
+    // His own answer's: nothing inside the settle time, and the row that came up from it on, as it was.
+    expect([100, LIST_SETTLE_MS - 1, LIST_SETTLE_MS, 400, 700].map((ms) => tapped(his, ms).taken)).toEqual([false, false, true, true, true]);
+    // A tap refused past the settle time is said, and counted; inside it the buttons are drawn waiting and nothing is said, as ever.
+    expect([tapped(others, 100).list.still.refused.get(), tapped(others, 400).list.still.refused.get(), tapped(others, 700).list.still.refused.get()]).toEqual([0, 1, 0]);
+    // And no tap is taken for that until the time has passed: a second tap 50 ms after the refused one is refused too, where a mouse's next press
+    // would be taken as his answer to what the screen said.
+    const twice = tapped(others, 400).list;
+    twice.pass(50);
+    twice.still.touched(SECOND, 40, 300, twice.now);
+    expect([twice.takes(SECOND, CLICK), twice.still.refused.get()]).toEqual([false, 2]);
+    twice.pass(150);
+    twice.still.touched(SECOND, 40, 300, twice.now);
+    expect(twice.takes(SECOND, CLICK)).toBe(true);
+    // A mouse on the same row is as it was: at rest it is refused for the rest time, and its next press taken; moved over the row, it is taken from the settle time's end.
+    const mouse = settled([first, second, third]);
+    mouse.update([second, third]);
+    mouse.pass(400);
+    expect([mouse.takes(SECOND, CLICK), mouse.takes(SECOND, CLICK)]).toEqual([false, true]);
+    const moved = settled([first, second, third]);
+    moved.update([second, third]);
+    moved.pass(400);
+    moved.hover(SECOND);
+    expect(moved.takes(SECOND, CLICK)).toBe(true);
+    // A list he opens is no row another hand moved: a tap on a row of its first drawing is taken from the settle time's end.
+    const opened = new List();
+    opened.update([first, second, third]);
+    opened.pass(LIST_SETTLE_MS);
+    opened.still.touched(SECOND, 40, 300, opened.now);
+    expect(opened.takes(SECOND, CLICK)).toBe(true);
+    // A row whose answers came into it where it stood, by no press of his, is held the same way against a tap.
+    const grew = new RowStillness();
+    const drawn = (writes: readonly string[]): PlacedRowOf => ({ id: "a", place: 0, moves: 0, writes, blocks: "b" });
+    grew.note([drawn(["open"])], T0, 1);
+    grew.note([drawn(["open", "answer:A"])], T0 + 5_000, 1);
+    grew.touched("a", 40, 300, T0 + 5_400);
+    expect(grew.takes("a", CLICK, T0 + 5_400)).toBe(false);
+    grew.touched("a", 40, 300, T0 + 5_600);
+    expect(grew.takes("a", CLICK, T0 + 5_600)).toBe(true);
   });
 
   it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {

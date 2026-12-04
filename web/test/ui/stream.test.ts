@@ -1799,8 +1799,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // And the screen notes at what height a pointer rests on the list (`aimed`), for the rows of what was that may leave by themselves.
     expect(text).toContain("const seen = (event: PointerEvent): void => {\n    aimed(event);\n    writes.still.pointer(rowUnder(event), event.clientX, event.clientY);\n  };");
     // A mouse that comes down is seen where it is; a finger or a pen that comes down on a row has moved onto it (J82; stillness.ts's touched, held by stillness.test.ts),
-    // so that a tap on an option button is held by the row's wait alone.
-    expect(text).toMatch(/stream\.touched\(now\(\)\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else \{\n\s+aimed\(event\);\n\s+writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY\);\n\s+\}/);
+    // so that a tap on an option button is held by the row's wait alone. It is told when, too: on a row that another hand has just moved the tap is
+    // held for the rest time, as a resting mouse's click is (the lead's ruling of 2026-12-04; J139 keeps 300 ms for the row his own answer brought up).
+    expect(text).toMatch(/stream\.touched\(now\(\)\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else \{\n\s+aimed\(event\);\n\s+writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY, now\(\)\);\n\s+\}/);
     // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
     // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
     // line, and the screen asks hera for no chat and no tag itself.
