@@ -971,6 +971,32 @@ def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(rearm)
 
 
+@command("dev-fleet goal-draft", "open a fresh goal draft of dev-goal's, a fixture Pi session stopped in "
+                                 "pi-goal-x's dialog, which the development gateway reads and answers itself, or "
+                                 "with --end take the session away",
+         (("--tweak",), {"action": "store_true", "help": "a draft that changes the running goal"}),
+         (("--sisyphus",), {"action": "store_true", "help": "a sisyphus goal's draft, with its own header"}),
+         (("--end",), {"action": "store_true", "help": "take dev-goal away whole: its pane, its row and its record"}))
+def dev_fleet_goal_draft(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh draft on the fixture fleet's goal-draft session, dev-goal (`devfleet.fleet.goal_draft`): a new
+    goal's, with `--tweak` one that changes the running goal, with `--sisyphus` a sisyphus goal's; the session is
+    started where the fleet has none. Print `dev-goal: a goal draft waits for confirmation` and return 0. With
+    `--end`, take the session away (`devfleet.fleet.end_goal_draft`), print `dev-goal: ended` and return 0. More
+    than one flag is refused, `dev-fleet goal-draft takes one of --tweak, --sisyphus and --end`, before anything
+    is written; that and every refusal of the fleet's is said on stderr with a return of 1."""
+    def act() -> int:
+        if args.tweak + args.sisyphus + args.end > 1:
+            raise fleet.FleetError("dev-fleet goal-draft takes one of --tweak, --sisyphus and --end")
+        if args.end:
+            fleet.end_goal_draft(cfg)
+            print(f"{fleet.GOAL_DRAFT.title}: ended")
+            return 0
+        fleet.goal_draft(cfg, mode="tweak" if args.tweak else "sisyphus" if args.sisyphus else None)
+        print(f"{fleet.GOAL_DRAFT.title}: a goal draft waits for confirmation")
+        return 0
+    return _dev_fleet(act)
+
+
 @command("dev-fleet own-call", "open a fresh question of dev-approve's, a fixture session whose own call the "
                                "development gateway reads and answers itself, or with --end take the session away",
          (("--protected",), {"action": "store_true", "help": "the form whose question names a protected act, which "
