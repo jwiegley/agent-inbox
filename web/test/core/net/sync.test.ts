@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
+import { HerasClock } from "../../../src/core/net/herasClock";
 import { AUDIT_PAGE_GAP_MS, SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
@@ -2635,5 +2636,99 @@ describe("the delays (C2.4)", () => {
     s.end();
     await settle();
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 4_000 });
+  });
+});
+
+// hera's clock, which the engine measures (src/core/net/herasClock.ts; the lead's word of 2026-12-04): at each sync page that reaches hera's head,
+// from the device's clock as the page was asked for and as it arrived and hera's `server_time` on it; before the page is reported, so that what
+// hears the report compares that page's own times by it. The device's clock here is the engine's own `now`, which the test sets: hera answers
+// `tripMs` after she is asked.
+describe("the engine measures hera's clock at each page that reaches her head", () => {
+  // A time of hera's that a test puts on the device's clock: a hold's end by her clock.
+  const DUE = T0 + 5_000;
+  // The device's clock: `ms` it reads now, which hera's answer to a sync finds `tripMs` later.
+  let device: { ms: number; tripMs: number };
+  // hera's answer to each sync in turn, the last for every sync after it, each arriving `tripMs` after it was asked for.
+  function served(...answers: Answer[]): void {
+    const next = inTurn(...answers);
+    f.on("GET", "/v1/sync", () => {
+      device.ms += device.tripMs;
+      return next();
+    });
+  }
+  // An engine whose clock reads `aheadMs` more than hera's T0, with `over` in place of its other parts.
+  function engineAhead(aheadMs: number, tripMs: number, over: Partial<SyncDeps> = {}): SyncEngine {
+    device = { ms: T0 + aheadMs, tripMs };
+    return makeEngine({ now: () => device.ms, ...over });
+  }
+  const HERA_T0 = "2026-11-07T22:20:05.000Z";
+
+  it("aHeadPageMeasuresTheDeviceAheadOrBehindByWhatItShowsForCertain", async () => {
+    // Ahead: asked at T0 + 8000 and answered at T0 + 8300 by the device, with hera's clock at T0. Ahead by 8000 for certain.
+    engineAhead(8_000, 300);
+    expect(engine.clock.onDevice(DUE), "before any sync").toBe(DUE);
+    served(page({ next: 4, head: 4, serverTime: HERA_T0 }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, engine.clock.onDevice(DUE)]).toEqual(["live", DUE + 8_000]);
+    // Behind: asked at T0 - 8000 and answered at T0 - 7700. Behind by 7700 for certain.
+    await setUp();
+    engineAhead(-8_000, 300);
+    served(page({ next: 4, head: 4, serverTime: HERA_T0 }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.clock.onDevice(DUE)).toBe(DUE - 7_700);
+    // A clock that is right: hera's time lies between the asking and the arrival, and nothing is moved, however slow the page.
+    await setUp();
+    engineAhead(-1_500, 4_000);
+    served(page({ next: 4, head: 4, serverTime: HERA_T0 }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.clock.onDevice(DUE)).toBe(DUE);
+  });
+
+  it("measuresBeforeThePageIsReportedAndOnlyAtAPageThatReachesHead", async () => {
+    // What the report's hearer reads of hera's time as each change comes.
+    const heard: [string | null, number][] = [];
+    engineAhead(8_000, 100, { onChange: (change) => { heard.push([change.serverTime, engine.clock.onDevice(DUE)]); } });
+    // Two pages: the first is short of head, and measures nothing, whatever its `server_time`; the second reaches it.
+    served(page({ next: 1, head: 2, serverTime: "2026-11-07T22:19:05.000Z" }), page({ next: 2, head: 2, serverTime: "2026-11-07T22:20:05.100Z" }));
+    engine.setVisible(true);
+    await settle();
+    // The second page was asked for at T0 + 8100 and came at T0 + 8200 with hera at T0 + 100: ahead by 8000 to 8100.
+    expect(heard.slice(0, 2)).toEqual([[null, DUE], ["2026-11-07T22:20:05.100Z", DUE + 8_000]]);
+  });
+
+  it("measuresAgainAtEachLaterHeadPageAndKeepsOneClockForItsOwner", async () => {
+    // The owner's clock, handed in: the engine measures into it, and keeps no other.
+    const owners = new HerasClock();
+    engineAhead(8_000, 20, { clock: owners });
+    expect(engine.clock).toBe(owners);
+    served(page({ next: 4, head: 4, serverTime: HERA_T0 }));
+    engine.setVisible(true);
+    await settle();
+    expect(owners.onDevice(DUE)).toBe(DUE + 8_000);
+    // Hidden and shown again, with the device's clock set right meanwhile: the next head page excludes what was held, and takes its place.
+    engine.setVisible(false);
+    await settle();
+    device.ms = T0 + 60_000;
+    served(page({ next: 4, head: 4, serverTime: "2026-11-07T22:21:05.010Z" }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, owners.onDevice(DUE)]).toEqual(["live", DUE]);
+    // An engine given none keeps one of its own.
+    await setUp();
+    expect(engine.clock).toBeInstanceOf(HerasClock);
+    expect(makeEngine().clock).not.toBe(owners);
+  });
+
+  // hera refuses the sync of a device more than a minute off (C4.3): no page comes, nothing is measured, and the connection says the clock differs,
+  // as before the page measured anything.
+  it("aSyncRefusedForTheClockMeasuresNothing", async () => {
+    engineAhead(90_000, 20);
+    served(STALE);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.connection.get().clockOff, engine.clock.onDevice(DUE)]).toEqual([true, DUE]);
   });
 });

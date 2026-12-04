@@ -83,6 +83,7 @@ import { KeyStore, fingerprint } from "../crypto/key";
 import type { ActiveKey } from "../crypto/key";
 import { GatewayClient } from "../net/client";
 import type { Identity } from "../net/client";
+import { HerasClock } from "../net/herasClock";
 import { SyncEngine } from "../net/sync";
 import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
@@ -777,9 +778,13 @@ export class InboxApp {
     // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway, on
     // what the engine brings and on what the session reads itself.
     const checkDigests = (): boolean => this.health.get()?.gateway?.env === "dev";
+    // hera's clock against the device's (net/herasClock.ts): this pairing's engine measures it at each sync that reaches her head, and the session,
+    // which is made first, reads her times through it where it compares them with the device's now.
+    const clock = new HerasClock();
     const session: InboxSession = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks,
       channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, sleep: this.#fn.sleep, setTimeout: this.#fn.setTimeout,
-      clearTimeout: this.#fn.clearTimeout, onFault: sessionFault, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch });
+      clearTimeout: this.#fn.clearTimeout, onFault: sessionFault, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch,
+      onDevice: (herasMs) => clock.onDevice(herasMs) });
     await session.start(kept ?? NO_CACHE);
     // The device's checks for this pairing, over the store `audit` and the
     // app's journal, which this pairing's client writes. It is started
@@ -818,6 +823,7 @@ export class InboxApp {
       lastSyncedMs: kept?.syncedAt ?? null,
       at,
       now: this.#fn.now,
+      clock,
       sleep: this.#fn.sleep,
       setTimeout: this.#fn.setTimeout,
       clearTimeout: this.#fn.clearTimeout,

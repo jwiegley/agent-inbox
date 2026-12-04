@@ -46,6 +46,7 @@ import { AFTER_HOLD_MS, offersUndoOfHold, stripLine, withoutUndo } from "../../.
 import type { Strip, StripTone } from "../../../src/core/item/strip";
 import * as L from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
+import { HerasClock } from "../../../src/core/net/herasClock";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { openDb, requested } from "../../../src/core/store/db";
 import { Outbox } from "../../../src/core/store/outbox";
@@ -2941,5 +2942,169 @@ describe("the answer flow: a tap made while the page is on its way to hera", () 
     w.arrive(true);
     expect(await answering).toEqual({ type: "refused", line: "This device was revoked." });
     expect([sending(w), w.f.requests]).toEqual([[], []]);
+  });
+});
+
+// A device whose clock is off hera's (the lead's word of 2026-12-04; src/core/net/herasClock.ts). hera stamps a hold's end, `due_at`, and a sync's
+// `server_time` with her clock, and the flow compares both with the device's: on a device 8 s ahead the Undo of a 5 s hold went at once, on one 20 s
+// ahead the line was gone before the outcome came, and on one behind the Undo was offered after hera had let the hold go. The flow now reads each
+// such time through the engine's measure of the two clocks (FlowDeps' `onDevice`), and everything after that reading is the device's own
+// arithmetic. In each world here hera's clock reads T0 at the start and the device's reads `aheadMs` more, as one sync page measured before
+// anything was pressed; hera's hold is of 3 s, due at T0 + 3000 by her clock.
+describe("a hold on a device whose clock is off hera's", () => {
+  const HERAS_DUE = "2026-11-07T22:20:08.000Z";
+  // The world of a device whose clock is `aheadMs` ahead of hera's, measured so; negative for one that is behind.
+  async function skewed(aheadMs: number, over: Partial<FlowDeps> = {}): Promise<World> {
+    const heras = new HerasClock();
+    heras.measured(T0 + aheadMs, T0 + aheadMs, T0);
+    return world({ onDevice: (herasMs) => heras.onDevice(herasMs), ...over }, T0 + aheadMs);
+  }
+  // hera's clock in the world `w`, whose device is `aheadMs` ahead, `seconds` after the test began, as the wire carries it.
+  const herasTime = (seconds: number): string => formatWireTime(T0 + seconds * 1000);
+  const SKEWS = [8_000, 20_000, -8_000, 59_000, -59_000, 0];
+
+  it("theUndoIsOfferedForTheHoldsLengthAndTheLineStandsUntilTheOutcome", async () => {
+    for (const aheadMs of SKEWS) {
+      const w = await skewed(aheadMs), began = w.clock.now();
+      w.f.on("POST", ANSWER, accepted(H));
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), String(aheadMs)).toEqual({ type: "held", holdId: H });
+      // The strip's Undo ends at hera's `due_at` as the device's clock will read it: 3 s from the press, whatever the device's clock says of the day.
+      const due = began + 3000;
+      expect(w.flow.strip.get(), String(aheadMs)).toEqual({ text: POLL_LINE, undoable: true, tone: "neutral", target: POLL, untilMs: due, holdId: H });
+      await w.clock.advance(2999); w.flow.tick(w.clock.now());
+      expect([w.flow.strip.get()?.undoable, offersUndoOfHold(w.flow.strip.get(), H)], aheadMs + ", a millisecond before the hold's end").toEqual([true, true]);
+      await w.clock.advance(1); w.flow.tick(w.clock.now());
+      // At the hold's end the Undo goes and the line stays for the outcome, AFTER_HOLD_MS at the most.
+      const kept = { text: withoutUndo(POLL_LINE), undoable: false, tone: "neutral", target: POLL, untilMs: due + AFTER_HOLD_MS, holdId: null };
+      expect([w.flow.strip.get(), sending(w)], String(aheadMs)).toEqual([kept, [POLL]]);
+      expect([await w.flow.undo(), w.f.requests.length], aheadMs + ": nothing is asked of hera past her hold").toEqual([{ type: "nothing" }, 1]);
+      // hera's outcome is some seconds in coming, and the line is there for all of them.
+      await w.clock.advance(6000); w.flow.tick(w.clock.now());
+      expect(w.flow.strip.get(), aheadMs + ", 6 s after the hold").toEqual(kept);
+      w.flow.itemsChanged([settled(POLL, String(bodyOf(w.f, 0).answer_id), "recorded", RECORDED)], herasTime(9));
+      expect([w.flow.strip.get()?.text, w.flow.strip.get()?.tone, sending(w)], String(aheadMs)).toEqual([RECORDED, "success", []]);
+    }
+  });
+
+  it("anUndoInsideHerHoldIsSentAndOnePastItIsNot", async () => {
+    for (const aheadMs of SKEWS) {
+      // Two seconds into her hold of three: the DELETE goes, and she undoes it.
+      const w = await skewed(aheadMs);
+      w.f.on("POST", ANSWER, accepted(H));
+      w.f.on("DELETE", holdOf(H), cancelled(H));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      await w.clock.advance(2000); w.flow.tick(w.clock.now());
+      expect([await w.flow.undo(), deletes(w.f), sending(w)], String(aheadMs)).toEqual([{ type: "undone" }, [holdOf(H)], []]);
+      // Three seconds in, with no tick between: the write is out of its window by the device's clock too, and no DELETE is sent that hera would refuse.
+      const late = await skewed(aheadMs);
+      late.f.on("POST", ANSWER, accepted(H));
+      late.f.on("DELETE", holdOf(H), cancelled(H));
+      await late.flow.answer(show(sample(POLL)), "1", null, "screen");
+      await late.clock.advance(3000);
+      expect([await late.flow.undo(), deletes(late.f)], String(aheadMs)).toEqual([{ type: "nothing" }, []]);
+    }
+  });
+
+  // What the measure mends, on the flow as it was: one that is given none takes hera's times as the device's own.
+  it("aFlowGivenNoMeasureTimesTheHoldByTheDevicesClockAsBefore", async () => {
+    // 20 s ahead: her hold's end is 17 s past when the 202 arrives. The first tick takes the Undo, and the second the line, with the answer still on its way.
+    const ahead = await world({}, T0 + 20_000);
+    ahead.f.on("POST", ANSWER, accepted(H));
+    await ahead.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(ahead.flow.strip.get()?.untilMs).toBe(T0 + 3000);
+    ahead.flow.tick(ahead.clock.now());
+    expect(ahead.flow.strip.get()?.undoable).toBe(false);
+    ahead.flow.tick(ahead.clock.now());
+    expect([ahead.flow.strip.get(), sending(ahead)]).toEqual([null, [POLL]]);
+    // 8 s behind: the Undo is offered for 11 s, eight of them after hera let the hold go.
+    const behind = await world({}, T0 - 8_000);
+    behind.f.on("POST", ANSWER, accepted(H));
+    await behind.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await behind.clock.advance(10_999); behind.flow.tick(behind.clock.now());
+    expect([behind.flow.strip.get()?.undoable, offersUndoOfHold(behind.flow.strip.get(), H)]).toEqual([true, true]);
+  });
+
+  // A hold that the flow learns of from a sync or a frame, and not from its own 202, ends by hera's clock as well: one reported while the call was
+  // out, by the hold's frame and the item's (`heldBeforeReply`), and one that the item names after the call was lost (`learn`).
+  it("aHoldLearnedFromAFrameOrAnItemEndsByHerClockToo", async () => {
+    const held = (w: World, answerId: string): Item => withAnswer(sample(YESNO, { stream: null, state: "held" }), heldReceipt(POLL_LINE), answerId,
+      { hold_id: H, due_at: HERAS_DUE });
+    for (const aheadMs of [8_000, -8_000]) {
+      for (const [seconds, undone] of [[2, true], [3, false]] as const) {
+        const label = aheadMs + ", " + seconds + " s into her hold";
+        // Reported while the call was out.
+        const w = await skewed(aheadMs);
+        const posted = gate(w.f, "POST", answerOf(YESNO), { fail: true });
+        w.f.on("DELETE", holdOf(H), cancelled(H, YESNO));
+        const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+        await arrived(w.f, 1);
+        w.flow.holdsChanged([hold(w, H, YESNO, "held", { due_at: HERAS_DUE })], null);
+        w.flow.itemsChanged([held(w, firstAnswerId(w.f))], null);
+        posted.open();
+        expect(await answering, label).toEqual({ type: "uncertain", line: UNCERTAIN });
+        await settle();
+        await w.clock.advance(seconds * 1000);
+        expect([await w.flow.undo(), deletes(w.f)], label).toEqual(undone ? [{ type: "undone" }, [holdOf(H)]] : [{ type: "nothing" }, []]);
+        // Named by the item after the call was lost.
+        const k = await skewed(aheadMs);
+        k.f.on("POST", answerOf(YESNO), { fail: true });
+        k.f.on("DELETE", holdOf(H), cancelled(H, YESNO));
+        expect(await k.flow.answer(show(sample(YESNO)), "1", null, "screen"), label).toEqual({ type: "uncertain", line: UNCERTAIN });
+        k.flow.itemsChanged([held(k, firstAnswerId(k.f))], null);
+        await settle();
+        await k.clock.advance(seconds * 1000);
+        expect([await k.flow.undo(), deletes(k.f)], label).toEqual(undone ? [{ type: "undone" }, [holdOf(H)]] : [{ type: "nothing" }, []]);
+      }
+    }
+  });
+
+  // The minute after which a sync that shows an item without its answer says hera never took it (LOST_BOUND_MS) is counted from the request's
+  // start, the device's clock, to hera's `server_time`. On a device 50 s behind, hera's clock 10 s after the request read as a minute after it,
+  // and an answer she was still taking was let go as lost; on one 50 s ahead it was kept for 110 s.
+  it("theMinuteBeforeALostAnswerIsLetGoIsAMinuteOfHerasOnADeviceBehindOrAhead", async () => {
+    for (const aheadMs of [-50_000, 50_000, 8_000, 0]) {
+      const w = await skewed(aheadMs);
+      w.f.on("POST", answerOf(YESNO), { fail: true });
+      expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen"), String(aheadMs)).toEqual({ type: "uncertain", line: UNCERTAIN });
+      for (const seconds of [0, 10, 59, 59.999]) {
+        w.flow.itemsChanged([sample(YESNO)], herasTime(seconds));
+        expect(sending(w), aheadMs + ": a sync that hera served " + seconds + " s on keeps it").toEqual([YESNO]);
+      }
+      w.flow.itemsChanged([sample(YESNO)], herasTime(60));
+      expect([sending(w), w.flow.strip.get()?.text], String(aheadMs)).toEqual([[], L.riskyOutbox]);
+    }
+    // As it was, with no measure: 50 s behind, a sync that hera served 10 s on lets the answer go.
+    const before = await world({}, T0 - 50_000);
+    before.f.on("POST", answerOf(YESNO), { fail: true });
+    await before.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    before.flow.itemsChanged([sample(YESNO)], herasTime(10));
+    expect(sending(before)).toEqual([]);
+  });
+
+  // And so for a write that is no answer, which a sync's time alone lets go (`holdsChanged`): a Mark read that was undone before its 202 and whose
+  // request was then lost, so that its Undo waits for a sync to say what became of it.
+  it("theMinuteBeforeALostMarkReadIsLetGoIsAMinuteOfHerasToo", async () => {
+    for (const aheadMs of [-50_000, 50_000]) {
+      const w = await skewed(aheadMs);
+      const posted = gate(w.f, "POST", "/v1/items/" + YESNO + "/read", { fail: true });
+      const writing = w.flow.write({ type: "read" }, show(sample(YESNO)));
+      await arrived(w.f, 1);
+      await w.flow.undo();
+      posted.open();
+      expect((await writing).type, String(aheadMs)).toBe("uncertain");
+      expect(sending(w), String(aheadMs)).toEqual([YESNO]);
+      w.flow.holdsChanged([], herasTime(59));
+      expect(sending(w), aheadMs + ": a sync that hera served 59 s on keeps it").toEqual([YESNO]);
+      w.flow.holdsChanged([], herasTime(60));
+      expect(sending(w), String(aheadMs)).toEqual([]);
+    }
+  });
+
+  // A measured difference beyond the signature's window is never applied (herasClock.ts): the flow then times the hold as a flow with no measure does.
+  it("aDifferenceBeyondTheSignaturesWindowChangesNothing", async () => {
+    const w = await skewed(90_000);
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(w.flow.strip.get()?.untilMs).toBe(T0 + 3000);
   });
 });
