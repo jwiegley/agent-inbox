@@ -1277,6 +1277,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             item = _reading_newest(self.ctx.db, item, messages)
         if _turn_of(self.ctx.db, item["id"]) == "agent":  # a send of the direct route's waits for its reply (C3.4)
             item = {**item, "chat": {**item["chat"], "turn": "agent"}}
+        item = _fold_kept(self.ctx.db, stored, item, messages)
         merged = merge(stored, item)
         if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
             merged = self._entering(merged, snap, *_newest_said(item, messages))
@@ -1421,6 +1422,45 @@ def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str
         if not holds_message(db, newest):
             return chat
     return _with_reply(chat, message, chat["chat"]["turn"], bring_back=False)
+
+
+def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages: list[tuple[str, dict]]) -> dict:
+    """`chat`, a discussion's chat as it is shaped again with `messages`, keeping the fold of the prose question
+    that the scanner paged and the engine folded into the stored chat, `stored` (`_with_prose`, `_asking_at`): the
+    page's location, the kind `question` and the page's key in `native`, as a copy. The shaper reads the discussion
+    store alone and knows no page, so a chat stored as it shaped it lost the fold at the next change of a row, a
+    turn or the session's listing; rule 11 then read a page's yes or no as a discussion's turn, which asks nothing,
+    and the question left the Inbox while its page still stood, and rule 3 could no longer tell when it left the
+    pane (C1.8; the coordinator's ruling of 2026-12-04).
+
+    The fold is kept for as long as the page's message is the chat's newest: the store's newest agent message is
+    one stored for the page's key (`prose:<key>`, or `prose:<key>:<n>` for a later asking), or is the direct
+    route's reply that the page was matched to (`_asks_again`), which is the newest still, since any reply after it
+    cleared the kind when it was stored (`executors.conductor._with_reply`). It is let go, `chat` returned as it
+    is, when anything stands after that message: an agent's message or one of John's among `messages`, the
+    shaping's own, or a message of John's that the store holds, his reply by either route; and when the page was
+    withdrawn, the stored chat closed `Answered at the terminal` by rule 3. So `_with_reply` goes on clearing the
+    kind for a reply, and a shaping with no reply and no newer message clears nothing."""
+    native = None if stored is None else stored["native"]
+    if native is None or native.get("kind") != "question" or chat["native"].get("kind") is not None:
+        return chat
+    if (stored["reason"] or {}).get("code") == "answered_in_pane":
+        return chat
+    newest = newest_message(db, chat["id"], "agent")
+    key = native.get("dedupe_key")
+    if newest is None or not key:
+        return chat
+    source_key, message = newest
+    if not (source_key == f"prose:{key}" or source_key.startswith((f"prose:{key}:", REPLY_KEY))):
+        return chat
+    johns = newest_message(db, chat["id"], "john")
+    if johns is not None and johns[1]["at"] > message["at"]:
+        return chat
+    if any(made["at"] > message["at"] for _, made in messages):
+        return chat
+    out = copy.deepcopy(chat)
+    out["native"].update(location=native.get("location"), kind="question", dedupe_key=key)
+    return out
 
 
 def _row_within(discussion: Discussion, turns: list[Turn], now: float, cutoff: float) -> bool:
