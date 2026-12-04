@@ -280,13 +280,15 @@ OTHER = ("roster", None)  # what `changes` says of an event that is no item's: i
 
 
 def versions(tmp_path):
-    """An item written four times, seq 1 to 4: new; its words changed; closed; and its context alone changed. On
-    the development gateway, where a sync raises no notice of the device's build."""
+    """An item written four times, seq 1 to 4: new; its words changed; its context alone changed; and closed. On
+    the development gateway, where a sync raises no notice of the device's build. (Amended for CC-133: the
+    context changes while the item is in the stream, since one out of it then writes no event.)"""
     ctx = make_ctx(tmp_path, "dev")
     one = add(ctx, 1)
     two = put_item(ctx.db, {**one, "ask": "Run them all?"}, NOW + 1.0, ctx.tag_key)
-    three = put_item(ctx.db, {**two, "state": "answered", "stream": None}, NOW + 2.0, ctx.tag_key)
-    put_item(ctx.db, {**three, "context": "more of the pane"}, NOW + 3.0, ctx.tag_key)
+    three = put_item(ctx.db, {**two, "context": "more of the pane"}, NOW + 2.0, ctx.tag_key)
+    four = put_item(ctx.db, {**three, "state": "answered", "stream": None}, NOW + 3.0, ctx.tag_key)
+    assert put_item(ctx.db, {**four, "context": "and more of it"}, NOW + 4.0, ctx.tag_key)["seq"] == 4   # CC-133
     enrol(ctx)                                                    # seq 5 and 6, the roster's
     return ctx
 
@@ -298,7 +300,7 @@ def changes(ctx, after=0, limit=500):
 
 def test_an_item_event_names_the_keys_that_changed_from_the_version_before_and_null_for_a_new_item(tmp_path):
     ctx = versions(tmp_path)
-    assert changes(ctx) == {1: None, 2: ["ask", "display_digest"], 3: ["state", "stream"], 4: [],
+    assert changes(ctx) == {1: None, 2: ["ask", "display_digest"], 3: [], 4: ["state", "stream"],
                             5: OTHER, 6: OTHER}                   # `seq` and `rev` never: every version changes them
     events = sync_body(ctx, roster(ctx.db)[0], 0, 500, 0)["events"]
     assert all(list(event) == ["seq", "at", "type", "data", "changed"] for event in events)   # C0.2: on every event
@@ -308,10 +310,10 @@ def test_an_item_event_names_the_keys_that_changed_from_the_version_before_and_n
 def test_the_keys_that_changed_are_the_same_wherever_a_page_of_events_begins_and_on_the_stream(tmp_path):
     ctx = versions(tmp_path)
     assert changes(ctx, after=1, limit=1) == {2: ["ask", "display_digest"]}   # the version before is not in the page
-    assert changes(ctx, after=2) == {3: ["state", "stream"], 4: [], 5: OTHER, 6: OTHER}
+    assert changes(ctx, after=2) == {3: [], 4: ["state", "stream"], 5: OTHER, 6: OTHER}
     device = roster(ctx.db)[0]["device_id"]
     paged = reads._page(ctx, device, device + ".sig", 1)                      # as a stream sends them
-    assert [e["changed"] for e in paged] == [["ask", "display_digest"], ["state", "stream"], [], None, None]
+    assert [e["changed"] for e in paged] == [["ask", "display_digest"], [], ["state", "stream"], None, None]
     frame = sse_event(paged[0]).decode()
     assert json.loads(frame.split("data: ", 1)[1])["changed"] == ["ask", "display_digest"]
 
@@ -319,7 +321,7 @@ def test_the_keys_that_changed_are_the_same_wherever_a_page_of_events_begins_and
 def test_a_version_whose_version_before_the_log_no_longer_holds_says_null(tmp_path):
     ctx = versions(tmp_path)
     ctx.db.execute("DELETE FROM events WHERE seq = 2")            # as compaction deletes an old version (C2.5)
-    assert changes(ctx) == {1: None, 3: None, 4: [], 5: OTHER, 6: OTHER}
+    assert changes(ctx) == {1: None, 3: None, 4: ["state", "stream"], 5: OTHER, 6: OTHER}
 
 
 def test_the_keys_that_changed_are_those_of_the_item_as_it_is_served(tmp_path):
