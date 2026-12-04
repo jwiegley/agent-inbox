@@ -33,7 +33,7 @@ import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText,
 import { uniqueName } from "./support/gateway";
 import {
   answersOf, answerWaits, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
-  queuedMark, RECORDED_WAIT_MS, refreshList, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
+  openListAnew, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack, lose } from "./support/parity";
 
@@ -280,9 +280,11 @@ test("eachTabHasItsOwnStreamAndItsOwnList", async ({ page, second }, info) => {
   // The card is made twice (the gateway's own), so the row that is followed is the one that stands once that is over.
   await page.waitForTimeout(SECOND_WORD_MS);
   await expect(first).toHaveAttribute("data-item", (await other.getAttribute("data-item")) ?? "");
-  // The list is each tab's own: the first tab's Refresh sorts the first tab's list, and the second's stands as it stood.
-  await refreshList(page);
-  expect(await sectionOf(first), "the question's section in the tab that was refreshed").toBe("questions");
+  // The list is each tab's own: the first tab, loaded anew, opens its list sorted, and the second's stands as it stood. (Until J147 it was the
+  // first tab's Refresh that sorted its list; there is none now.)
+  await openListAnew(page);
+  await expect(first).toBeVisible({ timeout: ROW_WAIT_MS });
+  expect(await sectionOf(first), "the question's section in the tab that was loaded anew").toBe("questions");
   expect(await sectionOf(other), "the question's section in the tab that was not").toBe("new");
 });
 

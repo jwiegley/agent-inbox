@@ -555,6 +555,7 @@ export function sectionOf(found: Locator): Promise<string | null> {
 // an order it knows, loads the page as he does when he comes to it. What a
 // test put on the page's window is gone with the page it was put on.
 export async function openListAnew(page: Page): Promise<void> {
+  await paced(page);
   await page.goto("/stream");
   await live(page);
   await expect(page.getByTestId("stream")).toBeVisible();

@@ -30,7 +30,7 @@ import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneK
 import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
-  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, question, RECORDED_WAIT_MS, refreshList, ROW_WAIT_MS, rowButton, rowOf,
+  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf,
   standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -195,9 +195,9 @@ test.beforeEach(() => {
 
 // An arrival comes at the end; John's own answer takes its row at once, at
 // his press, before hera has said anything, and the heading's count with
-// it (J100); the list's head does not move; and his Refresh sorts the list
-// anew.
-test("anArrivalComesAtTheEndAnAnswerTakesItsRowAtThePressAndRefreshSortsTheList", async ({ fresh }) => {
+// it (J100); the list's head does not move; and a list opened anew, by a
+// load of the page, is sorted (his Refresh sorted it until J147).
+test("anArrivalComesAtTheEndAnAnswerTakesItsRowAtThePressAndAListOpenedAnewIsSorted", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   openForm("dev-menu");
@@ -258,11 +258,13 @@ test("anArrivalComesAtTheEndAnAnswerTakesItsRowAtThePressAndRefreshSortsTheList"
   const after = (await drawn(page)).map((row) => row.id);
   expect(after.filter((id) => ahead.includes(id)), "the rows that stood before the second answer, in their order").toEqual(ahead.filter((id) => after.includes(id)));
 
-  // His own Refresh: the list is sorted anew, with nothing under NEW; and its head stands where it stood.
+  // The page loaded anew: the list is opened sorted, with nothing under NEW; and its head stands where it stood. (His own Refresh did that
+  // until J147; nothing waits on a fresh open now, and the list's head holds no such button.)
   const tools = Object.fromEntries(Object.entries(await boxes(page)).filter(([name]) => name.startsWith("tool ")));
-  await page.getByTestId("stream-refresh").click();
+  await openListAnew(page);
+  await expect(page.getByTestId("row").first()).toBeVisible({ timeout: ROW_WAIT_MS });
   const sorted = await drawn(page);
-  expect(sorted.filter((row) => row.section === "new"), "nothing under NEW after a Refresh").toEqual([]);
+  expect(sorted.filter((row) => row.section === "new"), "nothing under NEW in a list opened anew").toEqual([]);
   expect(sorted.map((row) => row.id)).not.toContain(menuId);
   expect(moved(tools, await boxes(page)), "the list's own controls").toEqual([]);
   // dev-menu is left at its own menu, as a fresh fleet has it.
@@ -863,11 +865,12 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
     expect(moved(firm, await everyBox(page)), "the frame and the rows above once the answer is undone").toEqual([]);
     await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
     expect(moved(firm, await everyBox(page)), "the frame and the rows above once the strip is empty").toEqual([]);
-    // His Refresh sorts the list, and with the answer brought into view as it was, every box stands where it stood before the answer.
-    await refreshList(page);
+    // The page loaded anew opens the list sorted, and with the answer brought into view as it was, every box stands where it stood before the answer.
+    await openListAnew(page);
+    await expect(rowButton(menu, "answer:1")).toBeVisible({ timeout: ROW_WAIT_MS });
     await rowButton(menu, "answer:1").scrollIntoViewIfNeeded();
     await waitedOut(page, LIST_SETTLE_MS);
-    expect(moved(stood, await everyBox(page)), "every box once his Refresh has sorted the list").toEqual([]);
+    expect(moved(stood, await everyBox(page)), "every box once the list is opened anew").toEqual([]);
     expect(seen.responses("POST", "/v1/items/" + id + "/answer").map((answer) => answer.status), "the one answer, which was undone").toEqual([202]);
     expect(paneText("dev-menu"), "nothing reached the pane").not.toContain(STRICT_TAKEN);
   } finally {

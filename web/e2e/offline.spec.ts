@@ -36,7 +36,7 @@ import { recordLines } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, STRICT_TAKEN } from "./support/fleet";
 import {
-  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openStream, option, outbox, question, queuedMark, refreshList, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openListAnew, openStream, option, outbox, question, queuedMark, ROW_WAIT_MS, rowOf,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
@@ -175,9 +175,10 @@ test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, gua
   const menu = question(page, MENU);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   // The card is made twice (the gateway's own), and while the list is shown what comes or changes stands at its
-  // end (J91). Once that is over John's own Refresh sorts the list, as a load from the database will draw it.
+  // end (J91). Once that is over the page is loaded anew, which opens the list sorted, as a load from the database will draw it.
   await page.waitForTimeout(SECOND_WORD_MS);
-  await refreshList(page);
+  await openListAnew(page);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(answersOf(menu), "the row of a routine question offers its answers").not.toHaveCount(0);
   const id = (await menu.getAttribute("data-item")) ?? "";
   const rows = await drawn(page);
