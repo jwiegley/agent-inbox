@@ -1,6 +1,7 @@
 # gateway/tests/test_routercopy.py
-import hashlib, re, stat, subprocess
+import atexit, hashlib, re, shutil, stat, subprocess, tempfile
 import asyncio
+from pathlib import Path
 import threading
 import pytest
 from agent_inbox.config import load_config
@@ -13,17 +14,44 @@ T0 = 1794090000.0
 def git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
+_MADE = []  # the conductor's repository as `conductor` gives it, made once a run: its directory and its two commits
+
+def _made():
+    """The repository that `conductor` copies: made by its nine git processes once a run of the suite, in a
+    directory of its own that is removed when the run ends, and never written to after."""
+    if not _MADE:
+        kept = Path(tempfile.mkdtemp(prefix="agent-inbox-conductor-"))
+        atexit.register(shutil.rmtree, kept, ignore_errors=True)
+        repo = kept / "conductor"; (repo / "director").mkdir(parents=True)
+        git(repo, "init", "-q"); git(repo, "config", "user.email", "t@example.com"); git(repo, "config", "user.name", "t")
+        git(repo, "config", "commit.gpgsign", "false")  # hera's global config signs every commit, with John's key
+        for name in COPY_FILES:
+            (repo / "director" / name).write_text(f"# {name} at A\n")
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "A")
+        a = git(repo, "rev-parse", "HEAD")
+        (repo / "director" / "direct_threads.py").write_text("# direct_threads.py at B\n")
+        git(repo, "commit", "-q", "-am", "fix(discord): route prose")
+        _MADE.append((repo, a, git(repo, "rev-parse", "HEAD")))
+    return _MADE[0]
+
 def conductor(tmp_path):
-    repo = tmp_path / "conductor"; (repo / "director").mkdir(parents=True)
-    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@example.com"); git(repo, "config", "user.name", "t")
-    git(repo, "config", "commit.gpgsign", "false")  # hera's global config signs every commit, with John's key
-    for name in COPY_FILES:
-        (repo / "director" / name).write_text(f"# {name} at A\n")
-    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "A")
-    a = git(repo, "rev-parse", "HEAD")
-    (repo / "director" / "direct_threads.py").write_text("# direct_threads.py at B\n")
-    git(repo, "commit", "-q", "-am", "fix(discord): route prose")
-    return repo, a, git(repo, "rev-parse", "HEAD")
+    """A conductor's repository of the test's own, under `tmp_path`, with its two commits, A and B: a copy of the
+    one that the run made once (`_made`), in place of nine git processes a case."""
+    made, a, b = _made()
+    repo = tmp_path / "conductor"
+    shutil.copytree(made, repo, symlinks=True)
+    return repo, a, b
+
+def test_each_case_has_a_repository_of_its_own_with_the_same_two_commits(tmp_path):
+    one, a, b = conductor(tmp_path / "one")
+    two, a2, b2 = conductor(tmp_path / "two")
+    assert (a, b) == (a2, b2) and a != b and one != two and _made()[0] not in (one, two)
+    assert git(one, "rev-parse", "HEAD") == b and git(one, "rev-parse", "HEAD^") == a
+    assert git(one, "status", "--porcelain") == "" and git(one, "config", "commit.gpgsign") == "false"
+    c = commit_file(one, "discord_qna.py", "# changed in one alone\n", "a change of one case")
+    assert git(one, "rev-parse", "HEAD") == c and git(two, "rev-parse", "HEAD") == b   # what one writes, no other has
+    assert git(_made()[0], "rev-parse", "HEAD") == b and git(_made()[0], "status", "--porcelain") == ""
+    assert (two / "director" / "discord_qna.py").read_text() == "# discord_qna.py at A\n"
 
 def setup(tmp_path, store):
     # The coordinator's ruling on Task 10c: the store is the `store` fixture's, at cfg.store_path, closed when the
