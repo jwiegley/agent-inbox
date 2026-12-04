@@ -19,6 +19,7 @@ here. The shapers read no stored state: the engine keeps the lifecycle (Tasks 25
 """
 import re
 
+from agent_inbox.asksrule import noted_box
 from agent_inbox.clock import ts
 from agent_inbox.ids import ITEM_ID, SESSION_ID, STEWARD
 from agent_inbox.model import blank_item, blank_message
@@ -66,6 +67,13 @@ def local_only_page(page: Page) -> bool:
     """Whether `page` is the scanner's page of that notice: a question whose text, as it is served, is one
     (`local_only`)."""
     return page.kind == "question" and local_only(_served(page.detail))
+
+
+def box_noted(page: Page) -> str | None:
+    """The scanner's own note of a box or a form under `page`, a question's page, as a code, `box` or `form`
+    (`asksrule.noted_box`, of the text as it is served and as its chat's message holds it); None for a page with
+    none."""
+    return noted_box(_served(page.detail)) if page.kind == "question" else None
 
 
 MISSED_MENU_AFTER_S = 180  # §4.3 row 19: a menu this long open, with no item and no viewer, is one the scanner missed
