@@ -148,6 +148,9 @@ TYPED_MOST = NATIVE_TEXT_MOST  # the characters of a typed answer at the most, a
 # "refused"}` for arguments out of their form; `{"state": "no-tmux"}`; `{"state": "failed"}` for a tmux command that
 # failed; `{"state": "sent"}` after Enter; and else `{"state": "seen", "screen": [...]}`, the pane's lines after its
 # key, each a JSON string, the first of them FLAGS and the list ended by an empty string. It writes nothing.
+# One step more looks at no pane and sends no key: `names <tmux session> -` prints `{"state": "names", "names":
+# [...]}`, the names of the tmux server's sessions, the list ended by an empty string, and `failed` where the server
+# does not answer (`session_names`).
 REMOTE_STEP = r"""LC_ALL=C; export LC_ALL
 quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
 say() { printf '{"state":"%s"}\n' "$1"; exit 0; }
@@ -159,6 +162,7 @@ case "${pane#%}" in ''|*[!0-9]*) if [ "$pane" != - ]; then say refused; fi ;; es
 if [ "${#pane}" -gt 10 ]; then say refused; fi
 case "$step" in
   look) if [ "$#" -ne 3 ]; then say refused; fi ;;
+  names) if [ "$#" -ne 3 ] || [ "$pane" != - ]; then say refused; fi ;;
   erase|enter|down|up) if [ "$#" -ne 3 ] || [ "$pane" = - ]; then say refused; fi ;;
   wipe) case "$key" in ''|0*|*[!0-9]*) say refused ;; esac
     if [ "$#" -ne 4 ] || [ "$pane" = - ] || [ "${#key}" -gt 3 ] || [ "$key" -gt 500 ]; then say refused; fi ;;
@@ -174,6 +178,13 @@ if [ -z "$t" ]; then
   done
 fi
 if [ -z "$t" ]; then say no-tmux; fi
+if [ "$step" = names ]; then
+  listed=$("$t" -u list-sessions -F '#{session_name}' 2>/dev/null) || say failed
+  printf '{"state":"names","names":['
+  printf '%s\n' "$listed" | quote
+  printf '""]}\n'
+  exit 0
+fi
 case "$step" in
   digit)
     "$t" -u send-keys -l -t "$target" -- "$key" >/dev/null 2>&1 || say failed
@@ -293,6 +304,40 @@ def key_argv(target: str, key: str) -> list[str]:
     if key in ("Enter", "BSpace", *ARROWS):
         return [TMUX, "-u", "send-keys", "-t", _aimed(target), key]
     raise ValueError("no key that the native executor sends")
+
+
+def names_argv() -> list[str]:
+    """The one command that asks a tmux server for the names of its sessions. It names no session and sends no
+    key."""
+    return [TMUX, "-u", "list-sessions", "-F", "#{session_name}"]
+
+
+async def session_names(ctx: Context, name: object, destination: str | None) -> list[str] | None:
+    """The names of the sessions of the tmux server that holds the session `name`: this host's, or, with
+    `destination`, the one that ssh reaches there, by the remote step `names`. None where nothing is known: a
+    name or a destination out of its form, which asks nothing; a command that failed or timed out; and a server
+    that did not answer, which tmux says as a failure too, so that no silence is ever taken for a server with no
+    such session. For the reader, which asks it of a session that a listing lacks (`readers.pinative`, rule 9)."""
+    if not isinstance(name, str) or TMUX_NAME.fullmatch(name) is None:
+        return None
+    if destination is not None:
+        if pinative.DESTINATION.fullmatch(destination) is None:
+            return None
+        result = await ctx.run(remote_step_argv(destination, "names", name, "-"), stdin=REMOTE_STEP,
+                               timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
+        data = result.data if result.code == 0 and not result.timed_out else None
+        names = data.get("names") if isinstance(data, dict) and data.get("state") == "names" else None
+        if not isinstance(names, list) or not names or names[-1] != "" \
+                or not all(isinstance(one, str) for one in names):
+            return None
+        return [one for one in names[:-1] if one]
+    cfg = ctx.cfg
+    if cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir():
+        return None  # development with no fleet: tmux would dial the live server
+    result = await ctx.run_text(names_argv(), timeout=TMUX_TIMEOUT_S, env=development_env(cfg))
+    if result.code != 0 or result.timed_out or result.text is None:
+        return None
+    return [one for one in result.text.split("\n") if one]
 
 
 def _typeable(text: str) -> str:

@@ -177,6 +177,10 @@ _SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen
 # long is one of Health's unread sessions, under a cause of its own: it waits for John, and no item says so.
 DIALOG_UNREAD_AFTER_S = 60.0
 DIALOG_UNREAD = "dialog_unread"
+# C1.8's rule 9: how long the reader goes on asking a host's tmux server about a session that a listing lacks and
+# whose pane is still there. Past it the session is left to rule 9's own bound, which has judged it by then.
+PANE_ASKED_FOR_S = 300.0
+ENDED_MOST = 500  # the sessions whose pane was proved gone that are kept, the oldest dropped first
 _NO_DIALOG = "no-dialog"  # the log's cause of a look that read the pane and found no goal dialog in it at all
 
 
@@ -1022,6 +1026,12 @@ class PiNative:
         # says once (`_goal_screened`); and the call, when the run of looks that did not read its dialog began,
         # and the session's host, for Health (`unread_sessions`).
         self._goal_unseen: dict[str, tuple[str, str]] = {}
+        # Rule 9's second proof (`_prove_ended`). By session id: the tmux session's name and the host of each
+        # session read; when a session among them was first missed from a got listing; and the sessions whose
+        # pane was proved gone, with when.
+        self._panes: dict[str, tuple[str, str]] = {}
+        self._missed: dict[str, float] = {}
+        self._ended: dict[str, float] = {}
         self._goal_unread: dict[str, tuple[str, float, str]] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
@@ -1070,6 +1080,7 @@ class PiNative:
         listed = self._listed()
         self._forget(listed)
         self._note_worked()
+        await self._prove_ended(HERA, listed.get(HERA, []))
         for session in listed.get(HERA, []):
             at = self._ctx.clock.now()
             if session.tool == "claude":
@@ -1174,6 +1185,66 @@ class PiNative:
                    if now - since >= DIALOG_UNREAD_AFTER_S]
         return sorted(unread, key=lambda one: (one["since"], one["session_id"]))
 
+    def ended(self) -> dict[str, float]:
+        """The sessions that ended with their pane, each with the clock's time at which that was proved
+        (`_prove_ended`): a session that the reader was reading, that a got listing of its host lacks, and of
+        which that host's tmux server, when asked, named no session. It is the second proof of rule 9 for the
+        item of a session's own call (C1.8), which then waits out no two minutes. A session that is listed again
+        is one of these no more."""
+        return dict(self._ended)
+
+    async def _prove_ended(self, host: str, sessions: list[Session]) -> None:
+        """Note the panes of `sessions`, the sessions of `host` that this round reads, and ask that host's tmux
+        server about each session that was read at an earlier round and is among them no more, where the host's
+        last listing was got: one command a host a round, which names no session's words and sends no key
+        (`executors.native.session_names`), and only while there is such a session. A server that answers and
+        names neither the session's own tmux name nor any name that ends in its id's first part, as agent-deck
+        names a session however it is retitled, proves the pane gone: the session is ended (`ended`). A server
+        that does not answer, a command that fails and a host with no destination prove nothing, and the next
+        round asks again, for PANE_ASKED_FOR_S from the first round that missed the session."""
+        from agent_inbox.executors import native  # which imports this module
+        at = self._ctx.clock.now()
+        named = {session.id for session in sessions}
+        for session in sessions:
+            self._ended.pop(session.id, None)
+            self._missed.pop(session.id, None)
+            if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session):
+                self._panes[session.id] = (session.tmux_session, host)
+        catalog = self._ctx.catalog
+        state = None if catalog is None else catalog.hosts().get(host)
+        if state is None or not state.reachable:
+            return  # its listing was not got: that says nothing of any session
+        missing = [session_id for session_id, (_, where) in self._panes.items()
+                   if where == host and session_id not in named]
+        for session_id in missing:
+            if at - self._missed.setdefault(session_id, at) >= PANE_ASKED_FOR_S:
+                del self._panes[session_id], self._missed[session_id]
+        missing = [session_id for session_id in missing if session_id in self._panes]
+        if not missing:
+            return
+        destination = None
+        if host != HERA:
+            destination = catalog.destination(host)
+            if destination is None:
+                return
+        own = self._panes[missing[0]][0]
+        try:
+            names = await native.session_names(self._ctx, own, destination)
+        except Exception as error:
+            log_event("pinative.names_failed", host=host, error=type(error).__name__.lower())
+            names = None
+        if names is None:
+            return
+        for session_id in missing:
+            own, suffix = self._panes[session_id][0], "_" + session_id.split("-")[0]
+            if own in names or any(name.endswith(suffix) for name in names):
+                continue
+            del self._panes[session_id], self._missed[session_id]
+            self._ended[session_id] = at
+            log_event("pinative.pane_gone", session=session_id, host=host)
+        for gone in list(self._ended)[:max(0, len(self._ended) - ENDED_MOST)]:
+            del self._ended[gone]
+
     def failing(self) -> dict[str, float]:
         """The remotes whose command is failing, each with the clock's time of the first round of that run of
         failures: the command timed out, did not exit 0, printed no JSON object, could not be started, or could not
@@ -1194,6 +1265,9 @@ class PiNative:
         hosts = [host for host in listed if host != HERA]
         for gone in self._failing.keys() - set(hosts):
             del self._failing[gone]  # nothing of it is owed a read now
+        # A remote whose last session a listing lacks is among `listed` no more: its panes are asked about too
+        asked = {where for _, where in self._panes.values() if where != HERA} | set(hosts)
+        await asyncio.gather(*(self._prove_ended(host, listed.get(host, [])) for host in sorted(asked)))
         await asyncio.gather(*(self._refresh_remote(host, listed[host]) for host in hosts))
         for host in hosts:
             self._note_unread(listed[host])

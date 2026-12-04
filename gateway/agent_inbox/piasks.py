@@ -63,6 +63,11 @@ session that is gone takes its item by rule 9,
 and gives it back while the call still stands (`Withdrawal._held_open`, which reads `held` here). Rules 10 to 12
 never judge it: it is a `poll`, no chat and no notice.
 
+**A session that ended with its box open** and is listed no more takes its item by rule 9, after that rule's two
+minutes; but at once where the reader has also proved its tmux pane gone (`_ended_with_its_pane`,
+`readers.pinative.PiNative.ended`): a row that John cannot answer does not wait, and a listing that merely
+dropped a live session's row proves no pane gone.
+
 **A call that can have no result.** Pi writes a `toolResult` for a call that John answers, cancels or aborts: the
 agent's loop leaves no call without one. It writes none where the process is killed inside the box, and a session
 that is resumed afterwards writes none either: the missing result is made up only in what it next sends its model,
@@ -196,6 +201,7 @@ class NativeAsks:
     def _native_begin(self) -> None:
         self._native: dict[str, tuple[Reading, float]] = {}  # this tick's readings, by session id
         self._unread: dict[str, float] = {}  # the remotes the reader's command is failing for, and since when
+        self._pane_gone: frozenset[str] = frozenset()  # the sessions whose pane the reader proved gone, this tick
         # By session id, while its box has had a router card: None while the card stands, then the time of the
         # tick that first saw it gone.
         self._card_gone_at: dict[str, float | None] = {}
@@ -227,6 +233,12 @@ class NativeAsks:
         except Exception as error:
             log_event("piasks.readings_failed", error=type(error).__name__.lower())
             self._unread = {}
+        try:  # the sessions whose pane the reader proved gone (`PiNative.ended`); a reader that says none has none
+            said = getattr(reader, "ended", None)
+            self._pane_gone = frozenset(said()) if callable(said) else frozenset()
+        except Exception as error:
+            log_event("piasks.readings_failed", error=type(error).__name__.lower())
+            self._pane_gone = frozenset()
 
     def _awaits_reading(self, key: str, since: float, session: Session | None, now: float) -> bool:
         """Whether something new of `session`'s that the scanner or the router saw at `since`, a card or a page,
@@ -518,6 +530,9 @@ class NativeAsks:
                 if self._over(item["id"]):  # the process that held the box ended (`_note_halted`)
                     written.append(self._close(item, "resolved_elsewhere", "session_ended", snap.now, None))
                     continue
+                if self._ended_with_its_pane(session_id, item, snap):
+                    written.append(self._close(item, "resolved_elsewhere", "session_ended", snap.now, None))
+                    continue
                 reading, _ = self._native.get(session_id, (None, 0.0))
                 if reading is None or reading.state == "unknown":
                     continue
@@ -529,6 +544,21 @@ class NativeAsks:
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         return written
+
+    def _ended_with_its_pane(self, session_id: object, item: dict, snap: Snapshot) -> bool:
+        """Whether the session of `item`, a call's own item, ended and took its box with it, by two proofs that
+        agree (C1.8's rule 9): this tick's listing of its host was got and lacks the session, or shows it
+        archived; and the reader, asked that host's tmux server, found no pane of it (`PiNative.ended`). Then the
+        item leaves at once, `Session ended`, and waits out no two minutes, which are for a listing that drops a
+        live session's row: no question can be open in a pane that is gone. It comes back as any item that left
+        with its session does, when the session is listed again with its call pending."""
+        if session_id not in self._pane_gone:
+            return False
+        session = snap.sessions.get(session_id)
+        if session is not None and not session.archived:
+            return False
+        host = snap.hosts.get(item["asker"]["host"] if session is None else session.host)
+        return host is not None and host.reachable  # its last listing was got
 
     def _native_held(self, item: dict) -> bool | None:
         """Whether the call of `item`, a call's item out of the stream, is still pending by this tick's reading of
