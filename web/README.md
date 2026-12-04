@@ -1779,8 +1779,9 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `returnInTheLetterSheetsFieldSendsOnceALetterIsChosen` | polish | the same for the letter sheet of `dev-steward`'s question, opened by the link to its tag (no row of the Inbox since J125), on a device of the test's own: with a condition typed and no letter chosen, Return sends nothing and the sheet stands under `Choose a letter first.`; with the letter A chosen, Return in the field sends one answer, A with the condition by the path `screen`, and the sheet closes; the answer is undone inside its hold, and the screen, which had gone on to an item of the Inbox, comes back to the question though it is no row (the Undo's return is for the item he un-answered) | all four, and Firefox |
 | `aPagePutAwayAndShownAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | John's word of 2026-12-03 (what he sees never changes under him; what is new goes to the end), read at every animation frame: the page put away for 2 s and shown again with nothing new, and put away, a poll declared meanwhile, and shown again: no row that stood has another box, other words or another label on a control in any frame, and the poll stands after every row, under `NEW` (on main's source before the change it fails: four rows down a row's height, 91 ms after the page is shown) | webkit-phone, chromium-desktop |
 | `heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | the same with hera lost and found again, dev-menu's question having come meanwhile: the rows stand through both, and the question is at the end, under `NEW` | webkit-phone, chromium-desktop |
-| `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList` | still | J147's rule for a row hera takes over a mouse at rest: dev-menu's question and two polls come while the list is shown, the mouse rests on the first poll's answer, and the question is answered at its terminal: its row stands as a row of what was, every control of it disabled, reading `No longer waiting`, and in every frame the control under the mouse is the same and no row has another box; it stands through his own answer where the mouse rests, at which his poll goes and the next comes up, and through the frames after it, while the session's chat says what he answered and keeps its box (`data-held`, wherever it reads otherwise than when the list was opened); and when the mouse leaves the list for the pane it goes, and no row over it moves | chromium-desktop, firefox-desktop |
+| `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList` | still | J147's rule for a row hera takes over a mouse at rest: dev-menu's question and two polls come while the list is shown, the mouse rests on the first poll's answer, and the question is answered at its terminal: its row stands as a row of what was, every control of it disabled, reading `No longer waiting`, and in every frame the control under the mouse is the same and no row has another box; it stands through his own answer where the mouse rests, at which his poll goes and the next comes up, and through the frames after it, while the session's chat says what he answered and keeps its box over the mouse (`data-held`); and when the mouse leaves the list for the pane it goes, the chat's row is held to its box no more, and no row over the two moves | chromium-desktop, firefox-desktop |
 | `aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce` | still | the rule's other ways, each with a mouse: a row of what was over a mouse at rest stands through the page put away for 2 s and shown again, the control under the mouse the same in every frame and no row with another box (f84dffbc; without it the row goes at the hiding); it goes when the mouse moves onto the row over it, and nothing where the mouse came to rest changes; a row hera takes UNDER the mouse's row is gone at once, the row under the mouse not moved in any frame and its control his again after the settle time; and with the mouse beside the list a poll hera takes is gone at once; in no frame of the last two is a row of what was drawn (let go after the paint it was drawn in one) | chromium-desktop, firefox-desktop |
+| `aRowThatReadsOtherwiseTakesItsOwnHeightUnderAMouseAtRestAndKeepsItsBoxOverOneUntilItLeaves` | still | the held box let go by J147's rule, on dev-prose's chat, which says `waiting on agent` on a line of its own for some seconds after his answer to that session's poll: with the mouse at rest over it, on the row that came up at his answer, the chat's row is a line taller at once, in no frame held to the box it had (`data-held`), and nothing over it has another box; it is as it was once the line has gone; with the mouse at rest under it, on a poll near the list's end, the row stands in the box it had, the line cut, and no row over the mouse has another box in any frame; and when the mouse leaves the list it is a line taller at once (red without the release: the row keeps 62.6 px) | chromium-desktop, firefox-desktop, webkit-phone |
 | `aRowHeraTakesOverHisTapStandsThreeSecondsAndATapOnTheRowThatComesUpThenIsHeldForTheRestTime` | still | the rule under a finger, on a list longer than the screen and scrolled to its end, hera's word of the question kept from the page until the test lets it through (`streamsCanBeHeld`): he answers the first poll by a tap, the second comes up, and the page then hears that hera took the question over his tap: its row stands, the second poll's answer in one place meanwhile, until 3 s after his finger lifted (`AIM_MS`), through the scroll the engine makes as the list closes up; it goes then, the poll comes up, a tap at its answer at once finds it waiting and sends nothing, and one after the rest time, 600 ms from the row's going (`REST_MS`: a row another hand brought up; until `fdd73044` the name said the settle time), answers it | webkit-phone |
 | `aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList` | still | the same list and tap, and then his finger scrolls the list, as the engine tells the page of it (the touch down, moved and cancelled for a pan, and the list scrolled): the row of what was is gone at once, well inside the three seconds | webkit-phone |
 | `aTapOnARowThatCameUpByAnotherHandsDoingIsHeldForTheRestTime` | still | the lead's ruling of 2026-12-04 (J139 keeps 300 ms for what his own press brought up; what moves by itself holds 600), on dev-menu's question and a declared poll under it, no finger on the list: the question is answered at its terminal, its row goes by itself and the poll comes up; the poll's answer is drawn live within 1,000 ms of that (the screen's settle timer, `58c090b1`), a tap on it 400 ms after the row came up sends nothing, and one at 700 ms answers the poll, once | webkit-phone |
@@ -6080,6 +6081,28 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   what was; and the row hera takes inside an open group stands over a
   mouse that rests under it, and goes when the mouse moves onto the
   group's line.
+  And the box of a row that reads otherwise than it stood (`held`, above)
+  is let go in the same pass, by the same rule (the lead's ruling of
+  2026-12-04: "A row cut to a box it has outgrown for as long as he sits
+  at the list is not current"): until then nothing let go of it but a
+  fresh open, which beside the list nothing of his makes, and a chat's
+  row that came to say `waiting on agent` on a line of its own kept that
+  line cut for as long as he sat there. The screen names such a row by
+  its item (`li[data-item][data-held="true"]`) where it lies wholly
+  under a pointer at rest, or where none rests on the list; the stable
+  list forgets its box (`StableStream.unhold`), so that the next taking
+  draws it in the box of what it reads now; and the list's stillness is
+  told which rows grow (`RowStillness.released`): each of them and
+  every row under the first, moved by another hand, takes no press for
+  the settle time, and none of a pointer at rest or a finger for the
+  rest time, and the rows over them keep their time. A row with a
+  pointer on it or under it keeps its box until that pointer leaves.
+  Held by the unit case named above,
+  `aRowThatTakesItsOwnHeightHoldsItselfAndEveryRowUnderItAsAnotherHandsMoveAndNoRowOverIt`
+  of `test/core/stream/stillness.test.ts`, the wiring by its words, and
+  in the browser by
+  `aRowThatReadsOtherwiseTakesItsOwnHeightUnderAMouseAtRestAndKeepsItsBoxOverOneUntilItLeaves`
+  of `e2e/still.spec.ts`.
 - **A row that is painted does not go, and does not ask another question,
   by anything but his own press** (the same word of John's, 2026-12-03;
   the coordinator's default of that day). Read frame by frame in
@@ -6221,12 +6244,13 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   Positron row's alone; `stream.css`): what the new words would take past
   it is not drawn. The row is let go where the list is opened anew, and
   at no press of his (his second word of 2026-12-03: nothing under his
-  pointer changes but by his own act on it). A row whose own menu is open
-  is not held.
+  pointer changes but by his own act on it); and, since J147, where its
+  taking its own height moves nothing a pointer rests on (below, "There
+  is no Refresh"). A row whose own menu is open is not held.
   And a row that comes to offer answers is no such row: it stands as it
   was, a row of what was, and its item's row is at the end
   (`#asksOtherwise`). Held by
-  `aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheListIsOpenedAnew` and
+  `aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheScreenLetsItGoOrTheListIsOpenedAnew` and
   `aRowThatComesToOfferAnswersStandsAsItWasAndItsNewRowIsAtTheEnd` of
   `test/core/stream/stable.test.ts`, `test/ui/keptBox.test.ts`, and in
   the browser by

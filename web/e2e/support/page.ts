@@ -548,6 +548,21 @@ export function sectionOf(found: Locator): Promise<string | null> {
   });
 }
 
+// The mouse leaves the list, for a point of the page that is over nothing of it: over the list's head where the page
+// has room there, and beside the list where it has not.
+export async function leaveTheList(page: Page): Promise<void> {
+  const at = await page.getByTestId("stream").evaluate((root) => {
+    const box = root.getBoundingClientRect();
+    const points = [{ x: box.left + 40, y: box.top - 12 }, { x: box.right + 40, y: box.top + 40 }, { x: box.left + 40, y: 4 }];
+    return points.find((point) => {
+      const hit = point.x > 0 && point.y > 0 && point.x < window.innerWidth && point.y < window.innerHeight ? document.elementFromPoint(point.x, point.y) : null;
+      return hit !== null && !root.contains(hit);
+    }) ?? null;
+  });
+  if (at === null) throw new Error("the page has no point that is over nothing of the list");
+  await page.mouse.move(at.x, at.y);
+}
+
 // The list opened anew, by a load of the page at the stream: sorted into its
 // sections, newest first, with nothing under NEW (J91), at its top. Since
 // J147 there is no Refresh, and nothing waits on a fresh open to go or to be

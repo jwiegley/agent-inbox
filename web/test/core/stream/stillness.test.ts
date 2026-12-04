@@ -745,6 +745,68 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([more.waiting("a", at), more.waiting("b", at)]).toEqual([true, true]);
   });
 
+  // The held box let go (the lead's ruling of 2026-12-04, J147: a row cut to a box it has outgrown for as long as he sits at the list is not
+  // current). A row that reads otherwise than it stood takes its own height in the screen's sweep, where that moves nothing a pointer rests on:
+  // the row itself, and every row under it, stands taller, lower or higher at the place it had in the list, moved by another hand; the rows over
+  // it have not moved.
+  it("aRowThatTakesItsOwnHeightHoldsItselfAndEveryRowUnderItAsAnotherHandsMoveAndNoRowOverIt", () => {
+    const row = (id: string, place: number): { id: string; place: number; moves: number; writes: readonly string[]; blocks: string } => ({ id, place, moves: 0, writes: ["answer:A"], blocks: "b" });
+    const rows = [row("a", 0), row("b", 1), row("c", 2), row("d", 3)];
+    const began = (): RowStillness => {
+      const still = new RowStillness();
+      still.note(rows, T0, 4);
+      // A mouse has moved over each row, long after the list's first drawing: each takes a click at once.
+      still.pointer(null, 0, 0);
+      for (const [at, one] of rows.entries()) still.pointer(one.id, 40, 100 + at * 80);
+      return still;
+    };
+    const at = T0 + 5_000;
+    expect(rows.map((one) => began().takes(one.id, CLICK, at))).toEqual([true, true, true, true]);
+    // The row c takes its own height: the same rows at the same places. a and b, over it, keep their time and the pointer's move, and take a
+    // press at once; c and d wait the settle time, and then take no click of a pointer at rest for the rest time, nor a finger's tap.
+    const grown = began();
+    grown.released(["c"]);
+    grown.note(rows, at, 4);
+    expect([grown.waiting("a", at), grown.waiting("b", at), grown.waiting("c", at), grown.waiting("d", at)]).toEqual([false, false, true, true]);
+    expect([grown.takes("a", CLICK, at), grown.takes("b", CLICK, at), grown.takes("c", CLICK, at + LIST_SETTLE_MS), grown.takes("d", CLICK, at + LIST_SETTLE_MS)]).toEqual([true, true, false, false]);
+    expect([grown.waiting("d", at + LIST_SETTLE_MS), grown.takes("d", CLICK, at + REST_MS)]).toEqual([false, true]);
+    const tapped = began();
+    tapped.released(["c"]);
+    tapped.note(rows, at, 4);
+    tapped.touched("d", 40, 340, at + LIST_SETTLE_MS);
+    expect(tapped.takes("d", CLICK, at + LIST_SETTLE_MS), "a tap past the settle time and inside the rest time, on a row that another hand moved").toBe(false);
+    tapped.touched("d", 40, 340, at + REST_MS);
+    expect(tapped.takes("d", CLICK, at + REST_MS)).toBe(true);
+    // A pointer that moves over a row that was moved takes its press from the settle time's end, as on any row another hand brought there.
+    const moved = began();
+    moved.released(["c"]);
+    moved.note(rows, at, 4);
+    moved.pointer("d", 41, 345);
+    expect([moved.takes("d", CLICK, at), moved.takes("d", CLICK, at + LIST_SETTLE_MS)]).toEqual([false, true]);
+    // The first of two that grow is the one that counts; an id that is no row's holds nothing; and the word is spent by one drawing.
+    const two = began();
+    two.released(["d", "b", "no:such:row"]);
+    two.note(rows, at, 4);
+    expect(rows.map((one) => two.waiting(one.id, at))).toEqual([false, true, true, true]);
+    const none = began();
+    none.released(["no:such:row"]);
+    none.note(rows, at, 4);
+    expect(rows.map((one) => none.waiting(one.id, at))).toEqual([false, false, false, false]);
+    const spent = began();
+    spent.released(["a"]);
+    spent.note(rows, at, 4);
+    spent.note(rows, at + REST_MS, 4);
+    spent.note(rows, at + REST_MS + 1, 4);
+    expect(rows.map((one) => spent.waiting(one.id, at + REST_MS + 1))).toEqual([false, false, false, false]);
+    // With a sweep in the same drawing, the rows over both keep their time, and everything from the first that grew or came up is held.
+    const both = new RowStillness();
+    both.note([row("a", 0), row("b", 1), row("c", 3), row("d", 4)], T0, 5);
+    both.swept();
+    both.released(["b"]);
+    both.note(rows, at, 4);
+    expect(rows.map((one) => both.waiting(one.id, at))).toEqual([false, true, true, true]);
+  });
+
   // The lead's ruling of 2026-12-04, for what the rule's own browser case read on a phone: a row of what was left by itself above a row, the
   // row came up 91 px under no finger, and took a tap from the settle time's end, 300 ms. A row that another hand has just moved takes no tap
   // for the rest time, 600 ms, as it takes no click of a pointer at rest; a row his own answer brought up keeps 300 ms, tap or click (J139).

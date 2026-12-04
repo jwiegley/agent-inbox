@@ -441,7 +441,8 @@
    says is its least and its greatest, and what its new words would take
    beyond that is not drawn, so that no row under it moves by a line as its
    line grows or shrinks. A row the script says nothing of is as it is. The
-   stream lets go of it where the list is opened anew, and at no press. A
+   stream lets go of it where the list is opened anew, and where its growing
+   moves nothing a pointer rests on (J147; StreamScreen.tsx's sweep). A
    row whose own menu is open is not held: the menu hangs past the row's
    box, and opening it is his press on that row. */
 .stream .row[data-held="true"]:not(:has(> .menu)) {

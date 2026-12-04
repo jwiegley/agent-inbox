@@ -123,7 +123,8 @@ export interface ItemSlot {
   whole: boolean; stale: Stale | null;
   // Whether the row reads otherwise than when it came to stand, in another shape, and so keeps the box it had: one
   // that offers no answer, a chat's or a notice's, reads its item's new words where it stands, and the screen holds
-  // it to the height it had (ui/look/keptBox.ts) until the list is opened anew, so that no row under it moves.
+  // it to the height it had (ui/look/keptBox.ts) so that no row under it moves, until the screen lets go of its
+  // box (`unhold`), where its taking its own height moves nothing a pointer rests on, or the list is opened anew.
   held: boolean;
 }
 
@@ -381,6 +382,25 @@ export class StableStream {
     for (const key of keys) {
       if (!stand.has(key)) continue;
       this.#leaving.add(key);
+      any = true;
+    }
+    return any;
+  }
+
+  // The screen lets go of the box of a row that reads otherwise than it stood (`held`), by its item's id: at the
+  // next taking the row is drawn in the box of the words it has now, as tall as they make it, and is held no more;
+  // the rows under it stand lower or higher by what it grew or lost. A row cut to a box it has outgrown for as long
+  // as he sits at the list is not current (John, 2026-12-04, J147: "The contents of the Inbox pane should always be
+  // current and always be actionable"); until then nothing let go of such a box but a fresh open, which beside the
+  // list nothing of his makes. The hard rule is the screen's to keep, as for a row of what was (`sweep`): it names
+  // only the rows whose growing moves nothing a pointer rests on. True where one of them is such a row of the list
+  // as last drawn, an item's own, inside a group or not; of any other id nothing is done, so that the screen asks
+  // for no drawing that would change nothing.
+  unhold(ids: readonly string[]): boolean {
+    const held = new Set(this.#items().filter((slot) => slot.stale === null && slot.held).map((slot) => slot.id));
+    let any = false;
+    for (const id of ids) {
+      if (!held.has(id) || !this.#boxes.delete(id)) continue;
       any = true;
     }
     return any;

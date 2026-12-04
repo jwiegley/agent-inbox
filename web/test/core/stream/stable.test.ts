@@ -446,7 +446,7 @@ describe("the list while it is shown (J91, J100)", () => {
   // `held` while it reads otherwise than in the shape it was first drawn whole in, by which the screen holds it to the height it had; it is
   // held no more where it reads in that shape again, and at a fresh open; and at no press of his on another row (his second word of that day:
   // nothing under his pointer changes but by his own act on it).
-  it("aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheListIsOpenedAnew", () => {
+  it("aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheScreenLetsItGoOrTheListIsOpenedAnew", () => {
     const bench = new Bench();
     const before = bench.take();
     const plain = all(before).flatMap((slot) => (slot.type === "item" && !slot.item.positron && slot.row.line !== null && slot.actions.listed === null && slot.actions.options.length === 0 ? [slot] : []))[0];
@@ -465,6 +465,24 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.local = marks({ sending: [poll], lines: [[poll, "Sending 1"]] });
     const pressed = bench.take();
     expect([slotOf(pressed, plain.id).held, slotOf(pressed, plain.id).row.line === plain.row.line]).toEqual([true, false]);
+    // The screen lets go of its box (J147, `unhold`), by its item's id, where its growing moves nothing a pointer rests on. Refused, with nothing
+    // done: a row that is not held, an id that is no row's, none at all. Taken: the held row's, among others.
+    expect([bench.list.unhold([all(pressed).find((slot) => slot.type === "item" && !slot.held)?.key ?? ""]), bench.list.unhold(["no:such:item"]), bench.list.unhold([])]).toEqual([false, false, false]);
+    expect(slotOf(bench.take(), plain.id).held, "after ids that were refused").toBe(true);
+    expect(bench.list.unhold(["no:such:item", plain.id])).toBe(true);
+    const grown = bench.take();
+    expect([slotOf(grown, plain.id).held, slotOf(grown, plain.id).row.line === slotOf(pressed, plain.id).row.line, keys(grown)], "the row in its own box, with the words it had, at its place")
+      .toEqual([false, true, keys(pressed)]);
+    // Asked once: the row is held no more, and a second asking finds no held row.
+    expect([bench.list.unhold([plain.id]), slotOf(bench.take(), plain.id).held]).toEqual([false, false]);
+    // The box is of the words it has now: other words again, and it is held to that one; the words it was let go in, and it is not.
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (and more still)" }));
+    expect(slotOf(bench.take(), plain.id).held).toBe(true);
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said + " (said more)" }));
+    expect(slotOf(bench.take(), plain.id).held).toBe(false);
+    // The words it first stood in are others than its box's now: held, until a fresh open.
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: said }));
+    expect(slotOf(bench.take(), plain.id).held).toBe(true);
     // A fresh open: every row is drawn anew, in its own box.
     bench.reopen();
     expect(all(bench.take()).filter((slot) => slot.type === "item" && slot.held)).toEqual([]);

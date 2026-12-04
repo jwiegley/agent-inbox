@@ -10,8 +10,9 @@ import type { BrowserContext, Page } from "@playwright/test";
 // One row in one frame: its item, the top and the height of its box, its words, and its controls' labels.
 type RowRead = [id: string, top: number, height: number, words: string, labels: string];
 
-// One frame: when, its rows, and what each row of what was says became of its item, by the item.
-interface FrameRead { t: number; rows: RowRead[]; stale: Record<string, string> }
+// One frame: when, its rows, what each row of what was says became of its item, by the item, and the items whose
+// rows say that they are held to the box they had (`data-held`).
+interface FrameRead { t: number; rows: RowRead[]; stale: Record<string, string>; held: string[] }
 
 const KEPT = "__stillRows";
 
@@ -22,7 +23,7 @@ function begin(name: string): void {
   const since = performance.now();
   const read = (): void => {
     if (Reflect.get(window, name) !== frames) return;
-    const rows: RowRead[] = [], stale: Record<string, string> = {};
+    const rows: RowRead[] = [], stale: Record<string, string> = {}, held: string[] = [];
     for (const row of document.querySelectorAll('[data-testid="stream"] [data-testid="row"]')) {
       const box = row.getBoundingClientRect();
       const words = (row.querySelector('[data-testid="row-title"]')?.textContent ?? "") + " | " + (row.querySelector('[data-testid="row-line"]')?.textContent ?? "");
@@ -34,8 +35,9 @@ function begin(name: string): void {
       const was = row.getAttribute("data-was"), id = was ?? row.getAttribute("data-item") ?? "";
       rows.push([rows.some((one) => one[0] === id) ? id + " (anew)" : id, Math.round(box.top * 10) / 10, Math.round(box.height * 10) / 10, words, labels]);
       if (was !== null) stale[id] = (row.getAttribute("data-stale") ?? "") + ": " + (row.querySelector('[data-testid="row-stale"]')?.textContent ?? "");
+      else if (row.getAttribute("data-held") === "true") held.push(id);
     }
-    frames.push({ t: Math.round(performance.now() - since), rows, stale });
+    frames.push({ t: Math.round(performance.now() - since), rows, stale, held });
     requestAnimationFrame(read);
   };
   requestAnimationFrame(read);
@@ -44,7 +46,7 @@ function begin(name: string): void {
 function taken(name: string): FrameRead[] {
   const kept: unknown = Reflect.get(window, name);
   Reflect.set(window, name, null);
-  return Array.isArray(kept) ? kept.map((one: FrameRead) => ({ t: one.t, rows: one.rows.map((row): RowRead => [row[0], row[1], row[2], row[3], row[4]]), stale: { ...one.stale } })) : [];
+  return Array.isArray(kept) ? kept.map((one: FrameRead) => ({ t: one.t, rows: one.rows.map((row): RowRead => [row[0], row[1], row[2], row[3], row[4]]), stale: { ...one.stale }, held: [...one.held] })) : [];
 }
 
 // What a watch saw: `frames`, how many frames were read; `stood`, the rows of its first frame, by their items in the
@@ -54,9 +56,11 @@ function taken(name: string): FrameRead[] {
 // and `stale`, what each row of what was says became of its item, at the end. `moved` are those of `changed` that
 // are of a row's box or of the rows' order, and not of what a row reads alone; and `tops`, where each row that stood
 // had the top of its box in the first frame, by its item. And `wasFrames`, in how many frames a row of what was was
-// drawn for each item that had one in any: a row that leaves at once is drawn as a row of what was in none.
+// drawn for each item that had one in any: a row that leaves at once is drawn as a row of what was in none. And
+// `heldFrames`, in how many frames an item's own row said that it was held to the box it had (`data-held`), for
+// each that said so in any: a row that takes its own height at once is drawn held in none.
 export interface Watched { frames: number; stood: string[]; changed: string[]; moved: string[]; came: string[]; last: string[]; stale: Record<string, string>;
-  tops: Record<string, number>; wasFrames: Record<string, number> }
+  tops: Record<string, number>; wasFrames: Record<string, number>; heldFrames: Record<string, number> }
 
 // The watch begins on the list of `page`; the function given back ends it and says what it saw. A frame that draws
 // no row of the list at all, as one in which the list is out of the page, is a change of every row that stood.
@@ -71,9 +75,10 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
     const stood = first.rows.map((row) => row[0]), changed: string[] = [], moved: string[] = [];
     const was = new Map(first.rows.map((row) => [row[0], row]));
     const gone = new Set<string>();
-    const wasFrames: Record<string, number> = {};
+    const wasFrames: Record<string, number> = {}, heldFrames: Record<string, number> = {};
     for (const frame of frames) {
       for (const id of Object.keys(frame.stale)) wasFrames[id] = (wasFrames[id] ?? 0) + 1;
+      for (const id of frame.held) heldFrames[id] = (heldFrames[id] ?? 0) + 1;
       const now = new Map(frame.rows.map((row) => [row[0], row]));
       const order = frame.rows.map((row) => row[0]).filter((id) => was.has(id) && !gone.has(id));
       const expected = stood.filter((id) => !gone.has(id));
@@ -104,7 +109,7 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
     }
     const end = frames.at(-1)?.rows.map((row) => row[0]) ?? [];
     return { frames: frames.length, stood, changed: [...new Set(changed)], moved: [...new Set(moved)], came: end.filter((id) => !stood.includes(id)), last: end, stale: frames.at(-1)?.stale ?? {},
-      tops: Object.fromEntries(first.rows.map((row) => [row[0], row[1]])), wasFrames };
+      tops: Object.fromEntries(first.rows.map((row) => [row[0], row[1]])), wasFrames, heldFrames };
   };
 }
 

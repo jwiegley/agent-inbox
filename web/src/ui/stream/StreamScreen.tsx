@@ -394,17 +394,26 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (root === null || fingers.current.any) return;
     const y = aim.current.y;
     if (y === null && !aim.current.touch && root.matches(":hover")) return;
-    const keys: string[] = [];
-    for (const row of root.querySelectorAll<HTMLElement>("li[data-was-key]")) {
-      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute("data-was-key") ?? "");
+    // And in the same pass, by the same rule, a row that reads otherwise than it stood and is held to the box it had
+    // (`data-held`; look/keptBox.ts) takes its own height: one that offers no answer, a chat's whose session said more,
+    // cut to a box it has outgrown for as long as he sits at the list, is not current (J147). What moves when it grows
+    // is the rows under it, so it grows where it lies wholly under a pointer at rest, or where none rests on the list,
+    // and stands cut while a pointer is on it or under it, until that pointer leaves.
+    const keys: string[] = [], held: string[] = [];
+    for (const row of root.querySelectorAll<HTMLElement>("li[data-was-key], li[data-item][data-held=\"true\"]")) {
+      if (y !== null && !(row.getBoundingClientRect().top > y)) continue;
+      const key = row.getAttribute("data-was-key");
+      if (key !== null) keys.push(key);
+      else held.push(row.getAttribute("data-item") ?? "");
     }
     // The list's stillness is told that the drawing asked for is this sweep: a row that keeps its place in it has not
     // moved, and keeps its time, so that a press on the row the pointer rests on is not lost to the sweep his own
-    // move began (stream/stillness.ts, `swept`).
-    if (keys.length > 0 && stable.sweep(keys)) {
-      writes.still.swept();
-      refreshed.value += 1;
-    }
+    // move began (stream/stillness.ts, `swept`); and which rows take their own height in it, from the first of which
+    // down every row has moved (`released`).
+    const gone = keys.length > 0 && stable.sweep(keys), grown = held.length > 0 && stable.unhold(held);
+    if (gone) writes.still.swept();
+    if (grown) writes.still.released(held);
+    if (gone || grown) refreshed.value += 1;
   };
   const sweeping = useRef(sweep);
   sweeping.current = sweep;

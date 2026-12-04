@@ -28,7 +28,10 @@
 // comes into room that is there already, the held row reads what fits its
 // box, and no row under either moves. A row drawn whole and not held is
 // measured anew, and carries its height for when it is. The stream lets go of a held row
-// where the list is opened anew, and at no press of his: what stands under
+// where the list is opened anew, and where the screen lets go of its box
+// (J147; StreamScreen.tsx's sweep, the stable list's `unhold`): where the
+// row lies wholly under a pointer at rest, or none rests on the list, so
+// that what its growing moves is nothing a pointer is on. What stands under
 // his pointer is changed by nothing but his own act on it (his word of
 // 2026-12-03, the second of that day).
 //

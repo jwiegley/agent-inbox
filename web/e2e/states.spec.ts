@@ -34,7 +34,7 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
+  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, leaveTheList, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
   RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeCutLines, takeSelectReports, watch,
 } from "./support/page";
 
@@ -799,21 +799,6 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   await expect(answersOf(menu)).toHaveCount(0);
   expect((await actionsOf(menu)).filter((action) => action !== "read")).toEqual(["open"]);
 });
-
-// The mouse leaves the list, for a point of the page that is over nothing of it: over the list's head where the page
-// has room there, and beside the list where it has not.
-async function leaveTheList(page: Page): Promise<void> {
-  const at = await page.getByTestId("stream").evaluate((root) => {
-    const box = root.getBoundingClientRect();
-    const points = [{ x: box.left + 40, y: box.top - 12 }, { x: box.right + 40, y: box.top + 40 }, { x: box.left + 40, y: 4 }];
-    return points.find((point) => {
-      const hit = point.x > 0 && point.y > 0 && point.x < window.innerWidth && point.y < window.innerHeight ? document.elementFromPoint(point.x, point.y) : null;
-      return hit !== null && !root.contains(hit);
-    }) ?? null;
-  });
-  if (at === null) throw new Error("the page has no point that is over nothing of the list");
-  await page.mouse.move(at.x, at.y);
-}
 
 // The hard rule, for an unreachable host's group (John, 2026-12-03: "If there is a button under my cursor, there
 // should never, ever, be any way in which the content under that cursor can change without me explicitly changing

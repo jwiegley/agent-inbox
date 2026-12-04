@@ -1603,11 +1603,17 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const aim = useRef<{ y: number | null; touch: boolean; panned: boolean; tapped: { x: number; y: number } | null; timer: ReturnType<typeof setTimeout> | null }>(\n"
       + "    { y: null, touch: false, panned: false, tapped: null, timer: null });");
     expect(text).toContain("    if (root === null || fingers.current.any) return;\n    const y = aim.current.y;\n    if (y === null && !aim.current.touch && root.matches(\":hover\")) return;\n");
-    expect(text).toContain("    for (const row of root.querySelectorAll<HTMLElement>(\"li[data-was-key]\")) {\n"
-      + "      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute(\"data-was-key\") ?? \"\");\n    }\n");
+    // In the same pass, by the same rule, a row held to the box it had (`data-held`) is let take its own height: wholly under the pointer, or
+    // with none on the list; a row of what was is named by its key, a held row by its item.
+    expect(text).toContain("    for (const row of root.querySelectorAll<HTMLElement>(\"li[data-was-key], li[data-item][data-held=\\\"true\\\"]\")) {\n"
+      + "      if (y !== null && !(row.getBoundingClientRect().top > y)) continue;\n      const key = row.getAttribute(\"data-was-key\");\n"
+      + "      if (key !== null) keys.push(key);\n      else held.push(row.getAttribute(\"data-item\") ?? \"\");\n    }\n");
     // The drawing the sweep asks for is said to the list's stillness first: a row that keeps its place in it has not moved and keeps its time, so that
     // a press on the row the pointer rests on is not lost to the sweep that his own move onto it began (stream/stillness.ts, `swept`).
-    expect(text).toContain("    if (keys.length > 0 && stable.sweep(keys)) {\n      writes.still.swept();\n      refreshed.value += 1;\n    }");
+    // And which rows take their own height in it: from the first of them down every row has moved, and is held as by another hand (`released`).
+    expect(text).toContain("    const gone = keys.length > 0 && stable.sweep(keys), grown = held.length > 0 && stable.unhold(held);\n"
+      + "    if (gone) writes.still.swept();\n    if (grown) writes.still.released(held);\n    if (gone || grown) refreshed.value += 1;\n  };");
+    expect(text.match(/stable\.unhold\(/g), "the one place the list is asked to let go of a row's box").toHaveLength(1);
     // It is asked after every drawing; when a pointer is lifted, in a turn of its own; when a mouse leaves the list; when a finger has been away
     // for AIM_MS, has scrolled the list, or the page is hidden.
     expect(text).toContain("const AIM_MS = 3_000;");

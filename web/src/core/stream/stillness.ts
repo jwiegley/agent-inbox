@@ -325,6 +325,8 @@ export class RowStillness {
   #finger = false;
   // Whether the next drawing is the screen's sweep of rows of what was (swept).
   #swept = false;
+  // The items whose rows take their own height in the next drawing (released); none, for any other drawing.
+  #released: ReadonlySet<string> = new Set<string>();
   // When John last pressed what moves the list's rows without a write of his (pressed), until the next drawing; null otherwise.
   #pressedAt: number | null = null;
   // Since when the list that came by no press of his holds every row (cameUnasked): from its coming, and anew from the first drawing that has a row; null for a list that his own press brought, and once the hold has had its time.
@@ -359,6 +361,16 @@ export class RowStillness {
   // and none was drawn of other blocks.
   swept(): void {
     this.#swept = true;
+  }
+
+  // The screen has let go of the box of rows that read otherwise than they stood (the stable list's `unhold`), the
+  // rows of the items `ids`, and asks for the drawing in which each takes its own height. Each is then taller or
+  // shorter where it stands, and every row under the first of them stands lower or higher, at the place it had in
+  // the list: moved by another hand, and held so from that drawing, the rows themselves among them, for the settle
+  // time, and for the rest time under a pointer at rest or a finger. The rows over the first of them have not
+  // moved, and keep their time and what a pointer did over them, as in a sweep. Spent by that drawing.
+  released(ids: readonly string[]): void {
+    this.#released = new Set(ids);
   }
 
   // Whether the list still holds every row at `nowMs` because it came by no
@@ -420,11 +432,15 @@ export class RowStillness {
     const own = this.#pressedAt !== null && nowMs >= this.#pressedAt && nowMs - this.#pressedAt <= LIST_SETTLE_MS;
     this.#pressedAt = null;
     this.#places = places;
+    // The first place of a row that takes its own height in this drawing (released): it, and every row after it, has moved.
+    const grown = rows.filter((row) => this.#released.has(row.id)).map((row) => row.place);
+    const from = grown.length === 0 ? null : Math.min(...grown);
+    this.#released = new Set<string>();
     const next = new Map<string, Still>();
     for (const { id, place, moves, writes, blocks } of rows) {
       const before = this.#rows.get(id);
       const grew = before !== undefined && writes.some((write) => !before.writes.has(write));
-      const stays = before !== undefined && before.place === place && !grew && (!left || sweptOnly) && !resized;
+      const stays = before !== undefined && before.place === place && !grew && (!left || sweptOnly) && !resized && (from === null || place < from);
       let changedAt = before?.changedAt ?? null;
       if (before !== undefined && before.moves !== moves) changedAt = nowMs;
       else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;

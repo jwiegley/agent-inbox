@@ -12,7 +12,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, leaveTheList, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
@@ -176,8 +176,9 @@ test("heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd", async ({ f
 // A mouse rests on the first answer of the test's poll, which stands under dev-menu's question with another poll under
 // it. hera takes the question: its row stands as a row of what was, and in every frame the control under the mouse is
 // the same and no row has another box. It stands through his own answer where the mouse rests, at which his poll goes
-// and the poll under it comes up (J100, J114), and through what that answer brings a moment later. Then the mouse
-// leaves the list for the pane: the row of what was goes, and no row over it moves.
+// and the poll under it comes up (J100, J114), and through what that answer brings a moment later: the session's chat
+// reads other words, in the box it had, over the mouse. Then the mouse leaves the list for the pane: the row of what
+// was goes, the chat's row takes its own height, and no row over them moves.
 test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "a mouse at rest: a finger's tap is the two cases of the tap, below");
   test.setTimeout(420_000);
@@ -185,14 +186,14 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
   const { page } = await pairIn(fresh, uniqueName("still"));
   await atTheListWithoutTheMenu(page);
   try {
-    // What the chat of his poll's session reads as the list is opened, where it has a row then: the words its row's box is of.
     const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
-    const stoodAs = (await chat.count()) === 0 ? null : await chat.getByTestId("row-line").textContent();
     const menu = await menuComes(page);
     const mine = await pollComes(page, "dev-prose", "Keep the row that hera took where it stands?");
     const next = await pollComes(page, "dev-positron", "Is this the poll that comes up at his answer?");
     await saidTwice(page, [menu, mine, next]);
+    // What the chat of his poll's session reads now, no pointer on the list: its row is in the box of these words.
     const said = (await chat.getByTestId("row-line").textContent()) ?? "";
+    await expect(chat, "the chat's row before the mouse comes: held to no box").not.toHaveAttribute("data-held", "true");
     const answer = rowButton(rowOf(page, mine), "answer:A");
     await answer.scrollIntoViewIfNeeded();
     const at = await middleOf(answer);
@@ -223,20 +224,20 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     await page.waitForTimeout(2_000);
     const later = await after();
     expect(later.moved, "what moved of any row after his answer").toEqual([]);
-    // The row says that it keeps its box wherever it reads otherwise than it did as the list was opened: by that, and by no chance of two lines of one length, it has not moved.
-    if (stoodAs !== null) {
-      const reads = await chat.getByTestId("row-line").textContent();
-      expect((await chat.getAttribute("data-held")) === "true", "whether the chat's row says that it keeps its box, reading " + JSON.stringify(reads) + " where it stood as " + JSON.stringify(stoodAs)).toBe(reads !== stoodAs);
-    }
+    // The row says that it keeps its box: by that, and by no chance of two lines of one length, it has not moved. It stands over the mouse.
+    await expect(chat, "the chat's row says that it keeps its box").toHaveAttribute("data-held", "true");
     await expect(was, "the row of what was, the mouse still where it was").toHaveCount(1);
-    // The mouse leaves the list: the row of what was goes, the rows under it come up, and no row over it moves.
+    // The mouse leaves the list: the row of what was goes and the rows under it come up; the chat's row takes the height of the words it reads
+    // (the held box let go, the case of it below); and no row over the first of the two moves.
     const beside = await besideTheList(page, at.y);
     const endLeft = await watchRows(page);
     await page.mouse.move(beside.x, beside.y);
     await expect(was, "the row of what was, the mouse beside the list").toHaveCount(0, { timeout: 2_000 });
+    await expect(chat, "the chat's row, the mouse beside the list").not.toHaveAttribute("data-held", "true", { timeout: 2_000 });
     await page.waitForTimeout(1_000);
     const left = await endLeft();
-    expect(movedOver(left, menu), "what moved of the rows over it").toEqual([]);
+    const chatId = (await chat.getAttribute("data-item")) ?? "", chatAt = left.stood.indexOf(chatId);
+    expect(movedOver(left, chatAt >= 0 && chatAt < left.stood.indexOf(menu) ? chatId : menu), "what moved of the rows over the chat's row and the row of what was").toEqual([]);
     expect(left.last, "the rows that stand, in their order").toEqual(left.stood.filter((id) => id !== menu));
     await answered(page, next);
   } finally {
@@ -279,7 +280,8 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await setVisibility(page, "visible");
     await page.waitForTimeout(AFTER_MS);
     let point = await endPoint(), seen = await endRows();
-    still(seen, "a page put away and shown again under a mouse at rest, a row of what was over it");
+    // No row has another box, and the rows stand in their order: a Positron row reads its first line alone while its text is away, in the box it had.
+    expect([seen.frames > 10, seen.moved, seen.last], "a page put away and shown again under a mouse at rest, a row of what was over it: what moved, and the rows at the end").toEqual([true, [], seen.stood]);
     expect([seen.came, seen.stale[first]], "nothing came, and the row of what was says what it said").toEqual([[], "gone: No longer waiting"]);
     expect([point.changed, point.replaced, point.takes], "what changed under the mouse through the hiding, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
     const rows = await order(page), place = rows.indexOf("was " + first);
@@ -337,6 +339,115 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await expect(page.locator('[data-testid="stream"] [data-testid="row"][data-was]'), "the rows of what was, the mouse beside the list").toHaveCount(0);
     expect([point.changed, point.replaced], "what changed under the mouse, beside the list").toEqual([[], []]);
     expect(Object.values(seen.wasFrames).reduce((sum, frames) => sum + frames, 0), "the frames in which a row of what was was drawn").toBe(0);
+    await answered(page, next);
+  } finally {
+    await answerMenuInThePane();
+  }
+});
+
+// The held box, let go by the same rule and in the same pass (the lead's ruling of 2026-12-04, on J147: "A row cut to
+// a box it has outgrown for as long as he sits at the list is not current"). A row that offers no answer and reads
+// otherwise than it stood kept the box it had until the list was opened anew (src/ui/look/keptBox.ts), so that no row
+// under it moved; beside the list nothing of his opens it anew. It takes the height of what it reads now where that
+// moves nothing a pointer rests on: wholly under a pointer at rest, or with none on the list; and it stands in the
+// box it had while a pointer is on it or under it, until that pointer leaves.
+//
+// The row is the chat of dev-prose, which after his answer to that session's poll says `waiting on agent` on a line
+// of its own under its words, for the seconds the session takes, and is a line taller for it. First with the mouse
+// OVER it: the list is opened on a poll of that session among the questions, over the chats, and he answers it where the
+// mouse rests. The chat's row is a line taller at once, in no frame held to the box it had, and nothing over it, the
+// row under the mouse among that, has another box; and it is as it was once the session has said its word. Then with
+// the mouse UNDER it: a second poll comes while the list is shown, near its end, and he answers that one where the
+// mouse rests. The chat's row stands in the box it had, the line cut, and no row over the mouse has another box in
+// any frame; and when the mouse leaves the list the row is a line taller at once.
+test("aRowThatReadsOtherwiseTakesItsOwnHeightUnderAMouseAtRestAndKeepsItsBoxOverOneUntilItLeaves", async ({ fresh }) => {
+  test.setTimeout(420_000);
+  // How long the session's line of its own has to come after his answer, and to go again.
+  const SAID_MS = 30_000;
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheList(page);
+  try {
+    const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
+    const height = async (): Promise<number> => Math.round(((await chat.boundingBox())?.height ?? 0) * 10) / 10;
+    const said = chat.getByTestId("row-dim");
+    // The session says a word, by which its chat is a row of the list whatever the cases before this one left of it, and then asks its poll; and
+    // the list is opened anew, sorted: the poll among the questions, over the chats.
+    later("dev-prose", "Which box is this row's, as the list is opened?", { unposted: true });
+    scan();
+    await expect(chat.getByTestId("row-line"), "the chat's row reads the session's word").toContainText("as the list is opened", { timeout: ROW_WAIT_MS });
+    const over = await pollComes(page, "dev-prose", "Does the chat's row under the mouse take its own height?");
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await openListAnew(page);
+    await expect(rowButton(rowOf(page, over), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(chat, "the chat's row before his answer: one row, held to no box, saying nothing of its own").toHaveCount(1);
+    await expect(chat).not.toHaveAttribute("data-held", "true");
+    await expect(said).toHaveCount(0);
+    const id = (await chat.getAttribute("data-item")) ?? "", one = await height();
+
+    // The mouse over the chat's row: his poll stands among the questions, over the chats, and he answers it where the mouse rests.
+    const rows = await order(page);
+    expect([rows.indexOf(over) >= 0, rows.indexOf(over) < rows.indexOf(id)], "his poll stands over the chat's row, in " + JSON.stringify(rows)).toEqual([true, true]);
+    let answer = rowButton(rowOf(page, over), "answer:A");
+    await answer.scrollIntoViewIfNeeded();
+    let at = await middleOf(answer);
+    await page.mouse.move(at.x, at.y);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await page.mouse.click(at.x, at.y);
+    await expect(rowOf(page, over)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    // His poll is gone and the rows under it have closed up (J114): from here the mouse rests, over the chat's row.
+    await waitedOut(page, LIST_SETTLE_MS + 300);
+    expect((await chat.boundingBox())?.y ?? 0, "where the chat's row stands, under the mouse at " + String(at.y)).toBeGreaterThan(at.y);
+    const endPoint = await watchPoint(page, at.x, at.y);
+    let endRows = await watchRows(page);
+    await expect(said, "the session's own line, under the mouse").toHaveText("waiting on agent", { timeout: SAID_MS });
+    const two = await height();
+    // And once the session has said its word the row is as tall as its words again, under the mouse still.
+    await expect(said, "the session's own line, once it has said its word").toHaveCount(0, { timeout: SAID_MS });
+    await page.waitForTimeout(1_000);
+    const point = await endPoint();
+    let seen = await endRows();
+    expect(two, "how tall the chat's row is under the mouse with the session's line, from " + String(one)).toBeGreaterThan(one + 8);
+    expect([await height(), seen.heldFrames[id] ?? 0], "how tall the chat's row is once the line has gone, and the frames in which it was held to a box").toEqual([one, 0]);
+    expect([movedOver(seen, id), point.replaced], "what moved of the rows over the chat's row, and the frames in which another element stood under the mouse").toEqual([[], []]);
+    await leaveTheList(page);
+
+    // The mouse under the chat's row: a second poll comes at the list's end, with another under it, which comes up under the mouse at his
+    // answer and keeps the mouse on the list; and he answers his where the mouse rests.
+    // The session says a word before it asks again, as before the first: its chat is a row of the list while its question stands.
+    later("dev-prose", "And which box is this row's now?", { unposted: true });
+    scan();
+    await expect(chat.getByTestId("row-line"), "the chat's row reads the session's word").toContainText("which box is this row's now", { timeout: ROW_WAIT_MS });
+    const under = await pollComes(page, "dev-prose", "Does the chat's row over the mouse keep its box?");
+    const next = await pollComes(page, "dev-positron", "Is this the poll the mouse rests on once his is answered?");
+    await saidTwice(page, [under, next]);
+    await expect(chat, "the chat's row before his second answer").toHaveCount(1);
+    await expect(chat).not.toHaveAttribute("data-held", "true");
+    await expect(said).toHaveCount(0);
+    expect(await height(), "how tall the chat's row is before his second answer").toBe(one);
+    answer = rowButton(rowOf(page, under), "answer:A");
+    await answer.scrollIntoViewIfNeeded();
+    at = await middleOf(answer);
+    expect(at.y, "the mouse's height, under the chat's row").toBeGreaterThan(((await chat.boundingBox())?.y ?? 0) + one);
+    await page.mouse.move(at.x, at.y);
+    await waitedOut(page, LIST_SETTLE_MS);
+    endRows = await watchRows(page);
+    await page.mouse.click(at.x, at.y);
+    await expect(rowOf(page, under)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    // The session's line comes: the row says that it keeps its box, and is as tall as it was, the line cut.
+    await expect(chat, "the chat's row, the session's line having come over the mouse").toHaveAttribute("data-held", "true", { timeout: SAID_MS });
+    await expect(said, "the session's own line, in the page").toHaveText("waiting on agent");
+    seen = await endRows();
+    expect([await height(), movedOver(seen, under)], "how tall the chat's row is over the mouse, and what moved of the rows over his poll").toEqual([one, []]);
+    // The mouse leaves the list: the row is a line taller, and no row over it moves.
+    endRows = await watchRows(page);
+    await leaveTheList(page);
+    await expect(chat, "the chat's row, the mouse off the list").not.toHaveAttribute("data-held", "true", { timeout: 2_000 });
+    const grown = await height();
+    seen = await endRows();
+    expect(grown, "how tall the chat's row is once the mouse has left the list").toBe(two);
+    expect(movedOver(seen, id), "what moved of the rows over the chat's row").toEqual([]);
     await answered(page, next);
   } finally {
     await answerMenuInThePane();
