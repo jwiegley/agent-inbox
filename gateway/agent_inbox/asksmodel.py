@@ -344,6 +344,13 @@ class AsksReader:
         self._wake()
         return None
 
+    def by_model(self, turn: str) -> bool:
+        """Whether the store keeps the model's number for `turn`, so that `verdict` gives the model's own reading
+        of it and not the fixed rule's: for whoever says which decided (`currency.asks_by`)."""
+        if self._kept is None:
+            self._kept = _verdicts(self._ctx.db)
+        return digest_of(turn) in self._kept
+
     def _may_call(self) -> bool:
         """Whether a call may begin now: fewer than CALLS_A_MINUTE began in the last 60 s."""
         now = self._ctx.clock.now()

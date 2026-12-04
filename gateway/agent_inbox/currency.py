@@ -71,7 +71,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
-from agent_inbox.asksrule import closed_ask, needs_words
+from agent_inbox.asksrule import CLOSED_CLAUSES, OPEN_QUESTION, WORDS_CLAUSES, closed_clause, words_clause
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
@@ -310,9 +310,45 @@ def johns_write(op: str, message_id: str | None) -> bool:
     return op != "chat" or message_id is not None
 
 
+# The clause of rule 11 that decided for an item (`asks_by`), a code of this fixed list, in the rule's own order:
+# an item that the rule does not judge; the director's notice of a goal draft; the reply to a message of John's
+# own; a page's closed ask, by its form (`asksrule.CLOSED_CLAUSES`); the fixed rule's reading for the words that a
+# turn needs (`asksrule.WORDS_CLAUSES`: `open_question` asks, each other names the clause that the turn failed);
+# and the model's reading, yes, no, or still to come.
+CLAUSES: tuple[str, ...] = ("not_judged", "local_only", "reply_to_john", *CLOSED_CLAUSES, *WORDS_CLAUSES,
+                            "model_yes", "model_no", "model_pending")
+DECIDED_MOST = 2000  # the items whose last logged clause is remembered (`asks`), the oldest forgotten first
+
+
 def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
          sessions: Mapping[str, object] | None = None, discussions: Iterable[object] | None = None) -> bool | None:
-    """Whether `item` asks John a question that needs his own written answer (rule 11; J93): True for every item
+    """Whether `item` asks John a question that needs his own written answer (rule 11; `asks_by`, which says all
+    of it), and the log's line of the clause that decided: `asks.decided`, with the item's id and the clause's
+    code, one of CLAUSES, and nothing else, no word of the turn, no title and no length. The line is written when
+    the clause for that item is not the one last logged for it, so a chat judged at every tick has one line for
+    each change of what decides for it, and one more after a restart. By it the rows that John dismisses are
+    counted by clause, with no word of any session read (the coordinator's ruling of 2026-12-04, on J137)."""
+    asked, clause = asks_by(ctx, item, said, key, sessions=sessions, discussions=discussions)
+    logged = ctx.asks_decided
+    if logged.get(item["id"]) != clause:
+        logged[item["id"]] = clause
+        for old in list(logged)[:max(0, len(logged) - DECIDED_MOST)]:
+            del logged[old]
+        log_event("asks.decided", item=item["id"], clause=clause)
+    return asked
+
+
+def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
+            sessions: Mapping[str, object] | None = None,
+            discussions: Iterable[object] | None = None) -> tuple[bool | None, str]:
+    """Whether `item` asks John a question that needs his own written answer, and the clause that decided, one
+    of CLAUSES. The first of the two is what follows says, of `asks`; the second names the way by which it was
+    reached: `not_judged`; `local_only`; `reply_to_john`; a page's closed ask by its form (`page_...`); the fixed
+    rule's clause for a turn that it decides, `open_question` where it asks and else the clause that the turn
+    failed; and the model's, `model_yes`, `model_no`, or `model_pending` with None. A turn that the model is not
+    given, and one whose call failed, has the fixed rule's clause.
+
+    Whether `item` asks John a question that needs his own written answer (rule 11; J93): True for every item
     that the rule does not judge (`judged_for_asking`), and for a chat whose newest agent turn answers a message
     that John himself sent from the app (`answers_john`, with `key`, that turn's source key where the caller has
     it, and `discussions`, the tick's, for a shown row's own words), which is shown whatever it asks and is never
@@ -340,28 +376,37 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     notice is the reply to no message of John's. So a chat that stood on one leaves as `nothing_asked`, and no
     reading brings it back."""
     if not judged_for_asking(item):
-        return True
+        return True, "not_judged"
     turn = said
     if turn is None:
         newest = newest_message(ctx.db, item["id"], "agent")
         turn = item["ask"] if newest is None else newest[1]["text"]
     if local_only(turn):
-        return False
+        return False, "local_only"
     if answers_john(ctx.db, item, key, said=said if key is not None else None, discussions=discussions):
-        return True
+        return True, "reply_to_john"
     said = turn
-    if folded_question(item) and closed_ask(said):
-        return True
-    fixed = needs_words(said)
+    closed = closed_clause(said) if folded_question(item) else None
+    if closed is not None:
+        return True, closed
+    words = words_clause(said)
+    fixed = words == OPEN_QUESTION
     if ctx.asks is None or ctx.cfg.env != "prod" or ctx.cfg.asks_model != "jev" or item["positron"]:
-        return fixed
+        return fixed, words
     if sessions is None:
         sessions = {} if ctx.catalog is None else ctx.catalog.sessions()
     if item["asker"]["session_id"] not in sessions:
-        return fixed
+        return fixed, words
     if not said or not said.strip():
-        return fixed
-    return ctx.asks.verdict(said, fixed)
+        return fixed, words
+    asked = ctx.asks.verdict(said, fixed)
+    if asked is None:
+        return None, "model_pending"
+    # A reader that cannot say whose a verdict is gives the model's; the gateway's own says (`AsksReader.by_model`)
+    by_model = getattr(ctx.asks, "by_model", None)
+    if callable(by_model) and not by_model(said):
+        return asked, words  # a turn that is never sent, or whose call failed: the fixed rule decided
+    return asked, "model_yes" if asked else "model_no"
 
 
 class Currency:

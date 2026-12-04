@@ -47,6 +47,8 @@ class Context:
     catalog: Catalog | None = None  # agent-deck's sessions, hosts and conductors (§10.7)
     bus: Bus = field(default_factory=Bus)  # wakes the event streams, and ends a revoked device's (C2.4)
     presence: dict[str, dict] = field(default_factory=dict)  # each device's latest report, by its id (CC-16)
+    # Rule 11's clause last logged for each item, by its id (`currency.asks`): what `asks.decided` is held against
+    asks_decided: dict[str, str] = field(default_factory=dict)
     # C10.1's snapshot, for sync and the stream; `attach_health` gives the live one.
     health: Callable[[], dict] = lambda: {}
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often

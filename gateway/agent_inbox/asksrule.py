@@ -137,34 +137,71 @@ def _picks(sentence: str, opening: re.Match) -> bool:
     return opening["word"].lower() == "which" and _PICK.search(sentence) is not None
 
 
-def needs_words(text: str | None) -> bool:
-    """Whether the turn `text` ends by asking John an open question that only words of his own can answer, by the
-    fixed rule (the module's first four clauses). False for no text."""
+# The clause by which `needs_words` read a turn (`words_clause`): OPEN_QUESTION alone says that it needs John's
+# words; each other names the first of the module's first four clauses that the turn failed, in their order.
+OPEN_QUESTION = "open_question"
+WORDS_CLAUSES = (OPEN_QUESTION, "no_question", "closed_question", "sign_off", "go_ahead", "pick", "report")
+# And the clause by which `closed_ask` found a page a closed ask (`closed_clause`).
+CLOSED_CLAUSES = ("page_box_note", "page_box", "page_go_ahead", "page_pick", "page_yes_no")
+
+
+def words_clause(text: str | None) -> str:
+    """The clause by which the fixed rule reads the turn `text` for the words it needs, one of WORDS_CLAUSES:
+    `open_question`, a turn that ends by asking John an open question which only words of his own can answer; or
+    the first clause that it fails: `no_question`, its last sentence is none, as for no text; `closed_question`,
+    one that begins with no question word; `sign_off` and `go_ahead`; `pick`, a `Which ...` that asks for a choice
+    among what the turn names; `report`, a turn laid out as one. A code, never a word of the turn."""
     found = _question(text)
     if found is None:
-        return False
+        return "no_question"
     sentence, opening = found
-    if opening is None or _SIGN_OFF.search(sentence) is not None or _GO_AHEAD.search(sentence) is not None:
-        return False
-    return not _picks(sentence, opening) and not is_report(text)
+    if opening is None:
+        return "closed_question"
+    if _SIGN_OFF.search(sentence) is not None:
+        return "sign_off"
+    if _GO_AHEAD.search(sentence) is not None:
+        return "go_ahead"
+    if _picks(sentence, opening):
+        return "pick"
+    return "report" if is_report(text) else OPEN_QUESTION
 
 
-def closed_ask(text: str | None) -> bool:
-    """Whether the turn `text` ends in a yes or no, a request for a go-ahead, a choice or a question's box, by the
-    fixed rule (the module's last three clauses), or is a page that the scanner noted a box or a form under: the
-    questions that are John's to answer and need no words of his own. False for no text, and for an open question
-    outside a box, which `needs_words` reads."""
+def needs_words(text: str | None) -> bool:
+    """Whether the turn `text` ends by asking John an open question that only words of his own can answer, by the
+    fixed rule (the module's first four clauses; `words_clause`). False for no text."""
+    return words_clause(text) == OPEN_QUESTION
+
+
+def closed_clause(text: str | None) -> str | None:
+    """The clause by which the turn `text` is a closed ask, one of CLOSED_CLAUSES, or None for a turn that is
+    none: `page_box_note`, a page that the scanner noted a box or a form under; `page_box`, a question of a box,
+    whatever its words; `page_go_ahead`, a request for a go-ahead; `page_pick`, a `Which ...` that asks for a
+    pick; `page_yes_no`, a question that begins with no question word. A code, never a word of the turn."""
     if not text:
-        return False
+        return None
     if _BOX_NOTE.search(text) is not None:
-        return True
+        return "page_box_note"
     asked, boxed = text, False
     while (cut := _BOX_END.search(asked)) is not None:
         asked, boxed = asked[:cut.start()], True
     found = _question(asked)
     if found is None:
-        return False
+        return None
     sentence, opening = found
     if _SIGN_OFF.search(sentence) is not None or is_report(asked):
-        return False
-    return boxed or opening is None or _GO_AHEAD.search(sentence) is not None or _picks(sentence, opening)
+        return None
+    if boxed:
+        return "page_box"
+    if _GO_AHEAD.search(sentence) is not None:
+        return "page_go_ahead"
+    if opening is None:
+        return "page_yes_no"
+    return "page_pick" if _picks(sentence, opening) else None
+
+
+def closed_ask(text: str | None) -> bool:
+    """Whether the turn `text` ends in a yes or no, a request for a go-ahead, a choice or a question's box, by the
+    fixed rule (the module's last three clauses), or is a page that the scanner noted a box or a form under: the
+    questions that are John's to answer and need no words of his own (`closed_clause`). False for no text, and for
+    an open question outside a box, which `needs_words` reads."""
+    return closed_clause(text) is not None

@@ -153,7 +153,7 @@ def standing(tmp_path, monkeypatch, text=DRAFT):
     fleet = ProseFleet(tmp_path)
     # The judgment that let it in: on hera the model read such a turn as asking, a request for a go-ahead. Here the
     # fixed rule's reading of a closed ask stands in for that, through the whole test.
-    monkeypatch.setattr(currency, "closed_ask", lambda said: True)
+    monkeypatch.setattr(currency, "closed_clause", lambda said: "page_go_ahead")
     with monkeypatch.context() as patch:
         patch.setattr(engine, "local_only_page", lambda page: False)
         patch.setattr(currency, "local_only", lambda said: False)
@@ -202,7 +202,7 @@ def test_such_a_chat_comes_back_for_a_real_question_of_its_session(tmp_path, mon
 def test_a_turn_that_ends_with_the_words_asks_nothing_whatever_else_the_rule_would_say(tmp_path, monkeypatch):
     fleet = standing(tmp_path, monkeypatch)
     chat = get_item(fleet.ctx.db, CHAT)
-    monkeypatch.setattr(currency, "needs_words", lambda said: True)  # and an open question besides
+    monkeypatch.setattr(currency, "words_clause", lambda said: "open_question")  # and an open question besides
     assert asks(fleet.ctx, chat) is False                            # the store's newest agent message
     assert asks(fleet.ctx, chat, DRAFT, "prose:" + "0" * 64) is False
     assert asks(fleet.ctx, chat, "Shall I go on?", "prose:" + "0" * 64) is True
