@@ -1222,14 +1222,17 @@ test("aQuestionChangedUnderAPointerLeavesItsRowAsItWasAndItsNewRowIsAnsweredAsIt
   expect(takeLines(guard, CONFLICT_LINE)).toBe(2);
 });
 
-// A Positron row that was drawn of its first line alone grows where it stands when its text comes (J100, as before
-// J91): its line and its answers come into the row, which is the same row of the same item, and no second row is
-// made for it. The integration pass of J82 found a row taking a press at once that had come to stand elsewhere as
+// A Positron row that is drawn of its first line alone, its text away, takes its text where it stands when the text
+// comes (J100, as before J91): its line and its answers come into the row, which is the same row of the same item,
+// and no second row is made for it. Until 2026-12-03 the row was shorter while its text was away and grew when it
+// came, and every row under it moved twice; since then a row that was drawn whole keeps its box meanwhile
+// (src/ui/look/keptBox.ts; e2e/still.spec.ts holds that through every frame), so the text comes into the box the
+// row had, and the row is no taller for it. The integration pass of J82 found a row taking a press at once that had come to stand elsewhere as
 // another grew, and every row that stays is held whenever a row grows (src/core/stream/stillness.ts). The page is
 // hidden and shown, as when John comes back to its tab, with the rows' text held back: the list stands
 // (src/core/stream/stable.ts, `purged`), each row at its place, the Positron row of its first line alone where it
 // stood. The pointer comes to rest on the answer of a row that stands above it, and the text is let go:
-// the Positron row reads its text where it stood, taller; the row under the pointer has not moved, and waits all
+// the Positron row reads its text where it stood, in the box it had; the row under the pointer has not moved, and waits all
 // the same, as every row does when one grows, and takes no press until its time has passed; and a digit on the
 // Positron row, the focus in it, only selects it while its words are new.
 // Answered, the poll is gone, and the Positron row comes up: its answers take nothing for its settle time; after
@@ -1306,7 +1309,7 @@ test("aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime", async ({ f
   const stood = await rowTops(page, [underId]), withheld = await row.boundingBox();
   if (withheld === null) throw new Error("the Positron row is not drawn");
 
-  // The text comes into the row where it stands: one row of the item, at the top it had, taller by its line and its
+  // The text comes into the row where it stands: one row of the item, at the top and of the height it had, with its line and its
   // answers, and nothing greyed beside it.
   holding = null;
   letGo();
@@ -1315,7 +1318,7 @@ test("aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime", async ({ f
   await expect(page.locator('[data-testid="row"][data-item="' + id + '"], [data-closed="' + id + '"]'), "one row of the Positron item").toHaveCount(1);
   const whole = await row.boundingBox();
   if (whole === null) throw new Error("the Positron row is not drawn");
-  expect([Math.round(whole.y), whole.height > withheld.height], "the Positron row's top, and whether it grew").toEqual([Math.round(withheld.y), true]);
+  expect([Math.round(whole.y), Math.round(whole.height)], "the Positron row's top and its height, which are those it had while its text was away").toEqual([Math.round(withheld.y), Math.round(withheld.height)]);
   // The row under the pointer has not moved. It waits all the same, as every row that stays does when a row grows.
   expect(await rowTops(page, [underId]), "the declared poll, where it stood").toEqual(stood);
   expect(await buttonAt(under, point), "the declared poll's answer, held while a row grew").toEqual({ action: "answer:A", ...WAITING });
