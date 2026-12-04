@@ -146,36 +146,19 @@ function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; 
   );
 }
 
-// Reply, Chat or More: a quiet button, and under a disabled one why it is.
-// The id of the one line that says why two or more of an item's escapes are disabled, where they share their reason.
-function sharedReasonId(itemId: string): string {
-  return "escape-reason-" + itemId + "-shared";
-}
-
-// The reason that two or more of `buttons` carry alike, which is then said
-// once under them all and not under each (the owner's word of 2026-11-30:
-// Reply and Chat each said `A typed answer: ...`); null where no two do.
-export function sharedEscapeReason(buttons: readonly (EscapeButton | null)[]): string | null {
-  const reasons = buttons.flatMap((button) => (button === null || button.reason === null ? [] : [button.reason]));
-  return reasons.find((reason, at) => reasons.indexOf(reason) !== at) ?? null;
-}
-
-function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: Busy; shared?: string | null;
-  onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
+// Reply, Chat or More: a quiet button, drawn only where the escape can be used. John, 2026-12-03, of a
+// several-questions box whose Reply and Chat hera had disabled ("A typed answer: answer at the terminal"): "The
+// "Reply" and "Chat" buttons under the green numbered buttons are not doing anything." A control he cannot use is not
+// drawn (J123's rule, for a control as for a row): no button, and no line under it. An escape that can be used
+// carries no reason (core's `escapeButton`), so nothing stands under the button.
+function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; busy: Busy; onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
   const { which, button } = props;
-  // John, 2026-12-03, of a several-questions box whose Reply and Chat hera had disabled ("A typed answer: answer at the
-  // terminal"): "The "Reply" and "Chat" buttons under the green numbered buttons are not doing anything." A control he
-  // cannot use is not drawn (J123's rule, for a control as for a row): no button, and no line under it.
   if (button === null || !button.enabled) return null;
-  // A reason this escape shares with another is said once, after them all: the button is described by that line, and draws none of its own.
-  const said = button.reason !== null && button.reason === (props.shared ?? null);
-  const id = said ? sharedReasonId(props.itemId) : "escape-reason-" + props.itemId + "-" + which;
   return (
     <div class="item-escape">
-      <Button variants={["quiet"]} testid={"escape-" + which} disabled={!button.enabled} busy={props.busy} describedBy={button.reason === null ? undefined : id} onClick={props.onPress}>
+      <Button variants={["quiet"]} testid={"escape-" + which} busy={props.busy} onClick={props.onPress}>
         {button.title}
       </Button>
-      {button.reason !== null && !said && <p class="option-reason" id={id} data-testid="escape-reason">{button.reason}</p>}
     </div>
   );
 }
@@ -222,7 +205,6 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
     case "options": {
       const buttons = optionButtons(bar, armedKey);
       const armed = armedKey === null ? null : buttons.find((button) => button.key === armedKey) ?? null;
-      const shared = sharedEscapeReason([bar.more, bar.reply, bar.chat]);
       return (
         <div class="item-bar" data-testid="bar">
           <OfflineRoom line={offlineLine} />
@@ -232,9 +214,9 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
           <div class="item-escapes">
             {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" busy={busy} onClick={actions.moreOptions}>{L.moreOptions}</Button>}
-            <Escape which="more" button={bar.more} itemId={itemId} busy={busy} shared={shared} onPress={actions.more} />
-            <Escape which="reply" button={bar.reply} itemId={itemId} busy={busy} shared={shared} onPress={actions.reply} />
-            <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} shared={shared} onPress={actions.chat} />
+            <Escape which="more" button={bar.more} busy={busy} onPress={actions.more} />
+            <Escape which="reply" button={bar.reply} busy={busy} onPress={actions.reply} />
+            <Escape which="chat" button={bar.chat} busy={busy} onPress={actions.chat} />
             {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
           </div>
         </div>
@@ -246,7 +228,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           <p class="quote" data-tone="attention" data-testid="bar-reason">{bar.reason}</p>
           <Options buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={busy} onAnswer={actions.answer} />
           <div class="item-escapes">
-            <Escape which="more" button={bar.more} itemId={itemId} busy={busy} onPress={actions.more} />
+            <Escape which="more" button={bar.more} busy={busy} onPress={actions.more} />
             {actions.pane !== null && <Button variants={["quiet"]} icon="pane" testid="bar-pane" onClick={actions.pane}>{L.pane}</Button>}
           </div>
         </div>
@@ -273,7 +255,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
             {acts !== undefined && <Button variants={["primary"]} testid="bar-redeliver" busy={busy} onClick={() => acts("redeliver")}>{L.tryAgain}</Button>}
             {acts !== undefined && <Button variants={["quiet"]} testid="bar-reanswer" busy={busy} onClick={() => acts("reanswer")}>{L.answerDifferently}</Button>}
             {actions.next !== null && <Next onNext={actions.next} busy={busy} plain={acts !== undefined} />}
-            <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />
+            <Escape which="chat" button={bar.chat} busy={busy} onPress={actions.chat} />
           </div>
         </div>
       );

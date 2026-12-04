@@ -348,12 +348,6 @@
   text-overflow: ellipsis;
 }
 
-/* The one reason that two or more of the escapes share, said once under
-   them all: a line of its own, as wide as their row. */
-.item-escapes-reason {
-  flex: 0 0 100%;
-}
-
 /* A terminal's capture, open: its long lines wrap inside the box, each
    keeping its own breaks and spaces, where pane text elsewhere scrolls
    sideways. A phone shows no bar for that scroll, and a line cut at the
