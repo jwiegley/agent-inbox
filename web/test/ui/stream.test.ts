@@ -1889,8 +1889,15 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenFiltersReviewsAndMarksPickedNoticesReadTogether", () => {
     // The filter's choices are the stream's own whatever the filter hides, and each choice is the model's filter at once.
-    expect(text).toContain("choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)}");
-    expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />");
+    expect(text).toContain("choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={filterTo}");
+    expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => filterTo(null)} />");
+    // And the list's stillness is told of his filter first, set or cleared, and of a group's line he presses, before the list is drawn by it: the
+    // rows his own press brings up keep the settle time for his tap (J139; stillness.ts's `pressed`, held by stillness.test.ts). Nothing else
+    // sets the filter or toggles a group on this screen.
+    expect(text).toContain("const filterTo = (filter: StreamFilter | null): void => {\n    writes.still.pressed(now());\n    stream.setFilter(filter);\n  };");
+    expect(text).toContain("const toggle = (key: string): void => {\n    writes.still.pressed(now());\n    const next = new Set(openGroups.value);");
+    expect(text.match(/stream\.setFilter\(/g)).toHaveLength(1);
+    expect(text.match(/writes\.still\.pressed\(/g)).toHaveLength(2);
     // The review's own close by hera's word is said to the list's stillness first: the rows it uncovers hold for the rest time (stillness.ts, `cameUnasked`).
     expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} onLateClose={() => writes.still.cameUnasked(now())} />}");
     expect(text).toContain("<ReviewRow key={row.key} row={row} onReview={review} />");

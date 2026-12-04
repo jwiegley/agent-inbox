@@ -145,11 +145,14 @@
 // takes no click of a pointer at rest: the tap is refused, the screen says
 // that the list moved, and, unlike a mouse's, no tap is taken for that
 // until the time has passed, since a second tap follows the first too soon
-// to be an answer to what the screen said. A row his own answer brought up
-// keeps its settle time, tap or click (J139), and so does a list he opens.
-// This record is told of his answers and of nothing else he presses: the
-// rows that his own filter or a group he shuts brings up are held like
-// another hand's, for a tap as they always were for a pointer at rest.
+// to be an answer to what the screen said. A row his own press brought up
+// keeps its settle time for a tap, whatever the press was (J139, and the
+// lead's ruling of 2026-12-04: he chose 300 ms after his own act, and 600
+// is for what moves by itself): his answer, his filter, set or cleared, a
+// group he shuts or opens. The screen says so of a filter and of a group as
+// he presses (pressed), since no write of his marks them; and so does a
+// list he opens. A pointer at rest keeps what it had after a filter or a
+// group: the rest time, or a move over the row.
 //
 // And the rows of what was leave by themselves (the screen's sweep; John's
 // word of 2026-12-04, that the list keeps itself with no Refresh). Where a
@@ -299,8 +302,9 @@ export function placesIn(screen: StreamScreenModel): number {
 //
 // And `byOther`: the row stood in the drawing before, and came to stand as
 // it does, at another place, held by another row's going or growing, or with
-// more to press, by no answer of John's: a finger's tap is held for the rest
-// time on such a row, as a pointer at rest is.
+// more to press, by no press of John's, neither his answer nor a filter or a
+// group of his (pressed): a finger's tap is held for the rest time on such a
+// row, as a pointer at rest is.
 interface Still { place: number; since: number; his: boolean; byOther: boolean; moved: boolean; asked: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined }
 
 export class RowStillness {
@@ -321,6 +325,8 @@ export class RowStillness {
   #finger = false;
   // Whether the next drawing is the screen's sweep of rows of what was (swept).
   #swept = false;
+  // When John last pressed what moves the list's rows without a write of his (pressed), until the next drawing; null otherwise.
+  #pressedAt: number | null = null;
   // Since when the list that came by no press of his holds every row (cameUnasked): from its coming, and anew from the first drawing that has a row; null for a list that his own press brought, and once the hold has had its time.
   #unasked: number | null = null;
 
@@ -332,6 +338,18 @@ export class RowStillness {
   // already (holds).
   cameUnasked(nowMs: number): void {
     this.#unasked = nowMs;
+  }
+
+  // John pressed, at `nowMs`, what moves the list's rows with no write of
+  // his: his filter, set or cleared, or a group's line, to shut it or to
+  // open it. The rows that the next drawing brings to another place came by
+  // his own press, and a tap on one is held for the settle time alone, as
+  // on a row his answer brought up. Spent by that drawing, whatever it
+  // holds, and worth nothing to a drawing that comes more than the settle
+  // time after the press: such a press changed nothing, and that drawing is
+  // another hand's.
+  pressed(nowMs: number): void {
+    this.#pressedAt = nowMs;
   }
 
   // The screen has let go of rows of what was, and asks for the drawing
@@ -398,6 +416,9 @@ export class RowStillness {
     // The screen's own sweep, and nothing besides: the rows over the first that went have not moved.
     const sweptOnly = this.#swept && gone.length === 0 && !came && !resized;
     this.#swept = false;
+    // The drawing his own press of a filter or a group asked for (pressed).
+    const own = this.#pressedAt !== null && nowMs >= this.#pressedAt && nowMs - this.#pressedAt <= LIST_SETTLE_MS;
+    this.#pressedAt = null;
     this.#places = places;
     const next = new Map<string, Still>();
     for (const { id, place, moves, writes, blocks } of rows) {
@@ -411,7 +432,7 @@ export class RowStillness {
       if (grew || (grewAt !== null && grewAt > nowMs)) grewAt = nowMs;
       next.set(id, {
         place, since: stays && before.since <= nowMs ? before.since : nowMs, his: stays ? before.his : johns && !grew,
-        byOther: stays ? before.byOther : before !== undefined && !(johns && !grew), moved: stays && before.moved, asked: stays && before.asked, moves, changedAt,
+        byOther: stays ? before.byOther : before !== undefined && !((johns || own) && !grew), moved: stays && before.moved, asked: stays && before.asked, moves, changedAt,
         writes: new Set(writes), grewAt, blocks,
       });
     }

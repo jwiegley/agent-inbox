@@ -591,10 +591,19 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // Shuts what stands over the list. The control that opened it takes the focus back once it has gone.
   const shut = (): void => over.shut();
 
+  // A group's line, pressed: his own press, and so is his filter, below. The list's stillness is told of both, which
+  // no write of his marks: the rows they bring up keep the settle time for his tap (stream/stillness.ts, `pressed`).
   const toggle = (key: string): void => {
+    writes.still.pressed(now());
     const next = new Set(openGroups.value);
     if (!next.delete(key)) next.add(key);
     openGroups.value = next;
+  };
+
+  // His filter, set in its sheet or cleared at its bar.
+  const filterTo = (filter: StreamFilter | null): void => {
+    writes.still.pressed(now());
+    stream.setFilter(filter);
   };
 
   // The filter's button opens it, and shuts it.
@@ -1011,9 +1020,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         )}
         {/* Why Mark read cannot be pressed, on a line of the tools that is kept for as long as Select is on: a pick empties it and moves no row. */}
         {picked !== null && <ReasonRoom id="select-read-reason" reason={unpicked} testid="select-read-reason" />}
-        {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
+        {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={filterTo} onDone={shut} />}
       </div>
-      {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}
+      {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => filterTo(null)} />}
       {/* One list for every section, each section's head a row of it over its rows: a row that a fresh open
           sorts into another section, as one under NEW into its own, is then moved, where under a list of its
           section's own it was taken away and made anew (the flicker probe of 2026-12-02). */}

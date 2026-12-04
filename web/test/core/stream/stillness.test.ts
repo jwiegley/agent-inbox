@@ -800,6 +800,66 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect(grew.takes("a", CLICK, T0 + 5_600)).toBe(true);
   });
 
+  it("aTapOnARowHisOwnFilterOrGroupBroughtUpIsHeldForTheSettleTimeAndAMouseAtRestAsItWas", () => {
+    // J139, and the lead's ruling of 2026-12-04: a row that his own press brought up keeps 300 ms for a tap, whatever the press was; 600 ms is
+    // for what moves by itself. The list as the screen tells it: `before`, settled, then `after` in the drawing that follows his press by
+    // `late` ms (null for no press of his), and a finger down on the row "b" `ms` after that drawing.
+    const row = (id: string, place: number, writes: readonly string[] = ["answer:A"]): PlacedRowOf => ({ id, place, moves: 0, writes, blocks: "line options" });
+    const drawings = (before: readonly PlacedRowOf[], places: number, after: readonly PlacedRowOf[], placesAfter: number, late: number | null): RowStillness => {
+      const still = new RowStillness();
+      still.note(before, T0, places);
+      if (late !== null) still.pressed(T0 + 5_000 - late);
+      still.note(after, T0 + 5_000, placesAfter);
+      return still;
+    };
+    const tapped = (still: RowStillness, ms: number): boolean => {
+      still.touched("b", 40, 300, T0 + 5_000 + ms);
+      return still.takes("b", CLICK, T0 + 5_000 + ms);
+    };
+    const TIMES = [100, LIST_SETTLE_MS - 1, LIST_SETTLE_MS, 400, REST_MS - 1, REST_MS, 700];
+    const OWN = [false, false, true, true, true, true, true], OTHERS = [false, false, false, false, false, true, true];
+    // His filter hides the row over "b": the filter's bar comes at the list's head, "a" goes, and "b" and "c" stand where they stood or higher.
+    const filtered = (late: number | null): RowStillness => drawings([row("a", 0), row("b", 1), row("c", 2)], 3, [row("b", 1), row("c", 2)], 3, late);
+    expect(TIMES.map((ms) => tapped(filtered(0), ms)), "his filter set").toEqual(OWN);
+    expect(TIMES.map((ms) => tapped(filtered(null), ms)), "the same drawing by no press of his").toEqual(OTHERS);
+    // His filter cleared: the bar goes, and the two rows it hid come back over "b", which stands a place lower.
+    const cleared = (late: number | null): RowStillness => drawings([row("b", 1), row("c", 2)], 3, [row("a", 0), row("z", 1), row("b", 2), row("c", 3)], 4, late);
+    expect(TIMES.map((ms) => tapped(cleared(0), ms)), "his filter cleared").toEqual(OWN);
+    expect(TIMES.map((ms) => tapped(cleared(null), ms)), "the same drawing by no press of his").toEqual(OTHERS);
+    // A group he shuts over "b": its line stands at place 0, its row "a" goes, and "b" comes up a place.
+    const shut = (late: number | null): RowStillness => drawings([row("a", 1), row("b", 2)], 3, [row("b", 1)], 2, late);
+    expect(TIMES.map((ms) => tapped(shut(0), ms)), "a group he shuts").toEqual(OWN);
+    expect(TIMES.map((ms) => tapped(shut(null), ms)), "the same drawing by no press of his").toEqual(OTHERS);
+    // A group he opens over "b": its row "a" comes, and "b" goes down a place.
+    const opened = (late: number | null): RowStillness => drawings([row("b", 1)], 2, [row("a", 1), row("b", 2)], 3, late);
+    expect(TIMES.map((ms) => tapped(opened(0), ms)), "a group he opens").toEqual(OWN);
+    expect(TIMES.map((ms) => tapped(opened(null), ms)), "the same drawing by no press of his").toEqual(OTHERS);
+    // The press is worth the drawing that follows it: one a frame later is his, one more than the settle time later is another hand's.
+    expect([16, LIST_SETTLE_MS, LIST_SETTLE_MS + 1].map((late) => tapped(shut(late), 400))).toEqual([true, true, false]);
+    // And it is spent by that drawing, whatever it holds: a row another hand takes 5 s after his press holds the row under it for the rest time.
+    const spent = drawings([row("a", 0), row("b", 1), row("c", 2)], 3, [row("a", 0), row("b", 1), row("c", 2)], 3, 0);
+    spent.note([row("b", 0), row("c", 1)], T0 + 10_000, 2);
+    spent.touched("b", 40, 300, T0 + 10_400);
+    expect(spent.takes("b", CLICK, T0 + 10_400)).toBe(false);
+    spent.touched("b", 40, 300, T0 + 10_600);
+    expect(spent.takes("b", CLICK, T0 + 10_600)).toBe(true);
+    // A row whose answers came into it in the drawing of his press is held for the rest time all the same: he did not bring those.
+    const grew = drawings([row("a", 1), row("b", 2, ["open"])], 3, [row("b", 1, ["open", "answer:A"])], 2, 0);
+    expect([tapped(grew, 400), tapped(grew, REST_MS)]).toEqual([false, true]);
+    // A mouse at rest keeps what it had after his filter or his group: refused inside the rest time, its next press taken; and moved over the
+    // row, it is taken from the settle time's end.
+    const clicked = (still: RowStillness, ms: number): boolean => still.takes("b", CLICK, T0 + 5_000 + ms);
+    for (const made of [filtered, cleared, shut, opened]) {
+      const resting = made(0);
+      expect([clicked(resting, 100), clicked(resting, 400), clicked(resting, 450)]).toEqual([false, false, true]);
+      expect(clicked(made(0), REST_MS)).toBe(true);
+      const moved = made(0);
+      moved.pointer(null, 0, 300);
+      moved.pointer("b", 1, 300);
+      expect([clicked(moved, LIST_SETTLE_MS - 1), clicked(moved, LIST_SETTLE_MS)]).toEqual([false, true]);
+    }
+  });
+
   it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {
     const list = new List();
     list.update([first, second]);
