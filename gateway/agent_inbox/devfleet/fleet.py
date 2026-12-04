@@ -54,6 +54,17 @@ mail pause, fleet.json written whole each time; `ask` has the fixture steward as
 module of its own: `review.change` adds a commit to development's stand-in for the conductor's repository, on what is
 approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 
+**The own-call session** (`own_call`, `end_own_call`; `dev-fleet own-call`) is one more session, dev-approve, that is
+no part of the fleet which `up` starts: a Claude session whose one open `AskUserQuestion` call asks a question of two
+options, Approve and Reject, or, in its second form, the same of a question that the risk vocabulary classes
+protected. Its transcript is where the development gateway's own reader of transcripts looks, under
+`<state>/fleet/claude` (`readers.claudenative.roots_of`), which no other fixture's is, and its pane draws the dialog
+as Claude Code draws it today (`panes.ask`), which the gateway's own reader of a dialog reads. So the development
+gateway makes the call's own item of it and answers it in the pane itself (C8.14, C8.16), as it does a real
+session's, Auto-approve's answer among them (C8.22). The scanner's stand-in pages nothing of it, so no router card
+stands beside that item. It is there only between `own_call` and `end_own_call`: every other row, output and pane
+of the fleet stays as it was, and a fleet written again has none of it.
+
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
 resolves to none as unset and dials /tmp's server, hera's live one. Every function refuses a production configuration,
@@ -149,7 +160,7 @@ class Fixture:
     def drawn(self) -> str:
         """What its pane shows once its program has drawn: a menu's footer, a permission dialog's question, or the last
         line of its response."""
-        if self.pane == "menu":
+        if self.pane in ("menu", "ask"):
             return "Enter to select"
         if self.pane == "permission":
             return panes.PERMISSION_QUESTION
@@ -174,6 +185,18 @@ _FORM_ASKS = {"form": _FORM_ASK, "seven": _SEVEN_ASK}
 # The permission dialog's Bash call: the command and the description its pane draws.
 _PERMISSION_CALL = {"command": panes.PERMISSION_COMMAND, "description": panes.PERMISSION_DESCRIPTION}
 
+# The own-call session's two calls (`own_call`), by form: one question of two options, Approve and Reject. No word of
+# the plain form's is of the risk vocabulary (`shape.risk.VOCAB`), so that it is a routine question, and one that
+# Auto-approve takes (C8.22); the protected form's question names an act of that vocabulary, `deploy`.
+_OWN_OPTIONS = [{"label": "Approve", "description": "Go on with the plan as written."},
+                {"label": "Reject", "description": "Stop, and change nothing."}]
+OWN_CALLS = {
+    None: {"questions": [{"question": "Shall I go on with the fixture plan as written?", "header": "Plan",
+                          "multiSelect": False, "options": _OWN_OPTIONS}]},
+    "protected": {"questions": [{"question": "Shall I deploy the fixture build as written?", "header": "Build",
+                                 "multiSelect": False, "options": _OWN_OPTIONS}]},
+}
+
 FLEET = (
     Fixture(MENU_TITLE, "de0e0001-1794100000", "menu", "interactive-menu", "dev-fleet", None,
             "Evaluate the fixture lanes.", panes.MENU_PREAMBLE, _MENU_ASK),
@@ -186,6 +209,11 @@ FLEET = (
     Fixture("dev-positron", "de0e0005-1794100000", "prose", "idle-at-empty-prompt", "Positron", None,
             "Run the fixture evaluation on every lane.", panes.POSITRON, None),
 )
+
+
+# The own-call session (the module's docstring): no fixture of FLEET, and started by `own_call` alone.
+OWN_CALL = Fixture("dev-approve", "de0e0006-1794100000", "ask", "interactive-menu", "dev-fleet", None,
+                   "Carry out the fixture plan.", panes.ASK_PREAMBLE, OWN_CALLS[None])
 
 
 @dataclass(frozen=True)
@@ -289,6 +317,7 @@ def write_fleet(cfg: Config) -> None:
     for queue in (cfg.state_dir / fake_cli.QUEUED).glob("*"):  # and queues none
         queue.unlink()
     (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
+    _transcript(cfg, OWN_CALL).unlink(missing_ok=True)  # a past fleet's own-call session, which this one lists none of
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
     for steward, files in stewards.items():
@@ -734,6 +763,8 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     nothing, a form the session has none of, a call still open and a fleet that is down are each a FleetError, and
     nothing is written."""
     _development(cfg)
+    if title == OWN_CALL.title:
+        raise FleetError(f"{title} is opened by dev-fleet own-call, not by dev-fleet menu")
     fixture = _fixture(title)
     call = _call(fixture)
     if call is None:
@@ -760,6 +791,79 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
         raise FleetError(f"tmux could not start {title} again: "
                          f"{respawned.stderr.strip() or f'exit {respawned.returncode}'}")
     _wait_drawn(cfg, (fixture,))
+
+
+def own_call(cfg: Config, *, protected: bool = False) -> None:
+    """A fresh call of the own-call session's, dev-approve's (the module's docstring), its plain form or, with
+    `protected`, the one whose question is protected: the session made where the fleet lists none, its row and its
+    output added to fleet.json and its pane started on the fleet's tmux server; else a new turn of its transcript and
+    its pane started again, as `rearm_menu` opens a menu again. The turn is the fixture's request, as John's prompt,
+    and the assistant's record that says the form's line (`panes.ASK_PREAMBLES`) and waits on the call. The
+    transcript holds the call before the row lists the session, so that no reader finds the session with nothing
+    asked. A fleet that is not up and a call of its still open are each a FleetError, and nothing is written."""
+    _development(cfg)
+    if _running(cfg) != {fixture.title for fixture in FLEET}:
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    fixture, form = OWN_CALL, "protected" if protected else None
+    doc, transcript = _fleet_doc(cfg), _transcript(cfg, OWN_CALL)
+    listed = any(row.get("id") == fixture.id for row in doc["sessions"])
+    if listed and transcript.exists() and panes.open_calls(transcript):
+        raise FleetError(f"{fixture.title} has a call still open: answer it first, or end it with "
+                         "dev-fleet own-call --end")
+    if not listed:
+        transcript.unlink(missing_ok=True)  # what an ended session left, where its end was cut short
+    said, thread, now = panes.ASK_PREAMBLES[form], _uuid(fixture, "thread"), time.time()
+    for directory in reversed([parent for parent in transcript.parents
+                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+    request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
+    asked = talkback.assistant_record(
+        [{"type": "text", "text": said},
+         {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": "AskUserQuestion", "input": OWN_CALLS[form]}],
+        parent=request["uuid"], session_uuid=thread, now=now, stop="tool_use")
+    if not transcript.exists():
+        _write(transcript, "")  # mode 0600, as each fixture's transcript is written
+    talkback.append(transcript, [request, asked])
+    if not listed:
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        doc["sessions"].append(_row(cfg, fixture, at))
+        doc["outputs"][fixture.id] = {"content": said, "timestamp": at}
+        _write_doc(cfg, doc)
+    talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, response=said, form=form)
+    program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
+    if _own_call_runs(cfg):
+        began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
+    else:
+        began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *program)
+    if began.returncode:
+        raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
+    _wait_drawn(cfg, (fixture,))
+
+
+def end_own_call(cfg: Config) -> None:
+    """The own-call session taken away whole, whatever stands in its pane: its tmux session killed, its row and its
+    output out of fleet.json, its live state and its transcript removed. With none there, nothing is done."""
+    _development(cfg)
+    if _own_call_runs(cfg):
+        _tmux(cfg, "kill-session", "-t", _target(OWN_CALL))
+    try:
+        doc = _fleet_doc(cfg)
+    except FleetError:
+        doc = None
+    if doc is not None and any(row.get("id") == OWN_CALL.id for row in doc["sessions"]):
+        doc["sessions"] = [row for row in doc["sessions"] if row.get("id") != OWN_CALL.id]
+        doc.get("outputs", {}).pop(OWN_CALL.id, None)
+        _write_doc(cfg, doc)
+    (cfg.state_dir / talkback.LIVE / f"{OWN_CALL.id}.json").unlink(missing_ok=True)
+    _transcript(cfg, OWN_CALL).unlink(missing_ok=True)
+
+
+def _own_call_runs(cfg: Config) -> bool:
+    """Whether the own-call session's tmux session runs on the fleet's server."""
+    if not cfg.tmux_tmpdir.is_dir():
+        return False
+    return _tmux(cfg, "has-session", "-t", f"={_target(OWN_CALL)}").returncode == 0
 
 
 def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> str:
@@ -1223,7 +1327,7 @@ def _pane_text(cfg: Config, fixture: Fixture) -> str:
 
 
 def _fixture(title: str) -> Fixture:
-    fixture = next((fixture for fixture in FLEET if fixture.title == title), None)
+    fixture = next((fixture for fixture in (*FLEET, OWN_CALL) if fixture.title == title), None)
     if fixture is None:
         raise FleetError(f"no fixture session {title}: the fleet's are {', '.join(f.title for f in FLEET)}")
     return fixture
@@ -1281,6 +1385,11 @@ def _transcripts(cfg: Config) -> Path:
 
 
 def _transcript(cfg: Config, fixture: Fixture) -> Path:
+    """The fixture's transcript: under the fleet's own directory of them; but the own-call session's where the
+    development gateway's own reader of transcripts looks, in a project's directory under its one root
+    (`readers.claudenative.roots_of`), since that session is the one whose call the gateway reads itself."""
+    if fixture.pane == "ask":
+        return cfg.state_dir / "fleet" / "claude" / "projects" / "dev-fleet" / f"{_uuid(fixture, 'thread')}.jsonl"
     return _transcripts(cfg) / f"{_uuid(fixture, 'thread')}.jsonl"
 
 

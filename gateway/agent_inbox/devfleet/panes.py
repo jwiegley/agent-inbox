@@ -1,6 +1,6 @@
 """The fixture fleet's pane programs (Task 39; Task 12 of the dialog plan): what each fixture session's tmux pane runs,
-as `python3 -u panes.py menu|permission|permission-esc|prose|steward|form|menu-seven <state> <title>`, and the screens
-they draw,
+as `python3 -u panes.py menu|permission|permission-esc|prose|steward|form|menu-seven|ask <state> <title>`, and the
+screens they draw,
 which `fleet` takes for each session's transcript and last response, so that a pane, its transcript and agent-deck's
 answers agree. As a script it uses the standard library alone, and `talkback` from its own directory.
 
@@ -23,6 +23,14 @@ answers agree. As a script it uses the standard library alone, and `talkback` fr
   goes forward only, and a pane started again while its call is open begins at the first tab. Before it draws a step
   it writes that step to the session's live state (`step`), by which the scanner's stand-in names the question that
   the pane asks now (`asked`).
+- `ask` draws the dialog of dev-approve's open call (`fleet.own_call`), whatever one question that call asks, read
+  from the session's transcript: what Claude said before the call, and under it the question's dialog as Claude Code
+  draws one today, between two rules of the pane's width, its options and their descriptions, Type something. and
+  Chat about this (`ask_screen`). That is the form which the gateway's own reader of a dialog reads
+  (`executors.claudebox`), where MENU is the form that the director's reader reads. The arrows move the marker and
+  Enter answers, as `menu`'s do; the answer is written as Claude Code writes one, the call's tool_result with the
+  line's own `toolUseResult`, its `answers` the question with the label taken, by which the gateway confirms an
+  answer of its own (C8.16); and Claude then says ASK_REPLIES' line for that label, or ASK_REPLY with a typed one.
 - `permission` draws PERMISSION, a Bash permission dialog whose No row is an input row, as the director's reader reads
   one (`discord_qna.permission_read`): `No` while the selection is elsewhere and nothing is typed, NO_PLACEHOLDER
   while it is selected and empty, and `No, <draft>` with a draft, which the printable keys build there. Enter on row 1
@@ -155,6 +163,32 @@ def _rows(options: tuple[tuple[str, str], ...]) -> list[str]:
 # after the box's bar, the rows (`_rows`) and MENU's footer.
 MENU_SEVEN = "\n".join([f"{_SAID} {SEVEN_PREAMBLE}", f" {_TODO} {SEVEN_HEADER}", f"{_BAR} {SEVEN_QUESTION}", "",
                         *_rows(SEVEN), _MENU_FOOTER, ""])
+
+# dev-approve's own call (`ask`; `fleet.own_call`): what Claude says before it in each of its two forms, and what
+# it says once the call is answered. The dialog itself is drawn from the call's own input (`ask_screen`).
+ASK_PREAMBLE = "The fixture plan is ready."
+ASK_PROTECTED_PREAMBLE = "The fixture build is ready."
+ASK_PREAMBLES = {None: ASK_PREAMBLE, "protected": ASK_PROTECTED_PREAMBLE}
+ASK_REPLIES = {"Approve": "Approved: going on with the plan as written.", "Reject": "Rejected: nothing was changed."}
+ASK_REPLY = "Noted: {answer}."  # for an answer that is neither label: a typed one
+ASK_CLARIFY_REPLY = "What would you like to clarify about the plan?"
+
+
+def ask_screen(said: str, header: str, question: str, options: tuple[tuple[str, str], ...],
+               width: int = PANE_WIDTH) -> str:
+    """The pane of a session whose one question's dialog is open, as Claude Code draws it today and as the gateway's
+    own reader reads it (`executors.claudebox.read_box`; `tests.claudeboxes.dialog`): `said`, what Claude said, and
+    a blank line; a rule of the pane's `width`; the header after its mark; the question between two blank lines;
+    each of `options`, `(label, description)`, numbered from 1 with the marker on the first and its description
+    under it; Type something.; a rule; Chat about this; a blank line and the foot; and the rule that ends the pane."""
+    rule = "\u2500" * width
+    rows = []
+    for n, (label, description) in enumerate(options, 1):
+        rows += [f"{MARKER if n == 1 else ' '} {n}. {label}", f"     {description}"]
+    return "\n".join([*_said(said), "", rule, f" {_TODO} {header}", "", question, "", *rows,
+                      f"  {len(options) + 1}. {TEXT_PLACEHOLDER}", rule, f"  {len(options) + 2}. {_CHAT_LABEL}", "",
+                      _MENU_FOOTER, rule, ""])
+
 
 # dev-permission's pane: a Bash call's permission dialog, below the response its call follows. Its No row is an input
 # row, drawn here as it stands while the selection is elsewhere and nothing is typed; PERMISSION_ESC is the dialog
@@ -327,10 +361,12 @@ def _asks(state: Path, title: str) -> bool:
     return bool(open_calls(Path(_row(state, title)["transcript_path"])))
 
 
-def _answer(state: Path, title: str, result: str, *, rejected: bool = False, reply: str | None = None) -> str:
+def _answer(state: Path, title: str, result: str, *, rejected: bool = False, reply: str | None = None,
+            tool_use_result: dict | None = None) -> str:
     """The session's open call answered by the tool_result `result`, then Claude's `reply` ending its turn, or, with
     none and the call rejected, the interruption Claude records; the session's live state then idle at an empty prompt,
-    `reply` its last response. Its last response now.
+    `reply` its last response. Its last response now. `tool_use_result` is what Claude Code writes beside the
+    message of an answered `AskUserQuestion`, the line's own `toolUseResult` (`ask`); a line has none without it.
 
     In three writes, in this order: `reply` made the live response, the records appended, the live substate made
     idle. The reply is the live response before it is a record, as the stand-in's own send says one
@@ -343,6 +379,8 @@ def _answer(state: Path, title: str, result: str, *, rejected: bool = False, rep
     if rejected:
         block["is_error"] = True
     records = [talkback.user_record([block], parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)]
+    if tool_use_result is not None:
+        records[0]["toolUseResult"] = tool_use_result
     if reply is not None:
         records.append(talkback.assistant_record([{"type": "text", "text": reply}], parent=records[-1]["uuid"],
                                                  session_uuid=thread, now=now))
@@ -376,6 +414,54 @@ def menu(state: Path, title: str, screen: str = MENU, question: str = MENU_QUEST
                                          "continue with the user's answers in mind.",
                            reply=f"Using {chosen} for the evaluation.")
     composer(response)
+
+
+def open_ask(transcript: Path) -> tuple[str, dict] | None:
+    """The transcript's open `AskUserQuestion` call of one question: what Claude said before it in the same message,
+    its text blocks joined, and the question as the call gives it (`question`, `header`, `options`); None where the
+    newest open call is no such call."""
+    opened = open_calls(transcript)
+    if not opened:
+        return None
+    for line in reversed(transcript.read_text(encoding="utf-8").splitlines()):
+        content = (json.loads(line).get("message") or {}).get("content") if line.strip() else None
+        blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+        call = next((block for block in blocks if block.get("type") == "tool_use" and block["id"] == opened[-1]), None)
+        if call is None:
+            continue
+        questions = (call.get("input") or {}).get("questions")
+        if call.get("name") != "AskUserQuestion" or not isinstance(questions, list) or len(questions) != 1:
+            return None
+        return "\n".join(block["text"] for block in blocks if block.get("type") == "text"), questions[0]
+    return None
+
+
+def ask(state: Path, title: str) -> None:
+    """The program `ask`: a composer below the session's last response where its transcript holds no open call of
+    one question; else that question's dialog (`ask_screen`), drawn by `choose`. Enter on an option answers the call
+    with its label, and on Type something. with a draft, with the draft; the result is the call's tool_result and,
+    beside its message, `toolUseResult`: the call's questions, `answers` with the question's own words as the key
+    of what was taken, and no annotations, as Claude Code writes them. Claude then says the label's line of
+    ASK_REPLIES, or ASK_REPLY. Enter on Chat about this answers MENU_CLARIFY, with no `toolUseResult`, and Claude
+    asks ASK_CLARIFY_REPLY."""
+    row = _row(state, title)
+    asked = open_ask(Path(row["transcript_path"]))
+    if asked is None:
+        return composer(_last_response(state, row))
+    said, question = asked
+    screen = ask_screen(said, question["header"], question["question"],
+                        tuple((option["label"], option["description"]) for option in question["options"]))
+    tty.setraw(0)
+    draft_row, chat_row = input_row(screen), max(labels(screen))
+    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
+    if selected == chat_row:
+        return composer(_answer(state, title, MENU_CLARIFY, reply=ASK_CLARIFY_REPLY))
+    chosen = draft if selected == draft_row else labels(screen)[selected]
+    asks = question["question"]
+    composer(_answer(state, title, f'User has answered your questions: "{asks}"="{chosen}". You can now continue '
+                                   "with the user's answers in mind.",
+                     reply=ASK_REPLIES.get(chosen, ASK_REPLY.format(answer=chosen)),
+                     tool_use_result={"questions": [question], "answers": {asks: chosen}, "annotations": {}}))
 
 
 def form_tabs(done: int) -> str:
@@ -513,7 +599,8 @@ PROGRAMS = {"menu": menu, "permission": permission,
             "permission-esc": lambda state, title: permission(state, title, PERMISSION_ESC),
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
             "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
-            "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION)}
+            "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION),
+            "ask": ask}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

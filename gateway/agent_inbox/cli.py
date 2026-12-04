@@ -971,6 +971,33 @@ def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(rearm)
 
 
+@command("dev-fleet own-call", "open a fresh question of dev-approve's, a fixture session whose own call the "
+                               "development gateway reads and answers itself, or with --end take the session away",
+         (("--protected",), {"action": "store_true", "help": "the form whose question names a protected act, which "
+                                                             "Auto-approve leaves to John"}),
+         (("--end",), {"action": "store_true", "help": "take dev-approve away whole: its pane, its row and its "
+                                                       "transcript"}))
+def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh call on the fixture fleet's own-call session, dev-approve (`devfleet.fleet.own_call`): a question
+    of two options, Approve and Reject, in a transcript that the development gateway's own reader reads, with
+    `--protected` one that the risk vocabulary classes protected; the session is started where the fleet has none.
+    Print `dev-approve: a fresh question is open` and return 0. With `--end`, take the session away
+    (`devfleet.fleet.end_own_call`), print `dev-approve: ended` and return 0. The two flags together are refused,
+    `dev-fleet own-call takes --protected or --end, not both`, before anything is written; that and every refusal
+    of the fleet's is said on stderr with a return of 1."""
+    def act() -> int:
+        if args.protected and args.end:
+            raise fleet.FleetError("dev-fleet own-call takes --protected or --end, not both")
+        if args.end:
+            fleet.end_own_call(cfg)
+            print(f"{fleet.OWN_CALL.title}: ended")
+            return 0
+        fleet.own_call(cfg, protected=args.protected)
+        print(f"{fleet.OWN_CALL.title}: a fresh question is open")
+        return 0
+    return _dev_fleet(act)
+
+
 @command("dev-fleet scan", "one pass of the scanner's stand-in: register what the fixture fleet asks through the "
          "approved router copy, and page it")
 def dev_fleet_scan(args: argparse.Namespace, cfg: Config) -> int:
