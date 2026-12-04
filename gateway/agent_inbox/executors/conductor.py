@@ -129,8 +129,12 @@ waits for its reply the chat's turn is the agent's.
 
 The steward calls' text is made when their holds fall due, from the op and the target the hold names, and for D-n undo
 the decision that its call kept in the hold's `note` (`apply_typed`), so that nothing of a call waits in the process.
-The conductor that a session is has one evidence rule, the session's own `conductor_name` as agent-deck lists it
-(`conductor_name_of`), which `conductor_of`, `conductor_session` and the engine's `_steward_session` share through one
+The conductor that a session is has one evidence rule, the row's own `conductor_name` as the catalog keeps it
+(`conductor_name_of`): agent-deck's own word first, and, for a conductor that agent-deck names no row of hera's for,
+the one row that has both the conductor's title and the conductor's own directory, which the catalog reads at each
+listing (`readers.catalog.by_directory`; C3.7, CC-135, the coordinator's ruling of 2026-12-04 amending the one on
+Task 35c: agent-deck's bridge makes a conductor's session again by `agent-deck add`, which never sets the flag that
+names a row). `conductor_of`, `conductor_session` and the engine's `_steward_session` share it through one
 helper (`session_of_conductor`), `conductor status` naming no conductor's session, and a chat that a call of the
 app's opens is made and recorded by one transaction (`open_chat`), for `POST /v1/chats` and for Chat on a steward
 question alike. The chat that `POST /v1/chats` opens for any session of the catalog is `session_chat`'s, made empty,
@@ -1583,9 +1587,10 @@ async def _bound_discussion(ctx: Context, session_id: str) -> str | None:
 
 def conductor_session(ctx: Context, name: str) -> Session | None:
     """The catalog's session of the conductor named `name`, into which the conductor route types a steward's answers
-    and its calls (More, Drop, Digest, D-n undo), by the one evidence rule (`session_of_conductor`): the listing's own
-    `conductor_name`, never `conductor status`, which names no session for it (the coordinator's ruling on Task 35c,
-    in 40d, carried to the final wave); None while no row of the catalog names it, and with no catalog."""
+    and its calls (More, Drop, Digest, D-n undo), by the one evidence rule (`session_of_conductor`): the row's own
+    `conductor_name` as the catalog keeps it (`conductor_name_of`), never `conductor status`, which names no session
+    for it (the coordinator's ruling on Task 35c, in 40d, carried to the final wave, and amended by CC-135); None
+    while no row of the catalog names it, and with no catalog."""
     return None if ctx.catalog is None else session_of_conductor(ctx.catalog.sessions().values(), name)
 
 
@@ -1598,12 +1603,16 @@ def session_of_conductor(sessions: Iterable[Session], name: str) -> Session | No
 
 
 def conductor_name_of(session: Session | None) -> str | None:
-    """The conductor that `session` is, by agent-deck's own word, the one evidence rule for it (the coordinator's ruling
-    on Task 35c, in 40d): a local session's `conductor_name`, which agent-deck 1.16.38 lists only for a session that it
-    flags as a conductor's, from the name that `conductor setup` stamped, the conductor directory's meta.json or the
-    session's title (`ListedConductorName`), so that a worker, which it never names so, is no conductor's. None for a
-    remote's session, for one listed without it, and for none. `conductor_of`, `conductor_session` and the engine's
-    `_steward_session` read a conductor's session by it (`session_of_conductor`)."""
+    """The conductor that `session` is, the one evidence rule for it (the coordinator's ruling on Task 35c, in 40d, as
+    CC-135 amends it): a local session's `conductor_name` as the catalog keeps it. That is agent-deck's own word
+    first, which agent-deck 1.16.38 lists only for a session that it flags as a conductor's, from the name that
+    `conductor setup` stamped, the conductor directory's meta.json or the session's title (`ListedConductorName`), so
+    that a worker, which it never names so, is no conductor's. And where agent-deck names no row of hera's for a
+    conductor, as for a session that its bridge made again by `agent-deck add`, it is the catalog's reading of the one
+    row that has the conductor's title and the conductor's own directory, both (`readers.catalog.by_directory`, the
+    row's `by_directory` true): a title alone still proves nothing. None for a remote's session, for one with
+    neither, and for none. `conductor_of`, `conductor_session` and the engine's `_steward_session` read a conductor's
+    session by it (`session_of_conductor`)."""
     if session is None or session.remote is not None:
         return None
     return session.conductor_name or None

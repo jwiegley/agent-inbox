@@ -1,7 +1,9 @@
 """agent-deck's catalog (design §10.3 and §10.7; u2 F13): the sessions of hera and of each remote host, whether each
 host could be listed, and the conductors. A row is kept to the fields of KEEP and nothing else of it is read:
 `command`, which can hold a launch line with environment exports, and any environment are never stored, served or
-logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2).
+logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2). One
+field beyond KEEP is read and not kept: the `path` of a row of hera's that bears the title of a conductor which
+agent-deck names no row for, compared with that conductor's own directory (`by_directory`; C3.7, CC-135).
 
 Of a row's `background_work` only the sub-keys of BACKGROUND_KEYS are read (`parse_background`): its kind, its count,
 its step of its steps, its elapsed time and its source, each kept only in its own form and within its bound, and its
@@ -9,9 +11,11 @@ task for a workflow or an agent alone, sanitized here, made one line and cut at 
 monitor or a watcher, which is its command line or its description, is never kept: only its kind is (SEC-11; ruling 13
 of phase 2B)."""
 import asyncio
+import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from agent_inbox.clock import Clock, zoned_seconds
 from agent_inbox.config import Config
@@ -53,6 +57,16 @@ _TASK_KINDS = ("workflow", "agent")  # the kinds whose task is a name or a descr
 _SOURCES = ("pane", "transcript", "pane+transcript")  # where agent-deck says it read the work
 # A remote's name goes into a command line, so it must be neither a flag nor more than one word.
 _REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# A conductor's session where agent-deck names no row for it (`by_directory`; C3.7, CC-135): the title that agent-deck
+# gives a conductor's session, `conductor-<name>` (its `ConductorSessionTitle`), a conductor's name as agent-deck
+# takes one (its `ValidateConductorName`: a letter or a digit, then letters, digits, `.`, `_` and `-`, 64 at the
+# most), which is one part of a path and never `.` or `..`, and the codes of what was read for a conductor.
+_CONDUCTOR_TITLE = "conductor-"
+_CONDUCTOR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+FOUND = "found"  # the one row of hera's with the conductor's title in the conductor's own directory
+TWO_ROWS = "two_rows"  # more than one such row: none is taken
+PATH_DIFFERS = "path_differs"  # a row with the title, and none of them in the conductor's directory
+NO_DIRECTORY = "no_directory"  # a row with the title, and no directory of that conductor's under the base
 
 
 @dataclass(frozen=True)
@@ -89,6 +103,9 @@ class Session:
     background: Background | None = None  # the row's `background_work`; None for none, and for a remote's row
     archived: bool = False
     exit_code: int | None = None  # of a process that exited
+    # Whether `conductor_name` is the catalog's reading of the row's title and directory (`by_directory`), agent-deck
+    # naming no row for that conductor; False where the name is agent-deck's own word, and where there is none.
+    by_directory: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,6 +250,70 @@ def _listing(rows: object, host: str, remote: str | None) -> dict[str, Session] 
     return sessions if sessions or not rows else None
 
 
+def _real(path: object) -> str | None:
+    """The real path of `path`, every link in it followed, for an absolute path; None for what is no text, for a
+    path that is not absolute, which would be read from the gateway's own directory, and for one that cannot be
+    read as a path at all."""
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return None
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return None
+
+
+def by_directory(sessions: dict[str, Session], rows: object, base: Path) -> tuple[dict[str, Session], dict[str, str]]:
+    """`sessions`, a listing of hera's own as `_listing` read it from `rows`, with each conductor's session that
+    agent-deck does not name read by its title and its directory (C3.7, CC-135; the coordinator's ruling of
+    2026-12-04, amending the ruling on Task 35c), and what was read for each such conductor, by its name: FOUND,
+    TWO_ROWS, PATH_DIFFERS or NO_DIRECTORY.
+
+    agent-deck's own word comes first: a conductor that any row of the listing names by its `conductor_name` is that
+    row's, and nothing is read for it here, whatever other rows are titled. For a conductor that no row names, the
+    row that agent-deck's own bridge would take for it is its session (agent-deck 1.16.42,
+    internal/session/conductor_bridge.py, `ensure_conductor_running`, which makes a conductor's session again with
+    `agent-deck add`, and `add` never sets the flag that gives a row its `conductor_name`): the row titled exactly
+    `conductor-<name>` whose `path`, as a real path, is exactly the conductor's own directory, `<base>/<name>`, as a
+    real path, a directory that is there. Exactly one such row, else none; a title alone proves nothing, and a
+    directory alone proves nothing. No row that agent-deck names for a conductor is ever read as another's, and no
+    row of a remote's is read at all. The group is no part of the rule.
+
+    The row found is returned with that conductor as its `conductor_name` and `by_directory` true, so that every
+    reader of a row's conductor reads one thing (`executors.conductor.conductor_name_of` and those that share it);
+    every other row is the listing's own, and `sessions` is not changed. A row's `path` is no field that a Session
+    keeps (KEEP; SEC-11): it is read here, of `rows`, only for a row that bears the title of a conductor that no row
+    names, the last row of its id as `_listing` keeps the last, compared, and kept nowhere. It reads the file
+    system, the links of each path compared: call it off the event loop."""
+    named = {session.conductor_name for session in sessions.values() if session.remote is None}
+    titled: dict[str, list[Session]] = {}
+    for session in sessions.values():
+        if session.remote is not None or session.conductor_name or not session.title \
+                or not session.title.startswith(_CONDUCTOR_TITLE):
+            continue
+        name = session.title[len(_CONDUCTOR_TITLE):]
+        if _CONDUCTOR_NAME.fullmatch(name) and name not in named:
+            titled.setdefault(name, []).append(session)
+    if not titled:
+        return sessions, {}
+    wanted = {session.id for those in titled.values() for session in those}
+    paths: dict[str, object] = {}
+    for row in rows if isinstance(rows, list) else ():
+        row_id = row.get("id") if isinstance(row, dict) else None
+        if isinstance(row_id, str) and row_id in wanted:
+            paths[row_id] = row.get("path")
+    read, verdicts = dict(sessions), {}
+    for name, those in titled.items():
+        home = _real(str(base / name))
+        if home is None or not os.path.isdir(home):
+            verdicts[name] = NO_DIRECTORY
+            continue
+        there = [session for session in those if _real(paths.get(session.id)) == home]
+        verdicts[name] = FOUND if len(there) == 1 else TWO_ROWS if there else PATH_DIFFERS
+        if len(there) == 1:
+            read[there[0].id] = replace(there[0], conductor_name=name, by_directory=True)
+    return read, verdicts
+
+
 def _remote_names(data: object) -> list[str] | None:
     """The names `remote list --json` gave, each once, in order; None if it gave no list."""
     if not isinstance(data, list):
@@ -357,6 +438,9 @@ class Catalog:
         # By host and session id: when a got listing first lacked a session that the one before held, and how many
         # got listings have lacked it since (`_note_back`)
         self._missed: dict[tuple[str, str], tuple[float, int]] = {}
+        # By conductor: what hera's last good listing gave for one that agent-deck named no row for (`by_directory`),
+        # so that each reading is logged when it comes and when it changes, not at every listing
+        self._by_directory: dict[str, str] = {}
 
     async def _call(self, args: list[str], timeout: float) -> RunResult:
         """agent-deck with `args`; in development with `launch.development_env`, so that it lists the fixture fleet."""
@@ -398,6 +482,12 @@ class Catalog:
         result = await self._call(["list", "--json"], LIST_TIMEOUT_S)
         sessions = _listing(result.data, HERA, None) if result.code == 0 else None
         if sessions is not None:
+            sessions, verdicts = await asyncio.to_thread(by_directory, sessions, result.data,
+                                                         self._cfg.conductor_dir)
+            for name, code in verdicts.items():
+                if self._by_directory.get(name) != code:
+                    log_event("conductor.by_directory", conductor=name, code=code)
+            self._by_directory = verdicts
             self._note_back(HERA, sessions, self._local, self._clock.now())
             self._local = sessions
         self._note(HERA, sessions is not None, self._clock.now())

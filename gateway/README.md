@@ -56,7 +56,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `positron_hosts` | `[]` | hosts whose sessions are Positron work whatever their group |
 | `factor` | `"localauth"` in production | the pairing factor: `localauth`, `yubikey`, or `none` for no factor at all (below, "No factor (`none`)"). Development always uses `none`, whatever the file says; production has `none` only where the file says so |
 | `factor_helper_sha256` | none | the SHA-256 of `bin/hera-factor`, in lowercase hex, which `agent-inbox factor install` writes. `localauth` runs the helper only while it matches |
-| `conductor_dir` | `"~/.local/share/agent-deck/conductor"` | John's conductor repository |
+| `conductor_dir` | `"~/.local/share/agent-deck/conductor"` | John's conductor repository, and the base of each conductor's own directory, `<conductor_dir>/<name>`, by which a conductor's session is found where agent-deck names no row for it (the contracts' C3.7, CC-135) |
 | `app_repo` | `"/Users/johnw/src/sys/agent-inbox"` | the repository the app is built from |
 | `agent_deck` | `"agent-deck"` | the agent-deck command, in production. Development always runs `gateway/devbin/agent-deck`, the fixture fleet's stand-in, whatever the file says |
 | `agent_mail` | `"agent-mail"` | the agent-mail command, in production; the gateway runs `channels` and `doctor` of it and nothing else. Development always runs `gateway/devbin/agent-mail`, the fixture fleet's stand-in |

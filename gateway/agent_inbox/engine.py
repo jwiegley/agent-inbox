@@ -1719,10 +1719,11 @@ def _steward_files(session: Session | None, stewards: dict[str, StewardFiles]) -
 
 
 def _steward_session(name: str, sessions: dict[str, Session]) -> Session | None:
-    """The steward's own conductor session on hera: the one whose conductor agent-deck's listing names after the steward
-    (`executors.conductor.conductor_name_of`), the one not stopped where several are, by the one evidence helper that
-    `conductor_of` and `conductor_session` read too (`executors.conductor.session_of_conductor`; the coordinator's
-    ruling on Task 35c, in 40d)."""
+    """The steward's own conductor session on hera: the one whose row names the steward as its conductor, by
+    agent-deck's own word or, where agent-deck names none, by the row's title and directory together
+    (`executors.conductor.conductor_name_of`; CC-135), the one not stopped where several are, by the one evidence
+    helper that `conductor_of` and `conductor_session` read too (`executors.conductor.session_of_conductor`; the
+    coordinator's ruling on Task 35c, in 40d)."""
     return session_of_conductor(sessions.values(), name)
 
 

@@ -292,8 +292,9 @@ class FleetCollector:
             by_host.insert(0, (HERA, []))
         listed = {} if catalog is None else catalog.sessions()
         # The Conductors: the director and the stewards among the conductors named, each with the listing's session
-        # that agent-deck names its own, picked by the one evidence rule whether or not conductors are enabled. A pick
-        # that is archived is no session of the snapshot, so its Conductor names none (`_shown`).
+        # whose row names it, by agent-deck's own word or, where agent-deck names none, by its title and directory
+        # (CC-135), picked by the one evidence rule whether or not conductors are enabled. A pick that is archived is
+        # no session of the snapshot, so its Conductor names none (`_shown`).
         picked = {name: _shown(session_of_conductor(listed.values(), name))
                   for name in ([] if catalog is None else catalog.conductors()) if _role_of(name) is not None}
         enabled = catalog is not None and catalog.conductors_enabled()

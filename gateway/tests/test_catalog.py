@@ -610,7 +610,7 @@ def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
     assert [f.name for f in dataclasses.fields(Session)] == [
         "id", "title", "host", "remote", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
         "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-        "viewer_activity", "parent_session_id", "background", "archived", "exit_code"]
+        "viewer_activity", "parent_session_id", "background", "archived", "exit_code", "by_directory"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_session(ROWS[0], "hera", None).status = "stopped"
 

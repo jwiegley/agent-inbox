@@ -370,11 +370,17 @@ def test_each_stewards_conductor_session_is_found_by_the_stewards_name(tmp_path)
     conductor that its meta.json names, which is the `name` that `agent-deck conductor status --json` gives it and
     `conductor.conductor_session` matches; and hera's listing, read as the catalog reads it, lists the steward's
     conductor session, titled `conductor-<steward>` as the scanner names its pane, as the one session of hera's whose
-    `conductor_name` is the steward's, so that the engine's `_steward_session` finds it. `conductor status` names that
-    same session, the one whose stored conductor name is its meta.json's (agent-deck's FindConductorInstance,
-    internal/session/conductor_identity.go:266-295), and is not run here: it first migrates the conductors' files
-    (cmd/agent-deck/conductor_cmd.go:119-138, 1373), which can write under the conductor. A steward for which agent-deck
-    lists no session has nothing to find."""
+    row names the steward as its conductor, so that the engine's `_steward_session` finds it. A row names the steward
+    by agent-deck's own word, its `conductor_name`, or, where agent-deck names no row for the steward, by the catalog's
+    reading of the one row that has that title in the steward's own directory (`catalog.by_directory`; CC-135, the
+    coordinator's ruling of 2026-12-04): on that day hera's bridge had made two of the three stewards' sessions again
+    by `agent-deck add`, which sets no flag, and agent-deck listed no `conductor_name` for them, so that this test
+    failed and no answer of John's could reach them. Either way the rows titled so, the rows that name the steward and
+    the session found are one and the same row, and never a remote's. `conductor status` names that
+    same session, the one whose stored conductor name is its meta.json's, and else the one titled so (agent-deck's
+    FindConductorInstance, internal/session/conductor_identity.go:266-295), and is not run here: it first migrates the
+    conductors' files (cmd/agent-deck/conductor_cmd.go:119-138, 1373), which can write under the conductor. A steward
+    for which agent-deck lists no session has nothing to find."""
     if not (CONDUCTOR / ".git").exists():
         pytest.skip("needs hera's conductor")
     cfg = production_config(tmp_path, installed_agent_deck())
@@ -393,6 +399,8 @@ def test_each_stewards_conductor_session_is_found_by_the_stewards_name(tmp_path)
             continue
         session = _steward_session(name, sessions)
         assert session is not None and session.remote is None and titled == named == [session.id], name
+        # read by its title and directory only for a steward whose directory this is; else by agent-deck's own word
+        assert not session.by_directory or (CONDUCTOR / name).is_dir(), name
         found.append(name)
     if not found:
         pytest.skip("agent-deck lists no steward's conductor session")
