@@ -117,7 +117,7 @@ import { SessionDetail } from "./side/SessionDetail";
 import { StewardDetail } from "./side/StewardDetail";
 import { TopicScreen } from "./side/TopicScreen";
 import { StreamScreen } from "./stream/StreamScreen";
-import { watchViewport } from "./viewport";
+import { isWriting, watchViewport } from "./viewport";
 
 // How long the Inbox lists nothing, with nothing of his on its way, before a screen that still stands beside it is cleared (J126).
 const INBOX_ZERO_CLEAR_MS = 1_500;
@@ -602,10 +602,16 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const beganTag = walked.value.tag;
   // John, 2026-12-03 (J126, said again at about 13:25): once he has answered all the Inbox lists, "the screen should
   // be likewise clear." Beside the list, an item's or a chat's screen that still stands when the Inbox lists nothing, with no
-  // write of his on its way or queued, is left for the stream's own route, whose pane is empty. A form's steps are
-  // the item's own screen's to end (screenModel's `#endStep`), and nothing is taken from under his typing or from
+  // write of his on its way, is left for the stream's own route, whose pane is empty. A form's steps are
+  // the item's own screen's to end (screenModel's `#endStep`), and nothing is taken from under what he is writing or from
   // under a screen that covers the item.
   const marksNow = session === null ? null : signalOf(session.flow.marks).value;
+  // Whether a write of his is on its way to a hera that is in reach: read as one word, so that the wait below is
+  // begun anew only when that changes (the marks are made anew at each try of an answer that waits in the outbox).
+  // With hera out of reach a write in its hold stays on its way for as long as she is, and so did the entry beside an
+  // empty Inbox (the browser run of 2026-12-03: the last rows answered, then no network): nothing of that write
+  // comes back to this pane meanwhile, and it is not waited for.
+  const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";
   const frontId = inFront.value?.id ?? null;
   // Only a screen the Inbox emptied under: one that stood while the Inbox still listed something. A screen he opened
   // when it was already empty, a row of Read, a chat or an item from the Fleet, a link's item, is his to keep (found
@@ -614,9 +620,11 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };
   if (frontId !== null && (streamListed ?? 0) > 0) stoodOverRows.current.had = true;
   useEffect(() => {
-    if (session === null || marksNow === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
+    if (session === null || onItsWay === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
     if (!stoodOverRows.current.had) return undefined;
-    if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;
+    // A write on its way may yet be refused and its item given back to this pane (S5.7), so it is waited for. One that
+    // waits in the outbox is not: hera may be out of reach for hours, and the entry stood for as long.
+    if (onItsWay) return undefined;
     // A form's step waits for its next one on its own screen (screenModel's `#endStep`, 15 s at the most): the screen
     // is given that long and a second, and is cleared then all the same. It was left alone for good, and a form he
     // answered from its row while the pane showed it stood there over an empty Inbox (John, 2026-12-03: "I'm still
@@ -624,14 +632,16 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     const wait = frontId !== null && session.stored(frontId)?.form != null ? INBOX_ZERO_FORM_CLEAR_MS : INBOX_ZERO_CLEAR_MS;
     let timer: ReturnType<typeof setTimeout>;
     const clear = (): void => {
-      const at = document.activeElement;
-      const typing = at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement || (at instanceof HTMLElement && at.isContentEditable);
+      // His writing is a text field that has the focus and holds something (viewport.ts, `isWriting`). Until 2026-12-03
+      // any focused input held the screen, an empty composer whose caret a sent message leaves in it and a ticked
+      // checkbox among them: a chat he had replied in stood beside an empty Inbox for as long as the caret rested there.
+      const typing = isWriting(document.activeElement);
       if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
       else toStream();
     };
     timer = setTimeout(clear, wait);
     return () => clearTimeout(timer);
-  }, [session, marksNow, layout.value, route.value.name, streamListed, frontId]);
+  }, [session, onItsWay, layout.value, route.value.name, streamListed, frontId]);
   const passCount = walked.value.count;
   // The entry follows the pass (the parity plan's decision 7; John's J56).
   // What the item's screen has said of this pass tells which item is in

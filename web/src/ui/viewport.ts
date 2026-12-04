@@ -48,6 +48,15 @@ export function isTextField(el: { tagName: string; type?: string; isContentEdita
   return el.tagName === "INPUT" && (el.type === undefined || TEXT_INPUT_TYPES.includes(el.type));
 }
 
+// Whether John is writing in `el`, the element that has the focus: a field that text is typed into (isTextField)
+// and that holds something. A field the caret merely rests in, with nothing in it, is no writing: the composer of a
+// chat keeps the caret after a message is sent, and on a tablet a tap on a button elsewhere leaves it there.
+export function isWriting(el: { tagName: string; type?: string; isContentEditable?: boolean; value?: unknown; textContent?: string | null } | null): boolean {
+  if (el === null || !isTextField(el)) return false;
+  const words = typeof el.value === "string" ? el.value : el.isContentEditable === true ? el.textContent ?? "" : "";
+  return words.trim() !== "";
+}
+
 // A length in whole pixels, as a sheet reads it.
 function pixels(length: number): string {
   return String(Math.round(length)) + "px";
