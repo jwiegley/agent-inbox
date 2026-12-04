@@ -68,7 +68,9 @@ to a goal draft's item (`shape.goaldraft.is_goal`).
 
 **A call that pi-warden held** in a Pi session, which opens no dialog, is answered by `executors.wardensteer`:
 one message into the session's chat by the direct route, and no key of this module's. `_send` hands it every
-answer to a hold's item (`shape.wardenhold.is_hold`), with this module's write.
+answer to a hold's item (`shape.wardenhold.is_hold`), with this module's write. **pi-warden's own dialog**, which
+its confirm mode opens, is answered by `executors.nativewarden`, with this module's terminal and its write: one
+arrow at the most and Enter. `_send` hands it every answer to that dialog's item (`shape.wardendialog.is_dialog`).
 
 **A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
 module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
@@ -119,7 +121,7 @@ from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import claudeask, escapes, goaldraft, limitmenu, wardenhold
+from agent_inbox.shape import claudeask, escapes, goaldraft, limitmenu, wardendialog, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT
@@ -646,6 +648,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if wardenhold.is_hold(item):  # a call that pi-warden held: one message into the session's chat, and no key
         from agent_inbox.executors import wardensteer  # which builds on this module
         return await wardensteer.send_choice(ctx, item, answer, session, terminal, destination)
+    if wardendialog.is_dialog(item):  # pi-warden's own dialog: an arrow at the most and Enter, as a goal draft's
+        from agent_inbox.executors import nativewarden  # which builds on this module
+        return await nativewarden.send_choice(ctx, item, answer, session, terminal, destination)
     if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
