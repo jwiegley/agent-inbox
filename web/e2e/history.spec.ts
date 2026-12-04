@@ -619,6 +619,49 @@ test("aRowOpensItsItemByItsTagAndBackReturns", async ({ fresh }, info) => {
   }
 });
 
+// John's rule that nothing he cannot use is drawn (J123; J141, of two buttons that "are not doing anything"), for the
+// menu of an item that a row of Read opens. In the Inbox the notice's menu holds Mark read, which the test presses.
+// Once the notice has left the Inbox hera takes no mark of it, and until 2026-12-04 its menu still drew Mark read,
+// not to be pressed, over a line that said why. It holds what can be pressed there and nothing else: Copy id, and
+// the chat of the session that raised the notice.
+test("theMenuOfAnItemOpenedFromReadHoldsOnlyWhatCanBePressed", async ({ fresh }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const reason = reasonOf(info);
+  raiseNotice(reason);
+  try {
+    const { page, seen } = await ownDevice(fresh, NO_HOLD);
+    const more = page.getByTestId("item-menu"), entries = page.locator('.item > .bar > .menu [role="menuitem"]');
+    // What the open menu holds: each entry by its test id, and whether it can be pressed.
+    const held = (): Promise<[string | null, boolean][]> => entries.evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), !one.matches(":disabled")]));
+    // In the Inbox: Mark read among them, every entry to be pressed.
+    const notice = await open(page, noticeRow(page, reason), "notice");
+    await more.click();
+    // An entry that starts a write waits out the screen's settle time, as every such control does, and can then be pressed.
+    await expect.poll(held, "the menu of a notice in the Inbox").toEqual([["menu-read", true], ["menu-copy", true], ["menu-chat", true]]);
+    await page.getByTestId("menu-read").click();
+    await expect.poll(() => seen.responses("POST", "/v1/items/" + notice + "/read").map((answer) => answer.status), { message: "hera took the mark", timeout: WRITE_WAIT_MS })
+      .toEqual([202]);
+
+    // From its row of Read: the same item, out of the Inbox.
+    await openHistory(page);
+    const row = listed(page, notice), item = page.getByTestId("item");
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    await row.getByTestId("row-open").click();
+    await expect(item).toHaveAttribute("data-item", notice);
+    await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: LIVE_WAIT_MS });
+    await expect(more).toBeEnabled();
+    await more.click();
+    await expect(entries.first()).toBeVisible();
+    await expect.poll(held, "the menu of an item that has left the Inbox").toEqual([["menu-copy", true], ["menu-chat", true]]);
+    await expect(page.locator('.item > .bar > .menu [data-testid="menu-reason"], .item > .bar > .menu .option-reason'), "a line of why").toHaveCount(0);
+    // And what it holds does what it says: Copy id is pressed, and the menu shuts.
+    await page.getByTestId("menu-copy").click();
+    await expect(entries).toHaveCount(0);
+  } finally {
+    noNotice();
+  }
+});
+
 test("theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer", async ({ fresh, guard }, info) => {
   test.setTimeout(HISTORY_TEST_MS);
   const touch = info.project.name.endsWith("-phone");

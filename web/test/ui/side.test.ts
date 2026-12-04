@@ -1829,8 +1829,9 @@ describe("the inspector (S11; the design, section 8)", () => {
     expect(done).toEqual(["toggle"]);
     const nothing = (): void => undefined;
     const bar = (more: object): unknown[] => {
-      const drawn = expand(ItemBar({ position: "3 of 44", onBack: nothing, onPane: nothing, onPrevious: nothing, onNext: nothing, menu: [], menuOpen: false, onMenu: nothing, busy: false,
-        onAct: nothing, ...more })) as El[];
+      // An item's bar, whose menu holds Copy id at the least: More is drawn only with a menu that holds something.
+      const drawn = expand(ItemBar({ position: "3 of 44", onBack: nothing, onPane: nothing, onPrevious: nothing, onNext: nothing,
+        menu: [{ act: "copy", name: "Copy id", danger: false }], menuOpen: false, onMenu: nothing, busy: false, onAct: nothing, ...more })) as El[];
       return (all(drawn, (el) => el.props.class === "bar-actions")[0]!.children as El[]).map((el) => el.props["data-testid"]);
     };
     expect(bar({ inspector: InspectorToggle({ on: true, onToggle: nothing }) })).toEqual(["inspector-toggle", "item-pane", "item-prev", "item-next", "item-menu"]);

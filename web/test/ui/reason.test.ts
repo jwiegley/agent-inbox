@@ -13,7 +13,7 @@ import { filterChoices } from "../../src/core/stream/choices";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
-import { ItemBar, itemMenu, menuReason } from "../../src/ui/item/ItemBar";
+import { ItemBar, itemMenu } from "../../src/ui/item/ItemBar";
 import { describedBy, Reason, ReasonRoom } from "../../src/ui/look/Reason";
 import { PaneScreenDrawn } from "../../src/ui/side/PaneScreen";
 import { FilterForm } from "../../src/ui/stream/FilterSheet";
@@ -43,37 +43,32 @@ describe("why a control cannot be pressed", () => {
     expect([describedBy("why", "Not now."), describedBy("why", null)]).toEqual(["why", undefined]);
   });
 
-  it("theItemsMenuSaysOnceWhyItsEntriesThatWaitOnTheStreamCannotBePressed", () => {
-    const reasons = (of: Item): [string, string | null][] => itemMenu(of).map((entry) => [entry.act, entry.reason]);
-    // In the stream every entry can be pressed, and none has a reason.
-    expect(reasons(item("c17-poll")).every(([, reason]) => reason === null)).toBe(true);
-    expect(menuReason(itemMenu(item("c17-poll")))).toBeNull();
-    // Out of it, Mark read and Not a question say why; Copy id and the session's chat stay.
+  // The item's menu said once, at its foot, why its entries that wait on the stream could not be pressed, for an item that had left the Inbox (the
+  // polish wave's audit 2, row 7). John's rule is the stronger one (J123, J141): what cannot be pressed is not drawn. So the menu holds no such
+  // entry, says no reason, and nothing of it names one.
+  it("theItemsMenuHoldsNothingThatCannotBePressedAndSoSaysNoReason", () => {
     const left = item("c17-poll", { stream: null });
-    expect(reasons(left)).toEqual([["read", L.leftTheInbox], ["noise", L.leftTheInbox], ["copy", null], ["chat", null]]);
-    expect(itemMenu(left).map((entry) => entry.enabled === (entry.reason === null))).toEqual([true, true, true, true]);
-    expect(menuReason(itemMenu(left))).toBe("This item has left the Inbox.");
-    // A steward's Drop waits on the stream too.
-    expect(reasons(item("steward-ready", { stream: null })).filter(([act]) => act === "drop")).toEqual([["drop", L.leftTheInbox]]);
-
+    expect([itemMenu(item("c17-poll")).map((entry) => entry.act), itemMenu(left).map((entry) => entry.act)]).toEqual([["read", "noise", "copy", "chat"], ["copy", "chat"]]);
+    expect(itemMenu(item("steward-ready", { stream: null })).map((entry) => entry.act)).toEqual(["copy", "chat"]);
     const bar = (over: Partial<Parameters<typeof ItemBar>[0]> = {}): Node[] => expand(ItemBar({ position: "3 of 44", onBack: nothing, onPane: nothing, onPrevious: nothing,
       onNext: nothing, menu: itemMenu(left), menuOpen: true, onMenu: nothing, busy: false, onAct: nothing, ...over }));
-    const open = bar();
-    const menu = all(open, (el) => el.props.class === "menu")[0]!;
-    // The reason is the menu's last part, once, under every entry: its coming moves none of them.
-    const why = byTestId(open, "menu-reason");
-    expect([(menu.children as El[]).map((el) => el.props["data-testid"]), why.tag, why.props.class, textOf(why)])
-      .toEqual([["menu-read", "menu-noise", "menu-copy", "menu-chat", "menu-reason"], "p", "option-reason", "This item has left the Inbox."]);
-    expect(["menu-read", "menu-noise", "menu-copy", "menu-chat"].map((id) => [byTestId(open, id).props.disabled, byTestId(open, id).props["aria-describedby"]]))
-      .toEqual([[true, why.props.id], [true, why.props.id], [undefined, undefined], [undefined, undefined]]);
-    // A menu whose every entry can be pressed draws no reason.
-    expect(all(bar({ menu: itemMenu(item("c17-poll")) }), (el) => el.props["data-testid"] === "menu-reason")).toEqual([]);
+    for (const open of [bar(), bar({ menu: itemMenu(item("c17-poll")) })]) {
+      const menu = all(open, (el) => el.props.class === "menu")[0]!;
+      expect((menu.children as El[]).every((el) => el.props.role === "menuitem" && el.props.disabled === undefined && el.props["aria-describedby"] === undefined)).toBe(true);
+      expect(all(open, (el) => el.props["data-testid"] === "menu-reason" || el.props.class === "option-reason")).toEqual([]);
+    }
+    expect((all(bar(), (el) => el.props.class === "menu")[0]!.children as El[]).map((el) => el.props["data-testid"])).toEqual(["menu-copy", "menu-chat"]);
+    // Nothing of the bar's file keeps a reason for an entry, and the line itself is gone from the lines.
+    const source = readText("src/ui/item/ItemBar.tsx");
+    expect(source).not.toMatch(/menuReason|MENU_REASON_ID|menu-reason|describedBy|disabled=\{!entry/);
+    expect(readText("src/core/lines.ts")).not.toContain("has left the Inbox");
   });
 
   // At a pass's end the down chevron and More cannot be pressed. They named the line the pass ended on as their reason while the
   // pane drew that line; since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right") it
   // draws none, and for some hours the two stood there disabled, saying no reason, over an empty pane. Beside the list the bar now
   // holds what an empty detail's holds, the inspector's button alone: nothing he cannot press is drawn, so nothing owes a reason.
+  // And in one pane, where the bar stands whole for its Back, More is not drawn with no item, whose menu would hold nothing (2026-12-04).
   it("theBarOfAPassThatEndedBesideTheListHoldsTheInspectorsButtonAloneAndNothingThatCannotBePressed", () => {
     const bar = (over: Partial<Parameters<typeof ItemBar>[0]> = {}): Node[] => expand(ItemBar({ position: null, onBack: nothing, onPane: null, onPrevious: nothing,
       onNext: null, menu: [], menuOpen: false, onMenu: nothing, busy: false, onAct: nothing, ...over }));
@@ -81,10 +76,12 @@ describe("why a control cannot be pressed", () => {
     const [ended] = bar({ ended: true, inspector: toggle, position: "3 of 44" }) as [El];
     expect([ended.tag, ended.props.class, (ended.children as El[]).map((part) => [part.tag, part.props.class])]).toEqual(["header", "bar", [["div", "bar-actions"]]]);
     expect(all([ended], (el) => typeof el.props["data-testid"] === "string").map((el) => el.props["data-testid"])).toEqual(["inspector-toggle"]);
-    // A pass that goes on, and one that ended in one pane, where the bar's Back is the way out: the whole bar, its two controls disabled with no item and naming nothing.
+    // A pass that ended in one pane, where the bar's Back is the way out: the bar with its Back and its chevrons, the down one disabled with no item and naming
+    // nothing, and no More, which would open a menu of nothing.
     const whole = bar({ inspector: toggle });
-    expect(["item-back", "item-prev", "item-next", "item-menu"].map((id) => [byTestId(whole, id).props.disabled, byTestId(whole, id).props["aria-describedby"]]))
-      .toEqual([[undefined, undefined], [undefined, undefined], [true, undefined], [true, undefined]]);
+    expect(["item-back", "item-prev", "item-next"].map((id) => [byTestId(whole, id).props.disabled, byTestId(whole, id).props["aria-describedby"]]))
+      .toEqual([[undefined, undefined], [undefined, undefined], [true, undefined]]);
+    expect(all(whole, (el) => el.props["data-testid"] === "item-menu")).toEqual([]);
     // The screen says the pass has ended beside the list by the line the model holds for it, which it draws no more, and by no other mark.
     const screen = readText("src/ui/item/ItemScreen.tsx");
     expect(screen).toContain("const ended = screen === null && (view?.endLine ?? null) !== null && !leaves && props.single !== true;");
