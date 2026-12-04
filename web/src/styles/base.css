@@ -477,9 +477,15 @@ time {
    connection's, gives way before any other: "Live" stays and its age is cut,
    and what has gone amiss, which he is to read, keeps its words (John's
    word of 2026-12-03: with nine hosts lost every segment had been cut to its
-   ellipsis; and with them counted in one, both segments still were). */
+   ellipsis; and with them counted in one, both segments still were). The
+   factor is a million, and not a hundred as it first was: a line shares
+   what it lacks among its segments by their factors, so at a hundred to
+   one the other segment still gave up a hundredth of it, a fifth of a
+   pixel, and for that a browser cut it to its ellipsis all the same
+   (`9 hosts unreachab...`, read in Chromium and in WebKit). At a million
+   to one its share is under what either engine lays out. */
 .col--list > .freshness > .freshness-dot + .freshness-seg {
-  flex-shrink: 100;
+  flex-shrink: 1000000;
 }
 
 .col--list > .scroll,
