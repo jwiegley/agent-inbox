@@ -548,19 +548,56 @@ def test_it_is_out_when_the_call_has_its_result_and_when_the_session_is_listed_n
 
 
 @pytest.mark.parametrize("change", [
-    lambda pane: setattr(pane, "open", False),                       # the call pending, and no dialog on the screen
+    lambda pane: setattr(pane, "lines", CAPTURED["screens"]["draft3-24-p1"]),   # its rows cut off by a short pane
+    lambda pane: setattr(pane, "lines", CAPTURED["screens"]["draft-50x40-p1"]),   # its line of keys cut
+    lambda pane: setattr(pane, "lines", [line.replace("\u2191\u2193 navigate", "j/k navigate")
+                                         for line in screen(dialog())]),   # other keys
+    lambda pane: setattr(pane, "lines", [line.replace("Cancel \u2014", "Abort \u2014")
+                                         for line in screen(dialog())]),   # other labels
+    lambda pane: setattr(pane, "lines", screen(dialog("sisyphus", 1, True))),   # a header of another kind
+    lambda pane: setattr(pane, "lines", screen(dialog()[2:])),       # its keys' line, and its header out of sight
     lambda pane: pane.fail.add("look"),                              # a pane that cannot be looked at
     lambda pane: setattr(pane, "tmux_mode", "1"),                    # scrolled back
-    lambda pane: setattr(pane, "lines", screen(dialog("sisyphus", 1, True))),   # a header of another kind
+    lambda pane: setattr(pane, "dead", "1"),
 ])
-def test_every_look_that_does_not_read_the_dialog_counts(tmp_path, change):
+def test_a_look_that_shows_a_dialog_not_whole_and_one_that_cannot_be_had_count_toward_the_minute(tmp_path, change):
     ctx, pane = reading_of(tmp_path)
     change(pane)
     began = ctx.clock.now()
-    read(ctx)
+    assert read(ctx).state == "unknown"
     ctx.clock.t += 61
     read(ctx)
     assert unread(ctx) == [{"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": began}]
+
+
+def test_a_pane_that_shows_no_goal_dialog_at_all_never_counts(tmp_path):
+    """The call may wait behind another tool of the same message: the session is then at work, not waiting on
+    him (the coordinator's ruling of 2026-12-04)."""
+    ctx, pane = reading_of(tmp_path)
+    pane.open = False                                                # the pane read, and no dialog in it
+    assert read(ctx) == NONE
+    for _ in range(4):
+        ctx.clock.t += 300
+        assert read(ctx) == NONE and unread(ctx) == []
+    pane.open = True                                                 # the other tool done: the dialog opens
+    assert read(ctx).state == "pending" and unread(ctx) == []
+
+
+def test_a_look_that_shows_no_dialog_ends_the_minute_that_a_dialog_not_whole_began(tmp_path):
+    ctx, pane = reading_of(tmp_path)
+    pane.lines = CAPTURED["screens"]["draft-7-p1"]
+    read(ctx)
+    ctx.clock.t += 61
+    assert [one["cause"] for one in unread(ctx)] == ["dialog_unread"]
+    pane.lines, pane.open = None, False                              # the dialog gone from the pane, no result yet
+    assert read(ctx) == NONE and unread(ctx) == []
+    pane.lines = CAPTURED["screens"]["draft-7-p1"]                   # and one that is not whole again begins anew
+    later = ctx.clock.now()
+    read(ctx)
+    ctx.clock.t += 59
+    assert unread(ctx) == []
+    ctx.clock.t += 1
+    assert unread(ctx) == [{"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": later}]
 
 
 def test_a_draft_proposed_again_begins_its_own_minute(tmp_path):
