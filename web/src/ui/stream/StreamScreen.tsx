@@ -101,6 +101,7 @@ import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, letGoAsItSc
 import { beforeLeaving, closeUp } from "../look/slide";
 import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
+import { settleIn } from "../look/useSettled";
 import { EndLine } from "./EndLine";
 import { FilterBar } from "./FilterBar";
 import { FilterSheet } from "./FilterSheet";
@@ -865,9 +866,15 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;
+  // Whether core says in the drawing that something waits. A drawing made in a wait's last moments draws its row
+  // waiting, and by its effect, a frame later, nothing waits: it is drawn again at once (the look's settleIn), or the
+  // row stood with its buttons held until something else drew the screen, seconds later (2026-12-04: a row that came
+  // up as a row of what was left, whose time the sweep's drawing began anew after the timer of the drawing before was
+  // set, so that the timer's own drawing came a few milliseconds early).
+  const drawnWaiting = writes.still.waitsFor(now()) !== null || stable.waitsFor(now()) !== null;
   useEffect(() => {
     const waits = [writes.still.waitsFor(now()), stable.waitsFor(now())].filter((one): one is number => one !== null);
-    const left = waits.length === 0 ? null : Math.min(...waits);
+    const left = settleIn(drawnWaiting, waits.length === 0 ? null : Math.min(...waits));
     if (left === null) return;
     const due = now() + left, pending = settling.current;
     if (pending !== null && pending.due <= due) return;
