@@ -24,6 +24,11 @@ from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, w
 
 SCHEMA_VERSION = "12"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
+# Whether a store's commits and checkpoints are synced with F_FULLFSYNC (`open_store`): true, as shipped. The
+# test suite alone sets it false, in its own process (`tests/conftest.py`): the full sync is a flush of the whole
+# drive at every commit, most of the suite's clock, and no test but the store's own is of it. Nothing of the
+# gateway sets it, and a process that a test starts has it true.
+FULL_FSYNC = True
 
 # Version 12. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
@@ -287,7 +292,7 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     """Open the store at `path`, making it if need be. Its directory is made mode 0700 and the file 0600, whatever
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
-    commits and checkpoints with F_FULLFSYNC. A new store
+    commits and checkpoints with F_FULLFSYNC (while FULL_FSYNC is true, as it is but in a test). A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
     4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
@@ -313,9 +318,10 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     db.execute("PRAGMA foreign_keys=ON")
     # On macOS, fsync leaves a commit in the drive's cache, and an act that follows it (a hold, an outcome, a call
     # record) would outlive it at a power cut; F_FULLFSYNC flushes it, at a commit and at a checkpoint (M45 of the
-    # whole-branch review). The store commits a few times a second at most.
-    db.execute("PRAGMA fullfsync=ON")
-    db.execute("PRAGMA checkpoint_fullfsync=ON")
+    # whole-branch review). The store commits a few times a second at most. FULL_FSYNC is true wherever the
+    # gateway runs.
+    db.execute(f"PRAGMA fullfsync={'ON' if FULL_FSYNC else 'OFF'}")
+    db.execute(f"PRAGMA checkpoint_fullfsync={'ON' if FULL_FSYNC else 'OFF'}")
     with txn(db):
         made = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone() is not None
         kept = meta_get(db, "env") if made else None

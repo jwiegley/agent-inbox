@@ -1009,6 +1009,30 @@ def test_open_store_syncs_its_commits_and_checkpoints_fully(store):
     assert store.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 1
 
 
+# The suite's own clock (the coordinator's ruling of 2026-12-04): the full sync is a flush of the whole drive at
+# every commit, 62% of the suite's time, so `tests/conftest.py` turns it off for every module but this one
+# (`store.FULL_FSYNC`). Here the store is as shipped, which the case above holds; and it is the constant, and
+# nothing else, that the two pragmas follow.
+def test_the_full_sync_is_on_as_shipped_and_only_a_test_turns_it_off(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from agent_inbox import store as shipped
+    assert shipped.FULL_FSYNC is True                                # in this module no fixture has set it
+    said = subprocess.run([sys.executable, "-c", "from agent_inbox import store; print(store.FULL_FSYNC)"],
+                          cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60)
+    assert (said.returncode, said.stdout.strip()) == (0, "True")     # nor has anything in a process of its own
+    monkeypatch.setattr(shipped, "FULL_FSYNC", False)
+    with closing(open_store(tmp_path / "quick.sqlite3")) as db:
+        assert db.execute("PRAGMA fullfsync").fetchone()[0] == 0
+        assert db.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 0
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"   # and nothing else of the store changes
+        assert db.execute("PRAGMA synchronous").fetchone()[0] == 2        # SQLite's own default, FULL
+    monkeypatch.setattr(shipped, "FULL_FSYNC", True)
+    with closing(open_store(tmp_path / "quick.sqlite3")) as db:     # the same store, opened as shipped again
+        assert db.execute("PRAGMA fullfsync").fetchone()[0] == 1
+        assert db.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 1
+
+
 # Phase 2C, the notifier's store (C7.5; the plan's decisions 1 and 2): version 7 adds the nonces' table with its two
 # indexes, the notifications', the queue's and the arrivals'; a notification's row is written with its item's
 # `notified`; and prune takes a nonce 30 days after its expiry and the notifier's rows of an item that is gone.
