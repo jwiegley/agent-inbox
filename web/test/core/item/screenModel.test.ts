@@ -541,7 +541,7 @@ describe("the item screen's model: the plan's own cases", () => {
       const byPolicy = (state: string, receipt: string): Item => step(REVIEW, REVIEW_ASK, { rev: state === "sending" ? 4 : 5, stream: null, state,
         answer: { ...answer(null as unknown as string, { state: receipt, code: null, text: null })!, answer_id: null, by: "policy", device_id: null, path: null } });
       await settled(m, byPolicy("sending", "sending"), "C");
-      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, posts().length]).toEqual([null, null, true, 1]);
+      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, m.view.get().unasked, posts().length]).toEqual([null, null, true, true, 1]);
       // Nothing takes the pane afterwards: not the item that followed in the list, nor hera's word that the submit was recorded.
       await session.changed(change({ items: [POLL], snapshots: [byPolicy("answered", "recorded")] }));
       await settle(); m.refresh();
@@ -605,7 +605,8 @@ describe("the item screen's model: the plan's own cases", () => {
       await settled(m, step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "answered", answer: chosen }), "C");
       expect([m.view.get().id, m.view.get().kept?.step]).toEqual([POLL, true]);
       await clock.advance(15_200);
-      expect([m.view.get().id, m.view.get().closedOut]).toEqual([null, true]);
+      // The pass ended by no press of his at that moment (`unasked`): in one column the list that comes holds its rows as one that came by itself (stream/stillness.ts).
+      expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, true, true]);
       const others = [item("permission-r8", { context: null }), item("notice-stall", { context: null })].map(mirrored);
       await session.changed(page([step(SECOND, SECOND_ASK, { rev: 3, answer: chosen }), ...others]));
       await settle(); m.refresh();
@@ -631,7 +632,7 @@ describe("the item screen's model: the plan's own cases", () => {
       m.refresh(); await settle();
       // The review is no row, the session has answered it by its one key under the review's own digest, and the pane is clear with two items still listed.
       expect([session.stream.orderedIds, posts().length, sentBody().choice, sentBody().display_digest === stepsDigest]).toEqual([[PERMISSION, NOTICE], 2, "1", false]);
-      expect([m.view.get().id, m.view.get().screen, m.view.get().kept, m.view.get().closedOut]).toEqual([null, null, null, true]);
+      expect([m.view.get().id, m.view.get().screen, m.view.get().kept, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, null, null, true, true]);
       // And it stays clear: no later drawing takes the next item by itself, as the same drawing did when this was first served.
       await clock.advance(SETTLE_MS);
       m.refresh(); await settle();
@@ -649,7 +650,7 @@ describe("the item screen's model: the plan's own cases", () => {
       expect([m.view.get().id, session.stream.orderedIds.includes(POLL)]).toEqual([POLL, false]);
       await clock.advance(1_000);
       m.refresh(); await settle();
-      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, session.stream.orderedIds]).toEqual([null, null, true, [PERMISSION, NOTICE]]);
+      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, m.view.get().unasked, session.stream.orderedIds]).toEqual([null, null, true, true, [PERMISSION, NOTICE]]);
       await clock.advance(SETTLE_MS);
       m.refresh(); await settle();
       expect(m.view.get().id).toBeNull();
@@ -774,8 +775,8 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().closedOut]).toEqual([NOTICE, false]);
     await clock.advance(SETTLE_MS);
     await m.markRead(false);
-    // None is left: the pass ended, at his act.
-    expect([m.view.get().id, m.view.get().closedOut, m.view.get().screen]).toEqual([null, true, null]);
+    // None is left: the pass ended, at his act, in the turn of his press: the list that comes is one his press brought (`unasked` false).
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked, m.view.get().screen]).toEqual([null, true, false, null]);
     m.close(); await settle();
   });
 
@@ -1151,7 +1152,7 @@ describe("the item screen's model: this client's own", () => {
     expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([NOTICE, "notice"]);
     f.on("POST", wholeOf(NOTICE) + "/read", { status: 409, json: refusal("already_read", "Already read.") });
     m.next();
-    expect([m.view.get().id, m.view.get().closedOut]).toEqual([null, true]);
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, true, false]);
     await settle();
     expect(sentBody()).toMatchObject({ read: true, reason: "read" });
     // hera refused it: the notice is in the stream again, and a pass that had ended comes to it (S5.7). Its record says he left it.
@@ -1174,7 +1175,7 @@ describe("the item screen's model: this client's own", () => {
     const m = await opened(POLL);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
-    expect([m.view.get().id, m.view.get().closedOut]).toEqual([null, true]);
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, true, false]);
     const held = mirrored(item("c17-poll", { context: null, rev: 2, stream: null, state: "held" }));
     await session.changed(page([held, mirrored(item("permission-r8", { context: null }))]));
     await settle(); m.refresh();

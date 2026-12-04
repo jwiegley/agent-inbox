@@ -395,6 +395,27 @@ describe("what the screen's parts take of it", () => {
     expect(place.take()).toBeNull();
   });
 
+  // An item's screen that gave way to the list by itself, by no press of his at that moment, is owed to the next screen of the stream too, once (the stillness's `cameUnasked`).
+  it("aScreenThatGaveWayByItselfIsOwedOnceToTheNextScreenOfTheStream", () => {
+    const place = new ReturnPlace();
+    expect(place.unasked()).toBe(false);
+    place.inFront(true, POLL_TAG);
+    place.inFront(true, null);
+    place.gaveWay();
+    // The pass's end, said again with no item in front, keeps it.
+    place.inFront(true, null);
+    expect([place.take(), place.unasked(), place.unasked()]).toEqual([POLL_TAG, true, false]);
+    // His own way back owes none; and an item in front again, or a list beside the item, ends what was owed.
+    place.inFront(true, POLL_TAG);
+    expect(place.unasked()).toBe(false);
+    place.gaveWay();
+    place.inFront(true, CLIO_MENU_TAG);
+    expect(place.unasked()).toBe(false);
+    place.gaveWay();
+    place.inFront(false, null);
+    expect(place.unasked()).toBe(false);
+  });
+
   // From 700 the list stands beside the item and never left the page: it is owed no place, and a window widened over an item owes none either.
   it("besideAnItemTheListIsOwedNoPlace", () => {
     const place = new ReturnPlace();

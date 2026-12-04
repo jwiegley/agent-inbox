@@ -634,6 +634,61 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect(list.takes(POLL, CLICK)).toBe(true);
   });
 
+  // The lead's ruling of 2026-12-03, for what a phone's browser run found: in one column the item's screen gave way to
+  // the list by itself, 15 s after his last answer on a form's step, and a tap 384 ms after the list's first frame
+  // answered the row that stood where he had pressed. A list that comes by no press of his holds every row for the
+  // rest time from its first drawing with a row: a tap, a click, the menu, a swipe and a key alike.
+  it("aListThatCameByNoPressOfHisHoldsEveryRowForTheRestTimeAgainstATapAndAKey", () => {
+    const came = (unasked: boolean): List => {
+      const list = new List();
+      if (unasked) list.still.cameUnasked(list.now);
+      // The screen stood empty for a moment before its rows were drawn: the hold runs from the drawing that has them.
+      list.pass(40);
+      list.update([first, second, third]);
+      return list;
+    };
+    const tap = (list: List, id: string): boolean => {
+      list.still.touched(id, 40, 300);
+      return list.takes(id, CLICK);
+    };
+    for (const ms of [100, LIST_SETTLE_MS, 384, 500, REST_MS - 1]) {
+      const list = came(true);
+      list.pass(ms);
+      expect([list.waiting(POLL), list.waiting(THIRD), list.still.holds(list.now), tap(list, POLL), list.takes(SECOND, MENU), list.takes(SECOND, RELEASE), list.takes(THIRD, KEY)], String(ms))
+        .toEqual([true, true, true, false, false, false, false]);
+      // Nothing of it is counted as a press refused on a row that had settled: the row's controls are drawn waiting.
+      expect(list.still.refused.get()).toBe(0);
+      // And the screen is drawn again when the hold has had its time.
+      expect(list.still.waitsFor(list.now)).toBe(ms < LIST_SETTLE_MS ? LIST_SETTLE_MS - ms : REST_MS - ms);
+    }
+    for (const ms of [REST_MS, 700, 1_000]) {
+      const list = came(true);
+      list.pass(ms);
+      expect([list.waiting(POLL), list.still.holds(list.now), tap(list, POLL), list.takes(SECOND, MENU), list.takes(THIRD, KEY), list.still.waitsFor(list.now)], String(ms))
+        .toEqual([false, false, true, true, true, null]);
+    }
+    // A list his own press brought, his Back or his answer to the last item of a pass, keeps the settle time (J139): a tap is taken from 300 ms, a key at once.
+    for (const [ms, taken] of [[100, false], [LIST_SETTLE_MS - 1, false], [LIST_SETTLE_MS, true], [384, true], [500, true]] as const) {
+      const list = came(false);
+      list.pass(ms);
+      expect([list.still.holds(list.now), tap(list, POLL), list.takes(THIRD, KEY)], String(ms)).toEqual([false, taken, true]);
+    }
+    // The hold is the list's coming alone: once over, a row his own answer brings up waits its settle time and no longer.
+    const list = came(true);
+    list.pass(REST_MS);
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    list.pass(LIST_SETTLE_MS);
+    expect([list.still.holds(list.now), tap(list, SECOND)]).toEqual([false, true]);
+    // A clock set back holds the list no longer than the rest time from where it now reads.
+    const back = came(true);
+    back.pass(-60_000);
+    expect(back.still.holds(back.now)).toBe(true);
+    back.pass(REST_MS - 1);
+    expect(back.still.holds(back.now)).toBe(true);
+    back.pass(1);
+    expect(back.still.holds(back.now)).toBe(false);
+  });
+
   it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {
     const list = new List();
     list.update([first, second]);

@@ -10,7 +10,7 @@
 // in any frame, and what came stands after every row that stood.
 import type { Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
-import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
+import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, LIST_SETTLE_MS, open, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { watchPanel, watchPoint, watchRows } from "./support/still";
@@ -515,3 +515,109 @@ test("aSecondTapWhereHeAnsweredAnswersNothingInsideTheSettleTimeAndTheRowNowTher
   expect([sent, late.second], "what a second tap " + String(late.gap) + " ms after his answer sent, and what it landed on").toEqual([[early.asked, late.asked, under], under + " answer:A"]);
 });
 
+// A list that comes by no press of his (the lead's ruling of 2026-12-03, on that day's numbers). In one column an
+// item's page stands in the list's place. He answers a form's step there, the step stands for its next one, and where
+// none comes the page gives way to the list by itself, 15 s after his press (the item's model, `#endStep`): rows are
+// drawn where the step's options stood, an answer of one where his finger last was. The settle time alone held such
+// a list: a tap 384 ms after its first frame answered a row he had not seen come. It now holds every row for the
+// rest time, 600 ms from its first frame (REST_MS of src/core/stream/stillness.ts, `cameUnasked`), as a row that
+// another hand brought under a pointer at rest is held: a tap at a row's answer inside that time sends nothing, and
+// one after it answers the row. The list after his own answer keeps its 300 ms (the case before this one).
+//
+// Beside the list, from 700, the same end clears the pane and no list comes: what stands where he pressed is no
+// control, and a press of a mouse at rest there sends nothing.
+test("aListThatComesByItselfAtAFormsEndTakesNoTapForTheRestTimeAndTheRowThereAfterIt", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  const REST_MS = 600;
+  const phone = test.info().project.name.includes("phone");
+  await answerMenuInThePane();
+  menuOf("form");
+  let held = false;
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      const found = /\/v1\/items\/([^/]+)\/answer$/.exec(new URL(request.url()).pathname);
+      if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
+    });
+    await openStream(page);
+    // A poll of another session's stands in the list, so that a row with answers is there when the list comes.
+    const poll = "ask:" + declare("dev-prose", ["--ask", "Is this the row under his finger when the list comes by itself?", ...KEEP_OR_NOT]);
+    scan();
+    await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
+    const form = (await question(page, "dev-menu").getAttribute("data-item")) ?? "";
+    await open(page, question(page, "dev-menu"));
+    const first = page.getByTestId("panel").getByTestId("option").first();
+    await first.waitFor();
+    await page.waitForTimeout(1_000);
+    const box = await first.boundingBox();
+    if (box === null) throw new Error("the step's first option has no box");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    // In the page: each press as it comes down, with its time and what stood under it.
+    await page.evaluate(() => {
+      const kept: [number, string][] = [];
+      Reflect.set(window, "__stillTaps", kept);
+      window.addEventListener("pointerdown", (event) => {
+        const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button") ?? null, row = control?.closest('[data-testid="row"]') ?? null;
+        kept.push([performance.now(), (row?.getAttribute("data-item") ?? "no row") + " " + (control?.getAttribute("data-action") ?? "no control") + (control !== null && control.disabled ? " disabled" : "")]);
+      }, { capture: true });
+    });
+    // No pass of the fleet's loop meanwhile, so that no next step comes in the time the page waits for one.
+    pauseLoop();
+    held = true;
+    // His answer to the step.
+    if (phone) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect.poll(() => sent, "his answer to the step").toEqual([form]);
+    // The first frame in which the step is gone: in one column a row of the list stands with no item's page over it, and beside the list the pane holds no option.
+    // It says when, where the poll's first answer stands, and what stands where he pressed.
+    const came = await page.evaluate(([px, py, id, one]) => new Promise<{ at: number; x: number; y: number; under: string } | null>((done) => {
+      const began = performance.now();
+      const read = (): void => {
+        const item = document.querySelector('[data-testid="item"]'), option = document.querySelector('[data-testid="item"] [data-testid="option"]');
+        const answer = document.querySelector('[data-testid="row"][data-item="' + String(id) + '"] [data-action="answer:A"]');
+        const box = answer?.getBoundingClientRect() ?? null;
+        const gone = one === true ? item === null || item.getBoundingClientRect().width === 0 : option === null;
+        if (gone && box !== null && box.width > 0) {
+          const hit = document.elementFromPoint(Number(px), Number(py)), control = hit?.closest("button, a, input, textarea, summary, [role='button']") ?? null;
+          done({ at: performance.now(), x: box.left + box.width / 2, y: box.top + box.height / 2,
+            under: control === null ? "no control" : (control.getAttribute("data-testid") ?? control.tagName.toLowerCase()) + (control instanceof HTMLButtonElement && control.disabled ? " disabled" : " takes a press") });
+        } else if (performance.now() - began > 40_000) done(null);
+        else requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }), [x, y, poll, phone] as const);
+    if (came === null) throw new Error("the step he answered still stood 40 s after his answer");
+    const taps = (): Promise<[number, string][]> => page.evaluate(() => Reflect.get(window, "__stillTaps") as [number, string][]);
+    if (!phone) {
+      // Beside the list: the pane is clear, nothing where he pressed takes a press, and a press of the mouse at rest there, with no move, sends nothing.
+      expect(came.under, "what stands where he pressed once the pane is clear").toBe("no control");
+      await page.waitForTimeout(REST_MS + 100);
+      await page.mouse.down();
+      await page.mouse.up();
+      await page.waitForTimeout(1_500);
+      expect([sent, (await taps())[1]?.[1]], "what a press at rest sent once the pane was clear, and what it landed on").toEqual([[form], "no row no control"]);
+      return;
+    }
+    // In one column: a tap at the poll's first answer inside the rest time, and one after it.
+    await page.waitForTimeout(REST_MS - 190);
+    await page.touchscreen.tap(came.x, came.y);
+    await page.waitForTimeout(REST_MS + 120 - (REST_MS - 190) - 60);
+    await page.touchscreen.tap(came.x, came.y);
+    await page.waitForTimeout(2_000);
+    const made = (await taps()).slice(1).map(([at, what]) => [Math.round(at - came.at), what] as const);
+    const early = made[0] ?? [0, ""], late = made[1] ?? [0, ""];
+    test.skip(early[0] >= REST_MS - 40, "the first tap came " + String(early[0]) + " ms after the list's first frame: this machine cannot tap inside the rest time now");
+    // Past the old settle time and inside the rest time: the tap finds the answer waiting, and sends nothing.
+    expect(early[0], "the first tap's time after the list's first frame").toBeGreaterThanOrEqual(LIST_SETTLE_MS);
+    expect(early[1], "what a tap " + String(early[0]) + " ms after the list came landed on").toBe(poll + " answer:A disabled");
+    // After the rest time the row is his to answer.
+    expect(late[0], "the second tap's time after the list's first frame").toBeGreaterThanOrEqual(REST_MS);
+    expect([sent, late[1]], "what the taps " + String(early[0]) + " and " + String(late[0]) + " ms after the list came sent, and what the second landed on").toEqual([[form, poll], poll + " answer:A"]);
+  } finally {
+    if (held) resumeLoop();
+    settleMenu();
+  }
+});

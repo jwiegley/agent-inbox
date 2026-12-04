@@ -3942,7 +3942,17 @@ number of its own:
   nothing. Playwright's `click` on a row's button moves the mouse
   there, and the row must be hovered first (`row.hover()`), since the
   buttons take no pointer until it is. A later click of a double click is
-  refused by its count besides.
+  refused by its count besides. And a whole list that comes by no press
+  of his holds every row for `REST_MS` from its first drawing with a row,
+  against a tap, a click, the menu, a swipe and a key alike (`cameUnasked`;
+  the lead's ruling of 2026-12-03): in one column, the list that an item's
+  page gives way to by itself, where a form's steps ended 15 s after his
+  last answer or hera's word on a write of his ended the pass
+  (`view.unasked` of `src/core/item/screenModel.ts`, carried by the page's
+  `ReturnPlace`). Measured on a phone before it: a tap 384 ms after such a
+  list's first frame answered the row that stood where he had pressed. The
+  list his own press brings, his Back or his answer to a pass's last item,
+  keeps its settle time (J139; `e2e/still.spec.ts` holds both).
 - **The focus a stream key needs.** A digit, Y, N and E write from the
   stream only while the focus is inside the selected row and that row is
   within the scroller's box; otherwise the key selects the row and writes

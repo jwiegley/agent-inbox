@@ -215,6 +215,12 @@ export interface ItemView {
   // Whether the pass ended at an act of John's that closed the item it showed (J104): a screen that is the page's one
   // pane then gives way to the list. False while an item shows, and for a pass that ended by a move of his or of the stream's.
   closedOut: boolean;
+  // Whether such a pass ended by no press of his made on this screen at that moment: where a form's steps ended, seconds
+  // after his last answer (`#endStep`), where hera's word on a write of his took the screen on, a sheet's Send held or a
+  // press the flow took late, and where a write made elsewhere on the page took the item shown. The list that the
+  // screen then gives way to came by itself, and holds its rows as such (stream/stillness.ts, `cameUnasked`). False
+  // for a pass that his answer, his Mark read, his Drop or his Next ended at the press.
+  unasked: boolean;
   // On an item John acted on here that stands for it, a form's step or one a sheet's Send is out for, while its bar
   // offers no answer: the bar he pressed on, as it was last drawn with its controls, which the screen keeps in its
   // place, unseen and inert, so that every part of the screen stands where it stood at his press, the bar's line laid
@@ -253,7 +259,7 @@ export interface ScreenDeps {
 }
 
 const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false, waits: false, closedOut: false, kept: null };
+  endLine: null, positron: false, waits: false, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -369,6 +375,8 @@ export class ItemScreenModel {
   #chatting: string | null = null;
   // Whether the pass ended at an act of his that closed the item it showed (`view.closedOut`).
   #closedOut = false;
+  // Whether that end came in the turn of a press of his on this screen (`#onward`'s `pressed`): his answer, his Mark read, his Drop or his Next.
+  #pressed = false;
   // Whether the pass was ended where a form's steps ended (`#endStep`): the pane then stays clear. The move on that the
   // stream calls for once a pass has ended (the pager's `due`) is not taken, to the item that followed in the list or
   // to the form's own late step, since it would put another question's buttons where the step's stood, seconds after
@@ -483,6 +491,7 @@ export class ItemScreenModel {
     if (this.#stood !== id) this.#stood = null;
     if (id !== null) {
       this.#closedOut = false;
+      this.#pressed = false;
       this.#ended = null;
     }
     if (item !== null) {
@@ -533,7 +542,8 @@ export class ItemScreenModel {
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
-      positron: item?.positron === true, waits, closedOut: id === null && this.#closedOut, kept,
+      positron: item?.positron === true, waits, closedOut: id === null && this.#closedOut,
+      unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
     });
     // The item shown is free once it is drawn with no write of this device's out to it, and for as long.
     const marks = this.#session.flow.marks.get();
@@ -791,18 +801,23 @@ export class ItemScreenModel {
       this.#left.add(id);
     }
     if (this.#answered !== id) this.#close(id, "left");
-    if (closing) this.#onward(this.#walk());
+    if (closing) this.#onward(this.#walk(), true);
     else this.#go(this.#pager.next(this.#walk()), true, true);
     this.refresh();
   }
 
   // The screen goes on from the item shown, which an act of John's has
   // closed (J104): to the item that follows it in the walk `walk`, and where
-  // none is left the pass ends, at his act.
-  #onward(walk: Walk): void {
+  // none is left the pass ends, at his act. `pressed` says that this is the
+  // turn of his press on this screen, and not hera's word on it some time
+  // after, nor a write made elsewhere on the page (`view.unasked`).
+  #onward(walk: Walk, pressed: boolean = false): void {
     const to = this.#pager.next(walk);
     this.#go(to, true, true);
-    if (this.#pager.current === null) this.#closedOut = true;
+    if (this.#pager.current === null) {
+      this.#closedOut = true;
+      this.#pressed = pressed;
+    }
   }
 
   // Whether a write made elsewhere on the page has the item `id`, the one
@@ -1409,7 +1424,7 @@ export class ItemScreenModel {
     if (!stays && taken) {
       this.#pager.leave(id);
       this.#left.add(id);
-      if (this.#pager.current === id) this.#onward(this.#walk());
+      if (this.#pager.current === id) this.#onward(this.#walk(), true);
     }
     this.refresh();
     const result = await making;

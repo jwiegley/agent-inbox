@@ -116,6 +116,21 @@
 // change is drawn of the same blocks,
 // and holds nothing under this rule.
 //
+// And the whole list can come under a finger by no press of his (the browser
+// run of 2026-12-03, and the lead's ruling of that day). In one column an
+// item's screen stands in the list's place, and gives way to it by itself
+// where a form's steps ended, 15 s after his last answer, or where hera's
+// word ended the pass: the list is drawn where the item's options stood,
+// with a row's answer where he last pressed, and a tap is a pointer moved
+// onto its row (touched), which the settle time alone held. Measured on a
+// phone: a tap 384 ms after the list's first frame answered a row he had
+// not seen come. The screen says so of such a list (cameUnasked), and from
+// the first drawing that has a row every row of it waits REST_MS, the time
+// of a row that another hand brought under a pointer at rest, for a tap, a
+// click, a swipe, the menu and a key alike; its controls are drawn waiting
+// meanwhile, as they stand. A list that his own press brought, his Back, his
+// answer to the last item of a pass, his Escape, keeps its settle time (J139).
+//
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
 import { Cell } from "../observe";
@@ -262,6 +277,26 @@ export class RowStillness {
   #places: number | null = null;
   // The items a write of John's own holds, as the screen last said (`marked`).
   #marked: ReadonlySet<string> = new Set<string>();
+  // Since when the list that came by no press of his holds every row (cameUnasked): from its coming, and anew from the first drawing that has a row; null for a list that his own press brought, and once the hold has had its time.
+  #unasked: number | null = null;
+
+  // The list came to the front at `nowMs` by no press of John's on the
+  // screen it stands in the place of: the item's screen gave way to it by
+  // itself. Said before the list's first drawing is noted. Every row then
+  // waits REST_MS from the first drawing that has one (holds).
+  cameUnasked(nowMs: number): void {
+    this.#unasked = nowMs;
+  }
+
+  // Whether the list still holds every row at `nowMs` because it came by no
+  // press of his: REST_MS from its first drawing with a row. A clock that
+  // went back starts the time again, so that the hold never outlasts its length.
+  holds(nowMs: number): boolean {
+    if (this.#unasked === null) return false;
+    if (nowMs < this.#unasked) this.#unasked = nowMs;
+    if (nowMs - this.#unasked >= REST_MS) this.#unasked = null;
+    return this.#unasked !== null;
+  }
 
   // The items a write of this device's holds now, on its way or waiting in
   // the outbox (the device's marks, local.ts: `sending` and `queued`), whose
@@ -292,6 +327,8 @@ export class RowStillness {
   // other place, no row came, none was drawn of other blocks, and the row's
   // own writes did not grow. Anything else is another hand's.
   note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null): void {
+    // The first drawing with a row of a list that came by no press of his: its hold runs from now.
+    if (this.#unasked !== null && this.#rows.size === 0 && rows.length > 0) this.#unasked = nowMs;
     const drawn = new Set(rows.map((row) => row.id));
     const gone = [...this.#rows.keys()].filter((id) => !drawn.has(id));
     const fewer = places !== null && this.#places !== null ? this.#places - places : null;
@@ -355,10 +392,11 @@ export class RowStillness {
   // at `nowMs`, and are drawn so: the row has just come to its place, its
   // writes have just grown there, or it was just drawn anew for a changed
   // version. A row that was not in the last drawing waits: what is not drawn
-  // takes nothing.
+  // takes nothing. And every row waits while the list that came by no press
+  // of his holds (holds).
   waiting(id: string, nowMs: number): boolean {
     const row = this.#rows.get(id);
-    return row === undefined || !(nowMs - row.since >= LIST_SETTLE_MS) || this.changed(id, nowMs);
+    return row === undefined || !(nowMs - row.since >= LIST_SETTLE_MS) || this.changed(id, nowMs) || this.holds(nowMs);
   }
 
   // Whether the row of the item `id` was drawn anew for a changed version
@@ -385,7 +423,8 @@ export class RowStillness {
   // Whether `press` on the row of the item `id` may start a write at `nowMs`:
   // never on a row that was not in the last drawing, nor on one just drawn
   // anew for a changed version; a key, wherever the row stands, but not
-  // while its writes have just grown; any other only once the row has stood
+  // while its writes have just grown, nor while the list that came by no
+  // press of his holds; any other only once the row has stood
   // at its place, with the writes it offers, for the settle time, and never
   // as a later click of a double click, nor with a count that is no number;
   // and a pointer's click on one of the row's own buttons, on a row that
@@ -403,7 +442,7 @@ export class RowStillness {
   takes(id: string, press: RowPress, nowMs: number): boolean {
     const row = this.#rows.get(id);
     if (row === undefined || this.changed(id, nowMs)) return false;
-    if (press.by === "key") return !this.grew(id, nowMs);
+    if (press.by === "key") return !this.grew(id, nowMs) && !this.holds(nowMs);
     if (this.waiting(id, nowMs)) return false;
     if (row.asked) {
       row.asked = false;
@@ -423,7 +462,7 @@ export class RowStillness {
   // How long from `nowMs` until the first of the waits that run has had its
   // time, when the screen is to be drawn again; null while no row waits.
   waitsFor(nowMs: number): number | null {
-    let least: number | null = null;
+    let least: number | null = this.holds(nowMs) && this.#unasked !== null ? REST_MS - (nowMs - this.#unasked) : null;
     for (const row of this.#rows.values()) {
       const waits = [Math.min(LIST_SETTLE_MS - (nowMs - row.since), LIST_SETTLE_MS)];
       if (row.changedAt !== null) waits.push(Math.min(CHANGED_SETTLE_MS - (nowMs - row.changedAt), CHANGED_SETTLE_MS));

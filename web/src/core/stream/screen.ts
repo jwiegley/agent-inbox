@@ -135,8 +135,15 @@ export function stillWhere(began: string | null, now: { tag: string | null } | n
 // brings it into view (returnStep). It is owed to that one screen and to no
 // later one. From 700 the list stands beside the item and never left the
 // page: it is owed no place.
+//
+// And the page keeps with it how the item's screen left: whether it gave way
+// to the list by itself, by no press of his on it at that moment (gaveWay;
+// the item's `view.unasked`). The next screen of the stream takes that too,
+// once (unasked), and holds its rows as a list that came unasked
+// (stillness.ts). An item in front again owes it no more.
 export class ReturnPlace {
   #tag: string | null = null;
+  #unasked = false;
 
   // What the item's screen shows in front: one column or a list beside its
   // detail, and the item of `tag`, null once its pass has ended. In one
@@ -145,6 +152,19 @@ export class ReturnPlace {
   inFront(oneColumn: boolean, tag: string | null): void {
     if (!oneColumn) this.#tag = null;
     else if (tag !== null) this.#tag = tag;
+    if (!oneColumn || tag !== null) this.#unasked = false;
+  }
+
+  // The item's screen, the page's one pane, gives way to the list by itself: its pass ended by no press of his on it at that moment.
+  gaveWay(): void {
+    this.#unasked = true;
+  }
+
+  // Whether the screen of the stream that is drawn now came so, by no press of his. It is owed no more.
+  unasked(): boolean {
+    const unasked = this.#unasked;
+    this.#unasked = false;
+    return unasked;
   }
 
   // The tag of the place, for the screen of the stream that is drawn now, which is owed it; null where none is owed. It is owed no more.

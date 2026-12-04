@@ -808,6 +808,13 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(text).toContain("next: () => current?.next(),");
     // And in one pane a pass that ended at his act gives way to the list, by the way back, with no line of an end drawn meanwhile.
     expect(text).toContain("const leaves = props.single === true && view?.closedOut === true;\n  useLayoutEffect(() => {\n    if (leaves) page.current.onBack();\n  }, [leaves]);");
+    // Where it ended by no press of his at that moment, a form's steps ended or hera's word came, the page is told first, in the effect before that one; the page
+    // keeps it for the next screen of the stream, which says it to the list's stillness as it is first drawn, before any drawing is noted (stream/stillness.ts, `cameUnasked`).
+    expect(text).toContain("const givesWay = props.single === true && view?.closedOut === true && view.unasked;\n  useLayoutEffect(() => {\n    if (givesWay) page.current.onGaveWay?.();\n  }, [givesWay]);\n  const leaves = ");
+    expect(readText("src/ui/App.tsx")).toContain("onBack={back} onGone={toStream} onGaveWay={() => place.gaveWay()}");
+    const list = readText("src/ui/stream/StreamScreen.tsx");
+    expect(list).toContain("  if (cameUnasked.current === null) {\n    cameUnasked.current = place.unasked();\n    if (cameUnasked.current) writes.still.cameUnasked(now());\n  }");
+    expect(list.indexOf("writes.still.cameUnasked(now())")).toBeLessThan(list.indexOf("writes.drew("));
     // Since J126 no line of an end is drawn in two panes either (John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right"),
     // and the code that drew it is gone (test/ui/reason.test.ts holds what the bar is there).
     expect(text).not.toMatch(/end-line|end-review|NOTHING_AT_THE_END/);
@@ -1587,8 +1594,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // one page (itemFit.ts; John's word of 2026-11-30), which reads and moves no focus either. And in a third, which makes the model of an item the session
     // holds as the drawing is committed (John's word of 2026-12-02; theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn above), and names no
     // focus: the file's own moves of the focus are the pass's and the menu's, each in an effect after the paint. And in a fourth, which in one pane asks the
-    // way back as the drawing of a pass that ended at his act is committed (J104; held whole above), and moves no focus.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(5);
+    // way back as the drawing of a pass that ended at his act is committed (J104; held whole above), and moves no focus. And in a fifth, before that one,
+    // which tells the page that the pass ended by no press of his at that moment (held whole above too), and moves none.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(6);
     const making = text.slice(text.indexOf("  useLayoutEffect(() => {\n    let gone = false;"), text.indexOf("}, [app, session, tag, pass, now, timeZone, model]);"));
     expect([making.length > 0, /focus/.test(making)]).toEqual([true, false]);
     expect(text).toContain("  useLayoutEffect(fit);\n");
