@@ -1516,7 +1516,7 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
   // row of the Inbox since J125 (John's word of 2026-12-03), so it is opened by the link to its tag, which loads
   // the page anew; until that day it was a third row of the list, which stayed, and was opened from it.
   if (!phone) {
-    await openByLink(page, seen, STEWARD_QUESTION);
+    await openByLink(page, STEWARD_QUESTION);
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
   }

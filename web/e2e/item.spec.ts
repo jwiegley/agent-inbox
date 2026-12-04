@@ -44,7 +44,7 @@ import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyQuestions, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
+  member, middleOf, nextOf, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
   standInClipboard,
   stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
@@ -155,11 +155,13 @@ test("anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded", async ({ page, gu
   await takeSelectReports(guard, browserName, 1);
 });
 
+// The steward's question is no row of the Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward messages
+// altogether"): it is opened by the link to its tag. His Undo brings the screen back to it all the same, row or not (b134b5ee).
 test("anUndoInsideTheHoldSendsNothing", async ({ page, profile }, info) => {
   const seen = watch(profile.context);
   await openStream(page, HOLD_S);
   const before = paneText("conductor-dev-steward");
-  await openItem(page, "dev-steward");
+  await openByLink(page, STEWARD_QUESTION);
   const item = page.getByTestId("item"), line = page.getByTestId("strip-line");
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
   // The strip's Undo, and in the desktop projects Z, each on an answer of its own.
@@ -367,9 +369,10 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   await expect(item).toHaveAttribute("data-item", id);
 
   // Chat with the session, from the menu of the steward's item, opens the session's chat, an item of its own, on the
-  // chat's own screen, which is drawn once hera has opened the chat.
+  // chat's own screen, which is drawn once hera has opened the chat. The steward's question is no row since J125, and
+  // is opened by the link to its tag.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
-  await openItem(page, "dev-steward");
+  await openByLink(page, STEWARD_QUESTION);
   await page.getByTestId("item-menu").click();
   await page.getByTestId("menu-chat").click();
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
@@ -698,18 +701,21 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("keys"));
   const typed = typedIn("dev-prose");
+  // A poll joined to the page's syncs, which no key of this test answers: the third poll of the list, from which J
+  // goes on below. Until J125 (John's word of 2026-12-03) the steward's question was that poll, and it is no row now.
+  const endJoined = await longStream(page, 0, 1);
   // A routine poll of the test's own, for the version that is shown anew.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture pass waiting?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
   scan();
   await openStream(page);
-  const item = page.getByTestId("item"), menu = question(page, "dev-menu"), steward = question(page, "dev-steward"), poll = rowOf(page, asked);
+  const item = page.getByTestId("item"), menu = question(page, "dev-menu"), joined = rowOf(page, JOINED_POLL), poll = rowOf(page, asked);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(steward).toBeVisible();
+  await expect(joined).toBeVisible();
   const id = (await menu.getAttribute("data-item")) ?? "";
   const write = (of: string): string => "/v1/items/" + of + "/answer";
   // The pass walks the stream under its filter, here its polls that are not risky: the declared one, dev-menu's and
-  // the steward's question, which no key of this test answers.
+  // the joined one.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-done").click();
@@ -746,12 +752,12 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   ]);
   await end();
 
-  // From the steward's question J skips to the one poll the pass has left, dev-menu's, whose options wait: a digit
+  // From the joined poll J skips to the one poll the pass has left, dev-menu's, whose options wait: a digit
   // at once answers nothing, and the same digit answers once the wait has had its time, by the keyboard's path.
   await backToTheStream(page);
-  await steward.getByTestId("row-open").click({ position: ROW_START });
+  await joined.getByTestId("row-open").click({ position: ROW_START });
   await letPass(page, FRAMES_MS);
-  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await expect(item).toHaveAttribute("data-item", JOINED_POLL);
   await letPass(page, SETTLE_MS);
   await page.keyboard.press("j");
   await letPass(page, FRAMES_MS);
@@ -773,6 +779,7 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   await paneHolds("dev-menu", "Using Permissive for the evaluation.");
   await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
+  await endJoined();
   // The line is the test's own doing, once for each read of the item that it changed.
   guard.violations.splice(0, guard.violations.length, ...guard.violations.filter((line) => line !== differs));
   expect(takeLines(guard, differs)).toBeGreaterThan(0);
@@ -933,6 +940,9 @@ async function onlyPolls(page: Page): Promise<void> {
   await expect(page.getByTestId("filter-bar")).toBeVisible();
 }
 
+// The one poll that `longStream(page, 0, 1)` joins to a page's syncs (e2e/support/page.ts).
+const JOINED_POLL = "qna:fffffffffff1";
+
 // What the page's time log holds of the item `id`: each record's outcome and the deepest scroll of its context, oldest opened first.
 async function loggedDepths(page: Page, id: string): Promise<{ outcome: unknown; depth: unknown }[]> {
   const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), "timing");
@@ -949,11 +959,17 @@ async function loggedDepths(page: Page, id: string): Promise<{ outcome: unknown;
 // so that it reaches hera in no form. The refusal moves nothing: the screen is still the other poll's, under its
 // sheet, and the strip says hera's line in the foot band. dev-menu's question is a row of the list again, and
 // opened from that row it takes an answer as before. The pass is held to the polls by the filter, so that it comes
-// to no chat.
-test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async ({ page, profile, guard, browserName }, info) => {
+// to no chat. The other poll is the router's card of the wire sample, whose Reply hera offers, joined to the syncs of
+// a device of the test's own: until J125 (John's word of 2026-12-03) it was the steward's question, which is no row
+// now, and dev-menu's was then the list's one poll, at whose answer the pass ended.
+test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async ({ fresh, guard, browserName }, info) => {
   openForm("dev-menu");
   const before = paneText("dev-menu");
-  const seen = watch(profile.context);
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("refused"));
+  const card = objectOf(JSON.parse(fixture("c17-poll-r6")) as unknown);
+  const other = { ...card, id: "qna:2b3b5c56de39", tag: "2805c8d5d9dfcc19", native: { ...objectOf(card["native"]), router_id: "2b3b5c56de39" } };
+  const endJoined = await join(page, [{ ...other, display_digest: await digestOf({ item: other }) }]);
   await openStream(page);
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), dialogs = page.locator(OPEN_DIALOGS), reply = page.getByTestId("escape-reply");
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -1003,6 +1019,7 @@ test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async 
   } finally {
     letGo();
     await page.unroute(answers, refusedLate);
+    await endJoined();
   }
   // The one answer was refused by the test and reached hera in no form: dev-menu's menu stands as it stood.
   expect(seen.responses("POST", "/answer").map((answer) => answer.status), "the one answer, which the test refused").toEqual([409]);
@@ -1216,22 +1233,35 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
 // the time log holds the two records: the first skipped at its end, and the second left at a depth of 0, its own.
 // Drawn in the scroller of the item before, it was first drawn at that one's offset and told of that depth: a
 // scroller with nothing to scroll then reads as scrolled to its end, and the log said 100. The pass is held to the
-// polls by the filter: a chat is no item of the log's.
+// polls by the filter: a chat is no item of the log's. The poll of one line is one joined to the page's syncs, its
+// one line with it: until J125 (John's word of 2026-12-03) the steward's question was the list's other poll, and it
+// is no row now, so that the chevron ended the pass where no other poll happened to stand.
 test("aNewItemsDepthStartsAtItsOwn", async ({ fresh, guard, browserName }) => {
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("depth"));
-  await openStream(page);
-  const item = page.getByTestId("item"), context = page.getByTestId("item-context"), scroller = page.locator(".item-scroll"), menu = question(page, "dev-menu");
-  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
-  await onlyPolls(page);
-  const first = (await menu.getAttribute("data-item")) ?? "";
+  let first = "";
   const long = Array.from({ length: LONG_PARAGRAPHS }, (_, place) => "Paragraph " + String(place + 1) + " of the long context.").join("\n\n");
-  const end = await alter(page, WHOLE_READS, (answer) => {
+  const endReads = await alter(page, WHOLE_READS, (answer) => {
     const id = member(member(answer, "item"), "id");
     if (typeof id !== "string") return answer;
     return withItem(answer, { context_format: "markdown", context: id === first ? long : SHORT_CONTEXT });
   });
+  // Joined after the reads are altered, so that the read of the joined poll, which hera does not hold, is answered by the join.
+  const sample = objectOf(JSON.parse(fixture("c17-poll")) as unknown);
+  const other = { ...sample, id: "qna:2b3b5c56de3a", tag: "2805c8d5d9dfcc1a", native: { ...objectOf(sample["native"]), router_id: "2b3b5c56de3a" }, context_format: "markdown",
+    context: SHORT_CONTEXT };
+  const endJoined = await join(page, [{ ...other, display_digest: await digestOf({ item: other }) }]);
+  const end = async (): Promise<void> => {
+    await endJoined();
+    await endReads();
+  };
+  await openStream(page);
+  const item = page.getByTestId("item"), context = page.getByTestId("item-context"), scroller = page.locator(".item-scroll"), menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, String(other.id))).toBeVisible({ timeout: ROW_WAIT_MS });
+  await onlyPolls(page);
+  first = (await menu.getAttribute("data-item")) ?? "";
   try {
     // The long context, scrolled to its end.
     await open(page, menu);
@@ -1316,9 +1346,11 @@ test("aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared", asy
   hidden.on = true;
   await setVisibility(page, "hidden");
   await setVisibility(page, "visible");
-  // The Inbox counts no row, and says its word alone (J133); the rows that stood are rows of what was, until a fresh open (J117).
+  // The Inbox counts no row, and says its word alone (J133). Every row that stood is a row of what was, with no row after it that he could press:
+  // so they leave by themselves (98875a4d), and the list reads that nothing waits.
   await expect(page.getByTestId("stream-title")).toHaveText("Inbox", { timeout: ROW_WAIT_MS });
-  await expect(page.locator('[data-testid="row"][data-was="' + id + '"]'), "the row of what was").toHaveCount(1);
+  await expect(page.getByTestId("stream-clear")).toBeVisible();
+  await expect(page.getByTestId("row")).toHaveCount(0);
   await expect(page).toHaveURL(STREAM_URL);
   await expect(shown, "no item is shown beside the list").toHaveCount(0);
 

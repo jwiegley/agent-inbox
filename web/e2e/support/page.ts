@@ -616,21 +616,22 @@ export function openItem(page: Page, title: string): Promise<string> {
 // An item the Inbox lists no row of, opened by the link to its tag, as a notification's link or a Fleet panel's
 // Open opens it, and awaited as `open` awaits a row's: a steward's or a conductor's item (J125, John's word of
 // 2026-12-03: "Just omit all conductor and steward messages altogether") and one that needs its terminal (J123).
-// The tag is read off what hera's syncs brought the page (`seen`, a `watch` that began before the page paired),
-// awaited until one names the item. The page is loaded anew by it. The item's id is given back.
-export async function openByLink(page: Page, seen: Watched, id: string, bar: string = "options"): Promise<string> {
-  const tagOf = (): string | null => {
-    for (const answer of seen.responses("GET", "/sync")) {
-      const events: unknown = member(answer.json, "events");
-      for (const event of Array.isArray(events) ? events as unknown[] : []) {
-        const data = member(event, "data");
-        if (member(data, "id") === id && typeof member(data, "tag") === "string") return String(member(data, "tag"));
-      }
+// The tag is read off the page's own store, which keeps every item hera has given it, a row or not, awaited until
+// it holds the item: so it serves a profile that synced long before the test began. The page is loaded anew by
+// the link. The item's id is given back.
+export async function openByLink(page: Page, id: string, bar: string = "options"): Promise<string> {
+  const tagIn = (value: unknown): string | null => {
+    if (typeof value !== "object" || value === null) return null;
+    if (!Array.isArray(value) && member(value, "id") === id && typeof member(value, "tag") === "string") return String(member(value, "tag"));
+    for (const inner of Object.values(value)) {
+      const found = tagIn(inner);
+      if (found !== null) return found;
     }
     return null;
   };
-  await expect.poll(tagOf, { message: "a sync that brings the item " + id, timeout: ROW_WAIT_MS }).not.toBeNull();
-  await page.goto("/item/" + String(tagOf()));
+  const tagOf = async (): Promise<string | null> => tagIn(JSON.parse(await dump(page)));
+  await expect.poll(tagOf, { message: "the page's store holds the item " + id, timeout: ROW_WAIT_MS }).not.toBeNull();
+  await page.goto("/item/" + String(await tagOf()));
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
   await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
   return id;
@@ -789,17 +790,18 @@ export async function swipe(row: Locator, fromX: number, by: number): Promise<()
 
 // The Chat of a permission dialog's item on screen where the router copy
 // takes no No, then chat (C1.2: an escape that the form offers and no route
-// carries): the button is there, titled `Chat` and no more, disabled, and
-// described by hera's reason, which stands under it; and the item's screen
-// holds no other escape with a reason, a permission dialog having no Reply
-// and no More.
+// carries): hera disables it, and the screen draws neither the button nor
+// the reason under it (5b163848, John's word of 2026-12-03, of a
+// several-questions box: "The "Reply" and "Chat" buttons under the green
+// numbered buttons are not doing anything": a control he cannot use is not
+// drawn). Until then it stood there titled `Chat`, disabled, over hera's
+// `Answer at the terminal:` line. A permission dialog has no Reply and no
+// More, so its screen holds no escape at all then.
 export async function chatNeedsThePane(page: Page): Promise<void> {
-  const chat = page.getByTestId("escape-chat"), reason = page.getByTestId("escape-reason");
-  await expect(chat).toHaveText("Chat");
-  await expect(chat).toBeDisabled();
-  // hera's own words, shown as served: where the item is answered, by its session and host (J99; vocab.py's `at_terminal`).
-  await expect(reason).toHaveText(/^Answer at the terminal: \S.* on \S+$/);
-  expect(await chat.getAttribute("aria-describedby")).toBe(await reason.getAttribute("id"));
+  await expect(page.getByTestId("option").first()).toBeVisible();
+  await expect(page.getByTestId("escape-chat")).toHaveCount(0);
+  await expect(page.getByTestId("escape-reason")).toHaveCount(0);
+  await expect(page.locator('[data-testid^="escape-"]')).toHaveCount(0);
 }
 
 // WebKit reports each select it draws as an inline style of its own making
