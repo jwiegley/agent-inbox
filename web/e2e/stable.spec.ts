@@ -30,7 +30,7 @@ import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneK
 import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
-  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf,
+  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf,
   standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -652,6 +652,8 @@ test("anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt", asy
 // row of what was, where it stood and as tall, reading the first step's words and saying that it changed; the
 // item's own row, with the second step's words, is at the list's end under NEW. The rows above do not move. Until
 // that day the row read its new words where it stood (J100). e2e/still.spec.ts reads the same at every frame.
+// Since J147 (2026-12-04: no Refresh, and a row of what was leaves by itself) such a row stands only while a pointer
+// rests on it or under it: a mouse rests on the question's own row here, as his does on the question he reads.
 test("aQuestionThatChangedLeavesItsRowAsItWasAndReadsItsNewWordsAtTheEnd", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
@@ -663,6 +665,9 @@ test("aQuestionThatChangedLeavesItsRowAsItWasAndReadsItsNewWordsAtTheEnd", async
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = (await menu.getAttribute("data-item")) ?? "";
     const firstStep = await menu.getByTestId("row-line").textContent();
+    const at = await menu.boundingBox();
+    if (at === null) throw new Error("the question's row has no box");
+    await page.mouse.move(at.x + ROW_START.x, at.y + ROW_START.y);
     const before = await boxes(page), stays = aboveAndTools(before, id), stood = await menu.boundingBox();
     // The form's first question is answered in its pane: the item is at its second step, under the same id.
     paneKeys("dev-menu", ["Enter"]);
