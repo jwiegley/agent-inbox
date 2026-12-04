@@ -46,6 +46,13 @@
 // is drawn as ready meanwhile (Button.tsx, `settling`): what comes to the
 // chat by itself dims nothing under it.
 //
+// The rule of the resting pointer (core/chat/ground.ts): the screen may hand
+// the chips' words, which control stands under an empty composer, and the
+// parts that are drawn as they stood, where what the rule draws differs from
+// the view's own. A part drawn as it stood keeps its place and its look, and
+// its presses go nowhere; the questions it hands in `pinned` are drawn by
+// the same rule (PinnedQuestions.tsx).
+//
 // The bottom's root says that it is the chat's bottom (`data-part`, read by
 // part.ts): a press or the focus on anything in it, while John writes, does
 // not end his writing (core/chat/writing.ts).
@@ -54,6 +61,9 @@
 // of its props and keeps nothing.
 import type { ComponentChildren, Ref, VNode } from "preact";
 import { leaveWord, offersNotAQuestion } from "../../core/chat/bottom";
+import { LEAVE } from "../../core/chat/ground";
+import { CHIPS, REPLIES } from "../../core/chat/held";
+import type { Leave as LeaveShown } from "../../core/chat/held";
 import type { ChatView } from "../../core/chat/model";
 import { chipsDrawn, chipsSettle, chipsWait } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
@@ -71,6 +81,12 @@ export interface ChatBottomProps {
   sending: boolean;
   // The questions pinned over the composer, drawn: they stand first, over the chips, in the region that scrolls in itself.
   pinned?: ComponentChildren;
+  // What the rule of the resting pointer draws of the bottom's parts where it differs from the view's own
+  // (core/chat/ground.ts, core/chat/held.ts): the chips' words; which control stands under an empty composer; and
+  // the keys of the parts drawn as they stood, whose controls take nothing. With none handed, the view's own.
+  chips?: readonly string[];
+  leave?: LeaveShown | null;
+  inert?: ReadonlySet<string>;
   // The composer's field, for the screen that puts the focus in it and takes it out.
   composerRef?: Ref<HTMLTextAreaElement>;
   // The rows the draft takes in that field as it wraps, as the screen measured them.
@@ -109,14 +125,21 @@ function Leave({ view, onLeave }: { view: ChatView; onLeave: () => void }): VNod
   return <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits && "settling"} onClick={onLeave}>{view.leaveTitle}</Button>;
 }
 
+// A press that does nothing: the hand of a control that is drawn as it stood.
+const NOTHING = (): void => undefined;
+const NO_WORD = (): (() => void) => NOTHING;
+
 export function ChatBottom(props: ChatBottomProps): VNode {
   const { view } = props;
   const bottom = view.bottom;
+  const inert = (key: string): boolean => props.inert?.has(key) === true;
+  // The control under an empty composer, as handed, while the view has one of the two there; else the view's own.
+  const under = (bottom.type === "next" || bottom.type === "doneForNow") && props.leave !== undefined && props.leave !== null ? props.leave : bottom.type;
   return (
     <div class="chat-bottom" data-testid="chat-bottom" data-part="bottom">
       <div class="chat-pins" data-testid="chat-pins">{props.pinned}</div>
-      <Chips words={chipsDrawn(view)} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />
-      <Replies words={props.replies.words} disabled={props.replies.disabled} settling={props.replies.settling} tap={props.tapWord} />
+      <Chips words={props.chips ?? chipsDrawn(view)} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={inert(CHIPS) ? NO_WORD : props.tapWord} />
+      <Replies words={props.replies.words} disabled={props.replies.disabled} settling={props.replies.settling} tap={inert(REPLIES) ? NO_WORD : props.tapWord} />
       {bottom.type === "needsPane" ? (
         <section class="panel">
           <Line line={view.line} />
@@ -137,8 +160,8 @@ export function ChatBottom(props: ChatBottomProps): VNode {
           <Standing reason={view.standing} />
           <Line line={view.line} />
           <div class="chat-acts">
-            {bottom.type === "doneForNow" && <Leave view={view} onLeave={props.onLeave} />}
-            {bottom.type === "next" && <Button variants={["primary"]} testid="chat-next" busy={view.waits && "settling"} onClick={props.onNext}>{L.next}</Button>}
+            {under === "doneForNow" && <Leave view={view} onLeave={inert(LEAVE) ? NOTHING : props.onLeave} />}
+            {under === "next" && <Button variants={["primary"]} testid="chat-next" busy={view.waits && "settling"} onClick={inert(LEAVE) ? NOTHING : props.onNext}>{L.next}</Button>}
           </div>
         </section>
       )}

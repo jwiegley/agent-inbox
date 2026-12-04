@@ -252,6 +252,18 @@ export function hasKeys(win: { matchMedia?: (query: string) => { matches: boolea
   }
 }
 
+// Whether a pointer can rest on this device's page at all, for a screen that keeps a pointer's place by its events (the chat's): false only where the
+// browser says that nothing of the device hovers and its one pointer is coarse, a phone's finger and a tablet's. A finger is on the glass or it is
+// nowhere, and what such a device tells of a mouse is no hand at rest. A window that answers no media query is taken to have a pointer that can rest,
+// so that the rule of the resting pointer is kept on a guess, not dropped. (`pointerRests`, above, asks whether one rests on the page now.)
+export function pointerCanRest(win: { matchMedia?: (query: string) => { matches: boolean } } = window): boolean {
+  try {
+    return win.matchMedia?.(NO_KEYS).matches !== true;
+  } catch {
+    return true;
+  }
+}
+
 // The media query that holds in a window of the display mode the manifest asks for.
 const STANDALONE = "(display-mode: standalone)";
 

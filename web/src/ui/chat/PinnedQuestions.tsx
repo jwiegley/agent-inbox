@@ -21,7 +21,10 @@
 //   core pins it (`pinnedBar`), collapsed while John writes as the list says,
 //   and its controls waiting while the list says so or a write of the
 //   bottom's is under way. It is a function of its props and keeps nothing;
-//   every press is handed to the screen, which wires each to core;
+//   every press is handed to the screen, which wires each to core. The
+//   questions it is handed are those the rule of the resting pointer gives
+//   back (core/chat/ground.ts), and one that the rule draws as it stood is
+//   inert: its controls stand where they stood and take nothing;
 // - `QuestionSheet`, the one sheet that stands over the chat for a pinned
 //   question, drawn by its kind as core's record holds it (chat/over.ts): a
 //   Reply's or a No, then chat's text, a steward's letter and condition, or
@@ -156,6 +159,8 @@ export interface PinnedQuestionsProps {
   // A write of the bottom's own is under way: the controls that start one wait.
   sending: boolean;
   hands: PinnedHands;
+  // The ids of the questions that are drawn as they stood, under a pointer that rests on their ground (core/chat/ground.ts): no control of theirs does anything.
+  inert?: ReadonlySet<string>;
 }
 
 // The hands of one panel's bar. What a pinned panel never draws has a hand
@@ -163,8 +168,15 @@ export interface PinnedQuestionsProps {
 // the bar as core pins it has no More, a steward's; no Context button is
 // offered; and Not a question is not offered. Next is handed only where
 // core offers it.
-function actionsOf(question: PinnedQuestion, hands: PinnedHands): BarActions {
+function actionsOf(question: PinnedQuestion, hands: PinnedHands, inert: boolean): BarActions {
   const asking = paneSession(question.screen.item);
+  // A panel drawn as it stood shows what is no longer so: every control keeps its place and its look, and takes nothing.
+  if (inert) {
+    return {
+      answer: NOTHING, confirm: NOTHING, reply: NOTHING, chat: NOTHING, more: NOTHING, moreOptions: NOTHING, context: NOTHING, pane: asking === null ? null : NOTHING, notAQuestion: null,
+      next: offersNext(question) ? NOTHING : null, showNewVersion: NOTHING,
+    };
+  }
   return {
     answer: (key) => hands.answer(question.id, key),
     confirm: NOTHING,
@@ -180,7 +192,7 @@ function actionsOf(question: PinnedQuestion, hands: PinnedHands): BarActions {
   };
 }
 
-export function PinnedQuestions({ questions, sending, hands }: PinnedQuestionsProps): VNode | null {
+export function PinnedQuestions({ questions, sending, hands, inert }: PinnedQuestionsProps): VNode | null {
   if (questions.length === 0) return null;
   return (
     <>
@@ -190,7 +202,7 @@ export function PinnedQuestions({ questions, sending, hands }: PinnedQuestionsPr
           <div class="pinned" key={question.id} data-testid="pinned" data-item={question.id} data-bar={bar.type} data-collapsed={flag(question.collapsed !== null)}
             data-positron={flag(question.positron)}>
             <Panel screen={{ ...question.screen, bar }} armedKey={null} contextOffered={false} contextFront={false} busy={waitDrawn(sending, question.waits)}
-              collapsed={question.collapsed} actions={actionsOf(question, hands)} />
+              collapsed={question.collapsed} actions={actionsOf(question, hands, inert?.has(question.id) === true)} />
           </div>
         );
       })}

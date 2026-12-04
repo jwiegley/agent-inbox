@@ -77,6 +77,16 @@
 //   the stream offers Next, which goes on from the chat, and Pane pushes the
 //   pane of the session that asks, over the chat. No key answers a pinned
 //   question;
+// - the bottom under a resting pointer (chat/ground.ts, chat/held.ts): the
+//   questions pinned over the composer, the chat's own chips, John's own
+//   replies and the control under an empty composer come, go and change by
+//   hera's word only where no mouse rests on the ground the change would
+//   take, cover or move. Core's record says what is drawn of them in each
+//   drawing; this screen tells it where the mouse stands, as its root hears
+//   it, and how each drawing was laid out (bottomLaid.ts), before the page
+//   is painted, and draws again at once where the record says so. A part
+//   that is drawn as it stood takes no press. What the model, the pinned
+//   list and the sheets are asked is always of the chat as it is;
 // - whether John writes (chat/writing.ts): core's record decides, one for a
 //   session's chat, asked in each drawing with whether the chat takes text.
 //   The screen tells it where the focus went and where a pointer came down,
@@ -133,12 +143,16 @@ import { DrawnList } from "../../core/chat/drawn";
 import type { ShownAtTap } from "../../core/chat/drawn";
 import type { ChatEntry } from "../../core/chat/entries";
 import { goesOn, leaveAndGoOn, thenIfStillShown } from "../../core/chat/goOn";
+import { BottomHeld, LEAVE } from "../../core/chat/ground";
+import type { At } from "../../core/chat/ground";
+import { CHIPS, REPLIES, bottomDrawn, bottomParts, questionKey, sameBottomPart } from "../../core/chat/held";
+import type { BottomValue } from "../../core/chat/held";
 import { ListControls } from "../../core/chat/listControls";
 import type { ChatModel } from "../../core/chat/model";
 import { ChatOver } from "../../core/chat/over";
 import type { OpenChatSheet } from "../../core/chat/over";
 import { offersOptions } from "../../core/chat/questions";
-import { ownReplies, watchOwnReplies } from "../../core/chat/replies";
+import { chipsDrawn, ownReplies, watchOwnReplies } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import { ChatList } from "../../core/chat/scroll";
 import { titleBeforeLoading } from "../../core/chat/sessionChat";
@@ -149,7 +163,7 @@ import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import { focusAtShut, focusGoesBack, openerComesIntoView } from "../../core/stream/over";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
-import { copyText } from "../../ports";
+import { copyText, pointerCanRest } from "../../ports";
 import { signalOf } from "../cells";
 import { chatKey } from "../keys";
 import type { ChatTaker } from "../keys";
@@ -157,6 +171,7 @@ import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import { ChatBar } from "./ChatBar";
+import { laidOf, pointerAt } from "./bottomLaid";
 import { ChatBottom } from "./ChatBottom";
 import { measuredRows, watchWidth } from "./composerFit";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -508,6 +523,60 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // before that drawing is painted.
   useLayoutEffect(() => (model === null ? undefined : watchOwnReplies(session.settings, () => model.ownRepliesChanged())), [session, model]);
 
+  // The bottom under a resting pointer (core/chat/ground.ts): the questions
+  // pinned over the composer, the chat's own chips, John's own replies and
+  // the control under an empty composer come, go and change only where no
+  // pointer rests on the ground that the change would take, cover or move.
+  // Core's record says what is drawn of them in each drawing, of what the
+  // chat wants and of where the mouse stands, as the root last heard it; it
+  // is told how each drawing was laid out, before the page is painted, and
+  // where it then says so, and when the pointer has left the ground of a
+  // change it holds back, the screen is drawn again at once. A finger is no
+  // resting pointer: the root keeps no place for one, nor any place at all
+  // on a device that says nothing of it hovers. What his own typing
+  // does to the chips, the replies and that control is his own, and so is
+  // what a press of his brings at once to the part he pressed.
+  const rests = useMemo(() => new BottomHeld<BottomValue>(now, sameBottomPart), [session, id, now]);
+  const pointer = useRef<At>(null);
+  // On a device where nothing hovers and the one pointer is a finger, no pointer rests, whatever kind an event says it is of (ports.ts).
+  const hovers = useMemo(() => pointerCanRest(), []);
+  const again = useSignal(0);
+  void again.value;
+  const empty = draft === "";
+  const wasEmpty = useRef(empty);
+  if (wasEmpty.current !== empty) {
+    wasEmpty.current = empty;
+    for (const key of [CHIPS, REPLIES, LEAVE]) rests.acted(key);
+  }
+  const parts = bottomDrawn(rests.draw(view === null ? [] : bottomParts(questions, chipsDrawn(view), replies, view.bottom.type), pointer.current));
+  useLayoutEffect(() => {
+    const laid = root.current === null ? null : laidOf(root.current);
+    if (laid !== null && rests.committed(laid, pointer.current)) again.value += 1;
+  });
+  useEffect(() => {
+    const screen = root.current;
+    if (screen === null) return undefined;
+    const at = (place: At): void => {
+      pointer.current = place;
+      if (rests.moved(place)) again.value += 1;
+    };
+    const moved = (event: PointerEvent): void => at(hovers ? pointerAt(event) : null);
+    const left = (): void => at(null);
+    // Where it moves and comes down; where it comes to stand over the screen with no move of its own, as when what
+    // covered the screen has gone, which an engine tells as the pointer being over an element anew; and its leaving,
+    // which an engine tells too when something is laid over the screen under it.
+    screen.addEventListener("pointermove", moved);
+    screen.addEventListener("pointerdown", moved);
+    screen.addEventListener("pointerover", moved);
+    screen.addEventListener("pointerleave", left);
+    return () => {
+      screen.removeEventListener("pointermove", moved);
+      screen.removeEventListener("pointerdown", moved);
+      screen.removeEventListener("pointerover", moved);
+      screen.removeEventListener("pointerleave", left);
+    };
+  }, [rests, again, hovers]);
+
   // The list goes to its end at John's own act (S7.2): the move is the list's adapter's.
   const toEnd = (): void => scroll.current?.acted();
   // Whether this screen still shows the chat a press was made on: asked once a write of that press has its answer.
@@ -543,6 +612,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // A chip of the chat's own, and a quick reply of John's: the word goes as his message, with what the list had drawn at the tap.
   const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {
     if (model === null) return;
+    for (const key of [CHIPS, REPLIES, LEAVE]) rests.acted(key);
     toEnd();
     void writes.run(() => model.sendQuickReply(word, tap));
   });
@@ -578,10 +648,17 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // is the list's answer with a condition. After a Chat about this the chat
   // stays as it is.
   const pins = pinned.list;
-  const answer = (questionId: string, key: string): void => void (pins === null ? undefined : writes.run(() => pins.tapOption(questionId, key)));
+  const answer = (questionId: string, key: string): void => {
+    if (pins === null) return;
+    rests.acted(questionKey(questionId));
+    void writes.run(() => pins.tapOption(questionId, key));
+  };
   const hands: PinnedHands = {
     answer,
-    showNewVersion: (questionId) => pins?.takeNewVersion(questionId),
+    showNewVersion: (questionId) => {
+      rests.acted(questionKey(questionId));
+      pins?.takeNewVersion(questionId);
+    },
     next: goOn,
     reply: (question, event) => {
       if (pins === null) return;
@@ -610,6 +687,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           over.open(question, { kind: "no-then-chat", text: new TextSheet(session.flow, "noThenChat", () => pins.version(question.id)) }, pressed(event));
           return;
         case "chatAbout":
+          rests.acted(questionKey(question.id));
           void writes.run(() => pins.chatAbout(question.id));
           return;
         default:
@@ -640,6 +718,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // (section 8), which sends the sheet that is open and drawn, and says
   // whether one with a Send stood.
   const sendOpen = (open: OpenSheet): boolean => {
+    rests.acted(questionKey(open.itemId));
     switch (open.kind) {
       case "reply":
       case "no-then-chat":
@@ -726,8 +805,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           standing.value = atEnd;
         }} />
       {model !== null && view !== null && (
-        <ChatBottom view={view} replies={replies} sending={sending} pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}
-          composerRef={composer} composerWrapped={wrapped.value} tapWord={tapWord} onSend={send}
+        <ChatBottom view={view} replies={parts.replies} sending={sending}
+          pinned={<PinnedQuestions questions={parts.questions} sending={sending} hands={hands} inert={parts.inertQuestions} />}
+          chips={parts.chips} leave={parts.leave} inert={parts.inert} composerRef={composer} composerWrapped={wrapped.value} tapWord={tapWord} onSend={send}
           onTyped={(text) => {
             model.typed(text);
             return model.view.get().draft;

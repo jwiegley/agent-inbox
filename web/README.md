@@ -4085,6 +4085,28 @@ number of its own:
   then. For as long as it stands it has one of the two lines, so that a
   line which wraps then moves the alarms by a line as before; no case
   draws the two together.
+- **A chat's bottom under a resting mouse** (the lead's word of 2026-12-04,
+  on John's own of the button under his cursor; `src/core/chat/ground.ts`).
+  What hera's word changes of the bottom, a question pinned over the
+  composer that comes, goes, resolves or changes, the chat's own chips,
+  John's own replies, and Next in Done for now's place, comes only where
+  no mouse rests on the ground that the change would take, cover or move:
+  for the parts over the composer's panel, the pane's width from the
+  higher of their two tops down to the foot of the lowest part that
+  changed; for the control under the composer, its own box. While a mouse
+  rests there the parts stand as they stood, and one that is no longer
+  what it shows takes no press. A test's `click()` leaves the mouse at
+  rest where it clicked: in a desktop project, a spec that clicks a pinned
+  option or a chip and then waits for hera's later word to show, a
+  question resolved after its hold, chips gone at the session's next
+  message, moves the mouse off the bottom first (`mouseLeavesTheBottom` of
+  `e2e/chat.spec.ts`). His own act is no such change: what a press brings
+  at once to the part pressed, and what his typing does to the chips, the
+  replies and that control, is drawn where it stands. A finger is no
+  resting pointer, and on a device that says nothing of it hovers and its
+  one pointer is coarse (`pointerCanRest` of `src/ports.ts`), as the phone
+  projects' say, no pointer rests at all, a test's click among them, which
+  is made of a mouse's events. Held by `e2e/chat-rests.spec.ts`.
 - **Two movements are kept, by John's word** (the parity plan's Q32, whose
   default he kept: J65), and nothing is built for either. The composer growing by rows under John's
   own typing moves the panels pinned over it, on a chat and on a detail:

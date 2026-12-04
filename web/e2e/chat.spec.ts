@@ -151,6 +151,18 @@ function listed(page: Page): Locator {
 }
 
 // The question pinned over the composer for the item `id`, and its option of the key `key`.
+// The mouse leaves the chat's bottom, for the head of its list. Since 2026-12-04 the bottom takes the rule of the
+// resting pointer (src/core/chat/ground.ts, held by e2e/chat-rests.spec.ts): what hera's word changes there, a
+// question that resolves after its hold, chips that go at the session's next message, is held back while a mouse
+// rests on the ground of that change, as it does where a test has just clicked. A test that then waits for hera's
+// word to show moves the mouse off that ground first, as a man does who looks for what comes next. Nothing in a
+// phone project: on a device that says nothing of it hovers, no pointer rests, whatever a test's click is made of.
+async function mouseLeavesTheBottom(page: Page): Promise<void> {
+  if (test.info().project.name.endsWith("-phone")) return;
+  const list = await box(page.getByTestId("chat-list"));
+  await page.mouse.move(list.x + list.width / 2, list.y + 24);
+}
+
 function pinnedOf(page: Page, id: string): Locator {
   return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
 }
@@ -466,6 +478,7 @@ test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + said + " \u00B7 " + MENU);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
+  await mouseLeavesTheBottom(page);
   await expect.poll(() => pinnedOf(page, menu).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
     { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
   // The session has taken the answer, and is at its prompt.
@@ -565,6 +578,7 @@ test("aChipSendsItsWord", async ({ fresh }, info) => {
   expect(posted(seen)).toEqual([expect.objectContaining({ text: "Yes", shown_message_id: tapped[0] })]);
   // The word is typed into the session, whose reply asks nothing with a yes or a no: the chips are gone.
   await typedOnce(PROSE, typed, "> Yes");
+  await mouseLeavesTheBottom(page);
   await expect(chips).toHaveCount(0, { timeout: REPLY_WAIT_MS });
 });
 
@@ -1100,6 +1114,7 @@ test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
   expect(itemWrites(seen), "nothing was written to the pinned question").toEqual([]);
   // The session has said more since it declared its question, so the declaration ends by hera's own rule, and the
   // question leaves the chat's bottom or stands there resolved: the test leaves no question of its own open.
+  await mouseLeavesTheBottom(page);
   await expect.poll(() => pinnedOf(page, poll).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
     { message: "the declared question has left, or is resolved", timeout: ROW_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
   // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row.
@@ -1584,6 +1599,7 @@ test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", asyn
   expect(itemWrites(seen), "nothing was written to the pinned question").toEqual([]);
   // The session has said more since it declared its question, so the declaration ends by hera's own rule, and the
   // question leaves the chat's bottom or stands there resolved: the test leaves no question of its own open.
+  await mouseLeavesTheBottom(page);
   await expect.poll(() => pinnedOf(page, poll).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
     { message: "the declared question has left, or is resolved", timeout: ROW_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
   // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row.
