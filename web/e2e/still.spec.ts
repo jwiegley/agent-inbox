@@ -626,3 +626,43 @@ test("aListThatComesByItselfAtAFormsEndTakesNoTapForTheRestTimeAndTheRowThereAft
     settleMenu();
   }
 });
+
+// Beside the list, the pane shows only what the list shows (John, 2026-12-03, a third time: "I'm still seeing an entry
+// on the right even when the Inbox has nothing left in it to click on"; the lead's ruling of that day). The page cleared
+// the pane once the Inbox listed nothing, by the whole count, which a filter leaves as it is: under a filter that hides
+// every row the list read empty and the item stood on beside it. It reads what the list shows now (the view's
+// `showing`; App.tsx): dev-menu's routine question is in the pane, and the filter is set to the polls that are risky,
+// of which the fleet has none (its risky item is a permission's yes or no), so that it hides every row: the pane is
+// clear. The title keeps the whole number, and the filter's bar says what it hides.
+test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the projects that draw the list beside the item");
+  test.setTimeout(240_000);
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  try {
+    const { page } = await pairIn(fresh, uniqueName("still"));
+    await openStream(page);
+    const menu = question(page, "dev-menu"), item = page.getByTestId("item"), rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = await open(page, menu);
+    await expect(item).toHaveAttribute("data-item", id);
+    const listed = await rows.count();
+    // The polls that are risky: no row of the list is one.
+    await page.getByTestId("filter-open").click();
+    await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+    await page.getByTestId("filter-risky").check();
+    await expect(rows, "the rows the list shows under the filter").toHaveCount(0);
+    await expect(page.getByTestId("filter-bar")).toContainText(String(listed) + " hidden");
+    // The pane is clear, at the stream's own route; the title still counts what the Inbox lists.
+    await expect(item, "the item, beside a list that shows nothing").toHaveCount(0, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/stream$/);
+    await expect(page.getByTestId("stream-title")).toHaveText(new RegExp("^Inbox " + String(listed) + "\\b"));
+    // The filter's panel shut and the filter cleared, the rows are back, and the pane stays as he left it.
+    await page.getByTestId("filter-done").click();
+    await page.getByTestId("filter-clear").click();
+    await expect(rows).toHaveCount(listed);
+    await expect(item).toHaveCount(0);
+  } finally {
+    settleMenu();
+  }
+});

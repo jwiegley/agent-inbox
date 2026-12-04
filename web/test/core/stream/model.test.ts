@@ -426,6 +426,15 @@ describe("StreamModelContractTests.swift", () => {
     m.setFilter(f({ host: "andoria-08" }));
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 8 hidden (4 blocking) \u00B7 Clear");
     expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 10 \u00B7 2 on clio", "QUESTIONS 6", "CHATS 2", "NOTICES 2"], 10]);
+    // What the list shows under the filter is counted apart (`showing`), for the page to know that the list beside the pane shows nothing: the
+    // ten less the eight the filter hides; all ten with no filter; none under a filter that hides every row; and no number before hera's first word.
+    expect(view(m).showing).toBe(2);
+    m.setFilter(null);
+    expect([view(m).listed, view(m).showing]).toEqual([10, 10]);
+    m.setFilter(f({ host: "no-such-host" }));
+    expect([view(m).listed, view(m).showing, m.orderedIds]).toEqual([10, 0, []]);
+    expect(view(modelOf({ counts: null })).showing).toBeNull();
+    m.setFilter(f({ host: "andoria-08" }));
     expect(view(modelOf({ counts: { unread: 3, blocking: 1, rest: 2, badge: 1, check: 0, unreachable: {} } })).title).toBe("Inbox 11 \u00B7 2 on clio");
     // A host is named by the rows, so by the health that gathers them: with every host in reach none is, whatever the gateway's counts say; and two
     // hosts out of reach are named in code unit order, each with its own rows, an item being sent not among them.
@@ -687,7 +696,7 @@ describe("StreamModelContractTests.swift", () => {
 describe("the stream's model: this client's own", () => {
   it("aNewModelShowsNothingAndNoNumber", () => {
     const m = new StreamModel(() => T0);
-    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, title: "Inbox", listed: null,
+    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, title: "Inbox", listed: null, showing: null,
       headers: { questions: "QUESTIONS", chats: "CHATS", notices: "NOTICES" }, filter: null, filterBar: null, generation: 0 });
     expect([m.orderedIds, m.rows, m.departedSince(0).size]).toEqual([[], [], 0]);
     expect(m.keyTarget("open", null, new Set())).toBeNull();
