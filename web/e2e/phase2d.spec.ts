@@ -47,19 +47,18 @@
 // dev-menu at its prompt with no card, no hold on dev-limited, the steward's
 // question open and unanswered, and no declared question standing.
 //
-// Known, and left as it is (the lead's word of 2026-12-04): row 7 depends on
-// what ran before it in the run. With e2e/chat.spec.ts before this file in
-// one run of chromium-desktop, row 7 fails where it reads the drawn badge
-// after its declaration: hera's sync counts one more than before, which the
-// row has just held (`syncedBadge`), 3, and the badge the page draws reads
-// `4 blocking or time-sensitive`, once 5. Seen three times in three such
-// runs, at fdb7ce35 too, before the changes of that day to the chat's
-// bottom; this file alone passes, 14 of 14. So after chat.spec the page
-// counts one or two items more in its badge than hera's `counts.badge`
-// does. Which items, and whether the page's count or the row's reading is
-// at fault, is not traced. The other projects were not run so.
+// Two numbers are called the badge, and row 7 reads both. hera's
+// `counts.badge` (C2.6) counts the open blocking and time-sensitive items,
+// and the row reads it from a sync. The Inbox entry's badge in the
+// navigation counts the rows the Inbox lists, of every run (J126), and the
+// row holds it to the number of the rows on the page. Until 2026-12-04 the
+// row looked for hera's number in the drawn badge, which holds only on a
+// fleet whose every other row is blocking: with e2e/chat.spec.ts before
+// this file in one run it failed, hera's 3 against a drawn 4 or 5, the
+// chats that spec leaves listed in the rest being rows too.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { firstLine } from "../src/core/stream/row";
+import { parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } from "./support/appPage";
 import { agentIds, chatRow, openChat, ownDevice, say } from "./support/chat";
@@ -251,6 +250,30 @@ async function historyReason(page: Page, seen: Watched, id: string, said: string
   expect(await row.getByTestId("history-reason").textContent(), "the row's reason is the served one" + (said === null ? "" : ", with the label of what he answered"))
     .toBe(said === null ? served : served.replace(/^Answered \S+ \u00B7 (?=\d+ s$)/, () => "Answered: " + said + " \u00B7 "));
   return served;
+}
+
+// The Inbox's badge as the page draws it, and the rows the Inbox lists: the badge's number, 0 where none is drawn,
+// and the number of rows that are items. The badge counts those rows, of every run (J126, 2026-12-03:
+// `StreamView.listed` of src/core/stream/model.ts); it is not hera's `counts.badge`, which counts the open blocking
+// and time-sensitive items alone (C2.6) and is read from a sync (`syncedBadge`).
+async function drawnAndListed(page: Page): Promise<[number, number]> {
+  const drawn = await page.getByTestId("nav-badge-stream").allTextContents();
+  return [drawn[0] === undefined ? 0 : Number.parseInt(drawn[0], 10), await page.locator('[data-testid="row"][data-item]').count()];
+}
+
+// hera has read a pass that the scanner made from now on: a pass is made here, and a sync's health is asked until
+// its scanner's last pass is no older than that. A row that compares two readings of hera's counts begins after it:
+// run first on a new gateway, alone, it would else take its first reading while the fleet's first passes are still
+// being read, and take the questions they bring for a change of its own making (seen 2026-12-04 on webkit-phone,
+// one run in two of row 7 alone: hera's badge read 1, and after the row's declaration 3).
+async function fleetIsRead(page: Page, seen: Watched): Promise<void> {
+  const from = Date.now();
+  scan();
+  await expect.poll(async () => {
+    await syncNow(page);
+    const at = member(member(member(seen.responses("GET", "/v1/sync").at(-1)?.json, "health"), "scanner"), "last_pass_at");
+    return typeof at === "string" && (parseWireTime(at) ?? 0) >= from;
+  }, { message: "hera has read a pass made since the row began", timeout: ROW_WAIT_MS }).toBe(true);
 }
 
 // The counts' `badge` (C2.6) of a sync that the page makes now, read from hera's answer to it.
@@ -546,10 +569,16 @@ test("row7ADeclaredChatIsBlockingUntilHeReplies", async ({ fresh }, info) => {
   test.setTimeout(ROW_TEST_MS);
   const ask = "Which fixture host takes the canary for " + info.project.name + "?";
   const { page, seen } = await ownDevice(fresh, 0);
-  const chat = chatRow(page, PROSE), badge = page.getByTestId("nav-badge-stream");
+  const chat = chatRow(page, PROSE);
+  await fleetIsRead(page, seen);
   const before = await syncedBadge(page, seen);
+  // What the Inbox lists before the declaration, and whether dev-prose's chat is a row of it already: what ran before
+  // this row in the run decides both (a fresh fleet lists that chat in the rest; a spec before this file may leave
+  // other chats and notices listed, and that one out).
+  const [, listedBefore] = await drawnAndListed(page);
+  const wasListed = (await chat.count()) > 0;
 
-  // A question with no options, declared blocking: `CHAT . dev-prose` in the blocking run, counted in the badge.
+  // A question with no options, declared blocking: `CHAT . dev-prose` in the blocking run, counted in hera's badge.
   declare(PROSE, ["--ask", ask, "--blocking"]);
   scan();
   await expect(chat).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -557,7 +586,12 @@ test("row7ADeclaredChatIsBlockingUntilHeReplies", async ({ fresh }, info) => {
   await expect(chat.getByTestId("row-kind")).toHaveText("CHAT");
   await expect(chat.getByTestId("row-host")).toHaveText("\u00B7 hera");
   expect(await syncedBadge(page, seen), "the sync's badge, one more").toBe(before + 1);
-  await expect(badge).toContainText(String(before + 1));
+  // The Inbox's own badge counts its rows, whatever their run: the chat's row is one more only where it was none
+  // before, and the badge is the number of the rows. Until 2026-12-04 this row looked for the digits of hera's
+  // number in the drawn badge, which the two share only where every row but dev-prose's chat is blocking, as on a
+  // fresh fleet: with e2e/chat.spec.ts before this file in one run, hera's number was 3 and the badge read 4 or 5.
+  await expect.poll(() => drawnAndListed(page), "the Inbox's badge is the number of its rows, the chat's among them")
+    .toEqual([listedBefore + (wasListed ? 0 : 1), listedBefore + (wasListed ? 0 : 1)]);
 
   // The question is the chat's newest message; his message is typed into the pane.
   await openChat(page, PROSE);
@@ -567,10 +601,12 @@ test("row7ADeclaredChatIsBlockingUntilHeReplies", async ({ fresh }, info) => {
   await holdOf(seen, "/messages");
   await typedOnce(PROSE, typed, "> " + ROW7_TEXT);
 
-  // Once the message is sent the chat is in the rest again, and the badge one less.
+  // Once the message is sent the chat is in the rest again, and hera's badge one less; the Inbox's own counts the chat's row still.
   await backToTheStream(page);
   await expect(chat).toHaveAttribute("data-run", "rest", { timeout: ROW_WAIT_MS });
   expect(await syncedBadge(page, seen), "the sync's badge, as it was").toBe(before);
+  const [drawnAfter, listedAfter] = await drawnAndListed(page);
+  expect(drawnAfter, "the Inbox's badge is the number of its rows").toBe(listedAfter);
 });
 
 test("row8ADeclarationBesideAMenuIsOneCard", async ({ fresh }, info) => {
