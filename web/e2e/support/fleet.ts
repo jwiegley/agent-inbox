@@ -31,6 +31,8 @@ const SESSIONS: Readonly<Record<string, string>> = {
   "dev-positron": "agentdeck_dev-positron_de0e0005",
   // The own-call session, which is there only between `ownCall` and `endOwnCall`.
   "dev-approve": "agentdeck_dev-approve_de0e0006",
+  // The goal-draft session, which is there only between `goalDraft` and `endGoalDraft`.
+  "dev-goal": "agentdeck_dev-goal_de0e0007",
 };
 
 const TMUX_WAIT_MS = 10_000;
@@ -68,6 +70,26 @@ export function ownCall(options: { protected?: boolean } = {}): void {
 export function endOwnCall(): void {
   const done = fleet(["own-call", "--end"]);
   if (done.status !== 0) throw new Error("dev-fleet own-call --end failed; it printed:\n" + said(done));
+}
+
+// A fresh goal draft of dev-goal's, the fleet's one Pi session with a pane,
+// stopped in pi-goal-x's dialog (the contracts' C8.23; gateway/README.md,
+// "A goal draft to confirm"): a new goal's, or with `form` a `tweak`'s,
+// which changes the running goal, or a `sisyphus` goal's. The development
+// gateway reads the pending draft itself, makes its item, and answers it in
+// the pane by Down, Up and Enter. The session is no part of the fleet that
+// `up` starts: it is there from this call until `endGoalDraft`. The fleet
+// refuses while a draft of the session's is still open, which is thrown: a
+// test answers or ends before it asks again.
+export function goalDraft(options: { form?: "tweak" | "sisyphus" } = {}): void {
+  const done = fleet(["goal-draft", ...(options.form === undefined ? [] : ["--" + options.form])]);
+  if (done.status !== 0) throw new Error("dev-fleet goal-draft failed; it printed:\n" + said(done));
+}
+
+// dev-goal taken away whole, whatever stands in its pane; nothing where there is none.
+export function endGoalDraft(): void {
+  const done = fleet(["goal-draft", "--end"]);
+  if (done.status !== 0) throw new Error("dev-fleet goal-draft --end failed; it printed:\n" + said(done));
 }
 
 // One pass of the scanner's stand-in, beside the fleet's loop, so that a test
