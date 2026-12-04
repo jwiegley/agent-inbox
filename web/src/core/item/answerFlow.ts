@@ -504,14 +504,22 @@ function isChosenStep(receipt: Receipt): boolean {
   return receipt.state === "sent" && receipt.code === "chosen";
 }
 
+// The codes of a `sent` that is final as it stands, hera having seen what
+// her keys did and not what came of it: a row of a Claude session's
+// rate-limit options menu taken, the menu seen gone (C8.24's `menu_closed`;
+// John's J149); and pi-warden's approval dialog answered Yes, the dialog
+// seen gone while the command that it let through has not finished
+// (`dialog_closed`; John's word of 2026-12-04 on pi-warden's approvals).
+const SENT_FOR_GOOD: readonly (string | null)[] = ["menu_closed", "dialog_closed"];
+
 // Whether `receipt` is a `sent` that is final as it stands, with no later
-// receipt of its answer to come: a form's chosen step, and a row of a Claude
-// session's rate-limit options menu taken, the menu seen gone (C8.24's
-// `menu_closed`; John's J149), of which hera says that it was sent and
-// never that it was recorded. Only the first reads as a success (`toneOf`):
-// the second is said in her words and in no tone.
+// receipt of its answer to come: a form's chosen step, and a menu's row or
+// a dialog's Yes taken and its box seen gone (SENT_FOR_GOOD), of which hera
+// says that it was sent and never that it was recorded. Only the first
+// reads as a success (`toneOf`): the others are said in her words and in no
+// tone.
 function isSentForGood(receipt: Receipt): boolean {
-  return isChosenStep(receipt) || (receipt.state === "sent" && receipt.code === "menu_closed");
+  return isChosenStep(receipt) || (receipt.state === "sent" && SENT_FOR_GOOD.includes(receipt.code));
 }
 
 // Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (S9.5).
@@ -2782,8 +2790,8 @@ export class AnswerFlow {
   // then chat carries goes back into its sheet or for good by the receipt's
   // state, and no other write on the item is touched. One that settled on
   // `sent` is watched on for the receipt the steward's turn leaves, but for
-  // a form's chosen step and a limit menu's taken row, each final as it
-  // stands (`isSentForGood`).
+  // a form's chosen step, a limit menu's taken row and pi-warden's dialog
+  // answered Yes, each final as it stands (`isSentForGood`).
   #settle(itemId: string, answerId: string, receipt: Receipt): void {
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
     this.#onTheirWay = this.#onTheirWay.filter((write) => write.answerId !== answerId);

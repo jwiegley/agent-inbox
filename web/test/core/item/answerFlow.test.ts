@@ -852,6 +852,8 @@ describe("AnswerFlowContractTests.swift", () => {
       // A row of a Claude session's rate-limit options menu, taken, the menu seen gone (C8.24; John's J149): hera says that it was sent, never that
       // it was recorded. It reads in her words and in no tone, neither a warning nor a success; and so does a `sent` under a code of a later gateway's.
       ["sent", "menu_closed", "Sent: the menu closed", "neutral"], ["sent", "later_code", "Sent: something a later gateway says", "neutral"],
+      // pi-warden's approval dialog answered Yes, the dialog seen gone while the command it let through has not finished: said so too, and as final.
+      ["sent", "dialog_closed", "Sent: the dialog closed", "neutral"],
     ];
     for (const [state, code, text, tone] of cases) {
       const w = await world();
@@ -861,8 +863,8 @@ describe("AnswerFlowContractTests.swift", () => {
       w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null }), { state, code, text, at: null }, id)], null);
       expect(w.flow.strip.get(), state + " " + String(code)).toEqual(outcome(w, text, POLL, tone));
       expect(sending(w), state + " " + String(code)).toEqual([]);
-      // A `sent` is watched on for the receipt that a steward's turn leaves; the menu's is final as it stands, and its item is watched no longer.
-      if (state === "sent") expect(w.flow.itemsToWatch.has(POLL), state + " " + String(code)).toBe(code !== "menu_closed");
+      // A `sent` is watched on for the receipt that a steward's turn leaves; the menu's and the dialog's are final as they stand, and their item is watched no longer.
+      if (state === "sent") expect(w.flow.itemsToWatch.has(POLL), state + " " + String(code)).toBe(code !== "menu_closed" && code !== "dialog_closed");
     }
   });
 
