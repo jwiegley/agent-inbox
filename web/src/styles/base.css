@@ -473,6 +473,15 @@ time {
   text-overflow: ellipsis;
 }
 
+/* Where the line has no room for all its words, the first segment, the
+   connection's, gives way before any other: "Live" stays and its age is cut,
+   and what has gone amiss, which he is to read, keeps its words (John's
+   word of 2026-12-03: with nine hosts lost every segment had been cut to its
+   ellipsis; and with them counted in one, both segments still were). */
+.col--list > .freshness > .freshness-dot + .freshness-seg {
+  flex-shrink: 100;
+}
+
 .col--list > .scroll,
 .col--list > .failed {
   grid-area: 3 / 1;
