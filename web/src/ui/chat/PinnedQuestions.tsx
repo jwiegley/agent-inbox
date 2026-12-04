@@ -99,6 +99,8 @@ export function usePinnedQuestions(source: PinnedSource): Pinned {
     size: () => latest.current.size,
     live: () => app.syncState.get().name === "live",
     still: model.still,
+    // A chat's list: what hera's word moves of its questions waits the rest time, and what his own act moves the settle time (J139).
+    rests: true,
     setTimeout: (fn, ms) => window.setTimeout(fn, ms),
     clearTimeout: (timer) => {
       if (typeof timer === "number") window.clearTimeout(timer);

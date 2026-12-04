@@ -46,16 +46,21 @@
 // tells of one, the panel comes at once: a device that says nothing of it
 // hovers has no pointer at rest.
 //
+// And the bottom's wait on a phone (J139): hera's chips take no tap for the
+// rest time, 600 ms, where they took one from the settle time's end, 300 ms.
+//
 // The devices write nothing: no message is sent, nothing is typed into a
 // pane, and no item is written to.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { SETTLE_MS } from "../src/core/settle";
+import { REST_MS } from "../src/core/stream/stillness";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { PROSE, SYNCS } from "./support/appPage";
 import { box, openChat, ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { ACT_WAIT_MS, alter, itemWrites, member, rowOf, setVisibility } from "./support/page";
+import { ACT_WAIT_MS, alter, itemWrites, member, rowOf, setVisibility, stopClock } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The poll of the test's own: the wire's sample under this id, tag and router row.
@@ -380,6 +385,46 @@ test("aFingerIsNoRestingPointerAndAPanelComesUnderWhereItTapped", async ({ fresh
     await expect(pinnedOf(page, POLL), "the panel, over the strip that the finger tapped").toBeVisible({ timeout: ACT_WAIT_MS });
     expect((await box(page.getByTestId("chat-bottom"))).y, "the bottom's top, with the panel").toBeLessThan(was.y - INTO_THE_STRIP_PX);
   } finally {
+    await stage.end();
+  }
+});
+
+// J139 for a chat's bottom on a phone (the lead's word of 2026-12-04): a finger is no resting pointer, and what
+// guards a tap there is the bottom's wait. What hera's word moved waits the rest time, 600 ms, as a row that another
+// hand brought under a finger does in the list, and no longer the settle time, 300 ms, which is his own act's. hera's
+// chips, staged in the answer of the page's own sync, come under a clock that stands: they are drawn waiting; at the
+// settle time's end they wait still, and a finger's tap on one sends nothing; a millisecond short of the rest time
+// they wait; and at its end they take a tap. None is given them then: the case writes nothing.
+test("onAPhoneHerasChipsTakeNoTapForTheRestTimeAndNotTheSettleTimeAlone", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
+  test.setTimeout(RESTS_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page, seen, stage, chatWith } = await inTheChat(fresh);
+  const chips = page.getByTestId("chip");
+  try {
+    expect([SETTLE_MS, REST_MS]).toEqual([300, 600]);
+    stage.say([chatWith({}, ["Yes", "No"])]);
+    await stage.sync();
+    await stopClock(page);
+    stage.give();
+    await expect(chips, "hera's chips").toHaveText(["Yes", "No"], { timeout: ACT_WAIT_MS });
+    await expect(chips.first(), "drawn waiting as they come").toBeDisabled();
+    const posted = seen.paths("POST").length;
+    // The settle time has passed: his own act's time, and not the time of what came by hera's word.
+    await page.clock.runFor(SETTLE_MS);
+    await expect(chips.first(), "waiting still at the settle time's end").toBeDisabled();
+    const on = await middle(chips.first());
+    await page.touchscreen.tap(on.x, on.y);
+    await page.clock.runFor(REST_MS - SETTLE_MS - 1);
+    await expect(chips.first(), "waiting a millisecond short of the rest time").toBeDisabled();
+    expect(seen.paths("POST").slice(posted).filter((path) => !path.endsWith("/presence")), "the tap inside the rest time sent nothing").toEqual([]);
+    await page.clock.runFor(1);
+    await expect(chips.first(), "at the rest time's end the chip takes a tap").toBeEnabled();
+    await expect(chips.last()).toBeEnabled();
+    expect(seen.paths("POST").slice(posted).filter((path) => !path.endsWith("/presence")), "and nothing was sent in all").toEqual([]);
+  } finally {
+    await page.clock.resume();
     await stage.end();
   }
 });

@@ -88,6 +88,7 @@ import { collapsedPanel, shownScreen } from "../item/itemScreen";
 import type { CollapsedPanel, ShownScreen } from "../item/itemScreen";
 import { Cell } from "../observe";
 import type { Item } from "../wire/item";
+import { SETTLE_MS } from "../settle";
 import { pinned, pinnedItems } from "./pinned";
 import type { BottomStill } from "./still";
 
@@ -133,6 +134,11 @@ export interface QuestionsDeps {
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
   snapshotServes?: boolean;
+  // True for a chat's list (J139; the lead's word of 2026-12-04): a move of its questions that came by no act of
+  // his waits the rest time on the bottom's clock, and one that his own act made, his answer, his taking of a new
+  // version, his focus in the composer, the settle time (still.ts). A list that does not say so waits the settle
+  // time for every move, as a detail's does.
+  rests?: boolean;
 }
 
 // The bar a chat's pinned panel draws for `question` (S7.1;
@@ -259,6 +265,8 @@ export class OpenQuestions {
   // was writing in the chat then, which no other caller's source says.
   #source: ((drawn: readonly Item[]) => Item[]) | null = null;
   #writing = false;
+  // When he last acted on the list, by the page's clock: an answer, a new version taken, his writing begun or ended. Null before the first, and once forgotten.
+  #hisAt: number | null = null;
   // The questions `pinned` gave last, each as the session held it then: what the next drawing reads as drawn.
   #listed: Item[] = [];
   // The questions as last drawn, but for the wait, and what a move of the bottom is judged by.
@@ -305,8 +313,25 @@ export class OpenQuestions {
   refresh(chat: Item, writing: boolean): void {
     if (this.#closed) return;
     this.#source = (drawn) => this.#pinnedBy(chat, drawn);
+    // That he begins or ends writing is his own act: the panels it collapses and opens out move by his hand.
+    if (writing !== this.#writing) this.#acted();
     this.#writing = writing;
     this.#draw();
+  }
+
+  // He acted on the list now: a move of its questions within the settle time of this is his own.
+  #acted(): void {
+    this.#hisAt = this.#deps.now();
+  }
+
+  // Whether a move of the questions now is his own: he acted on the list less than SETTLE_MS ago. A clock that reads
+  // before the act was set back, and the act is forgotten.
+  #his(): boolean {
+    if (this.#hisAt === null) return false;
+    const passed = this.#deps.now() - this.#hisAt;
+    if (passed >= 0 && passed < SETTLE_MS) return true;
+    this.#hisAt = null;
+    return false;
   }
 
   // Brings the view into step with the session for a caller that is no
@@ -333,6 +358,7 @@ export class OpenQuestions {
     if (question === null || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
       return Promise.resolve(null);
     if (question.shown === null || this.#deps.still.waits()) return Promise.resolve(null);
+    this.#acted();
     return this.#session.flow.answer(question.shown, key, null, "screen");
   }
 
@@ -344,6 +370,7 @@ export class OpenQuestions {
   markRead(id: string): Promise<FlowResult | null> {
     const question = this.#question(id);
     if (question === null || question.shown === null || this.#deps.still.waits()) return Promise.resolve(null);
+    this.#acted();
     return this.#session.flow.write({ type: "read" }, question.shown);
   }
 
@@ -360,6 +387,7 @@ export class OpenQuestions {
   async chatAbout(id: string): Promise<HeldChat | null> {
     const shown = this.#question(id)?.shown ?? null;
     if (shown === null || chatAction(shown.item) !== "heldChat" || this.#deps.still.waits()) return null;
+    this.#acted();
     const held = await this.#session.flow.heldChat(shown, null, false);
     const result = held.result;
     if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
@@ -377,6 +405,7 @@ export class OpenQuestions {
   answerLetter(id: string, shown: Shown<Item>, key: string, condition: string | null): Promise<FlowResult | null> {
     const question = this.#question(id);
     if (question === null || question.shown !== shown || shown.item.id !== id || this.#deps.still.waits()) return Promise.resolve(null);
+    this.#acted();
     return this.#session.flow.answer(shown, key, condition, "screen");
   }
 
@@ -430,6 +459,7 @@ export class OpenQuestions {
   takeNewVersion(id: string): void {
     const listed = this.#listed.find((item) => item.id === id);
     if (this.#closed || listed === undefined) return;
+    this.#acted();
     this.#copies.takeNewVersion(this.#itemOf(listed));
     this.#draw();
   }
@@ -539,7 +569,7 @@ export class OpenQuestions {
     const moved = !sameFaces(this.#faces, faces);
     this.#drawn = drawn;
     this.#faces = faces;
-    if (moved) this.#deps.still.moved();
+    if (moved) this.#deps.still.moved(this.#deps.rests === true && !this.#his());
     else this.#show();
   }
 

@@ -4107,6 +4107,23 @@ number of its own:
   one pointer is coarse (`pointerCanRest` of `src/ports.ts`), as the phone
   projects' say, no pointer rests at all, a test's click among them, which
   is made of a mouse's events. Held by `e2e/chat-rests.spec.ts`.
+- **The chat's bottom keeps two times** (J139, the lead's word of
+  2026-12-04; `src/core/chat/still.ts`). Its controls that start a write,
+  a pinned question's options, the chips, his own replies, the leaving,
+  Next and a confirmation's Send, wait `SETTLE_MS`, 300 ms, after a move
+  that his own act made: the first drawing of a chat he opened and its
+  listing, a send of his that was taken, hera's question about it, a text
+  of his that comes back, his answer on a pinned question and his focus in
+  the composer. They wait `REST_MS`, 600 ms, after a move that came by
+  hera's word and no act of his: her chips, a message of the session's, a
+  pinned question that comes, resolves or changes, the control under the
+  composer made another by the stream, the Pane button, her reason
+  against a send, and his own replies changed on another screen. A move
+  never shortens a wait that stands. A spec that presses one of them after
+  hera's word waits `REST_MS` there. The list's own controls, Undo and
+  Send again, and a detail's panels keep the settle time for every move.
+  Held by `onAPhoneHerasChipsTakeNoTapForTheRestTimeAndNotTheSettleTimeAlone`
+  of `e2e/chat-rests.spec.ts`, in the phone projects.
 - **Two movements are kept, by John's word** (the parity plan's Q32, whose
   default he kept: J65), and nothing is built for either. The composer growing by rows under John's
   own typing moves the panels pinned over it, on a chat and on a detail:

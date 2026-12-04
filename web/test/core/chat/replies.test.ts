@@ -15,6 +15,7 @@ import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
 import { Cell } from "../../../src/core/observe";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
 import { openDb } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
@@ -168,15 +169,18 @@ describe("John's own quick replies under a chat's model", () => {
     return { model, clock };
   }
 
-  it("theStripTakesNoTapForASettleTimeAfterAnAgentMessageJoins", async () => {
+  // The session's message joins by no act of his: the time is the rest time, and not the settle time (J139).
+  it("theStripTakesNoTapForTheRestTimeAfterAnAgentMessageJoins", async () => {
     const { model, clock } = await modelOf(rawMessagesOf(CHAT).slice(0, 2));
     await clock.advance(SETTLE_MS);
     const strip = (): OwnReplies => ownReplies(model.view.get(), false, LIST, false);
     expect([model.view.get().quickReplies, strip()]).toEqual([[], { words: LIST, disabled: false, settling: false }]);
     // An agent message joins, with no chips of the chat's own: the strip stands, and takes no tap until the bottom has had its time.
     model.changed({ messages: [handover[3]!], resynced: false, unread: false });
-    expect([model.view.get().waits, strip()]).toEqual([true, { words: LIST, disabled: true, settling: true }]);
-    await clock.advance(SETTLE_MS - 1);
+    expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + REST_MS, { words: LIST, disabled: true, settling: true }]);
+    await clock.advance(SETTLE_MS);
+    expect(strip().disabled).toBe(true);
+    await clock.advance(REST_MS - SETTLE_MS - 1);
     expect(strip().disabled).toBe(true);
     await clock.advance(1);
     expect(strip()).toEqual({ words: LIST, disabled: false, settling: false });
@@ -202,18 +206,21 @@ describe("John's own quick replies under a chat's model", () => {
     await clock.advance(1000);
     const edited = ["Hold on", ...LIST.slice(1)];
     settings.set({ ...settings.get(), quick_replies: edited });
-    expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + SETTLE_MS, { words: edited, disabled: true, settling: true }]);
-    await clock.advance(SETTLE_MS - 1);
+    // His editor stands on another screen or in another tab: the words changed here by no act of his on this screen, and the time is the rest time (J139).
+    expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + REST_MS, { words: edited, disabled: true, settling: true }]);
+    await clock.advance(SETTLE_MS);
+    expect(strip().disabled).toBe(true);
+    await clock.advance(REST_MS - SETTLE_MS - 1);
     expect(strip().disabled).toBe(true);
     await clock.advance(1);
     expect([model.view.get().waits, strip()]).toEqual([false, { words: edited, disabled: false, settling: false }]);
     // A reply taken out, and the order turned, are changes; and a screen that has gone is told of none.
     settings.set({ ...settings.get(), quick_replies: edited.slice(1) });
     expect(model.view.get().waits).toBe(true);
-    await clock.advance(SETTLE_MS);
+    await clock.advance(REST_MS);
     settings.set({ ...settings.get(), quick_replies: [...edited.slice(1)].reverse() });
     expect(model.view.get().waits).toBe(true);
-    await clock.advance(SETTLE_MS);
+    await clock.advance(REST_MS);
     unwatch();
     settings.set({ ...settings.get(), quick_replies: [] });
     expect(model.view.get().waits).toBe(false);
