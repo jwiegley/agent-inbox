@@ -1526,6 +1526,9 @@ def test_the_context_reads_the_pi_sessions_own_files_in_a_loop_and_in_developmen
             Path.home() / ".config/pi/agent-deck", Path.home() / ".pi/agent-deck")
         # And a Claude session's transcript (C8.14) only under the development fleet's own directory.
         assert ctx.pinative._claude_roots == (tmp_path / "fleet" / "claude",)
+        # And the record that a session's own Pi process holds open, where that is not its directory's (CC-134).
+        from agent_inbox.readers.piheld import HeldRecords
+        assert isinstance(ctx.pinative.held, HeldRecords)
         ctx.pinative = None
         assert "pinative" not in loop_names(ctx)
     finally:

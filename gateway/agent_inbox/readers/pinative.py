@@ -33,6 +33,13 @@ never awaited in the engine's tick, which takes the last readings as they stand,
 (`PiNative.readings`). A file that has not changed since its last read, by its identity and its size, is not read
 again, here or on a remote: its reading stands, as of the newer time.
 
+**A record that is not in Pi's directory** (CC-134). A Pi that a recovery harness starts keeps its session file
+where the harness says, and the directory of the session's id then holds none, or an old copy. For a session of
+this host the reader therefore asks which file the session's own Pi process holds open, once a round, and reads
+that file where it is another than the directory's (`readers.piheld`, which says the whole of it): `read_local`,
+`read_record` and `file_identity` take the choice of the file as `find`, which is `newest_file` for a reader
+that was given no such look.
+
 **A goal draft's dialog** (C8.23). A Pi session's pending `propose_goal_draft` call, pi-goal-x's, is read from the
 same file by the same `judge`, with the kind of its draft by the record's own entry of it. But the record cannot
 say that the dialog is on the screen, whole: the tool answers some calls at once with no dialog, and a dialog
@@ -71,6 +78,7 @@ from agent_inbox.store import meta_get, meta_set, txn
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.config import Config
     from agent_inbox.context import Context
+    from agent_inbox.readers.piheld import HeldRecords  # which imports this module
 
 # Each session's directory is under one of these, by agent-deck's id: the two places that the director's own reader
 # looks in (`thread_transcript.py`), and no other.
@@ -173,6 +181,10 @@ def unknown(cause: str) -> Reading:
 # found and proved nothing among them.
 _NO_RECORD_CAUSES = ("no-directory", "no-file")
 _HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
+# And a fourth (CC-134): the session's own Pi holds open a record that is not its directory's and that the gateway
+# cannot take, by a cause that begins so (`readers.piheld`).
+HELD = "held-"
+RECORD_ELSEWHERE = "record_elsewhere"
 # The causes of an `unknown` reading that are a screen's, the record itself having been read (C8.20, C8.23): a
 # session so read is none of Health's sessions whose record cannot be read.
 _SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once")
@@ -213,10 +225,13 @@ def remember_in(db: sqlite3.Connection) -> Callable[[tuple[str, ...]], None]:
 
 
 def unread_cause(cause: str | None) -> str:
-    """C10.1's word for the cause of an `unknown` reading of a Pi session: `no_record`, `host_unread` or
-    `unreadable`, the last for every cause that is neither of the others, one that a later reader gives too."""
+    """C10.1's word for the cause of an `unknown` reading of a Pi session: `no_record`, `host_unread`,
+    `record_elsewhere` or `unreadable`, the last for every cause that is none of the others, one that a later
+    reader gives too."""
     if cause in _NO_RECORD_CAUSES:
         return "no_record"
+    if cause is not None and cause.startswith(HELD):
+        return RECORD_ELSEWHERE
     return "host_unread" if cause in _HOST_CAUSES else "unreadable"
 
 
@@ -697,36 +712,39 @@ def _is_header(line: bytes | str) -> bool:
     return entry is not None and entry.get("type") == "session"
 
 
-def read_local(roots: Sequence[Path], session_id: str) -> tuple[Reading, tuple | None]:
+def read_local(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple[Reading, tuple | None]:
     """The reading of the session `session_id` of this host, whose directory is under one of `roots` or under
     several, and the identity of the file that was read, its device, its inode, its size and its modification
-    time, None where none was."""
+    time, None where none was. `find` chooses the file, as `newest_file` does: the newest of the session's
+    directory, or, for a reader that looks at the session's own Pi process, the file that it holds open
+    (`readers.piheld.HeldRecords.find`)."""
     if not SESSION_ID.fullmatch(session_id):
         return unknown("not-a-session-id"), None
-    found = newest_file(roots, session_id)
+    found = find(roots, session_id)
     if isinstance(found, Reading):
         return found, None
     path, listed = found
     return read_file(path, listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
 
 
-def read_record(roots: Sequence[Path], session_id: str) -> tuple[Reading, list[bytes]]:
+def read_record(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple[Reading, list[bytes]]:
     """The session `session_id` of this host read now, and never from what the background reader keeps: its
-    reading, as `read_local` gives it, and the lines of its file's tail that the reading was made of, in which the
-    result of a call is looked for (`result_of`); no lines where the file was not read. For the gateway's own
-    answer (`executors.native`), which reads before it types and after."""
+    reading, as `read_local` gives it, of the file that `find` chooses, and the lines of its file's tail that the
+    reading was made of, in which the result of a call is looked for (`result_of`); no lines where the file was
+    not read. For the gateway's own answer (`executors.native`), which reads before it types and after."""
     if not SESSION_ID.fullmatch(session_id):
         return unknown("not-a-session-id"), []
-    found = newest_file(roots, session_id)
+    found = find(roots, session_id)
     if isinstance(found, Reading):
         return found, []
     tail = _tail(*found)
     return (tail, []) if isinstance(tail, Reading) else (judge(tail[0], whole=tail[1]), tail[0])
 
 
-def file_identity(roots: Sequence[Path], session_id: str) -> tuple | None:
-    """The identity that `read_local` gives of the session's newest file as it now stands; None where it has none."""
-    found = newest_file(roots, session_id) if SESSION_ID.fullmatch(session_id) else None
+def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple | None:
+    """The identity that `read_local` gives of the session's file as it now stands, the one that `find` chooses;
+    None where it has none."""
+    found = find(roots, session_id) if SESSION_ID.fullmatch(session_id) else None
     if found is None or isinstance(found, Reading):
         return None
     listed = found[1]
@@ -999,15 +1017,20 @@ class PiNative:
     def __init__(self, ctx: "Context", *, roots: Sequence[Path] = PI_ROOTS,
                  claude_roots: Sequence[Path] | None = None, remote: bool = True,
                  run: Callable[..., Awaitable[RunResult]] | None = None, worked: Iterable[object] = (),
-                 remember: Callable[[tuple[str, ...]], None] | None = None) -> None:
+                 remember: Callable[[tuple[str, ...]], None] | None = None,
+                 held: "HeldRecords | None" = None) -> None:
         """`roots` hold the Pi sessions' directories of this host, and `claude_roots` the trees in which alone a
         Claude session's transcript is read here, Claude's own two where none are given; `remote` says whether
         the remotes are read at all; `run` is the runner of the remote command, the context's own, as it stands at
         each call, where none is given. `worked` are the Pi sessions that a listing showed at work before this
         start, by id, and `remember` is told them all, oldest first, each time one more is seen so
-        (`_note_worked`): the gateway keeps them in its store (`remembered`, `remember_in`)."""
+        (`_note_worked`): the gateway keeps them in its store (`remembered`, `remember_in`). `held` is the look
+        at this host's Pi processes by which a record outside Pi's directory is found (`readers.piheld`,
+        CC-134): with none, a session's record is its directory's newest file and no command of this host is
+        run for it."""
         from agent_inbox.readers.claudenative import CLAUDE_ROOTS  # which imports this module
         self._ctx, self._roots, self._remote, self._run = ctx, tuple(roots), remote, run
+        self._held = held
         self._claude_roots = tuple(CLAUDE_ROOTS if claude_roots is None else claude_roots)
         self._readings: dict[str, Reading] = {}
         self._at: dict[str, float] = {}  # by session id: when the read that its reading stands by began
@@ -1047,6 +1070,35 @@ class PiNative:
         return self._roots
 
     @property
+    def held(self) -> "HeldRecords | None":
+        """The look by which this reader finds a record outside Pi's directory; None where it has none."""
+        return self._held
+
+    async def record_now(self, session: Session, seen: dict | None = None) -> tuple[Reading, list[bytes]]:
+        """This host's Pi session `session` read now, for the gateway's own answer (`executors.native.read_now`):
+        `read_record` of the file that this reader would read, after a look of its own at the session's Pi
+        process where the reader has one (`readers.piheld`).
+
+        `seen` is the memory of one answer, by session id, of which Pi process and which file its first read was
+        of where that was the file held open (`HeldRecords.source`), and None where it was the directory's. A
+        later read of the same answer that is of another process or another file, the session's Pi restarted or
+        its record moved between the reading and a key, is `unknown`, `record-moved`, with no lines: no key
+        follows it. A session whose record is its directory's at both reads is read as ever, and a read that
+        finds no file at all is `unknown` by its own cause, and is no read to remember."""
+        if self._held is None:
+            return await asyncio.to_thread(read_record, self._roots, session.id)
+        if not SESSION_ID.fullmatch(session.id):
+            return unknown("not-a-session-id"), []
+        await self._held.look(self._ctx, [session])
+        found = await asyncio.to_thread(self._held.find, self._roots, session.id)
+        if isinstance(found, Reading):
+            return found, []
+        source = self._held.source(session.id, found)
+        if seen is not None and seen.setdefault(session.id, source) != source:
+            return unknown("record-moved"), []
+        return await asyncio.to_thread(read_record, self._roots, session.id, lambda roots, session_id: found)
+
+    @property
     def claude_roots(self) -> tuple[Path, ...]:
         """The trees in which alone a Claude session's transcript of this host is read: for whoever reads one
         session's transcript afresh (`readers.claudenative.read_record`; `executors.native`)."""
@@ -1074,6 +1126,8 @@ class PiNative:
                      self._unread, self._goal_unseen, self._goal_unread):
             for gone in kept.keys() - named:
                 del kept[gone]
+        if self._held is not None:
+            self._held.forget(named)
 
     async def refresh_local(self) -> None:
         """Read hera's sessions, each in a thread, off the event loop; a file that is the one last read, by its
@@ -1084,6 +1138,10 @@ class PiNative:
         self._forget(listed)
         self._note_worked()
         await self._prove_ended(HERA, listed.get(HERA, []))
+        chosen: tuple = ()
+        if self._held is not None:  # which file each Pi session's own process holds open (CC-134): one look a round
+            await self._held.look(self._ctx, [session for session in listed.get(HERA, []) if session.tool == "pi"])
+            chosen = (self._held.find,)
         for session in listed.get(HERA, []):
             at = self._ctx.clock.now()
             if session.tool == "claude":
@@ -1092,7 +1150,8 @@ class PiNative:
                 read = (claudenative.read_local, path, self._claude_roots, session.claude_session_id)
             else:
                 listed_as = ()
-                identify, read = (file_identity, self._roots, session.id), (read_local, self._roots, session.id)
+                identify = (file_identity, self._roots, session.id, *chosen)
+                read = (read_local, self._roots, session.id, *chosen)
             try:
                 identity = await asyncio.to_thread(*identify)
                 identity = None if identity is None else identity + listed_as
@@ -1162,8 +1221,9 @@ class PiNative:
         But one with no record at all (`no_record`) is said so only where a listing has shown it at work
         (`_note_worked`): a Pi session that has not had its first turn has no record either, there is nothing
         to do about it, and John is shown nothing that he can do nothing about (J99, J123; the coordinator's
-        ruling of 2026-12-04). The other two causes need no such sight. A Claude session is none of these: its
-        transcript is named by its listing (C8.14).
+        ruling of 2026-12-04). The other causes need no such sight, `record_elsewhere` among them: a session of
+        this host whose own Pi holds open a record that the reader cannot take (`readers.piheld`, CC-134). A
+        Claude session is none of these: its transcript is named by its listing (C8.14).
 
         And one more, whose record WAS read (C8.23; the coordinator's ruling of 2026-12-04): a Pi session whose
         record shows a goal draft pending while every look at its pane for DIALOG_UNREAD_AFTER_S has shown a

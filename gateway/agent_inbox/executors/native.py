@@ -90,6 +90,7 @@ was typed, `Not sent` and the item back in its run; a `calling` record with no o
 the session`. Nothing is ever sent again.
 """
 import asyncio
+import contextvars
 import json
 import re
 import sqlite3
@@ -257,6 +258,11 @@ REMOTE_TYPE_END = "\n" + REMOTE_TYPE_MARK + "\nmain \"$@\"\n"
 # The answers that an executor of this process is sending, by device and answer id, each with when it began on the
 # monotonic clock: the settle of a cut-off answer passes them over for SENDING_BOUND_S. None outlives the process.
 _SENDING: dict[tuple[str, str], float] = {}
+
+# What the answer that this task is sending has read its session's record of, by session id: which Pi process and
+# which file, where the record is the file that the session's Pi holds open and not its directory's (CC-134;
+# `readers.pinative.PiNative.record_now`). None outside an answer, where a read remembers nothing.
+_RECORD_SEEN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("native_record_seen", default=None)
 
 _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN = "answered", "gone", "not_sent", "uncertain"
 _CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog and seen ticked there (C8.18)
@@ -546,7 +552,13 @@ def box_on(screen: list[str] | None, read=pibox.read_box) -> tuple[object | None
 async def read_now(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
     """The session's record read now: its reading and its tail's lines (`pinative.read_record`; for a Claude
     session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
-    no lines where the context has no reader to say where the records are, and where the read fails."""
+    no lines where the context has no reader to say where the records are, and where the read fails.
+
+    A Pi session of this host is read by the reader itself (`PiNative.record_now`), which reads the file that
+    it would read at its own round, the one that the session's Pi holds open where that is not its directory's
+    (CC-134), after a look of its own. Within one answer (`send_native_answer`) it is told what the answer's
+    first read was of: a session whose Pi was restarted since, or whose record is another file, reads `unknown`
+    from then on, and no key follows."""
     reader = ctx.pinative
     if reader is None:
         return pinative.unknown("no-reader"), []
@@ -554,6 +566,9 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
         if session.tool == "claude":
             return await _read_claude(ctx, session, destination)
         if destination is None:
+            now = getattr(reader, "record_now", None)
+            if callable(now):
+                return await now(session, _RECORD_SEEN.get())
             return await asyncio.to_thread(pinative.read_record, reader.roots, session.id)
         argv = pinative.remote_argv(destination, {session.id: None})
         if argv is None:
@@ -602,9 +617,11 @@ async def send_native_answer(ctx: Context, item: dict, answer: dict) -> dict:
     this process's (`_SENDING`)."""
     sending = (answer["device_id"], answer["answer_id"])
     _SENDING[sending] = ctx.clock.monotonic()
+    seen = _RECORD_SEEN.set({})
     try:
         return await _send(ctx, item, answer)
     finally:
+        _RECORD_SEEN.reset(seen)
         _SENDING.pop(sending, None)
 
 
