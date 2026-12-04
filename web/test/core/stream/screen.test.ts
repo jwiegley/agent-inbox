@@ -65,7 +65,8 @@ describe("the stream's screen", () => {
     // then); the questions newest first (J94), headed by the review's one row.
     expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 5 \u00B7 2 on clio", [["questions", "QUESTIONS 3"], ["notices", "NOTICES 2"]]]);
     expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent", "qna:9f3c0d1e2a4b", "qna:2b3b5c56de32", "unreachable-questions-clio"]);
-    expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false, rows: [] });
+    expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false,
+      opens: "unreachable-questions-clio", stale: null, rows: [] });
     expect(screen.sections[0]!.rows[0]).toEqual({ type: "review", key: "not-sent", line: "Not sent (1) \u00B7 Review" });
     expect(screen.sections[1]!.rows.map((r) => r.key)).toEqual(["page:0123456789abcdef0123456789abcdef", "unreachable-notices-clio"]);
     // An item's row says the run hera puts its item in, by which a blocking one is told from the others of its section.
@@ -188,6 +189,21 @@ describe("the stream's screen", () => {
     const open = inner(streamScreen({ ...g, openGroups: new Set(["unreachable-questions-clio"]) }));
     expect(open.map((row) => row.type === "item" && [row.itemId, row.item, row.grouped])).toEqual([[CLIO_MENU, menu, true]]);
 
+    // The host is reachable again (John's word of 2026-12-03: nothing under his pointer changes but by his own act). The group stands where it
+    // stood, a group of what was: the line it had, a line that says what became of it, and as open or as shut as he had it, by the key it stood
+    // under; open, the row inside it is a row of what was. The item it held is a row of its own at the list's end, and no row moved.
+    const places = (screen: ReturnType<typeof streamScreen>): string[] => rowsOf(screen).map((row) => (row.type === "group" ? row.opens : row.key));
+    const before = places(streamScreen(g));
+    grouped.update([poll, menu, notice], counts, null, NO_MARKS);
+    const back = { ...g, view: grouped.view.get() };
+    const shut = rowsOf(streamScreen(back)), at = before.indexOf("unreachable-questions-clio");
+    const was = shut[at];
+    if (was?.type !== "group") throw new Error("no group stands where the group stood");
+    expect([was.key === was.opens, was.opens, was.line, was.stale, was.open, was.rows]).toEqual([false, "unreachable-questions-clio", "clio unreachable since 13:02 \u00B7 1 item", "Changed: see the end", false, []]);
+    expect([places(streamScreen(back)).slice(0, before.length), shut.at(-1)?.type === "item" && [shut.at(-1)?.key, (shut.at(-1) as { grouped?: boolean }).grouped]]).toEqual([before, [CLIO_MENU, false]]);
+    const opened = rowsOf(streamScreen({ ...back, openGroups: new Set(["unreachable-questions-clio"]) }))[at];
+    if (opened?.type !== "group") throw new Error("no group stands where the group stood");
+    expect([opened.open, opened.rows.map((row) => row.type === "was" && [row.itemId, row.stale, row.line, row.item])]).toEqual([true, [[CLIO_MENU, "changed", "Changed: see the end", menu]]]);
   });
 
   // John's word of 2026-12-03 (what he sees does not change under him): a row whose item hera took stands on as a row of what was,

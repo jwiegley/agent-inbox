@@ -36,6 +36,11 @@
 //   its text comes into it where it stands. A row whose text is on its way
 //   again, as after hera's next word of its item, is drawn as it was last
 //   drawn meanwhile, so that it does not shrink and grow.
+// - An unreachable host's group that the model has no more stands as it
+//   was, a group of what was (`GroupSlot.was`), where another hand took it:
+//   its host is reachable again, and its items are rows of their own at the
+//   end, or hera took the items it held. Only his own writes, which take its
+//   last items, take it out at the press.
 // - `reopen` is the fresh open, and is made only where nothing of the list
 //   is painted: John's own Refresh, his own filter, the idle cover's lift,
 //   and his return to the list from another screen, which makes this record
@@ -129,8 +134,12 @@ export type Stale = "gone" | "changed" | "reading";
 // The key of a row of what was: no item's id, since an item whose row changed has its new row under its id.
 const STALE = "was:";
 
-// An unreachable host's group, with its items' rows.
-export interface GroupSlot { type: "group"; key: string; section: Section; host: string; since: string | null; items: ItemSlot[] }
+// An unreachable host's group, with its items' rows. And a group of what was (`was`, the key it stood under; null
+// for a group that is one): the group as it was last drawn, with the rows it had, each a row of what was, under a
+// key of its own. Its host is reachable again, and its items are rows of their own at the list's end (`changed`), or
+// hera took them all (`gone`). It stands where it stood until the list is opened anew, as an item's row does, so
+// that no row under it moves by no press of his; he may still open and shut it, which is his press.
+export interface GroupSlot { type: "group"; key: string; section: Section; host: string; since: string | null; items: ItemSlot[]; was: string | null; stale: "gone" | "changed" | null }
 
 // The row of the answers not sent, and how many there are.
 export interface ReviewSlot { type: "review"; key: string; count: number }
@@ -221,7 +230,11 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
   const made = flat(after);
   // The row of `after` that stands at each place of `before`, by that place's key: a new row of what was first, then a row under the key itself.
   const stands = new Map<string, Slot>();
-  for (const slot of made) if (slot.type === "item" && slot.stale !== null && !drawn.has(slot.key) && drawn.has(slot.id) && !stands.has(slot.id)) stands.set(slot.id, slot);
+  for (const slot of made) {
+    // The key such a row stood under: its item's id, or its group's own key.
+    const of = slot.type === "item" && slot.stale !== null ? slot.id : slot.type === "group" ? slot.was : null;
+    if (of !== null && !drawn.has(slot.key) && drawn.has(of) && !stands.has(of)) stands.set(of, slot);
+  }
   const taken = new Set<Slot>(stands.values());
   for (const slot of made) {
     if (taken.has(slot) || !drawn.has(slot.key) || stands.has(slot.key)) continue;
@@ -247,10 +260,11 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
 // after it, an item's, a group's or the row of the answers not sent, stands until the list is opened anew. (John,
 // 2026-12-03, of an Inbox he has answered all of: "the screen should be likewise clear"; and "I should never see entries in
 // the inbox that I cannot interact with": a list whose last rows had all been taken read no `Nothing waiting`.)
-// A row hera reads again is its item's row, drawn as it was for the moment, and is no row of what was here.
+// A row hera reads again is its item's row, drawn as it was for the moment, and is no row of what was here. A group
+// of what was is one, with the rows inside it.
 export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } {
   if (rows.gathering) return { rows, gone: [] };
-  const was = (slot: Slot | undefined): slot is ItemSlot => slot !== undefined && slot.type === "item" && slot.stale !== null && slot.stale !== "reading";
+  const was = (slot: Slot | undefined): boolean => slot !== undefined && ((slot.type === "item" && slot.stale !== null && slot.stale !== "reading") || (slot.type === "group" && slot.was !== null));
   const sections = rows.sections.map((one) => ({ section: one.section, slots: [...one.slots] })), appended = [...rows.appended];
   const gone: string[] = [];
   // From the list's end back: what came since first, then each section from the last.
@@ -289,6 +303,9 @@ export class StableStream {
   #staled = 0;
   // The keys of the rows the last taking drew at the list's own level, each of an item.
   #stood: ReadonlySet<string> = new Set<string>();
+  // The unreachable hosts' groups the last taking drew, by their keys; and the groups of what was, by theirs.
+  #groups: ReadonlyMap<string, GroupSlot> = new Map<string, GroupSlot>();
+  readonly #gone = new Map<string, GroupSlot>();
   // What the last taking read a row's words by: the device's marks, the clock, the zone and the full-swipe rule. A row of what was is made anew of it at a purge.
   #read: Pick<StableInput, "local" | "nowMs" | "timeZone" | "fullSwipe"> | null = null;
   // The keys of the rows a write of this device took, each for as long as it may come back (mayReturn): only such a row leaves the list (J100). A row
@@ -309,7 +326,9 @@ export class StableStream {
     this.#drawn = NOTHING;
     this.#askedAt = null;
     this.#stale.clear();
+    this.#gone.clear();
     this.#stood = new Set<string>();
+    this.#groups = new Map<string, GroupSlot>();
     this.#boxes.clear();
     this.#mine.clear();
     this.purged();
@@ -328,6 +347,10 @@ export class StableStream {
     // A row of what was is kept, since it stands; of a Positron item it is kept as the row of that item without its text, and no word of it (C1.6).
     const read = this.#read;
     for (const [key, slot] of this.#stale) if (slot.item.positron && read !== null) this.#stale.set(key, withheldSlot(slot, read));
+    // So are the rows inside a group of what was.
+    for (const [key, group] of this.#gone) {
+      if (read !== null && group.items.some((slot) => slot.item.positron)) this.#gone.set(key, { ...group, items: group.items.map((slot) => (slot.item.positron ? withheldSlot(slot, read) : slot)) });
+    }
   }
 
   // How many rows the last taking found before a row that was drawn before them, and put at the end (`upheld`).
@@ -362,7 +385,7 @@ export class StableStream {
     }
     const placed = this.#placed;
     const draw = (keys: readonly string[]): Slot[] => keys.flatMap((key) => {
-      const was = this.#stale.get(key);
+      const was = this.#stale.get(key) ?? this.#gone.get(key);
       if (was !== undefined) return [was];
       const row = now.rows.get(key);
       if (row === undefined) return [];
@@ -381,15 +404,19 @@ export class StableStream {
       const gone = new Set(left.gone);
       for (const one of placed.sections) one.keys = one.keys.filter((key) => !gone.has(key));
       placed.appended = placed.appended.filter((key) => !gone.has(key));
-      for (const key of gone) this.#stale.delete(key);
+      for (const key of gone) {
+        this.#stale.delete(key);
+        this.#gone.delete(key);
+      }
     }
     this.#drawn = left.rows;
     this.#places = [...placed.sections.flatMap((one) => one.keys), ...placed.appended].flatMap((key) => {
-      if (this.#stale.has(key)) return [];
+      if (this.#stale.has(key) || this.#gone.has(key)) return [];
       const row = now.rows.get(key);
       return row === undefined ? [key] : row.type === "item" ? [row.item.id] : row.type === "unreachable" ? row.items.map((item) => item.id) : [];
     });
     this.#stood = new Set(this.#all().flatMap((slot) => (slot.type === "item" && (slot.stale === null || slot.stale === "reading") ? [slot.key] : [])));
+    this.#groups = new Map(this.#all().flatMap((slot) => (slot.type === "group" && slot.was === null ? [[slot.key, slot] as const] : [])));
     // A row that is drawn no more is kept in no form.
     const standing = new Set(this.#items().map((slot) => slot.id));
     for (const id of [...this.#last.keys()]) if (!standing.has(id)) this.#last.delete(id);
@@ -437,7 +464,7 @@ export class StableStream {
     for (const slot of this.#all()) {
       if (slot.type === "item") {
         if (slot.stale === null) ids.push(slot.id);
-      } else if (slot.type === "group" && openGroups.has(slot.key)) for (const inner of slot.items) ids.push(inner.id);
+      } else if (slot.type === "group" && slot.was === null && openGroups.has(slot.key)) for (const inner of slot.items) ids.push(inner.id);
     }
     return ids;
   }
@@ -459,9 +486,9 @@ export class StableStream {
     return [...this.#drawn.sections.flatMap((one) => one.slots), ...this.#drawn.appended];
   }
 
-  // Every item's row, those inside a group among them, in the order drawn; no row of what was, which is no item's.
+  // Every item's row, those inside a group among them, in the order drawn; no row of what was, which is no item's, nor a row inside a group of what was.
   #items(): ItemSlot[] {
-    return this.#all().flatMap((slot) => (slot.type === "item" ? (slot.stale === null || slot.stale === "reading" ? [slot] : []) : slot.type === "group" ? slot.items : []));
+    return this.#all().flatMap((slot) => (slot.type === "item" ? (slot.stale === null || slot.stale === "reading" ? [slot] : []) : slot.type === "group" && slot.was === null ? slot.items : []));
   }
 
   // The row of `item` as this drawing draws it: of the copy shown of it; or,
@@ -491,7 +518,7 @@ export class StableStream {
     switch (row.type) {
       case "item": return this.#item(row.item, false, input);
       case "unreachable":
-        return { type: "group", key, section: row.section, host: row.host, since: row.since, items: row.items.map((item) => this.#item(item, true, input)) };
+        return { type: "group", key, section: row.section, host: row.host, since: row.since, items: row.items.map((item) => this.#item(item, true, input)), was: null, stale: null };
       case "notSent": return { type: "review", key, count: row.count };
     }
   }
@@ -541,8 +568,13 @@ export class StableStream {
       else if (input.local.sending.has(key) || input.local.queued.has(key)) this.#mine.add(key);
     }
     const follow = (keys: readonly string[]): string[] => keys.flatMap((key) => {
-      if (this.#stale.has(key)) return [key];
+      if (this.#stale.has(key) || this.#gone.has(key)) return [key];
       const row = now.rows.get(key), last = this.#stood.has(key) ? this.#last.get(key) : undefined;
+      // An unreachable host's group that is away. His own write took its last items, each on its way or waiting in the outbox, and it leaves at
+      // his press, as a row he answers does (J100). Any other end is another hand's, its host reachable again or its items taken by hera: it
+      // stands as it was, and the items it held are rows of their own at the list's end, where they still wait.
+      const group = row === undefined ? this.#groups.get(key) : undefined;
+      if (group !== undefined) return group.items.every((slot) => input.local.sending.has(slot.id) || input.local.queued.has(slot.id)) ? [] : [this.#wasGroup(group, now)];
       // A row that is away: his own write has it, and its place is kept for the item's screen to go on by; or hera took it, by an answer at its
       // terminal or by a write from elsewhere that she holds, and it stands as it was. An item that an unreachable host's group holds now is at
       // the list's end with that group: its row asks otherwise.
@@ -573,8 +605,8 @@ export class StableStream {
   // row itself, when it comes, comes at the end. Only a fresh open sorts.
   #lateAtTheEnd(placed: Placed, now: Current, before: ReadonlySet<string>): void {
     // A row of what was is the row that stood, under a key of its own: it stands where its row stood.
-    const stood = (key: string): boolean => before.has(key) || before.has(this.#stale.get(key)?.id ?? key);
-    const comes = (key: string): boolean => !stood(key) && (this.#stale.has(key) || now.rows.has(key));
+    const stood = (key: string): boolean => before.has(key) || before.has(this.#stale.get(key)?.id ?? this.#gone.get(key)?.was ?? key);
+    const comes = (key: string): boolean => !stood(key) && (this.#stale.has(key) || this.#gone.has(key) || now.rows.has(key));
     const late: string[] = [];
     for (const one of placed.sections) {
       late.push(...one.keys.filter(comes));
@@ -599,6 +631,19 @@ export class StableStream {
     this.#stale.set(key, { ...last, key, stale });
     // The item's own row, where it has one again, is another row, at the list's end: it takes its own box.
     this.#boxes.delete(last.id);
+    return key;
+  }
+
+  // The group `last` as a group of what was: kept as it was last drawn, under a key of its own, which is given back.
+  // Each row inside it is a row of what was too, of an item that is a row of its own now (`changed`) or that hera
+  // took (`gone`); and the group says the first where any of its items still waits.
+  #wasGroup(last: GroupSlot, now: Current): string {
+    this.#staled += 1;
+    const key = STALE + String(this.#staled) + ":" + last.key;
+    const waits = (id: string): boolean => now.rows.get(id)?.type === "item";
+    const items = last.items.map((slot): ItemSlot => ({ ...slot, key: key + ":" + slot.id, stale: waits(slot.id) ? "changed" : "gone" }));
+    this.#gone.set(key, { ...last, key, items, was: last.key, stale: items.some((slot) => slot.stale === "changed") ? "changed" : "gone" });
+    for (const slot of last.items) this.#boxes.delete(slot.id);
     return key;
   }
 

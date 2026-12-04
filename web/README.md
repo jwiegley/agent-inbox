@@ -6018,7 +6018,15 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `NEW`, as an arrival is. A row whose question hera reads again (the
   item's mark) is drawn as it was meanwhile, with hera's line in that
   place, and is the row it was once hera has read, where it then asks the
-  same. A row of what was is no item's: it carries no `data-item`, no key
+  same. An unreachable host's group is held the same way (`GroupSlot.was`;
+  `Group.tsx`): where its host is found again, or hera takes the items it
+  held, it stands as a group of what was, with the line it had, his to
+  open and shut still, each row inside it a row of what was, and the line
+  that says what became of it laid over its row's end; the items that wait
+  again are rows of their own under `NEW`. Until then it left its place by
+  itself, and every row under it came up by a row, and by one more for
+  each row it stood open with. Only his own answers, which take its last
+  items into the outbox, take the group out at the press. A row of what was is no item's: it carries no `data-item`, no key
   moves through it and no write is of it. Of a Positron item it is kept
   through a purge as the row of that item without its text, made anew of
   the item's withheld form, so that no word of it is drawn or kept
