@@ -537,7 +537,7 @@ test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) =
   await openStream(page, HOLD_S);
   const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text"), send = page.getByTestId("sheet-send");
   const answers = (): unknown[] => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "condition"), member(body, "path")]);
-  const id = await openByLink(page, seen, STEWARD_QUESTION);
+  const id = await openByLink(page, STEWARD_QUESTION);
   await expect(page.getByTestId("escape-reply")).toBeEnabled({ timeout: WRITE_WAIT_MS });
   await page.getByTestId("escape-reply").click();
   await expect(sheet).toHaveAttribute("data-sheet", "condition");

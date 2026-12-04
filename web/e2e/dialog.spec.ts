@@ -144,10 +144,11 @@ test("row6NoThenChat", async ({ page, profile }) => {
   const carried = await carriesNoThenChat(page);
   await openItem(page, "dev-permission");
   if (!carried) {
-    // The copy takes no No, then chat: the dialog's Chat is there, disabled under hera's reason, and a press of it
-    // opens no sheet and writes nothing; the dialog stands in its pane, with its two answers on the screen.
+    // The copy takes no No, then chat: hera disables the dialog's Chat, and the screen draws none (5b163848, John's
+    // word of 2026-12-03: a control he cannot use is not drawn; it stood there disabled under hera's reason until
+    // then, and a press of it did nothing). No sheet is open and nothing is written; the dialog stands in its pane,
+    // with its two answers on the screen.
     await chatNeedsThePane(page);
-    await page.getByTestId("escape-chat").click({ force: true });
     await page.waitForTimeout(HAND_MS);
     await expect(page.getByTestId("sheet")).toHaveCount(0);
     await expect(page.getByTestId("option")).toHaveCount(2);
@@ -616,8 +617,8 @@ test("aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord", async ({ fresh })
   const id = await openItem(page, "dev-permission");
   const sheet = page.getByTestId("sheet"), chat = page.getByTestId("chat");
   if (!carried) {
+    // No Chat is drawn where hera disables it (5b163848), so there is none to press.
     await chatNeedsThePane(page);
-    await page.getByTestId("escape-chat").click({ force: true });
     await page.waitForTimeout(HAND_MS);
     await expect(sheet).toHaveCount(0);
     await expect(chat).toHaveCount(0);
