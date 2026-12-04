@@ -800,6 +800,21 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   expect((await actionsOf(menu)).filter((action) => action !== "read")).toEqual(["open"]);
 });
 
+// The mouse leaves the list, for a point of the page that is over nothing of it: over the list's head where the page
+// has room there, and beside the list where it has not.
+async function leaveTheList(page: Page): Promise<void> {
+  const at = await page.getByTestId("stream").evaluate((root) => {
+    const box = root.getBoundingClientRect();
+    const points = [{ x: box.left + 40, y: box.top - 12 }, { x: box.right + 40, y: box.top + 40 }, { x: box.left + 40, y: 4 }];
+    return points.find((point) => {
+      const hit = point.x > 0 && point.y > 0 && point.x < window.innerWidth && point.y < window.innerHeight ? document.elementFromPoint(point.x, point.y) : null;
+      return hit !== null && !root.contains(hit);
+    }) ?? null;
+  });
+  if (at === null) throw new Error("the page has no point that is over nothing of the list");
+  await page.mouse.move(at.x, at.y);
+}
+
 // The hard rule, for an unreachable host's group (John, 2026-12-03: "If there is a button under my cursor, there
 // should never, ever, be any way in which the content under that cursor can change without me explicitly changing
 // it"). Until that day's last change the group left its place by itself when its host was found again, and every
@@ -808,7 +823,13 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
 // row of what was, and over its end the line that says what became of it; and the items it held, which wait again,
 // are rows of their own at the list's end. Here hera's own health, which names no host out of reach, comes once the
 // page's stream is let open: no group and no row has another box in any frame, and none reads otherwise.
-test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fresh }) => {
+//
+// Since J147 (John, 2026-12-04: the list keeps itself, with no Refresh) a group of what was leaves by itself, whole,
+// by the rule of a row of what was (StreamScreen.tsx, `sweep`): it stands while a pointer rests on it or under it,
+// and goes when none does. The mouse rests here on the first group's line, where his press opened it: that group
+// stands as it was, with its row; the second, under the mouse, is gone at once, in no frame a group of what was;
+// nothing at or over the mouse has another box in any frame. And when the mouse leaves the list the first goes too.
+test("aGroupWhoseHostIsFoundAgainStandsUnderAMouseAtRestAndGoesWholeWhenTheMouseLeavesTheList", async ({ fresh }) => {
   const page = await paired(fresh, "clio");
   const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
   await join(page, [await digested(sample("clio-menu")), await digested(sample("clio-notice"))], down);
@@ -835,13 +856,18 @@ test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fr
       const box = one.getBoundingClientRect(), line = one.getAttribute("data-testid") === "group" ? one.textContent ?? "" : one.querySelector('[data-testid="row-title"]')?.textContent ?? "";
       return [one.getAttribute("data-testid"), Math.round(box.top), Math.round(box.height), line.trim()].join(" | ");
     });
-    const first = read(), seen = { frames: 0, first, changed: [] as string[], on: true };
+    const first = read(), seen = { frames: 0, first, changed: [] as string[], places: [] as number[], was: 0, on: true };
     Reflect.set(window, "__groupWatch", seen);
     const tick = (): void => {
       if (!seen.on) return;
       seen.frames += 1;
       const now = read();
-      first.forEach((was, place) => { if (now[place] !== was && !seen.changed.includes(was + " -> " + String(now[place]))) seen.changed.push(was + " -> " + String(now[place])); });
+      seen.was = Math.max(seen.was, document.querySelectorAll('[data-testid="stream"] .stream-group[data-was="true"]').length);
+      first.forEach((was, place) => {
+        if (now[place] === was || seen.changed.includes(was + " -> " + String(now[place]))) return;
+        seen.changed.push(was + " -> " + String(now[place]));
+        seen.places.push(place);
+      });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -850,20 +876,23 @@ test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fr
   held = false;
   for (const route of waiting) await route.continue();
   const stale = page.getByTestId("group-stale");
-  await expect(stale).toHaveCount(2, { timeout: LIVE_WAIT_MS });
+  await expect(stale).toHaveCount(1, { timeout: LIVE_WAIT_MS });
   await page.waitForTimeout(2_000);
   const seen = await page.evaluate(() => {
-    const kept = Reflect.get(window, "__groupWatch") as { frames: number; first: string[]; changed: string[]; on: boolean };
+    const kept = Reflect.get(window, "__groupWatch") as { frames: number; first: string[]; changed: string[]; places: number[]; was: number; on: boolean };
     kept.on = false;
     return kept;
   });
   expect(seen.frames, "the frames read").toBeGreaterThan(30);
-  expect(seen.first.filter((one) => one.startsWith("group")).length, "the groups that stood").toBe(2);
-  expect(seen.changed, "what changed of a group or of a row that stood, in any frame").toEqual([]);
-  // Each group says what became of it, and is still the control it was, open or shut as he had it.
-  await expect(stale).toHaveText(["Changed: see the end", "Changed: see the end"]);
-  await expect(page.locator('.stream-group[data-was="true"]')).toHaveCount(2);
-  expect(await groups.evaluateAll((all) => all.map((one) => one.getAttribute("aria-expanded")))).toEqual(["true", "false"]);
+  const stood = seen.first.flatMap((one, place) => (one.startsWith("group") ? [place] : []));
+  expect(stood.length, "the groups that stood").toBe(2);
+  // The second group went, and what stood after it came up: nothing before its place, the first group and its row among that, changed in any frame.
+  expect(seen.places.filter((place) => place < (stood[1] ?? 0)), "the places before the second group's where a group or a row changed, of " + JSON.stringify(seen.changed)).toEqual([]);
+  expect(seen.was, "the most groups of what was that any frame drew").toBe(1);
+  // The group under the mouse says what became of it, and is still the control it was, open as he had it.
+  await expect(stale).toHaveText(["Changed: see the end"]);
+  await expect(page.locator('.stream-group[data-was="true"]')).toHaveCount(1);
+  expect(await groups.evaluateAll((all) => all.map((one) => one.getAttribute("aria-expanded")))).toEqual(["true"]);
   // The row inside the open one is a row of what was, with nothing to press; and the item is a row of its own, after every row that stood.
   const inside = page.locator('.stream-group[data-was="true"] [data-testid="row"]');
   await expect(inside).toHaveCount(1);
@@ -872,11 +901,21 @@ test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fr
   await expect(rowOf(page, CLIO_MENU)).toHaveCount(1);
   const order = await page.locator('[data-testid="stream"] [data-testid="group"], [data-testid="stream"] [data-testid="row"]')
     .evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? one.getAttribute("data-testid") ?? ""));
-  expect(order.slice(seen.first.length).sort(), "what came, after everything that stood").toEqual([CLIO_MENU, CLIO_NOTICE].sort());
-  // His press shuts the group of what was, and opens it again: it is his to change.
+  expect(order.slice(-2).sort(), "what came, after everything that stands").toEqual([CLIO_MENU, CLIO_NOTICE].sort());
+  // His press shuts the group of what was, and opens it again: it is his to change, and stands under the mouse that pressed.
   await groups.first().click();
   await expect(groups.first()).toHaveAttribute("aria-expanded", "false");
   await expect(inside).toHaveCount(0);
+  await groups.first().click();
+  await expect(inside).toHaveCount(1);
+  await page.waitForTimeout(1_000);
+  await expect(page.locator('.stream-group[data-was="true"]')).toHaveCount(1);
+  // The mouse leaves the list: the group of what was goes whole, its row with it, and the items' own rows stand.
+  await leaveTheList(page);
+  await expect(page.locator('.stream-group[data-was="true"]'), "the group of what was, the mouse off the list").toHaveCount(0, { timeout: 2_000 });
+  await expect(page.locator('[data-testid="stream"] [data-testid="row"][data-was]')).toHaveCount(0);
+  await expect(rowOf(page, CLIO_MENU)).toHaveCount(1);
+  await expect(rowOf(page, CLIO_NOTICE)).toHaveCount(1);
 });
 
 // The same rule inside a group that still is one (src/core/stream/stable.ts, `#inside`): the unreachable host holds
@@ -885,7 +924,11 @@ test("aGroupWhoseHostIsFoundAgainStandsAsItWasAndNoRowUnderItMoves", async ({ fr
 // stands where it stood now, a row of what was with nothing to press; the group counts the one that still waits,
 // and no row has another box in any frame. The page's stream is held throughout, and let fail once, so that the
 // page syncs again on what the test joins.
-test("anItemAnotherHandTakesStandsInsideItsOpenGroupAndNoRowUnderItMoves", async ({ fresh, guard }) => {
+//
+// Since J147 such a row leaves by itself, by the rule of a row of what was at the list's own level: it stands over a
+// pointer that rests under it, and goes when none does. The mouse rests here on the row under it, inside the group;
+// and when the mouse moves up onto the group's line the row of what was goes, and the row that waits comes up.
+test("anItemAnotherHandTakesStandsInsideItsOpenGroupOverAMouseAtRestAndGoesWhenTheMouseMovesAboveIt", async ({ fresh, guard }) => {
   const page = await paired(fresh, "inside");
   const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
   const menu = sample("clio-menu");
@@ -905,6 +948,10 @@ test("anItemAnotherHandTakesStandsInsideItsOpenGroupAndNoRowUnderItMoves", async
   await expect(inside).toHaveCount(2);
   const [first = "", second = ""] = await inside.evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([first, second], "the two rows inside the group, the one that hera takes over the other").toEqual([SECOND.id, CLIO_MENU]);
+  // The mouse rests on the row that waits, under the one hera takes.
+  const under = await inside.nth(1).boundingBox();
+  if (under === null) throw new Error("the second row inside the group has no box");
+  await page.mouse.move(under.x + ROW_START.x, under.y + ROW_START.y);
   await page.waitForTimeout(1_000);
   // In the page: at every frame from now on, the box of each group's control and the box and the title of each row, by its place.
   await page.evaluate(() => {
@@ -947,6 +994,13 @@ test("anItemAnotherHandTakesStandsInsideItsOpenGroupAndNoRowUnderItMoves", async
   expect(await inside.evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? "was " + (one.getAttribute("data-was") ?? "")))).toEqual(["was " + first, second]);
   await expect(group).toHaveText(/^clio unreachable since \d\d:\d\d \u00B7 1 item$/);
   await expect(page.locator('.stream-group[data-was="true"]')).toHaveCount(0);
+  // The mouse moves up onto the group's line: the row of what was, under it now, goes, and the row that waits stands where that one stood.
+  const stood = await was.boundingBox();
+  await group.hover();
+  await expect(was, "the row of what was, the mouse above it").toHaveCount(0, { timeout: 2_000 });
+  expect(await inside.evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? "was " + (one.getAttribute("data-was") ?? "")))).toEqual([second]);
+  expect((await inside.first().boundingBox())?.y, "where the row that waits stands, once the row over it went").toBe(stood?.y);
+  await expect(group).toHaveText(/^clio unreachable since \d\d:\d\d \u00B7 1 item$/);
   // The engine's own lines for the stream's opening that the test failed.
   takeCutLines(guard);
 });

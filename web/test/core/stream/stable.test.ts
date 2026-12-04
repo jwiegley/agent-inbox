@@ -981,6 +981,65 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(all(bench.take()).some((slot) => slot.type === "group")).toBe(false);
   });
 
+  // J147, for a group: the screen lets go of a group of what was by its key, where its going moves nothing a pointer rests on, and the next
+  // taking takes it out whole. The rows inside it are no rows of their own to let go, and the key it stood under as a group is not its key.
+  it("aGroupOfWhatWasTheScreenLetsGoIsTakenOutWholeAtTheNextTaking", () => {
+    const bench = new Bench();
+    bench.health = basicHealth();
+    const before = bench.take();
+    const group = all(before).find((slot): slot is GroupSlot => slot.type === "group");
+    if (group === undefined) throw new Error("the sample has no unreachable host's group");
+    const at = keys(before).indexOf(group.key);
+    bench.open = new Set([group.key]);
+    bench.take();
+    bench.health = null;
+    const after = bench.take(), stood = all(after)[at];
+    if (stood === undefined || stood.type !== "group" || stood.was === null) throw new Error("no group of what was stands where the group stood");
+    expect(stood.items.length, "the rows inside the group of what was").toBeGreaterThan(0);
+    // Refused: a row inside it, the key it stood under while it was a group, and the items' own rows at the list's end.
+    expect([bench.list.sweep(stood.items.map((slot) => slot.key)), bench.list.sweep([group.key]), bench.list.sweep(stood.items.map((slot) => slot.id))]).toEqual([false, false, false]);
+    expect(keys(bench.take()), "a taking after keys that were refused").toEqual(keys(after));
+    // Its own key: taken, and at the next taking the group is gone with the rows inside it; every other row is where it was among those that stay.
+    expect(bench.list.sweep([stood.key])).toBe(true);
+    const left = bench.take();
+    expect([keys(left), all(left).some((slot) => slot.type === "group" && slot.was !== null && slot.key === stood.key)]).toEqual([keys(after).filter((key) => key !== stood.key), false]);
+    expect([bench.list.sweep([stood.key]), keys(bench.take())]).toEqual([false, keys(left)]);
+    // The items it held are rows of their own still, each once.
+    const ids = bench.list.keyedIds(new Set([group.key, stood.key]));
+    expect(stood.items.map((slot) => ids.filter((id) => id === slot.id).length)).toEqual(stood.items.map(() => 1));
+  });
+
+  // And for a row of what was inside a group that still is one: let go by its key, it is taken out of the group at the next taking, the row
+  // under it comes up, and the group stands with what waits in it.
+  it("aRowOfWhatWasInsideAnOpenGroupIsLetGoAndTheGroupStandsWithWhatWaitsInIt", () => {
+    const bench = new Bench();
+    bench.health = basicHealth();
+    // A second question of the unreachable host's, so that its group holds two.
+    bench.alter(poll, (item) => ({ ...item, asker: { ...item.asker, host: "clio" } }));
+    let key = "";
+    const groupOf = (rows: StableRows): GroupSlot => {
+      const found = all(rows).find((slot): slot is GroupSlot => slot.type === "group" && slot.was === null && slot.key === key);
+      if (found === undefined) throw new Error("the unreachable host's group is no row of the list");
+      return found;
+    };
+    const group = all(bench.take()).find((slot): slot is GroupSlot => slot.type === "group" && slot.was === null && slot.items.length >= 2);
+    if (group === undefined) throw new Error("no unreachable host's group holds two rows");
+    key = group.key;
+    bench.open = new Set([group.key]);
+    const before = bench.take();
+    const [first, second] = groupOf(before).items.map((slot) => slot.id) as [string, string];
+    bench.leave(first, "Answered at the terminal");
+    const stood = groupOf(bench.take()), was = stood.items[0]!;
+    expect([stood.items.map((slot) => [slot.id, slot.stale]), was.key !== first]).toEqual([[[first, "gone"], [second, null]], true]);
+    // Refused: the row that waits in the group, the group, and the item's own id. The row of what was, by its key: taken.
+    expect([bench.list.sweep([second, group.key, first]), bench.list.sweep([was.key])]).toEqual([false, true]);
+    const after = bench.take(), left = groupOf(after);
+    expect([left.key, left.count, left.items.map((slot) => [slot.id, slot.stale]), keys(after)]).toEqual([group.key, 1, [[second, null]], keys(before)]);
+    // Asked for once, and gone for good: no later taking draws it, and its item, were it to wait in the group again, would be a row of the group's own.
+    expect([bench.list.sweep([was.key]), groupOf(bench.take()).items.map((slot) => slot.key)]).toEqual([false, [second]]);
+    expect(bench.list.keyedIds(bench.open).filter((id) => id === first || id === second)).toEqual([second]);
+  });
+
   // The same rule inside a group that still is one (the lead's word of 2026-12-03, for the gap the group's own change left): while the group stood
   // open, the row of an item that another hand took left it, the group read one item fewer, and the rows under that row, in the group and after
   // it, came up by a row. The row stands inside the group now, a row of what was, until the list is opened anew or he shuts the group.
@@ -1171,6 +1230,37 @@ describe("nothing is drawn before a row that stood, and no two rows that stood c
     expect([swept(gathering, new Set(["was:1:a"])).rows === gathering, swept(gathering, new Set(["was:1:a"])).gone]).toEqual([true, []]);
     // What is left keeps the rule against what stood: no row is before a row that stood, and those that stood are in their order.
     expect(broken(rows, some.rows)).toEqual([]);
+  });
+
+  // The same for a group (J147): a group of what was that the screen names leaves whole, with the rows inside it, and a row inside it is named to
+  // no end; a row of what was inside a group that still is one is taken out of that group, which stands with the rows that wait in it.
+  it("aGroupOfWhatWasLeavesWholeAndARowOfWhatWasLeavesTheGroupItStoodIn", () => {
+    const group = (key: string, items: ItemSlot[], was: string | null = null): GroupSlot => ({ type: "group", key, section: "questions", host: "clio", since: null, items,
+      count: items.filter((slot) => slot.stale === null).length, was, stale: was === null ? null : "gone" });
+    const gone = group("was:5:g", [item("was:5:g:x", "x", "gone"), item("was:5:g:v", "v", "gone")], "g");
+    const stands = group("h", [item("was:6:y", "y", "gone"), item("z"), item("was:7:w", "w", "gone")]);
+    const rows: StableRows = { gathering: false, sections: [{ section: "questions", slots: [item("a"), gone, item("b"), stands, item("c")] }], appended: [] };
+    const inside = (made: StableRows, key: string): string[] | null => {
+      const found = made.sections.flatMap((one) => one.slots).find((slot) => slot.key === key);
+      return found === undefined || found.type !== "group" ? null : found.items.map((slot) => slot.key);
+    };
+    // The group of what was, named: gone whole, the rows after it in their order, and the group that still is one the same value as it was.
+    const whole = swept(rows, new Set(["was:5:g"]));
+    expect([drawn(whole.rows), whole.gone, whole.rows.sections[0]?.slots[2] === stands]).toEqual([[[["questions", ["a", "b", "h", "c"]]], []], ["was:5:g"], true]);
+    // A row inside a group of what was, named without its group: nothing leaves, and the list is given back as it is.
+    expect([swept(rows, new Set(["was:5:g:x", "was:5:g:v"])).rows === rows, swept(rows, new Set(["was:5:g:x"])).gone]).toEqual([true, []]);
+    // A row of what was inside the group that still is one: taken out of it. The group stands at its place and counts what it counted.
+    const one = swept(rows, new Set(["was:6:y"]));
+    expect([drawn(one.rows), one.gone, inside(one.rows, "h"), inside(one.rows, "was:5:g")]).toEqual([drawn(rows), ["was:6:y"], ["z", "was:7:w"], ["was:5:g:x", "was:5:g:v"]]);
+    const found = one.rows.sections[0]?.slots[3];
+    expect(found?.type === "group" ? [found.count, found.was, found.stale] : null).toEqual([1, null, null]);
+    // Both of its rows of what was, with the row that waits in it and the group itself named too: those two leave, and nothing else.
+    const both = swept(rows, new Set(["was:6:y", "was:7:w", "z", "h"]));
+    expect([drawn(both.rows), both.gone, inside(both.rows, "h")]).toEqual([drawn(rows), ["was:6:y", "was:7:w"], ["z"]]);
+    expect([swept(rows, new Set(["z", "h"])).rows === rows]).toEqual([true]);
+    // All at once, in the list's order.
+    const all = swept(rows, new Set(["was:7:w", "was:5:g", "was:6:y"]));
+    expect([drawn(all.rows), all.gone, inside(all.rows, "h")]).toEqual([[[["questions", ["a", "b", "h", "c"]]], []], ["was:5:g", "was:6:y", "was:7:w"], ["z"]]);
   });
 
   // Whatever a taking makes: a thousand drawings made by chance, each against the one before it.

@@ -1642,6 +1642,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     const row = readText("src/ui/stream/Row.tsx");
     expect(row).toContain('<li class="row" data-testid="row" data-stale={row.stale} data-was={row.itemId} data-was-key={row.key} ');
     expect(row.match(/data-was-key=/g)).toHaveLength(1);
+    // A group of what was carries its key too, and a group that still is one carries none: it leaves whole, by the same rule.
+    expect(readText("src/ui/stream/Group.tsx")).toContain('<li class="stream-group" data-was={group.stale === null ? undefined : "true"} data-was-key={group.stale === null ? undefined : group.key}>');
   });
 
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {

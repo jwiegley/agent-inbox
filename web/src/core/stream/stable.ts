@@ -138,7 +138,7 @@ const STALE = "was:";
 // An unreachable host's group, with its items' rows. And a group of what was (`was`, the key it stood under; null
 // for a group that is one): the group as it was last drawn, with the rows it had, each a row of what was, under a
 // key of its own. Its host is reachable again, and its items are rows of their own at the list's end (`changed`), or
-// hera took them all (`gone`). It stands where it stood until the list is opened anew, as an item's row does, so
+// hera took them all (`gone`). It stands where it stood until the screen lets it go (`swept`), as an item's row does, so
 // that no row under it moves by no press of his; he may still open and shut it, which is his press.
 //
 // A group that still is one holds rows of what was too: the row of an item that another hand took while the group
@@ -267,7 +267,7 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
 // be pressed, and only there. A row of what was takes no press; and the rows that would come up if it went are the
 // rows after it. So the rows of what was that have no other row after them, the run of them at the list's end, and
 // every row when all are such, are not drawn: `rows` without them, and `gone`, their keys. One with any other row
-// after it, an item's, a group's or the row of the answers not sent, stands until the list is opened anew. (John,
+// after it, an item's, a group's or the row of the answers not sent, stands until the screen lets it go (`swept`). (John,
 // 2026-12-03, of an Inbox he has answered all of: "the screen should be likewise clear"; and "I should never see entries in
 // the inbox that I cannot interact with": a list whose last rows had all been taken read no `Nothing waiting`.)
 // A row hera reads again is its item's row, drawn as it was for the moment, and is no row of what was here. A group
@@ -297,16 +297,34 @@ function isWas(slot: Slot | undefined): boolean {
 // his Refresh so that no row under it moved by no press of his (J117). It leaves by itself now, and J117 is the
 // screen's to keep: it names only the rows whose going moves nothing a pointer rests on (ui/stream/StreamScreen.tsx,
 // `sweep`), and stream/stillness.ts holds a press on every row that came up.
+//
+// A group of what was is such a row, and leaves whole, with the rows inside it: it is one thing that became of one
+// group, and a row inside it is named to no end. And a row of what was inside a group that still is one, the row of
+// an item another hand took while the group stood open, is taken out of the group, which stands with the rows that
+// wait in it: the rows under it, in the group and after it, come up.
 export function swept(rows: StableRows, leaving: ReadonlySet<string>): { rows: StableRows; gone: string[] } {
   if (rows.gathering || leaving.size === 0) return { rows, gone: [] };
   const gone: string[] = [];
-  const keep = (slot: Slot): boolean => {
-    if (!leaving.has(slot.key) || !isWas(slot)) return true;
+  const leaves = (slot: Slot): boolean => {
+    if (!leaving.has(slot.key) || !isWas(slot)) return false;
     gone.push(slot.key);
-    return false;
+    return true;
   };
-  const sections = rows.sections.map((one) => ({ section: one.section, slots: one.slots.filter(keep) })), appended = rows.appended.filter(keep);
+  const kept = (slots: readonly Slot[]): Slot[] => slots.flatMap((slot): Slot[] => {
+    if (leaves(slot)) return [];
+    if (slot.type !== "group" || slot.was !== null) return [slot];
+    const items = slot.items.filter((inner) => !leaves(inner));
+    return [items.length === slot.items.length ? slot : { ...slot, items }];
+  });
+  const sections = rows.sections.map((one) => ({ section: one.section, slots: kept(one.slots) })), appended = kept(rows.appended);
   return gone.length === 0 ? { rows, gone } : { rows: { gathering: false, sections: sections.filter((one) => one.slots.length > 0), appended }, gone };
+}
+
+// The keys of the rows of what was that may be let go of in `rows` (`swept`): each at the list's own level, a group
+// of what was among them, and each inside a group that still is one.
+function standing(rows: StableRows): Set<string> {
+  const own = [...rows.sections.flatMap((one) => one.slots), ...rows.appended];
+  return new Set([...own, ...own.flatMap((slot) => (slot.type === "group" && slot.was === null ? slot.items : []))].filter(isWas).map((slot) => slot.key));
 }
 
 // The order the list keeps: each section's row keys as placed at the fresh open, and the keys of what came since.
@@ -358,10 +376,10 @@ export class StableStream {
   // come up. True where one of them is such a row of the list as last drawn; of any other key nothing is kept, so
   // that the screen asks for no drawing that would change nothing.
   sweep(keys: readonly string[]): boolean {
-    const standing = new Set([...this.#drawn.sections.flatMap((one) => one.slots), ...this.#drawn.appended].filter(isWas).map((slot) => slot.key));
+    const stand = standing(this.#drawn);
     let any = false;
     for (const key of keys) {
-      if (!standing.has(key)) continue;
+      if (!stand.has(key)) continue;
       this.#leaving.add(key);
       any = true;
     }

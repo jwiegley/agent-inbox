@@ -6060,6 +6060,24 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   there: read as a mouse at rest, it ended the finger's three seconds
   and held the rows above the tap for good; a mouse's move at the point
   a finger last touched is no mouse's.
+  A group of what was leaves by the same rule, whole, with the rows
+  inside it (`Group.tsx` gives it its key, `data-was-key`; a row inside
+  it is named to no end); and a row of what was inside a group that
+  still is one is taken out of that group, which stands with the rows
+  that wait in it (`swept`). Held by
+  `aGroupOfWhatWasLeavesWholeAndARowOfWhatWasLeavesTheGroupItStoodIn`,
+  `aGroupOfWhatWasTheScreenLetsGoIsTakenOutWholeAtTheNextTaking` and
+  `aRowOfWhatWasInsideAnOpenGroupIsLetGoAndTheGroupStandsWithWhatWaitsInIt`
+  of `test/core/stream/stable.test.ts`, and in the browser by
+  `aGroupWhoseHostIsFoundAgainStandsUnderAMouseAtRestAndGoesWholeWhenTheMouseLeavesTheList`
+  and
+  `anItemAnotherHandTakesStandsInsideItsOpenGroupOverAMouseAtRestAndGoesWhenTheMouseMovesAboveIt`
+  of `e2e/states.spec.ts`: with the mouse on the first of a host's two
+  groups as the host is found again, that group stands as it was and
+  the second, under the mouse, is gone at once, in no frame a group of
+  what was; and the row hera takes inside an open group stands over a
+  mouse that rests under it, and goes when the mouse moves onto the
+  group's line.
 - **A row that is painted does not go, and does not ask another question,
   by anything but his own press** (the same word of John's, 2026-12-03;
   the coordinator's default of that day). Read frame by frame in
@@ -6091,7 +6109,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   another hand takes stands where it stood as a row of what was
   (`#inside`), so that the rows under it, in the group and after it, do
   not come up; the group's line counts the items that wait in it
-  (`GroupSlot.count`), and a group he shuts keeps no such row. A row of what was is no item's: it carries no `data-item`, no key
+  (`GroupSlot.count`), and a group he shuts keeps no such row. (How long
+  each of these stands is J147's rule, above: while a pointer rests on it
+  or under it, and no longer.) A row of what was is no item's: it carries no `data-item`, no key
   moves through it and no write is of it. Of a Positron item it is kept
   through a purge as the row of that item without its text, made anew of
   the item's withheld form, so that no word of it is drawn or kept
