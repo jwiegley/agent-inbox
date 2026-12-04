@@ -258,6 +258,32 @@ def test_a_pane_that_cannot_be_looked_at_opens_nothing_closes_nothing_and_is_no_
     assert reader.unread(later=3600) == []                           # and the record says nothing of a dialog
 
 
+@pytest.mark.parametrize("how", ["look", "scrolled", "no-name"])
+def test_a_command_that_runs_in_a_pane_that_cannot_be_looked_at_reads_as_it_always_did(tmp_path, how):
+    reader = Reader(tmp_path, held=[])                               # no dialog, and no item of one
+    if how == "look":
+        reader.pane.fail.add("look")
+    elif how == "scrolled":
+        reader.pane.tmux_mode = "1"
+    else:
+        reader.ctx.catalog.listed[SID] = dataclasses.replace(PI, tmux_session=None)
+    for _ in range(3):
+        reading = reader.round()
+        assert reading == NONE and reading.state == "none"           # the record's own word: nothing proves otherwise
+    assert open_items(reader.ctx.db) == [] and reader.unread(later=3600) == []
+
+
+def test_a_chat_message_is_not_typed_into_a_session_whose_dialog_stands(tmp_path):
+    from agent_inbox.executors import conductor
+    reader = Reader(tmp_path)
+    reader.round(), reader.round()
+    reader.ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)   # as with no approved copy: the own way
+    reader.pane.calls.clear()
+    got = run(conductor.send(reader.ctx, PI, "Go on.", chat_id=f"chat:{SID}", op="message"))
+    assert (got["state"], got["code"]) == ("refused", "menu") and reader.pane.calls == []
+    assert reader.pane.keys == []                                    # its Enter would have taken the pointed row: Yes
+
+
 def test_a_call_that_ends_while_its_dialog_was_unread_ends_healths_word_of_it(tmp_path):
     reader = Reader(tmp_path)
     reader.pane.lines = screen(dialog()[:-6])

@@ -27,9 +27,11 @@ command that sends no key (`executors.native.Terminal.look`).
   cannot be answered (J99), and the session is one of Health's unread sessions, `dialog_unread`, once
   `pinative.DIALOG_UNREAD_AFTER_S` have passed since the first such look of those calls, as for a goal draft's
   dialog: it waits on John, and no item says so.
-- a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: `unknown`,
-  `screen-unread`, which opens nothing and closes nothing. It is NOT counted toward Health: the record does not
-  say that a dialog is there at all, and a session that merely runs a command is none that waits on him.
+- a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: where the
+  reading kept till now was one of these calls' dialog, whose item may stand, `unknown`, `screen-unread`, which
+  closes nothing; else the record's own reading, `none`, as before there was any look: the record does not say
+  that a dialog is there at all. Neither is counted toward Health: a session that merely runs a command is none
+  that waits on him.
 
 The log has one line when a session's waiting calls are first not seen as a question for a cause,
 `pinative.warden_unseen`, with the session's id and the cause and no word of a call.
@@ -81,6 +83,11 @@ async def screened(reader: "PiNative", session: Session, reading: "Reading") -> 
         log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
         found, cause = unknown("screen-unread"), "look-failed"
     _seen(reader, session, key, cause)
+    if cause in _UNREAD:  # nothing was seen: a dialog's item that stands is not closed by it, and nothing else is said
+        kept = reader._readings.get(session.id)
+        stood = kept is not None and kept.state == "pending" and isinstance(kept.asked, WardenAsked) \
+            and kept.asked.call_id in {CONFIRM_CALL + call_id for call_id in ids}
+        return found if stood else reading
     return found if isinstance(found, Reading) else reading
 
 
