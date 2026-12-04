@@ -55,6 +55,8 @@ import { isChatId } from "../wire/item";
 import type { JsonObject, JsonValue, ParseOptions } from "../wire/json";
 import { decodePushState } from "../wire/push";
 import type { PushState } from "../wire/push";
+import { decodeGatewaySettings } from "../wire/settings";
+import type { GatewaySettings } from "../wire/settings";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
 import type { OpenItemsResponse, PairAccepted } from "../wire/responses";
 import { decodeRouterApproved, decodeRouterReview } from "../wire/review";
@@ -873,4 +875,30 @@ export function deletePushSubscription(writeId: string = newUuid()): Endpoint<nu
 // `writeId` and nothing else, and its 202's body is not read.
 export function pushTest(writeId: string = newUuid()): Endpoint<null> {
   return { method: "POST", path: "/v1/push/test", query: [], body: written({}, writeId), signWith: "sig", journal: writeJournal(writeId), decode: () => null };
+}
+
+// The gateway's own settings (wire/settings.ts), which hold for every
+// device. Neither call names an answer or a message.
+
+// `GET /v1/settings`: what hera holds of them, for any active device. One
+// answer, whose whole document is checked.
+export function gatewaySettings(): Endpoint<GatewaySettings> {
+  return { method: "GET", path: "/v1/settings", query: [], body: null, signWith: "sig", journal: null, decode: (answer) => decodeGatewaySettings(answer) };
+}
+
+// `POST /v1/settings/auto-approve`: turns hera's own approving on or off,
+// and answers 200 with the settings as they then stand. It is not held, and
+// has no Undo: the switch itself takes it back. It signs under a `writeId`
+// of its own, new for each call (C3.1); hera answers 400 `malformed` to a
+// body out of form and to an id that was spent.
+export function setAutoApprove(enabled: boolean, writeId: string = newUuid()): Endpoint<GatewaySettings> {
+  return {
+    method: "POST",
+    path: "/v1/settings/auto-approve",
+    query: [],
+    body: written({ enabled }, writeId),
+    signWith: "sig",
+    journal: writeJournal(writeId),
+    decode: (answer) => decodeGatewaySettings(answer),
+  };
 }

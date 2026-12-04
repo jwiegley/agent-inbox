@@ -21,6 +21,7 @@ import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import type { PushView } from "../../src/core/push";
+import { autoApproveDrawn } from "../../src/core/settings/autoApprove";
 import { pushDrawn, settingsScreen } from "../../src/core/settings/screen";
 import type { RepliesDrawn, SettingsScreenModel, SettingsShown } from "../../src/core/settings/screen";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
@@ -28,6 +29,7 @@ import type { Settings } from "../../src/core/store/settings";
 import { decodeHealth } from "../../src/core/wire/health";
 import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
+import { AutoApproveBlock } from "../../src/ui/settings/AutoApprove";
 import { Devices } from "../../src/ui/settings/Devices";
 import { PushBlock } from "../../src/ui/settings/PushControl";
 import { QuickReplies } from "../../src/ui/settings/QuickReplies";
@@ -439,6 +441,77 @@ describe("web push's block (10.2)", () => {
   });
 });
 
+// John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve'". The box is hera's setting, drawn as she has it.
+describe("hera's Auto-approve, in Settings", () => {
+  const ON = { enabled: true, changed_at: "2026-11-07T22:20:06.000Z", changed_by: "7c1e2b9a40d3" };
+  const OFFLINE = "Offline \u00B7 last synced 22:20";
+  type Shown = Parameters<typeof autoApproveDrawn>[0];
+  // The block of what the model holds, with what its hand was handed noted.
+  function blockOf(over: Partial<Shown> = {}): { nodes: El[]; noted: boolean[] } {
+    const noted: boolean[] = [];
+    const drawn = autoApproveDrawn({ known: ON, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
+    return { nodes: expand(AutoApproveBlock({ drawn, onSet: (enabled) => void noted.push(enabled) })) as El[], noted };
+  }
+  const box = (nodes: El[]): El => byTestId(nodes, "auto-approve-toggle");
+  const lines = (nodes: El[]): string[] => withId(nodes, "auto-approve-line").map(textOf);
+
+  it("isOneCheckboxNamedAutoApproveWithWhatItDoesUnderIt", () => {
+    const { nodes } = blockOf();
+    const [block] = nodes;
+    expect([block!.tag, block!.props.class, block!.props["data-testid"]]).toEqual(["section", "setting", "auto-approve"]);
+    const label = all(nodes, (el) => el.tag === "label")[0]!;
+    expect([label.props.class, textOf(label), box(nodes).props.type, box(nodes).props.class]).toEqual(["settings-check", "Auto-approve", "checkbox", "check"]);
+    expect(textOf(byTestId(nodes, "auto-approve-says")))
+      .toBe("Approves by itself a session's question that only asks for approval: two options, one of them a yes. Never a protected one. Each is listed under Read.");
+    // The box is described by both lines under it: what it does, and why it cannot be pressed or what hera said.
+    const said = all(nodes, (el) => el.props.class === "settings-said")[0]!;
+    expect(box(nodes).props["aria-describedby"]).toBe(String(byTestId(nodes, "auto-approve-says").props.id) + " " + String(said.props.id));
+    expect([said.props.role, said.children]).toEqual(["status", []]);
+  });
+
+  it("isDrawnAsHeraHasItAndSaysWhyItCannotBePressed", () => {
+    const of = (over: Partial<Shown>): unknown[] => {
+      const { nodes } = blockOf(over);
+      return [box(nodes).props.checked, box(nodes).props.disabled, box(nodes).props["aria-busy"], lines(nodes)];
+    };
+    expect(of({})).toEqual([true, false, undefined, []]);
+    expect(of({ known: { ...ON, enabled: false } })).toEqual([false, false, undefined, []]);
+    expect(of({ known: null })).toEqual([false, true, undefined, ["hera has not said whether this is on."]]);
+    expect(of({ heard: false })).toEqual([true, true, undefined, [OFFLINE]]);
+    expect(of({ busy: true })).toEqual([true, true, "true", []]);
+    // hera's refusal is a quote in the attention's tone; why the box cannot be pressed has no tone.
+    const refused = blockOf({ line: "Not sent: the request was not understood." }).nodes;
+    expect([lines(refused), byTestId(refused, "auto-approve-line").props["data-tone"], byTestId(blockOf({ known: null }).nodes, "auto-approve-line").props["data-tone"]])
+      .toEqual([["Not sent: the request was not understood."], "attention", undefined]);
+    // The room of that line is there whatever it holds: the same section, the same four children, the last of them the room.
+    for (const over of [{}, { known: null }, { heard: false }, { line: "Not sent." }, { busy: true }]) {
+      const [block] = blockOf(over).nodes;
+      expect((block!.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["label", "settings-check"], ["p", "field-status"], ["div", "settings-said"]]);
+    }
+    expectDecls(readText("src/styles/settings.css"), ".settings-said", { "align-self": "stretch", "min-height": "calc(var(--lh-ui) * 1em + 2 * var(--s-3))" });
+  });
+
+  it("aPressAsksForWhatTheBoxWouldReadAndTheBoxThenSaysWhatHeraHas", () => {
+    // The browser has turned the box already when its change is heard: the hand is given that, and the box is put back to hera's.
+    for (const enabled of [true, false]) {
+      const { nodes, noted } = blockOf({ known: { ...ON, enabled } });
+      const pressed = { checked: !enabled };
+      (box(nodes).props.onChange as (event: unknown) => void)({ currentTarget: pressed });
+      expect([noted, pressed.checked]).toEqual([[!enabled], enabled]);
+    }
+  });
+
+  it("standsInSettingsUnderTheThemeAndOnlyWhereTheScreenHandsIt", () => {
+    const block = h("section", { "data-testid": "auto-approve" });
+    const ids = (nodes: Node[]): string[] => all(nodes, (el) => el.tag === "section" || el.props.class === "settings-replies").map((el) => String(el.props["data-testid"] ?? el.props.class));
+    const withIt = ids(viewOf(model(), { autoApprove: block }).nodes), without = ids(viewOf(model()).nodes);
+    expect(withIt.indexOf("auto-approve")).toBe(1);
+    expect(without).toEqual(withIt.filter((id) => id !== "auto-approve"));
+    // The screen hands it while a pairing's session stands, with that session, whose connection's line it says.
+    expect(readText("src/ui/settings/SettingsScreen.tsx")).toContain("autoApprove={session !== null && <AutoApproveControl app={app} session={session} />}");
+  });
+});
+
 describe("where the frame places Settings (section 8; the pre-flight's F9 and F11)", () => {
   const clock = new TestClock();
   const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -520,10 +593,11 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
     expect(rules(sheet).flatMap((rule) => Object.keys(rule.decls).filter((property) => looks.test(property)).map((property) => rule.selector + " { " + property + " }"))).toEqual([]);
     expect(sheet).not.toMatch(/url\(|@import/);
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
-    const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/PushControl.tsx"];
+    const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/PushControl.tsx",
+      "src/ui/settings/AutoApprove.tsx"];
     const drawn = files.map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(settings[\w-]*)/g)].map((match) => match[1]!)))].sort();
-    expect(laid).toEqual(["settings", "settings-check", "settings-device", "settings-devices", "settings-replies", "settings-status"]);
+    expect(laid).toEqual(["settings", "settings-check", "settings-device", "settings-devices", "settings-replies", "settings-said", "settings-status"]);
     for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
     expect([...new Set([...drawn.matchAll(/class="([^"]+)"/g)].flatMap((match) => match[1]!.split(" ")).filter((name) => name.startsWith("settings")))].sort()).toEqual(laid);
     // The fingerprint's face is the base's class, and it wraps by the screen's own rule.
