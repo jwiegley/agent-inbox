@@ -201,7 +201,9 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   // The order of the screen (John's words of 2026-12-03; J121: "I want the buttons to be at the very top with the description and clarification below", and
   // J124: "I want the order to be: Title, Metadata, Buttons, Description"): right under the bar the question and then the header's lines, in a part of their
   // own; under it the panel with the answers; and under the panel what scrolls. The answers come after the title and before the description in the
-  // document too, whose order Tab follows.
+  // document too, whose order Tab follows. The description is the capture's label, which is drawn once the item has been read whole, a moment after
+  // its options in a WebKit: it is awaited, where the order was read at once and found no description there.
+  await expect(page.getByTestId("item-capture-toggle")).toBeVisible();
   const order = await page.getByTestId("item").evaluate((root) => {
     const boxOf = (found: Element | null): DOMRect => {
       if (found === null) throw new Error("the item's screen lacks a part");
