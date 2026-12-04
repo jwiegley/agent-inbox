@@ -17,7 +17,7 @@
 // chevron; the same answer with the list held to its questions, so that the
 // item that follows is a question and no chat, and the Undo that comes back
 // from it; a Reply's sheet opened, typed in and sent, and a row
-// marked read; the stream's filter and its Refresh, and the five entries of
+// marked read; the stream's filter, and the five entries of
 // the frame; the page put away and shown again; a question that arrives
 // while the list is shown, and one that
 // is answered at its terminal while its screen is shown; and, with a long
@@ -226,7 +226,7 @@ test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) 
   await answerMenuInThePane();
 });
 
-test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, browserName }, info) => {
+test("theStreamsFilterAndTheFiveEntries", async ({ fresh, guard, browserName }, info) => {
   openForm("dev-menu");
   const page = await atTheStream(fresh, "flick-c");
   const menu = question(page, "dev-menu");
@@ -245,11 +245,9 @@ test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, brows
   await window(page, info, "tick a kind in the filter", { on: polls, act: () => polls.check() });
   const done = page.getByTestId("filter-done");
   await window(page, info, "close the filter with Done", { on: done, act: () => done.click() });
-  const refresh = page.getByTestId("stream-refresh");
-  await window(page, info, "Refresh, with a filter set", { on: refresh, act: () => refresh.click() });
+  // The list's head held a Refresh until J147, pressed here with the filter set and with none: there is none now.
   const clear = page.getByTestId("filter-clear");
   if (await clear.isVisible().catch(() => false)) await window(page, info, "clear the filter", { on: clear, act: () => clear.click() });
-  await window(page, info, "Refresh, with no filter", { on: refresh, act: () => refresh.click() });
   for (const entry of ["nav-fleet", "nav-history", "nav-health", "nav-settings", "nav-stream", "nav-fleet", "nav-history", "nav-stream"]) {
     const control = page.getByTestId(entry);
     await window(page, info, "go to " + entry.slice("nav-".length), { on: control, act: () => control.click(), ms: 3_500 });

@@ -38,7 +38,7 @@ import { answerMenuInThePane, openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, question, RECORDED_WAIT_MS, refreshList, ROW_START, ROW_WAIT_MS, rowOf,
+  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, leaveTheList, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
   standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -655,7 +655,8 @@ function placesOf(page: Page): Promise<[string, number][]> {
 // click cannot open it by the part of it that passes under the pointer; at its end a press reaches it. The answer
 // is undone, and the row comes back at the list's end, after every row that stood, none of which moves for it (the
 // hard rule, J117, John's word of 2026-12-03: "Don't EVER insert new items above existing items"; until that day it
-// came back where it had stood, and the rows under it went down again); his Refresh sorts it into its place.
+// came back where it had stood, and the rows under it went down again); the page loaded anew opens the list sorted, the
+// row in its place (his Refresh sorted it until J147).
 //
 // The same answer for a reader who asked for less motion: the row under it is in two places only, where it stood
 // and where it ends, and no animation is made. Undone again.
@@ -673,8 +674,10 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
-  // A question that came while the list was shown stands under NEW, at the list's end, until his Refresh sorts it into its section (J91).
-  await refreshList(page);
+  // A question that came while the list was shown stands under NEW, at the list's end (J91): the page loaded anew opens the list sorted, the
+  // question in its section. (His Refresh sorted it until J147; there is none now.)
+  await openListAnew(page);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   const gone = (await menu.getAttribute("data-item")) ?? "";
   // The row under dev-menu's, whichever it is.
   const under = async (): Promise<string> => {
@@ -691,8 +694,8 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
     await menu.hover();
     await option.click();
   };
-  // The answer taken back: the row comes back at the list's end, after the rows that stood, which stand where they stood (J117); and his Refresh
-  // sorts it into its place, where it takes a press again.
+  // The answer taken back: the row comes back at the list's end, after the rows that stood, which stand where they stood (J117); and the page
+  // loaded anew opens the list sorted, the row in its place, where it takes a press again.
   const undone = async (): Promise<void> => {
     const stood = await placesOf(page);
     await undo.click();
@@ -701,8 +704,9 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
     const back = await placesOf(page);
     expect(back.map(([id]) => id), "the rows after his Undo: those that stood, in their order, and the row he answered after them").toEqual([...stood.map(([id]) => id), gone]);
     expect(back.slice(0, -1).filter(([, top], at) => Math.abs(top - (stood[at]?.[1] ?? Number.NaN)) > STILL_PX), "the rows his Undo moved").toEqual([]);
-    await refreshList(page);
-    await expect(answersOf(menu).first()).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await openListAnew(page);
+    await expect(answersOf(menu).first()).toBeEnabled({ timeout: ROW_WAIT_MS });
+    await menu.scrollIntoViewIfNeeded();
     await waitedOut(page, LIST_SETTLE_MS);
   };
   await menu.scrollIntoViewIfNeeded();
@@ -729,15 +733,20 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
   await undone();
 
-  // Answered at its terminal, by no press of his on this page: the row stands as it was, a row of what was (John's word of 2026-12-03: what he
-  // sees does not change under him; src/core/stream/stable.ts), and the row under it is where it stood in every frame, with nothing animated.
+  // Answered at its terminal, by no press of his on this page, and with no pointer on the list: the row leaves by itself (J147; the screen's
+  // sweep), in no frame a row of what was, and the row under it is in two places only, where it stood and a row's height higher, with nothing
+  // animated: a slide is the answer to his own press, and to nothing else. (Until J147 the row stood as it was until his Refresh.)
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await leaveTheList(page);
   const taken = await framesAs(page, gone, await under(), answerMenuInThePane);
   expect(taken.frames.length, "the frames read while hera took the row").toBeGreaterThan(2);
-  expect(taken.frames.filter((frame) => frame.moving || !(Math.abs((frame.top ?? Number.NaN) - taken.top) <= STILL_PX)).map((frame) => [frame.t, frame.top, frame.moving]),
-    "the frames in which the row under it is anywhere but where it stood").toEqual([]);
+  const stands = (frame: SlidFrame, at: number): boolean => Math.abs((frame.top ?? Number.NaN) - at) <= STILL_PX;
+  expect(taken.frames.filter((frame) => frame.moving || !(stands(frame, taken.top) || stands(frame, taken.top - taken.height))).map((frame) => [frame.t, frame.top, frame.moving]),
+    "the frames in which the row under it is animated, or anywhere but where it stood and a row's height higher").toEqual([]);
+  expect(taken.frames.filter((frame) => frame.there && !stands(frame, taken.top)).length, "the frames in which the row under it has moved while the row hera took still stands").toBe(0);
+  expect(stands(taken.frames.at(-1) ?? taken.frames[0]!, taken.top - taken.height), "whether the row under it ends a row's height higher").toBe(true);
   expect(taken.scrolled[1], "the scroller stands where it stood").toBe(taken.scrolled[0]);
-  await expect(page.locator('[data-testid="row"][data-was="' + gone + '"]'), "the row of what was, where the row stood").toHaveCount(1);
+  await expect(page.locator('[data-testid="row"][data-was="' + gone + '"]'), "a row of what was, where the row stood").toHaveCount(0);
   expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
 });
 
@@ -786,8 +795,8 @@ function offPlace(before: ListRead, now: ListRead, by = 0): string[] {
 // His answer: the scroller stands where it stood, and was scrolled by nothing meanwhile; nothing over the answered row moves, the list's tools and each
 // row before it; the row under it slides up a row's height, as in a list at rest (J114), and ends there; the list is as long as it was, by the room at
 // its foot, in which nothing is drawn; and the foot band is where it was. His Undo: the row comes back at the list's end and no row that stood moves for
-// it (the hard rule, J117, John's word of 2026-12-03; until then every row went back to where it stood before the answer); his Refresh then sorts the
-// list, and scrolled to its end again every row stands where it stood before the answer, with no room held.
+// it (the hard rule, J117, John's word of 2026-12-03; until then every row went back to where it stood before the answer); the page loaded anew then
+// opens the list sorted (his Refresh did until J147), and scrolled to its end again every row stands where it stood before the answer, with no room held.
 //
 // Answered again, and the list scrolled up by hand: every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list
 // ends at the foot of what is shown, so that it scrolls no further down than it stands. At its top the list fits its scroller. Undone again.
@@ -811,7 +820,9 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd", 
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
     await page.waitForTimeout(SECOND_WORD_MS);
-    await refreshList(page);
+    // The page loaded anew opens the list sorted: the fleet's questions, which came while the list was shown, in their section.
+    await openListAnew(page);
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const gone = (await menu.getAttribute("data-item")) ?? "";
     // What stands over dev-menu's row: the list's tools, and each row before it, the two polls among them.
     const ids = await listedIds(page), under = ids[ids.indexOf(gone) + 1], over = ["the tools", ...ids.slice(0, ids.indexOf(gone))];
@@ -842,8 +853,8 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd", 
       await menu.hover();
       await option.click();
     };
-    // His Undo: the row is back at the list's end, after every row that stood, and none of those is drawn elsewhere than it was (J117). Then his
-    // Refresh, a fresh open, which sorts the row into its place; the list stands at its top after it.
+    // His Undo: the row is back at the list's end, after every row that stood, and none of those is drawn elsewhere than it was (J117). Then the
+    // page is loaded anew, a fresh open, which sorts the row into its place; the list stands at its top after it.
     const undone = async (): Promise<void> => {
       const was = await placesOf(page);
       await undo.click();
@@ -852,8 +863,8 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd", 
       const now = await placesOf(page);
       expect(now.map(([id]) => id), "the rows after his Undo: those that stood, in their order, and the row he answered after them").toEqual([...was.map(([id]) => id), gone]);
       expect(now.slice(0, -1).filter(([, top], at) => Math.abs(top - (was[at]?.[1] ?? Number.NaN)) > STILL_PX), "the rows his Undo moved").toEqual([]);
-      await refreshList(page);
-      await expect(answersOf(menu).first()).toBeEnabled({ timeout: WRITE_WAIT_MS });
+      await openListAnew(page);
+      await expect(answersOf(menu).first()).toBeEnabled({ timeout: ROW_WAIT_MS });
       await waitedOut(page, LIST_SETTLE_MS);
     };
     // How often the list's scroller was scrolled since this was asked the last time.
@@ -883,7 +894,7 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd", 
     expect(held.band, "the foot band").toBe(stood.band);
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
 
-    // His Undo and his Refresh, and the list scrolled to its end again: every row where it stood before the answer, the scroller too, and the room let go.
+    // His Undo and a list opened anew, and the list scrolled to its end again: every row where it stood before the answer, the scroller too, and the room let go.
     await undone();
     await toTheEnd();
     await scrolls();
@@ -922,10 +933,14 @@ test("aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd", 
     expect(offPlace(stood, top, stood.scrolled), "the rows that stand elsewhere in the list after his second Undo than before his first answer").toEqual([]);
     expect([top.scrolled, top.height, top.room], "the scroller, the list's length and the room after his second Undo").toEqual([0, stood.height, 0]);
 
-    // Answered at its terminal, with the list at its end: the row stands as it was, a row of what was (John's word of 2026-12-03), so the list is
-    // as long as it was, nothing is held for it, and the scroller stands where it stood.
+    // Answered at its terminal, with the list at its end and a mouse at rest on the row under it: the row stands as it was, a row of what was
+    // (John's word of 2026-12-03; since J147 for as long as a pointer rests on it or under it), so the list is as long as it was, nothing is
+    // held for it, and the scroller stands where it stood.
     await toTheEnd();
     expect((await readList(page)).scrolled, "the list at its end again").toBe(stood.scrolled);
+    const rests = await rowOf(page, under).boundingBox();
+    if (rests === null) throw new Error("the row under dev-menu's is not drawn");
+    await page.mouse.move(rests.x + ROW_START.x, rests.y + ROW_START.y);
     await answerMenuInThePane();
     await expect(rowOf(page, gone)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
     await expect(page.locator('[data-testid="row"][data-was="' + gone + '"]'), "the row of what was, where the row stood").toHaveCount(1);
@@ -963,8 +978,10 @@ test("aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp", async ({ fres
     await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect.poll(() => page.getByTestId("row").count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThan(MANY_NOTICES);
     await page.waitForTimeout(SECOND_WORD_MS);
-    // His Refresh sorts a question that came while the list was shown into the list's first section (J91), over the notices.
-    await refreshList(page);
+    // The page loaded anew opens the list sorted: a question that came while the list was shown is in the list's first section (J91), over the notices.
+    await openListAnew(page);
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect.poll(() => page.getByTestId("row").count(), { message: "the rows of the long list, opened anew", timeout: ROW_WAIT_MS }).toBeGreaterThan(MANY_NOTICES);
     const gone = (await menu.getAttribute("data-item")) ?? "";
     const ids = await listedIds(page), under = ids[ids.indexOf(gone) + 1];
     if (under === undefined) throw new Error("no row stands under dev-menu's: " + JSON.stringify(ids));

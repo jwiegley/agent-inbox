@@ -562,12 +562,19 @@ export async function openListAnew(page: Page): Promise<void> {
   await expect(page.getByTestId("section-new")).toHaveCount(0);
 }
 
-// John's own Refresh (J91): the list is drawn anew, sorted into its
-// sections, with nothing under NEW, and stands at its top. Nothing waits on
-// it to go: a row John has dealt with is gone at his press (J100).
-export async function refreshList(page: Page): Promise<void> {
-  await page.getByTestId("stream-refresh").click();
-  await expect(page.getByTestId("section-new")).toHaveCount(0);
+// The mouse leaves the list, for a point of the page that is over nothing of it: over the list's head where the page
+// has room there, and beside the list where it has not.
+export async function leaveTheList(page: Page): Promise<void> {
+  const at = await page.getByTestId("stream").evaluate((root) => {
+    const box = root.getBoundingClientRect();
+    const points = [{ x: box.left + 40, y: box.top - 12 }, { x: box.right + 40, y: box.top + 40 }, { x: box.left + 40, y: 4 }];
+    return points.find((point) => {
+      const hit = point.x > 0 && point.y > 0 && point.x < window.innerWidth && point.y < window.innerHeight ? document.elementFromPoint(point.x, point.y) : null;
+      return hit !== null && !root.contains(hit);
+    }) ?? null;
+  });
+  if (at === null) throw new Error("the page has no point that is over nothing of the list");
+  await page.mouse.move(at.x, at.y);
 }
 
 // Where a row's own control is pressed: at its start. Under a pointer that
