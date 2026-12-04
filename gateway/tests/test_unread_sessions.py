@@ -1,9 +1,10 @@
 """A Pi session whose own record the gateway cannot read is said so in Health, never left as silence (the
 contracts' C10.1, `unread_sessions`; C8.13). Found on 2026-12-03: a recovered Pi session wrote its record outside
 Pi's two roots, both of which held an empty directory for its id, so the reader proved nothing of it, nothing
-said so, and a question of its stood unseen for six hours. The reader cannot find a record that is kept elsewhere
-(agent-deck's listing names no file of a Pi session, and its `command` is not read: SEC-11), so it says which
-sessions it cannot read: every listed Pi session of which it has proved nothing for UNREAD_AFTER_S, with why and
+said so, and a question of its stood unseen for six hours. The reader here cannot find a record that is kept
+elsewhere (agent-deck's listing names no file of a Pi session, and its `command` is not read: SEC-11; since CC-134
+the gateway's reader does find one of a session of its own host, by the file that the session's Pi holds open:
+`tests/test_piheld.py`), so it says which sessions it cannot read: every listed Pi session of which it has proved nothing for UNREAD_AFTER_S, with why and
 since when. A session with no record is said so only where a listing has shown it at work: one that has not had
 its first turn has no record either, and John is shown nothing that he can do nothing about (J99, J123). The files
 here are made from Pi's session format; no test reads a real session's."""

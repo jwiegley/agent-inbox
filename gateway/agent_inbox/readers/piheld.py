@@ -1,0 +1,334 @@
+"""The record that a Pi session's own process holds open (the contracts' C8.13; CC-134; the coordinator's ruling
+of 2026-12-04): where a session of this host keeps its record when that is not where Pi's directory for the
+session's id holds it.
+
+A Pi that a recovery harness starts keeps its session file where the harness says, and the directory that
+agent-deck's id names then holds no file, or an old copy that nothing writes any more. The reader read that copy
+as the session's record: 24 boxes of pi-ask-user's in one day stood in one session with nothing in the Inbox, and
+Health said nothing, since the copy read well. But Pi itself says where its record is: a Pi process holds its
+session file open for as long as it runs (its session history's own descriptor). So the record of a session is
+the file that the session's Pi holds open, and Pi's directory is right only while it holds that file.
+
+**The look** (`look`) is three commands of this host, each a fixed argv with no shell, that send no key and read
+no pane's text:
+
+1. tmux, once for every session: the name of each tmux session and the pid of the active pane of its current
+   window (`panes_argv`), the pane that the gateway's own answer is aimed at (`executors.native.target_of`). A
+   session whose name gives not exactly one such pane has no reading by this way.
+2. `ps`, once: each process's pid, its parent's and its program's name (`ps_argv`): never an argument list, and
+   nothing of an environment. The session's Pi is the process named exactly PI_PROGRAM in the tree of the pane's
+   process, that process itself among them, with no process of that name above it there: a Pi that a tool of
+   that Pi's started, a sub-agent's, is under it and is not counted. EXACTLY ONE such process, or the session has
+   no reading by this way.
+3. `lsof`, once for all those processes: the names of the files that each holds open (`lsof_argv`). What counts
+   are the names that end `.jsonl` under a numbered descriptor.
+
+`agent-deck`'s `command` of a session is never read (SEC-11), and neither is any word of a process but its
+program's name. The names of the files are compared and opened here, and are never logged.
+
+**Which file is the record** (`HeldRecords.find`), for a session that the look gave a Pi process of:
+
+| The Pi process holds open | Pi's directory for the session | The record |
+|---|---|---|
+| the directory's newest file, among whatever else | that file | that file, as ever: nothing changes |
+| no `.jsonl` at all | a file, or none | the directory's, as ever |
+| one `.jsonl`, another than the directory's | a file, or none | the file held open |
+| several, none of them the directory's | a file, or none | none: `unknown`, `held-several` |
+
+and where the session has no reading by this way, the look failed or gave no one Pi process: the directory's, as
+ever. So it is where a name that `lsof` printed is no file that can be found again, one deleted since, or one
+whose name `lsof` did not print as it is: such a look says nothing sure of the session. The file held open is
+read only where it is a regular file of this user's, no symbolic link, whose first line is Pi's header, opened
+without following a link and held to the file that was listed; anything else is `unknown` with its cause
+(`held-link`, `held-not-regular`, `held-not-owned`, `held-no-header`, `held-changed`, `held-unreadable`). A
+directory that proves nothing at all, a symbolic link or not this user's, is `unknown` as it was, whatever a
+process holds.
+
+**A copy that was contradicted is not read again.** Once a session's Pi held open another file than the
+directory's newest, that file of the directory is known to be no record of the session's. A later look that says
+nothing of the session, or that shows a Pi with no file open, does not send the reader back to it: the reading
+is `unknown`, `held-unseen`, which opens nothing and closes nothing, until a Pi holds that file open again or
+the directory's newest file is another. Without this one failed command would close the item of a standing box
+on the old copy's word and open it again ten seconds later.
+
+Every `held-` cause is Health's `record_elsewhere` (C10.1): the session's Pi keeps a record that the gateway
+cannot take, a question of it may stand unseen, and the list says so. The log has one line a change, with the
+session's id and a code and never a path (`pinative.held`): `elsewhere` when the file held open becomes the
+record, the cause of a refusal, and `standard` when the directory's file is the record again; and a line of a
+look that could not be run at all (`pinative.held_failed`).
+
+The gateway's own answer reads the same file by the same choice, after a look of its own at each read
+(`readers.pinative.PiNative.record_now`), and is told which Pi process and which file it was (`source`), so that
+a Pi that was restarted between two reads of one answer is seen and no key follows.
+
+A session of another host is not read this way: its record is its directory's, by the remote command.
+"""
+import os
+import stat
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from agent_inbox.ids import TMUX_NAME
+from agent_inbox.launch import development_env
+from agent_inbox.logrule import log_event
+from agent_inbox.readers import pinative
+from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.pinative import Reading, unknown
+
+if TYPE_CHECKING:  # the context's own module needs nothing of this one
+    from agent_inbox.context import Context
+
+PI_PROGRAM = "pi"  # the name of Pi's process, as it titles itself
+TMUX = "tmux"  # found on the gateway's PATH, as the native executor's is
+# The system's own on macOS, where the gateway's PATH under launchd need not hold them; found by name elsewhere.
+PS = "/bin/ps" if sys.platform == "darwin" else "ps"
+LSOF = "/usr/sbin/lsof" if sys.platform == "darwin" else "lsof"
+# One row a pane: the session's name, whether its window is the session's current one and it the window's active
+# pane, and the pid of the pane's process. Tabs part them; a name of TMUX_NAME's form holds none.
+PANES = "#{session_name}\t#{window_active}#{pane_active}\t#{pane_pid}"
+LOOK_TIMEOUT_S = 10.0  # each of the look's commands
+PIDS_MOST = 64  # the processes that one `lsof` is asked about; a session past them has no reading by this way
+RECORD_END = ".jsonl"
+HELD = pinative.HELD  # what every cause of this module's begins with (`readers.pinative.unread_cause`)
+ELSEWHERE, STANDARD = "elsewhere", "standard"  # the log's codes of a record that is read
+
+
+def panes_argv() -> list[str]:
+    """The one tmux command of the look. It names no session and sends no key."""
+    return [TMUX, "-u", "list-panes", "-a", "-F", PANES]
+
+
+def ps_argv() -> list[str]:
+    """The one `ps` of the look: every process's pid, its parent's and its program's name, and no argument."""
+    return [PS, "-A", "-o", "pid=,ppid=,comm="]
+
+
+def lsof_argv(pids: Sequence[str]) -> list[str]:
+    """The one `lsof` of the look: the descriptors and the names of the files that the processes `pids` hold
+    open, a field a line. A pid that is no number is a ValueError."""
+    if not pids or not all(pid.isascii() and pid.isdigit() for pid in pids):
+        raise ValueError("no process that the look asks about")
+    return [LSOF, "-a", "-p", ",".join(pids), "-Ffn"]
+
+
+def pane_pids(text: str) -> dict[str, str]:
+    """By tmux session's name: the pid of the active pane of its current window, for each session that `text`,
+    what `panes_argv` printed, gives exactly one such pane with a pid."""
+    found: dict[str, list[str]] = {}
+    for line in text.split("\n"):
+        parts = line.rsplit("\t", 2)
+        if len(parts) == 3 and parts[1] == "11":
+            found.setdefault(parts[0], []).append(parts[2])
+    return {name: pids[0] for name, pids in found.items()
+            if len(pids) == 1 and pids[0].isascii() and pids[0].isdigit()}
+
+
+def processes(text: str) -> dict[str, tuple[str, str]]:
+    """By pid: its parent's pid and its program's name, the last part of what `ps` names it by, for each line of
+    `text`, what `ps_argv` printed, that is in its form."""
+    found = {}
+    for line in text.split("\n"):
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            found[parts[0]] = (parts[1], parts[2].strip().rsplit("/", 1)[-1])
+    return found
+
+
+def pi_under(procs: dict[str, tuple[str, str]], pane_pid: str) -> str | None:
+    """The pid of the one Pi process of the pane whose own process is `pane_pid`: the one named PI_PROGRAM in
+    that process's tree, itself among them, that has none of that name above it there. None where there is none,
+    and where there are two."""
+    children: dict[str, list[str]] = {}
+    for pid, (parent, _) in procs.items():
+        children.setdefault(parent, []).append(pid)
+    found, seen, left = [], set(), [pane_pid] if pane_pid in procs else []
+    while left:
+        pid = left.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if procs[pid][1] == PI_PROGRAM:
+            found.append(pid)  # and nothing under it is looked at: what a Pi starts is that Pi's own
+        else:
+            left.extend(children.get(pid, ()))
+    return found[0] if len(found) == 1 else None
+
+
+def held_by(text: str) -> dict[str, tuple[str, ...]]:
+    """By pid, for each process that `text`, what `lsof_argv` printed, tells of: the names that end RECORD_END
+    of the files that it holds open under a numbered descriptor, each once, sorted; none for a process that
+    holds no such file."""
+    found: dict[str, set[str]] = {}
+    pid = descriptor = None
+    for line in text.split("\n"):
+        kind, value = line[:1], line[1:]
+        if kind == "p":
+            pid, descriptor = value, None
+            found.setdefault(pid, set())
+        elif kind == "f":
+            descriptor = value
+        elif kind == "n" and pid is not None and descriptor is not None and descriptor.isdigit() \
+                and value.endswith(RECORD_END):
+            found[pid].add(value)
+    return {pid: tuple(sorted(names)) for pid, names in found.items()}
+
+
+async def look(ctx: "Context", sessions: Sequence[Session]) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """The look (the module's docstring) at `sessions`, Pi sessions of this host: by session id, the pid of the
+    session's one Pi process and the names of the `.jsonl` files that it holds open, for each session that has a
+    reading by this way. A session with a tmux name out of its form, with no one active pane, with no one Pi
+    process, or that a command failed for has none, and no command is run where no session can have one. It
+    raises nothing: a command that cannot be run or that fails is no reading."""
+    wanted = {session.id: session.tmux_session for session in sessions
+              if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session)}
+    cfg = ctx.cfg
+    if not wanted or (cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir()):
+        return {}  # nothing to look at; or development with no fleet, where tmux would dial the live server
+    try:
+        panes = await _said(ctx, panes_argv(), development_env(cfg))
+        if panes is None:
+            return {}
+        by_name = pane_pids(panes)
+        if not any(name in by_name for name in wanted.values()):
+            return {}
+        listed = await _said(ctx, ps_argv(), None)
+        if listed is None:
+            return {}
+        procs = processes(listed)
+        pids = {}
+        for session_id, name in wanted.items():
+            pid = pi_under(procs, by_name[name]) if name in by_name else None
+            if pid is not None and len(pids) < PIDS_MOST:
+                pids[session_id] = pid
+        if not pids:
+            return {}
+        # lsof exits 1 where one process of several has ended since, and tells of the others all the same
+        opened = await _said(ctx, lsof_argv(list(pids.values())), None, codes=(0, 1))
+        if opened is None:
+            return {}
+        held = held_by(opened)
+        return {session_id: (pid, held[pid]) for session_id, pid in pids.items() if pid in held}
+    except Exception as error:  # a runner that refuses the program, a reply out of its form: no reading
+        log_event("pinative.held_failed", error=type(error).__name__.lower())
+        return {}
+
+
+async def _said(ctx: "Context", argv: list[str], env: dict[str, str] | None,
+                codes: tuple[int, ...] = (0,)) -> str | None:
+    result = await ctx.run_text(argv, timeout=LOOK_TIMEOUT_S, env=env)
+    return result.text if result.code in codes and not result.timed_out else None
+
+
+def _listed(name: str) -> os.stat_result | None:
+    """The status of the file named `name` itself, a link not followed; None where it cannot be had."""
+    try:
+        return os.lstat(name)
+    except (OSError, ValueError):
+        return None
+
+
+def _taken(name: str, listed: os.stat_result) -> tuple[Path, os.stat_result] | Reading:
+    """The file named `name` that a Pi process holds open, with its status `listed`, where it may be read as a
+    session's record (the module's docstring); or the `unknown` reading that says why not."""
+    if stat.S_ISLNK(listed.st_mode):
+        return unknown(HELD + "link")
+    if not stat.S_ISREG(listed.st_mode):
+        return unknown(HELD + "not-regular")
+    if listed.st_uid != os.getuid():
+        return unknown(HELD + "not-owned")
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return unknown(HELD + "unreadable")
+    try:  # as the reader opens the file that it reads (`readers.pinative._tail`): held to the one that was listed
+        opened = os.fstat(fd)
+        same = opened.st_uid == os.getuid() and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino)
+        file = os.fdopen(fd, "rb") if same else None
+    except BaseException as error:
+        os.close(fd)
+        if isinstance(error, OSError):
+            return unknown(HELD + "unreadable")
+        raise
+    if file is None:
+        os.close(fd)
+        return unknown(HELD + "changed")
+    try:
+        with file:
+            head = file.readline(pinative.HEADER_MOST)
+    except OSError:
+        return unknown(HELD + "unreadable")
+    return (Path(name), listed) if pinative._is_header(head) else unknown(HELD + "no-header")
+
+
+class HeldRecords:
+    """Where each Pi session of this host keeps its record, by what its own Pi process holds open (the module's
+    docstring): `look` looks, `find` chooses the file, in place of `readers.pinative.newest_file`, and `source`
+    says which process and file a choice was. One of these is the reader's (`readers.pinative.PiNative`), and
+    the gateway's own answer reads through it."""
+
+    def __init__(self) -> None:
+        # By session id: its Pi process's pid and the names that process holds open, as the last look gave them
+        self._looked: dict[str, tuple[str, tuple[str, ...]]] = {}
+        # By session id: the identity, device and inode, of the file of its directory that a Pi was seen not to
+        # hold while it held another: no record of the session's
+        self._dead: dict[str, tuple[int, int]] = {}
+        # By session id: the code of what `find` last chose for it, which the log has a line of at each change
+        self._said: dict[str, str] = {}
+
+    async def look(self, ctx: "Context", sessions: Sequence[Session]) -> None:
+        """Look at `sessions` (`look`), and keep what the look says of each of them: nothing, for a session
+        that it gave no reading of."""
+        found = await look(ctx, sessions)
+        for session in sessions:
+            if session.id in found:
+                self._looked[session.id] = found[session.id]
+            else:
+                self._looked.pop(session.id, None)
+
+    def find(self, roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_result] | Reading:
+        """The file of the session's record with its status as listed, or the `unknown` reading that says why
+        there is none: the choice of the module's docstring, by the last look."""
+        standard = pinative.newest_file(roots, session_id)
+        if isinstance(standard, Reading) and standard.cause not in ("no-directory", "no-file"):
+            return self._say(session_id, STANDARD, standard)  # a directory that proves nothing: as ever
+        own = None if isinstance(standard, Reading) else (standard[1].st_dev, standard[1].st_ino)
+        names = self._looked.get(session_id, ("", ()))[1]
+        held = [_listed(name) for name in names]
+        if any(one is None for one in held):
+            names, held = (), []  # a name that is no file to be found again: the look says nothing sure
+        if own is not None and any((one.st_dev, one.st_ino) == own for one in held):
+            self._dead.pop(session_id, None)
+            return self._say(session_id, STANDARD, standard)
+        if not names:
+            if own is not None and self._dead.get(session_id) == own:
+                return self._say(session_id, HELD + "unseen", unknown(HELD + "unseen"))
+            return self._say(session_id, STANDARD, standard)
+        if own is not None:
+            self._dead[session_id] = own
+        found = _taken(names[0], held[0]) if len(names) == 1 else unknown(HELD + "several")
+        return self._say(session_id, found.cause if isinstance(found, Reading) else ELSEWHERE, found)
+
+    def _say(self, session_id: str, code: str, found):
+        """`found`, noted by its `code`, with the log's line where that is another than the last of the session;
+        a session whose record has always been its directory's has no line."""
+        before = self._said.get(session_id)
+        if code != before and (code != STANDARD or before is not None):
+            log_event("pinative.held", session=session_id, code=code)
+        self._said[session_id] = code
+        return found
+
+    def source(self, session_id: str, found: object) -> tuple | None:
+        """Which process and which file `found`, the last choice of `find`'s for the session, is, where it is
+        the file that the session's Pi holds open and not its directory's: the process's pid, and the file's
+        device and inode. None for the directory's file and for no file."""
+        if self._said.get(session_id) != ELSEWHERE:
+            return None
+        return self._looked.get(session_id, ("",))[0], found[1].st_dev, found[1].st_ino
+
+    def forget(self, named: set[str]) -> None:
+        """Drop what is kept of every session that is not among `named`."""
+        for kept in (self._looked, self._dead, self._said):
+            for gone in kept.keys() - named:
+                del kept[gone]
