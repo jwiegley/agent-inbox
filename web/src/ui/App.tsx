@@ -616,8 +616,14 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // Only a screen the Inbox emptied under: one that stood while the Inbox still listed something. A screen he opened
   // when it was already empty, a row of Read, a chat or an item from the Fleet, a link's item, is his to keep (found
   // in a browser by polish-b, 2026-12-03: such a screen was replaced by the stream 1.5 s after he opened it).
+  // The mark is the item's route's, and passes from the screen in front to the one that takes its place there: the
+  // chat that Chat about this pushes over the last item comes to the front in the very drawing in which that item's
+  // row leaves, and, marked anew for itself, was never cleared (the lead's ruling of 2026-12-03, on John's "The item
+  // in the right should only ever correspond to an item in the inbox"). It begins unset only where no screen of an
+  // item's route was in front before: on every other route it is let go.
   const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });
-  if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };
+  if (route.value.name !== "item") stoodOverRows.current = { id: null, had: false };
+  else if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: stoodOverRows.current.had };
   if (frontId !== null && (streamListed ?? 0) > 0) stoodOverRows.current.had = true;
   useEffect(() => {
     if (session === null || onItsWay === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;

@@ -1212,8 +1212,13 @@ describe("the frame's place for the item (3.2)", () => {
     expect([shell.match(/INBOX_ZERO_CLEAR_MS/g)?.length, shell.match(/INBOX_ZERO_FORM_CLEAR_MS/g)?.length]).toEqual([3, 2]);
     // And only where the Inbox listed something while the item in front stood: a screen opened at an empty Inbox, from the Read list, the Fleet
     // or a link, is not taken from him (in the browser: aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared of e2e/item.spec.ts).
+    // The mark is the item's route's: it passes from the screen in front to the one that takes its place there, as to the chat that Chat about this
+    // pushes over the last item in the drawing in which that item's row leaves, and is let go on every other route. No browser case holds it: on the
+    // fixture fleet the session speaks in that chat within seconds of the held Chat, and the chat is a row of the Inbox again before the wait is over
+    // (read in Firefox, 2026-12-03: `Chat`, `Recorded`, then `Inbox 1` with the chat's row, the chat in the pane throughout).
     expect(shell).toContain("const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });\n"
-      + "  if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };\n"
+      + "  if (route.value.name !== \"item\") stoodOverRows.current = { id: null, had: false };\n"
+      + "  else if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: stoodOverRows.current.had };\n"
       + "  if (frontId !== null && (streamListed ?? 0) > 0) stoodOverRows.current.had = true;");
     // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
     // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
