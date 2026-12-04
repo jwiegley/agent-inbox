@@ -7,7 +7,8 @@ goes whole into `native.dedupe_key` beside the page's location and its kind, whi
 (the coordinator's ruling on Task 26). A question is a permission dialog the router could not verify, a menu it could
 not drive, or prose; the rest of what the scanner pages (an error, a stale steward STATUS, a key it withheld)
 asks John nothing and is a notice. A stall's page is given to no shaper here: it is no item (J92; the engine's
-`_register_pages`). `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
+`_register_pages`). Nor is the page of the director's notice that it could not verify a Pi session's goal draft
+(`local_only_page`; J148). `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
 `missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19). `stale_steward`
 names the steward of a stale STATUS page, whose conductor session the engine looks up for it.
 
@@ -37,6 +38,35 @@ from agent_inbox.vocab import ANSWER_IN_PANE
 # warning names a dangerous operation (`record_question_once` in monitor_sessions.py).
 UNVERIFIED = ("The complete command and live Yes/No controls could not be verified. "
               "Answer in the session locally.")
+
+# The director's fixed words for a Pi session's goal draft that it could not verify (its `monitor_sessions.py`: a
+# goal draft pending, and no question id): `<question>: local interaction required; the complete pending draft
+# and live controls could not be verified for Discord Q&A.` The web client knows the notice by the same words
+# (web/src/core/stream/model.ts, LOCAL_ONLY). They end the text: after them come, at the most, ` for ` and the
+# name of the place that could not carry the draft, forty characters at the most and no sentence's end among them,
+# and a full stop.
+LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified"
+_LOCAL_ONLY_END = re.compile(re.escape(" ".join(LOCAL_ONLY.split())) + r"(?: for [^.?!]{1,40})?\.?")
+
+
+def local_only(text: str | None) -> bool:
+    """Whether `text` is the director's notice of a goal draft that it could not verify (John's J148 of
+    2026-12-04): something asked, and then the director's fixed words to the text's end (LOCAL_ONLY), however the
+    white space within them runs. Such a text asks nothing that can be answered in the Inbox: the draft is
+    confirmed at the session's own terminal, and the notice says only that the director could not carry it. It is
+    known by these words and by nothing else, never by its item's source."""
+    if not text:
+        return False
+    said = " ".join(text.split())
+    found = said.rfind(": local interaction required;")
+    return found > 0 and _LOCAL_ONLY_END.fullmatch(said, found) is not None
+
+
+def local_only_page(page: Page) -> bool:
+    """Whether `page` is the scanner's page of that notice: a question whose text, as it is served, is one
+    (`local_only`)."""
+    return page.kind == "question" and local_only(_served(page.detail))
+
 
 MISSED_MENU_AFTER_S = 180  # §4.3 row 19: a menu this long open, with no item and no viewer, is one the scanner missed
 GATEWAY_TITLE = "agent-inbox"  # the asker of the gateway's own notices

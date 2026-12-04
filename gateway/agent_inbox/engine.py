@@ -113,8 +113,8 @@ from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_car
 from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, row_messages,
                                      shape_discussion_chat, shape_session_chat)
 from agent_inbox.shape.declared import overlay
-from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_message, recorded_session,
-                                     shape_missed_menu, shape_page, steward_of)
+from agent_inbox.shape.pages import (form_of, local_only_page, missed_menus, page_form, prose_message,
+                                     recorded_session, shape_missed_menu, shape_page, steward_of)
 from agent_inbox.shape.risk import assess
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
@@ -272,6 +272,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # Whether the pass last registered left a prose question unfolded for want of its host's first listing: the
         # pass is then read again at the next tick, changed or not (`_fold_prose`).
         self._pages_wait = False
+        # The keys of the last pass's pages that were the director's local-only notice (J148), each said in the log
+        # once while the passes go on paging it.
+        self._local_only: set[str] = set()
 
     async def run(self, stop: asyncio.Event) -> None:
         """A tick every 5 s until `stop` is set, each starting 5 s after the one before it started, or at once when that
@@ -1031,14 +1034,28 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         A stall, the scanner's `No meaningful pane progress for the policy threshold.`, is no page of the gateway's at
         all (John's ruling of 2026-12-01, J92): it makes no item, so it is in no stream, on no card and in no count,
         and the Fleet's word for its session is read from the pass itself (`fleet.stalled`; C3.8's row 6). A stall
-        item stored before that ruling leaves at the next tick, with no word to anyone (rule 6)."""
+        item stored before that ruling leaves at the next tick, with no word to anyone (rule 6).
+
+        Nor is the director's notice that it could not verify a Pi session's goal draft (John's J148 of
+        2026-12-04; `pages.local_only_page`, by the director's fixed words at the end of the page's text): the page
+        is passed over here, before anything is made of it, so it is no message of its session's chat, no `page:`
+        item and no row of the history, it is counted nowhere and nothing notifies of it. All that is kept is one
+        log line for each run of passes that page it, `page.local_only` with the page's id, an id of the scanner's
+        key and no word of the session's. A chat that an earlier gateway left standing on such a page leaves by
+        rule 11, as asking nothing (`currency.asks`)."""
         p = snap.state.pass_result
         clean = _clean_passes(self.ctx.db)
         self._pages_wait = False
         listed: set[tuple[str, str]] = set()  # the pass's pages of a named session, as session and key
+        local_only: set[str] = set()  # the keys of the pass's pages that are the director's local-only notice (J148)
         for page in p.pages:
             try:
                 if page.kind == "stall":  # J92: never an item
+                    continue
+                if local_only_page(page):  # J148: nor is the director's notice of a goal draft it could not verify
+                    local_only.add(page.key)
+                    if page.key not in self._local_only:
+                        log_event("page.local_only", item=page.item_id)
                     continue
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
                     continue
@@ -1078,6 +1095,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
         self._pages_listed(listed)
+        self._local_only = local_only  # said in the log once for each run of passes that page it
         paged = {"scan:" + page.item_id for page in p.pages}
         for key in [key for key in self._waiting_since if key.startswith("scan:") and key not in paged]:
             del self._waiting_since[key]  # a page that was never shown, and that the pass lists no more (J91)
