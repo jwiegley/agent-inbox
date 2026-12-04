@@ -131,6 +131,7 @@ def test_the_page_withdrawn_takes_the_chat_out_as_answered_at_the_terminal_and_t
     fleet.moved(0)                                                   # shaped again first: rule 3 still has its fold
     fleet.tick([YES_NO], new_pass=False)
     fleet.tick([])                                                   # a pass that reads the place and finds no question
+    fleet.tick([])                                                   # and the second in a row (rule 3)
     assert lifecycle(fleet.ctx) == ("resolved_elsewhere", None, "answered_in_pane")
     assert fold(fleet.ctx) == ("question", key)                      # as the withdrawal left it
     fleet.moved(1)
@@ -170,6 +171,7 @@ def test_the_fold_of_a_reply_that_the_scanner_paged_is_kept_too_and_rule_3_holds
     fleet.moved(0)
     fleet.tick([R.REPLY_PAGE], new_pass=False)
     assert fold(fleet.ctx) == ("question", key)                      # kept: the reply is the chat's newest still
+    fleet.tick([])
     fleet.tick([])
     assert lifecycle(fleet.ctx) == ("resolved_elsewhere", None, "answered_in_pane")
 

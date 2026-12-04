@@ -1514,7 +1514,11 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     The newest asking is the newest message stored for the key (`_askings`), else, for a key that the chat holds
     only in `native.dedupe_key`, the reply of the direct route that the page first matched (`_asks_again`), the
     chat's newest agent message. A chat put down with Done for now whose question never left stays put: each new
-    asking is stored at its own time, after which neither holds until the question leaves again."""
+    asking is stored at its own time, after which neither holds until the question leaves again. And a chat that
+    stands in the stream on this very page, open, its kind `question` and its key the page's, has no new asking in
+    it whatever pass was clean: rule 3 takes such a chat's question as gone only at the second clean pass in a row
+    (`Withdrawal._missed_again`), so a page that one pass missed and the next pages again is the asking that it
+    was, with no second message and no new time."""
     chat = get_item(db, f"chat:{session_id}")
     if chat is None or chat["chat"] is None:
         return False
@@ -1522,6 +1526,9 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     if (chat["state"], reason.get("code")) == ("resolved_elsewhere", "answered_in_pane"):
         if p.started_at > parse_ts(reason["at"]):
             return True
+    if (chat["state"] == "open" and chat["stream"] is not None and chat["native"].get("kind") == "question"
+            and chat["native"].get("dedupe_key") == page.key):
+        return False  # the chat stands on this asking still: rule 3 has not yet taken its question as gone
     askings = _askings(db, page.key)
     newest = askings[-1] if askings else chat["chat"]["last_agent_at"] and parse_ts(chat["chat"]["last_agent_at"])
     clean_at = clean.get(sanitize(page.where))

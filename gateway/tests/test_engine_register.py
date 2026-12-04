@@ -1817,7 +1817,8 @@ def prose_chat(fleet):
 def test_the_same_question_asked_again_after_it_was_answered_in_the_pane_comes_back(tmp_path):
     fleet = ProseFleet(tmp_path)
     fleet.tick([PROSE_PAGE])
-    fleet.tick([])  # a clean pass: answered at the desk
+    fleet.tick([])
+    fleet.tick([])  # the second clean pass in a row: answered at the desk
     closed = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     assert (closed["state"], closed["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
     fleet.tick([PROSE_PAGE])  # and asked again, word for word
@@ -1888,6 +1889,7 @@ def test_a_new_asking_is_at_its_own_time_whatever_page_was_once_stored_for_its_k
     put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=T0 - 600)),
              T0 - 600, fleet.ctx.tag_key)
     fleet.tick([PROSE_PAGE])
+    fleet.tick([])
     fleet.tick([])
     fleet.tick([PROSE_PAGE])
     newest, first = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
@@ -2042,8 +2044,10 @@ def test_a_folded_prose_question_is_counted_while_it_waits_and_once_it_was_answe
     fleet.tick([PROSE_PAGE])
     assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}  # one question, however many passes page it
     fleet.tick([])  # a clean pass, two minutes after the fold
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}  # one pass that pages nothing ends no wait
+    fleet.tick([])  # the second in a row, a minute on: the wait is counted to there
     assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["reason"]["code"] == "answered_in_pane"
-    assert prose_waits(fleet) == {"count": 1, "median_s": 120, "p90_s": 120, "waiting": 0}
+    assert prose_waits(fleet) == {"count": 1, "median_s": 180, "p90_s": 180, "waiting": 0}
 
 
 def test_a_prose_questions_wait_ends_at_johns_next_message_in_its_chat(tmp_path):
@@ -2060,11 +2064,13 @@ def test_a_prose_questions_wait_ends_at_johns_next_message_in_its_chat(tmp_path)
 def test_each_asking_of_a_question_asked_again_has_its_own_wait(tmp_path):
     fleet = ProseFleet(tmp_path)
     fleet.tick([PROSE_PAGE])
-    fleet.tick([])  # answered at the desk a minute on
-    fleet.tick([PROSE_PAGE])  # asked again: the chat is open once more, and its first asking's wait is still its own
-    assert prose_waits(fleet) == {"count": 1, "median_s": 60, "p90_s": 60, "waiting": 1}
     fleet.tick([])
-    assert prose_waits(fleet) == {"count": 2, "median_s": 60, "p90_s": 60, "waiting": 0}
+    fleet.tick([])  # answered at the desk: the second clean pass, two minutes on
+    fleet.tick([PROSE_PAGE])  # asked again: the chat is open once more, and its first asking's wait is still its own
+    assert prose_waits(fleet) == {"count": 1, "median_s": 120, "p90_s": 120, "waiting": 1}
+    fleet.tick([])
+    fleet.tick([])
+    assert prose_waits(fleet) == {"count": 2, "median_s": 120, "p90_s": 120, "waiting": 0}
 
 
 def test_a_question_that_the_sessions_next_question_overtakes_waits_no_longer(tmp_path):
@@ -2097,4 +2103,5 @@ def test_a_page_stored_before_the_fold_is_counted_once_as_its_chats_question(tmp
     assert get_item(fleet.ctx.db, page.item_id)["reason"]["code"] == "superseded"
     assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}
     fleet.tick([])
-    assert prose_waits(fleet) == {"count": 1, "median_s": 720, "p90_s": 720, "waiting": 0}  # from its first read
+    fleet.tick([])
+    assert prose_waits(fleet) == {"count": 1, "median_s": 780, "p90_s": 780, "waiting": 0}  # from its first read

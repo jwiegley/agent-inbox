@@ -113,6 +113,9 @@ class Withdrawal:
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
+        # By chat id, for rule 3: the key of the page that the chat stands on, when the pass last counted began, and
+        # how many clean passes in a row have paged no question at its place (`_missed_again`)
+        self._page_missed: dict[str, tuple[str | None, float, int]] = {}
         # By chat id, for rule 10: the chat's `since` and the request and the message of the first completed read of
         # its session made since that message (`currency.went_on`).
         self._chat_said: dict[str, tuple[str, str, str]] = {}
@@ -402,33 +405,60 @@ class Withdrawal:
         session is `sending` or `sent` (`send_in_flight`), since John's own answer may be what took the question
         away. A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
         after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
-        (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
+        (the ruling carried to Task 26, (d)). A card being sent is the executor's.
+
+        A chat leaves so only at the second such pass in a row (`_missed_again`; the coordinator's ruling of
+        2026-12-04): one pass that pages no question at a place is the scanner missing it once as well as John
+        answering it, and nothing but the pass says which. A pass that did not read the place cleanly, one begun
+        before the question and one read while a send is in flight neither count nor end the run; a pass that
+        pages a question at the place ends it. A card and a question's page leave at the first, as before."""
         if not snap.state_changed or snap.state is None or snap.state.pass_result is None:
             return []
         p = snap.state.pass_result
         served = _as_served(p)
         rows = None if snap.router_rows is None else {row.id: row for row in snap.router_rows}
         written = []
+        standing = set()  # the open chats that stand on a page: the others' runs are forgotten
         for item in open_items(self.ctx.db):
             try:
                 begun, location = _waiting_since(item, rows), item["native"]["location"]
-                if (item["state"] == "sending" or begun is None or location is None
-                        or not location_clean(served, location)):
+                if item["state"] == "sending" or begun is None or location is None:
+                    continue
+                if item["id"].startswith("chat:"):
+                    standing.add(item["id"])
+                if not location_clean(served, location):
                     continue
                 if location not in served.question_locations:
                     if p.started_at <= begun:
                         continue
                     if not item["id"].startswith("chat:"):
                         written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
-                    elif not send_in_flight(self.ctx.db, item["chat"]["session_id"]):
+                    elif not send_in_flight(self.ctx.db, item["chat"]["session_id"]) and self._missed_again(item, p):
                         written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None))
-                elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
+                    continue
+                self._page_missed.pop(item["id"], None)  # a question is paged there: no run of passes without one
+                if item["marks"]["rereading"] and p.started_at > _refused_at(item):
                     cleared = copy.deepcopy(item)
                     cleared["marks"]["rereading"] = False
                     written.append(self._store(cleared, item, snap.now))
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        for gone in self._page_missed.keys() - standing:
+            del self._page_missed[gone]
         return written
+
+    def _missed_again(self, chat: dict, p) -> bool:
+        """Whether the pass `p`, which read the place of `chat`'s page cleanly and paged no question there, is the
+        second such pass in a row for that page, by the page's key: each pass counts once, by when it began,
+        however often it is read. The run is kept in memory, by chat, with the key and the pass last counted; a
+        restart begins it again, which costs a page that was answered one pass more."""
+        key = chat["native"].get("dedupe_key")
+        kept = self._page_missed.get(chat["id"])
+        if kept is not None and kept[:2] == (key, p.started_at):
+            return kept[2] >= 2
+        run = kept[2] + 1 if kept is not None and kept[0] == key else 1
+        self._page_missed[chat["id"]] = (key, p.started_at, run)
+        return run >= 2
 
     # Rule 4 (§4.8, §12.4 B; C1.5, C8.5, C11.2).
 

@@ -1215,10 +1215,10 @@ def prose_snap(questions, timestamp, now, errors=()):
                        hosts={"hera": HostState(True, 0.0, now)},
                        state=StateView(int(now), parse_pass(raw, TZ), {}, {}), state_changed=True)
 
-def prose_chat_then(tmp_path, later, send=None, monkeypatch=None):
-    """A prose question's chat registered from a pass at T0, then a tick of `later`; with `send`, a send of the
-    gateway's to the session in that state first, one that this process still awaits while it is `sending`, so that no
-    cut-off settle takes it. The chat as it then stands."""
+def prose_chat_then(tmp_path, *later, send=None, monkeypatch=None):
+    """A prose question's chat registered from a pass at T0, then a tick of each of `later`, in their order; with
+    `send`, a send of the gateway's to the session in that state first, one that this process still awaits while it is
+    `sending`, so that no cut-off settle takes it. The chat as it then stands."""
     ctx = make_ctx(tmp_path)
     if send == "sending":
         attempt = conductor._Send(PROSE_SESSION, PROSE_CHAT, "message", None, None, None, None)
@@ -1231,20 +1231,29 @@ def prose_chat_then(tmp_path, later, send=None, monkeypatch=None):
             ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, created_at) "
                            "VALUES ('s-1', ?, ?, 'message', 'Append speed most.', ?, ?)",
                            (PROSE_SESSION, PROSE_CHAT, send, T0 + 1))
-    engine.sources = later
-    run(engine.tick())
+    for sources in later:
+        engine.sources = sources
+        run(engine.tick())
     return get_item(ctx.db, PROSE_CHAT)
 
+
+def clean_twice():
+    """Two passes, one after the other, that read local/dev-prose cleanly and page no question there: what rule 3
+    takes a chat's page as answered by (the second clean pass in a row)."""
+    return prose_snap([], "2026-11-07T14:21:00", T0 + 90), prose_snap([], "2026-11-07T14:22:00", T0 + 150)
+
+
 def test_a_prose_chat_leaves_as_answered_in_the_pane_on_a_clean_pass(tmp_path):
-    # pass 2 reads local/dev-prose cleanly with no question, no send in flight
-    chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90))
+    # passes 2 and 3 read local/dev-prose cleanly with no question, no send in flight: it leaves at the second
+    assert prose_chat_then(tmp_path, clean_twice()[0])["state"] == "open"
+    chat = prose_chat_then(tmp_path / "twice", *clean_twice())
     assert (chat["state"], chat["stream"]) == ("resolved_elsewhere", None)
     assert chat["reason"] == {"code": "answered_in_pane", "text": "Answered at the terminal", "at": ANY}
     assert chat["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
 
 @pytest.mark.parametrize("send", ["sending", "sent"])
 def test_a_prose_chat_stays_while_a_send_to_its_session_is_sent(tmp_path, monkeypatch, send):
-    chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90), send, monkeypatch)
+    chat = prose_chat_then(tmp_path, *clean_twice(), send=send, monkeypatch=monkeypatch)
     assert (chat["state"], chat["stream"]) == ("open", "rest")
 
 def test_a_send_replied_before_the_question_holds_no_prose_chat(tmp_path):
@@ -1252,7 +1261,7 @@ def test_a_send_replied_before_the_question_holds_no_prose_chat(tmp_path):
     # chat once the session has replied to John is the reply's own write into the chat, which ends rule 3's hold (the
     # test below). Renamed in fix round 1 of Task 6's review, which found that this test, as
     # test_a_prose_chat_leaves_once_its_sessions_send_is_replied, read as asserting the chat's close after the reply.
-    chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90), "replied")
+    chat = prose_chat_then(tmp_path, *clean_twice(), send="replied")
     assert chat["reason"]["code"] == "answered_in_pane"
 
 
@@ -1296,8 +1305,9 @@ def test_a_reply_that_asks_again_leaves_as_answered_in_the_pane_once_its_questio
     run(engine.tick())
     chat = get_item(ctx.db, PROSE_CHAT)
     assert (chat["state"], chat["native"]["kind"], chat["since"]) == ("open", "question", ts(T0 + 30))
-    engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # answered in the pane
-    run(engine.tick())
+    for at, now in (("2026-11-07T14:22:00", T0 + 150), ("2026-11-07T14:23:00", T0 + 210)):  # answered in the pane
+        engine.sources = prose_snap([], at, now)
+        run(engine.tick())
     assert get_item(ctx.db, PROSE_CHAT)["reason"] == {"code": "answered_in_pane", "text": "Answered at the terminal",
                                                       "at": ANY}
 
@@ -1315,8 +1325,9 @@ def test_a_new_question_that_repeats_an_answered_ask_is_a_new_message(tmp_path, 
     engine.sources = prose_snap([asked], "2026-11-07T14:21:00", T0 + 90)  # the reply, paged: still one message
     run(engine.tick())
     if pane_answer:
-        engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # John answers in the pane
-        run(engine.tick())
+        for at, now in (("2026-11-07T14:22:00", T0 + 150), ("2026-11-07T14:23:00", T0 + 210)):  # answered in the pane
+            engine.sources = prose_snap([], at, now)
+            run(engine.tick())
         assert get_item(ctx.db, PROSE_CHAT)["reason"]["code"] == "answered_in_pane"
     new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nWhat follows it?"}
     for at in ("2026-11-07T14:24:00", "2026-11-07T14:25:00"):  # paged twice: one message
@@ -1420,6 +1431,9 @@ def test_a_parked_chats_reply_to_another_op_paged_is_one_message_and_brings_it_b
 ])
 def test_a_prose_chat_stays_without_a_clean_pass_begun_after_it_that_finds_no_question(tmp_path, later):
     assert prose_chat_then(tmp_path, later)["state"] == "open"
+    # nor is such a pass the second of two: after one clean pass that found no question, it takes nothing either
+    first = prose_snap([], "2026-11-07T14:20:30", T0 + 60)
+    assert prose_chat_then(tmp_path / "second", first, later)["state"] == "open"
 
 
 # Task 8 of the dialog plan: rule 1 closes a Reply and a held Chat that the router recorded by their answer's path,
