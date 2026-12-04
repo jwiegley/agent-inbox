@@ -1460,11 +1460,18 @@ export const unreadSessions = "Sessions whose questions hera cannot read";
 
 // Why hera cannot read one such session's questions, in plain words, by the
 // cause she names: `no_record`, `host_unread`, and `unreadable`, whose words
-// a cause this build does not know reads as too.
+// a cause this build does not know reads as too. And `dialog_unread` (C8.23;
+// current-gateway's word of 2026-12-04): a Pi session whose record she DID
+// read, which shows a goal draft waiting, and whose dialog she has not been
+// able to read on its screen for a minute. No item is made of that draft,
+// so the line says where it is answered, in the words the page has for an
+// answer it cannot take ("answer at the terminal"); `unreadable`'s words
+// would say of it what is not so.
 export function unreadCause(cause: string): string {
   switch (cause) {
     case "no_record": return "hera finds no record of its conversation";
     case "host_unread": return "its host did not answer";
+    case "dialog_unread": return "its goal draft's dialog could not be read: answer at the terminal";
     default: return "its record could not be read";
   }
 }

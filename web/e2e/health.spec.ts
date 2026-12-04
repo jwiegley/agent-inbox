@@ -880,7 +880,7 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
   await openStream(page);
   await openHealth(page);
   const fleetAsked = (): number => seen.paths("GET").filter((path) => path === "/v1/fleet").length;
-  const UNLISTED = "0f0f0f0f-1790000000", LATER = "1e1e1e1e-1790000001", LONG = PROSE + " and the rest of a title that is far longer than any line of a row ".repeat(3).trimEnd();
+  const UNLISTED = "0f0f0f0f-1790000000", LATER = "1e1e1e1e-1790000001", DRAFTING = "2d2d2d2d-1790000002", LONG = PROSE + " and the rest of a title that is far longer than any line of a row ".repeat(3).trimEnd();
   const line = page.getByTestId("freshness"), sections = page.locator('[data-testid="health-section"]');
   const block = page.locator('[data-testid="health-section"][data-section="unread_sessions"]'), rows = block.getByTestId("health-row");
   const BUTTONS = '[data-testid="health"] button';
@@ -938,19 +938,27 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
       const fleet = objectOf(answer), sessions = fleet["sessions"];
       return { ...fleet, sessions: Array.isArray(sessions) ? sessions.map((one: unknown) => (objectOf(one)["id"] === prose.id ? { ...objectOf(one), title: LONG } : one)) : sessions };
     });
-    // Three that hera cannot read: dev-prose, whose host did not answer; the one with no record; and one whose cause
-    // this page does not know, with no time. The page was put away, so it holds no fleet: each is under its id.
+    // Four that hera cannot read: dev-prose, whose host did not answer; the one with no record; one whose cause this
+    // page does not know, with no time; and one whose record she read, whose goal draft's dialog she cannot read on its
+    // screen (C8.23's `dialog_unread`). The page was put away, so it holds no fleet: each is under its id.
     listed = (at) => [
       { session_id: prose.id, host: prose.host, cause: "host_unread", since: at },
       { session_id: UNLISTED, host: "hera", cause: "no_record", since: at },
       { session_id: LATER, host: "hera", cause: "a-cause-of-later", since: null },
+      { session_id: DRAFTING, host: "hera", cause: "dialog_unread", since: at },
     ];
     await syncedAnew();
-    await expect(rows).toHaveCount(3, { timeout: LIVE_WAIT_MS });
-    await expect(rows.getByTestId("health-label")).toHaveText([prose.id, UNLISTED, LATER]);
+    await expect(rows).toHaveCount(4, { timeout: LIVE_WAIT_MS });
+    await expect(rows.getByTestId("health-label")).toHaveText([prose.id, UNLISTED, LATER, DRAFTING]);
     await expect(rows.nth(0).getByTestId("health-value")).toHaveText(new RegExp("^" + prose.host + " \u00B7 its host did not answer \u00B7 since [0-9]{1,2}:[0-9]{2}$"));
     await expect(rows.nth(1).getByTestId("health-value")).toHaveText(/^hera \u00B7 hera finds no record of its conversation \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
     await expect(rows.nth(2).getByTestId("health-value")).toHaveText("hera \u00B7 its record could not be read");
+    // The draft's line says that it is the dialog that could not be read, never the record, and where the draft is answered; and it is whole on
+    // the screen, on as many lines as it needs, cut nowhere.
+    const drafting = rows.nth(3).getByTestId("health-value");
+    await expect(drafting).toHaveText(/^hera \u00B7 its goal draft's dialog could not be read: answer at the terminal \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
+    expect(await drafting.evaluate((value) => [value.scrollWidth <= value.clientWidth, getComputedStyle(value).textOverflow]), "the draft's line is not cut")
+      .toEqual([true, "clip"]);
     // Nothing in it takes a press; its coming moved no button of Health; and it counts nowhere.
     await expect(block.locator("button, a, input, [role='button']")).toHaveCount(0);
     const underIds = await standsAtRest(page, BUTTONS), rowsUnderIds = await rowsStand();
@@ -961,7 +969,7 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
     // one line its id had; every row is where it was and as tall, and no button moved.
     giveFleet();
     const name = rows.nth(0).getByTestId("health-label");
-    await expect(rows.getByTestId("health-label")).toHaveText([LONG, UNLISTED, LATER], { timeout: LIVE_WAIT_MS });
+    await expect(rows.getByTestId("health-label")).toHaveText([LONG, UNLISTED, LATER, DRAFTING], { timeout: LIVE_WAIT_MS });
     expect(await name.evaluate((label) => [label.scrollWidth > label.clientWidth, getComputedStyle(label).textOverflow, getComputedStyle(label).whiteSpace]),
       "the title is longer than its line, and is cut with an ellipsis on one line").toEqual([true, "ellipsis", "nowrap"]);
     const underTitles = await standsAtRest(page, BUTTONS);

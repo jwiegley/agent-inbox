@@ -80,7 +80,8 @@ export interface HostHealth {
 export interface UnreadSession {
   session_id: string;
   host: string;
-  // `no_record`, `host_unread` or `unreadable`, kept as sent: a cause this build does not know reads as `unreadable` where it is shown.
+  // `no_record`, `host_unread`, `unreadable` or, of a session whose record was read, `dialog_unread` (C8.23), kept as sent: a cause this build does
+  // not know reads as `unreadable` where it is shown.
   cause: string;
   // Since when, a timestamp of C0.3.
   since: string | null;

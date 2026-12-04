@@ -501,9 +501,29 @@ describe("the sessions whose questions hera cannot read", () => {
     expect([sessionTitle({ title: null }), sessionTitle({ title: "" }), sessionTitle(null)]).toEqual([null, null, null]);
   });
 
+  // C8.23's fourth cause, of a session whose record hera DID read: a goal draft waits there and its dialog cannot be read on the session's screen,
+  // so no item is made of it. Its row is one of the block's, in hera's order, under its title as any other.
+  it("sayOfAGoalDraftWhoseDialogCannotBeReadThatItIsAnsweredAtTheTerminal", () => {
+    const one = '"unread_sessions": [{"session_id": "0a1b2c3d-1794000000", "host": "hera", "cause": "dialog_unread", "since": "2026-11-07T22:19:00.000Z"}, '
+      + '{"session_id": "1f2a3b4c-1793950000", "host": "clio", "cause": "unreadable", "since": "2026-11-07T22:19:30.000Z"}]';
+    expect(section(shown(health(one)), "unread_sessions").rows).toEqual([
+      { key: "unread:hera:0a1b2c3d-1794000000", label: "ares-pipeline", value: "hera \u00B7 its goal draft's dialog could not be read: answer at the terminal \u00B7 since 14:19",
+        note: null },
+      { key: "unread:clio:1f2a3b4c-1793950000", label: "mail-dev", value: "clio \u00B7 its record could not be read \u00B7 since 14:19", note: null },
+    ]);
+  });
+
   it("sayEachCauseInPlainWords", () => {
     expect([L.unreadCause("no_record"), L.unreadCause("host_unread"), L.unreadCause("unreadable"), L.unreadCause("later"), L.unreadCause("")]).toEqual([
       "hera finds no record of its conversation", "its host did not answer", "its record could not be read", "its record could not be read", "its record could not be read"]);
+    // A goal draft whose dialog hera cannot read on the session's screen (C8.23): its record WAS read, so the line does not say that it was not, and
+    // says where the draft is answered, since no item is made of it.
+    expect(L.unreadCause("dialog_unread")).toBe("its goal draft's dialog could not be read: answer at the terminal");
+    expect([L.unreadSession("hera", "dialog_unread", "14:02"), L.unreadSession("hera", "dialog_unread", null)])
+      .toEqual(["hera \u00B7 its goal draft's dialog could not be read: answer at the terminal \u00B7 since 14:02",
+        "hera \u00B7 its goal draft's dialog could not be read: answer at the terminal"]);
+    // A cause that only begins or ends so is one this build does not know.
+    expect([L.unreadCause("dialog_unread_2"), L.unreadCause("Dialog_Unread")]).toEqual(["its record could not be read", "its record could not be read"]);
     expect([L.unreadSession("clio", "host_unread", "14:02"), L.unreadSession("clio", "host_unread", null)])
       .toEqual(["clio \u00B7 its host did not answer \u00B7 since 14:02", "clio \u00B7 its host did not answer"]);
   });
