@@ -95,9 +95,9 @@ import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
-import { forget, keepBoxes } from "../look/keptBox";
+import { forget, keepBoxes, scrolledBefore } from "../look/keptBox";
 import { menuKeys } from "../look/menuKeys";
-import { afterDrawing, beforeHisRowLeaves, letGoAsItScrolls } from "../look/extent";
+import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, letGoAsItScrolls } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
 import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
@@ -400,6 +400,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     return () => window.clearInterval(tick);
   }, [at, now]);
 
+  // A row keeps its box while its text is away or it reads otherwise than it stood (look/keptBox.ts): held before the
+  // list's own extent is settled and before the rows close up, since it says how tall a row is; and a scroller that the
+  // drawing brought back meanwhile is given the place it had, read here, in the drawing. These are the first of the
+  // screen's steps once a drawing is in the page: what the screen itself scrolls to, below, it scrolls to after them.
+  // A height is of one width of the list.
+  const boxes = useRef(new Map<string, number>());
+  const scrolledWas = useRef<number | null>(null);
+  scrolledWas.current = scrolledBefore(list.current);
+  useLayoutEffect(() => forget(boxes.current), [layout]);
+  useLayoutEffect(() => keepBoxes(list.current, boxes.current, scrolledWas.current));
+
   // The row a link brought the page to (the addendum, section 6), once its
   // item's row is among those shown: the group that holds it is opened first,
   // which draws the screen again; then the row is scrolled to the centre,
@@ -682,11 +693,6 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
   const keeping = useRef(false);
   keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
-  // A Positron row keeps its box while its text is away (look/keptBox.ts): held before the list's own extent is
-  // settled and before the rows close up, since it says how tall a row is. A height is of one width of the list.
-  const boxes = useRef(new Map<string, number>());
-  useLayoutEffect(() => forget(boxes.current), [layout]);
-  useLayoutEffect(() => keepBoxes(list.current, boxes.current));
   useLayoutEffect(() => afterDrawing(list.current, keeping.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
   useEffect(() => letGoAsItScrolls(() => list.current), []);
@@ -709,6 +715,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     nowMs: now(), timeZone, fullSwipe, settled: reach === "live" || reach === "backoff" || reach === "unpaired", ready: (item) => !session.rowTextComing(item),
     stored: (id) => session.stored(id),
   });
+  // And the list keeps its extent where this drawing takes out rows of what was by itself, at the list's end (stable.ts, `trailed`; look/extent.ts):
+  // the page still holds them here, and the scroller is not brought back by their going.
+  if (beforeRowsOfWhatWasLeave(list.current, screen.sections.reduce((count, one) => count + one.rows.filter((row) => row.type === "was").length, 0))) keeping.current = true;
   // The rows' writes are told of the drawing in the drawing itself: the item
   // each row is drawn from, which a press is then made on, and, for the
   // list's stillness, which place each row stands at and which version it

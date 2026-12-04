@@ -28,9 +28,11 @@
 // more than the scroller needs where it stands. As he scrolls up, the room
 // ends at the foot of what is shown, so that what is let go was not seen; a
 // row that comes, or comes back at his Undo, takes the room's place, and
-// with an Undo every row stands exactly where it stood. A row the gateway
-// takes, a filter, Refresh and a list opened anew hold nothing: the list is
-// then as short as its rows, as before.
+// with an Undo every row stands exactly where it stood. A filter, Refresh
+// and a list opened anew hold nothing: the list is then as short as its
+// rows, as before. A row the gateway takes stands as a row of what was
+// (stable.ts), and where such rows go by themselves, at the list's end, the
+// list keeps its extent as for a row of his (beforeRowsOfWhatWasLeave).
 //
 // Nothing is drawn in the room. Its height is one custom property, which
 // the one module that may write a style writes on the room itself
@@ -91,6 +93,23 @@ export function beforeHisRowLeaves(list: Element | null, leaves: (id: string) =>
   const parts = partsOf(list);
   if (list === null || parts === null) return false;
   if (![...list.querySelectorAll("li[data-item]")].some((row) => leaves(row.getAttribute("data-item") ?? ""))) return false;
+  if (!(parts.scroller.scrollTop > 0)) return false;
+  hold(parts.room, parts.scroller.scrollHeight);
+  return parts.scroller.scrollHeight > 0;
+}
+
+// The same hold for the rows of what was that a drawing takes out by itself: the run of them at the list's end
+// (core/stream/stable.ts, `trailed`), which go because nothing that can be pressed stands after them. Their going
+// moves no row after them; but a list scrolled near its end is shorter without them than where its scroller stands,
+// and the scroller brought back moves every row before them (read in webkit-phone, 2026-12-03: two rows of what was
+// gone four seconds after his answer, and every row over them 71 px lower). Called in the drawing, while the page
+// still holds the list as it was last drawn, with `stay`, how many rows of what was the drawing will show: where the
+// page holds more, and the list is scrolled, the room is made as tall as all the scroller holds, and true is given
+// back for afterDrawing, which settles it as for a row of his.
+export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number): boolean {
+  const parts = partsOf(list);
+  if (list === null || parts === null) return false;
+  if (list.querySelectorAll("li[data-was]").length <= stay) return false;
   if (!(parts.scroller.scrollTop > 0)) return false;
   hold(parts.room, parts.scroller.scrollHeight);
   return parts.scroller.scrollHeight > 0;

@@ -6,7 +6,7 @@
 // that left moves, that the rows under it slide, and that an Undo puts
 // every row back, are read in a browser (e2e/stable.spec.ts).
 import { describe, expect, it } from "vitest";
-import { afterDrawing, beforeHisRowLeaves, heldAfter, letGoAsItScrolls, roomFor, SLACK_PX } from "../../src/ui/look/extent";
+import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, heldAfter, letGoAsItScrolls, roomFor, SLACK_PX } from "../../src/ui/look/extent";
 import { readText } from "../support/node";
 
 // A list in its scroller, as the module sees the two: the rows of the list by their items and heights, over `above` pixels of what stands over them; the
@@ -72,7 +72,9 @@ class ListStandIn {
     const room = this.#room;
     const list = {
       querySelector: (selector: string): unknown => (selector === ":scope > .stream-held" ? room : null),
-      querySelectorAll: (selector: string): unknown[] => (selector === "li[data-item]" ? page.rows.map(([id]) => ({ getAttribute: (name: string) => (name === "data-item" ? id : null) })) : []),
+      // A row whose name begins `was ` is a row of what was, and no item's.
+      querySelectorAll: (selector: string): unknown[] => (selector === "li[data-item]" ? page.rows.filter(([id]) => !id.startsWith("was ")).map(([id]) => ({ getAttribute: (name: string) => (name === "data-item" ? id : null) }))
+        : selector === "li[data-was]" ? page.rows.filter(([id]) => id.startsWith("was ")) : []),
       closest: (selector: string): unknown => (selector === ".scroll" ? scroller : null),
     };
     // A stand-in for the three members of a list that the module reads.
@@ -209,6 +211,33 @@ describe("the list keeps its extent", () => {
     without(both, "chat");
     afterDrawing(both.list, false);
     expect([both.held, both.scrolled]).toEqual([178, 0]);
+  });
+
+  // The rows of what was that go by themselves at the list's end (stable.ts, `trailed`): no press of his takes them, and a list scrolled near its end
+  // is shorter without them than where its scroller stands. The list keeps its extent for them as for a row of his.
+  it("aListKeepsItsExtentWhenRowsOfWhatWasGoByThemselvesAtItsEnd", () => {
+    const made = (): ListStandIn => {
+      const page = new ListStandIn({ above: 74, shown: 631, rows: [["steward", 185], ["poll", 156], ["was menu", 177], ["was chat", 143]] });
+      page.scrollTo(104);
+      return page;
+    };
+    // What a browser does with nothing held: the scroller is brought back as the two go.
+    const bare = made();
+    bare.rows = bare.rows.slice(0, 2);
+    expect(bare.scrolled).toBe(0);
+    // Held: the drawing will show none of the two that the page holds.
+    const page = made();
+    expect(beforeRowsOfWhatWasLeave(page.list, 0)).toBe(true);
+    page.rows = page.rows.slice(0, 2);
+    afterDrawing(page.list, true);
+    expect([page.scrolled, page.held]).toEqual([104, 320 + SLACK_PX]);
+    // A drawing that shows as many as the page holds, or more, takes none out: nothing is held. Nor in a list at its top.
+    const still = made();
+    expect([beforeRowsOfWhatWasLeave(still.list, 2), beforeRowsOfWhatWasLeave(still.list, 3), still.written]).toEqual([false, false, []]);
+    const top = made();
+    top.scrollTo(0);
+    expect(beforeRowsOfWhatWasLeave(top.list, 0)).toBe(false);
+    expect(beforeRowsOfWhatWasLeave(null, 0)).toBe(false);
   });
 
   it("aListWithNoRoomOrNoScrollerHoldsNothing", () => {
