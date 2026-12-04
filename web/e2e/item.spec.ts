@@ -198,6 +198,9 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
   await expect(page.getByTestId("panel-default")).toHaveText("No deadline. The session waits.");
   await expect(options.first()).toHaveAttribute("data-recommended", "true");
+  // The item's whole copy, which brings its context, is read once its screen stands: the order below is read when the capture's label has come.
+  // Without this wait the order was read before it, on a machine that was quick to draw and slow to read (webkit-phone, 2026-12-03, three runs of three).
+  await expect(page.getByTestId("item-capture-toggle")).toBeVisible({ timeout: ROW_WAIT_MS });
   // The order of the screen (John's words of 2026-12-03; J121: "I want the buttons to be at the very top with the description and clarification below", and
   // J124: "I want the order to be: Title, Metadata, Buttons, Description"): right under the bar the question and then the header's lines, in a part of their
   // own; under it the panel with the answers; and under the panel what scrolls. The answers come after the title and before the description in the
