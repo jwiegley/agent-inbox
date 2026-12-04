@@ -16,15 +16,31 @@
 //
 // Settings draws one select, and WebKit reports each select it draws
 // (support/appPage.ts, takeSettingsReports): every test counts its drawings
-// of Settings and takes exactly those reports. Nothing is typed into any
-// pane, and nothing of the fleet is changed: no question of the fixture
-// fleet's is one that Auto-approve takes, since each is a router's card and
-// none a session's own call (gateway/README.md, "In development").
+// of Settings and takes exactly those reports.
+//
+// And what the setting does, on the one session of the fixture fleet whose
+// own call the development gateway reads itself, dev-approve (`ownCall` of
+// support/fleet.ts; every other question of the fleet's is a router's card,
+// which Auto-approve never takes). With the setting off its question is a
+// row with its two answers, and his own Approve goes as any answer. With it
+// on, the next such question is approved by hera within one pass of hers:
+// it is never a row, in any drawing of the list from before the question is
+// asked until after it is approved, the title's number never counts it, and
+// Read lists it under her line, `Auto-approved 1 \u00B7 HH:MM`, in none of his
+// day's numbers. A question the risk vocabulary classes protected is a row
+// as before, and is never approved. And unticked, the next plain question
+// is a row again. Each of the four ends the session and leaves the setting
+// off, whatever became of it. What is typed into dev-approve's pane: his
+// own Approve of the first, by hera; her approvals of the second and of the
+// fourth's first question; and a Reject at the terminal, by the test as John
+// there, of the third's question and the fourth's second, so that neither
+// stands for the tests that follow.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, pairIn, takeLines, test } from "./fixtures";
-import { openSettings, takeSettingsReports } from "./support/appPage";
+import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
+import { openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, live, member, openStream, takeCutLines, watch, WRITE_ID } from "./support/page";
+import { goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, takeCutLines, watch, WRITE_ID } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The block's own words (src/core/lines.ts).
@@ -210,4 +226,207 @@ test("withHeraOutOfReachTheBoxSaysWhyAndTakesNoPress", async ({ fresh, guard, br
   // The browser's own lines for the calls that were cut while she was out of reach.
   takeCutLines(guard);
   await takeSettingsReports(guard, browserName, 1);
+});
+
+// dev-approve's own call, in its two forms, and what its pane says once the call is answered Approve (the fleet's panes.py).
+const OWN = "dev-approve";
+const PLAN = "Shall I go on with the fixture plan as written?", BUILD = "Shall I deploy the fixture build as written?";
+const APPROVED = "Approved: going on with the plan as written.", REJECTED = "Rejected: nothing was changed.";
+// How long hera is given to read the call and say so: she reads it within about 10 s and a tick (16 to 25 s, as measured).
+const OWN_WAIT_MS = 60_000;
+// How long a question that is his to answer is watched for an answer nobody gave: longer than hera took to approve one.
+const STAYS_MS = 20_000;
+// How long the list is watched on after hera's approval is in the pane, for her word of it to reach the page.
+const AFTER_MS = 6_000;
+// A test of the own call waits for hera's reading, and for the session's end to be heard by the next.
+const OWN_TEST_MS = 300_000;
+
+// The rows of the list that are dev-approve's items.
+function ownRows(page: Page): Locator {
+  return page.locator('[data-testid="row"][data-item]').filter({ has: page.getByTestId("row-title").and(page.getByText(OWN, { exact: true })) });
+}
+// The answers a row offers, by their words, in order.
+const answersOf = (row: Locator): Locator => row.locator('[data-testid="row-action"][data-action^="answer:"]');
+
+// A device of the test's own, paired in `fresh`, at the stream, live, whose list holds no row of dev-approve's: one
+// that a test before left open is gone once hera has heard that its session ended.
+async function atTheStream(fresh: BrowserContext): Promise<Page> {
+  const { page } = await pairIn(fresh, uniqueName("auto"));
+  await openStream(page);
+  await expect(ownRows(page), "no question of dev-approve's stands from before").toHaveCount(0, { timeout: OWN_WAIT_MS });
+  return page;
+}
+
+// The setting ticked, or unticked, in Settings, as hera then has it; and the stream again.
+async function setTo(page: Page, on: boolean): Promise<void> {
+  await openSettings(page);
+  await live(page);
+  await expect(box(page)).toBeEnabled();
+  if (await box(page).isChecked() !== on) await box(page).click();
+  await (on ? expect(box(page)).toBeChecked() : expect(box(page)).not.toBeChecked());
+  await expect(box(page)).toBeEnabled();
+  await toTheStream(page);
+}
+
+// A question of dev-approve's that stands is answered Reject at its terminal, as John would there, and its row goes:
+// a session ended over an open call leaves its item standing for the tests that follow, since hera lets go of it only
+// in her own time.
+async function rejectedInThePane(page: Page): Promise<void> {
+  paneKeys(OWN, ["Down", "Enter"]);
+  await expect.poll(() => paneText(OWN), "the pane takes Reject").toContain(REJECTED);
+  await expect(ownRows(page), "the row of a question answered at its terminal goes").toHaveCount(0, { timeout: OWN_WAIT_MS });
+}
+
+// The session ended and the setting off, whatever became of the test: what each of the own call's tests leaves.
+async function ended(page: Page): Promise<void> {
+  endOwnCall();
+  await openSettings(page);
+  await leftOff(page);
+}
+
+// The name, on a page's window, of what a watch of the list saw.
+const WATCHED = "inboxE2eOwnRows";
+interface Seen { rows: string[]; titles: string[] }
+
+// In the page: from now on every drawing of the document is read, and each row of the list whose title is `title`,
+// an item's or a row of what was, is kept by its item, with each title the document had.
+function watchInPage(asked: { name: string; title: string }): void {
+  const seen: Seen = { rows: [], titles: [] };
+  Reflect.set(window, asked.name, seen);
+  const look = (): void => {
+    for (const row of document.querySelectorAll('[data-testid="row"]')) {
+      if (row.querySelector('[data-testid="row-title"]')?.textContent !== asked.title) continue;
+      const item = row.getAttribute("data-item") ?? "a row of what was";
+      if (!seen.rows.includes(item)) seen.rows.push(item);
+    }
+    if (!seen.titles.includes(document.title)) seen.titles.push(document.title);
+  };
+  look();
+  new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+}
+
+// The list of `page` watched from now on, in every drawing, for a row of dev-approve's; what it saw, when asked.
+async function watchOwnRows(page: Page): Promise<() => Promise<Seen>> {
+  await page.evaluate(watchInPage, { name: WATCHED, title: OWN });
+  return () => page.evaluate((name) => Reflect.get(window, name) as Seen, WATCHED);
+}
+
+// The number the page's title counts: `Inbox (3)` is 3, and `Inbox` none.
+function counted(title: string): number {
+  const found = /^Inbox(?: \((\d+)\))?$/.exec(title);
+  if (found === null) throw new Error("the page's title is not the Inbox's: " + title);
+  return found[1] === undefined ? 0 : Number(found[1]);
+}
+
+// His day's numbers as Read's line gives them, on Read once it holds the day whole, which is when it draws the line:
+// what he handled, answered himself, what was answered elsewhere, and what he read.
+async function dayNumbers(page: Page): Promise<number[]> {
+  const today = page.getByTestId("history-today");
+  await expect(today, "Read's line of the day").toHaveCount(1, { timeout: LIVE_WAIT_MS });
+  return ((await today.textContent())?.match(/\d+/g) ?? []).map(Number);
+}
+
+test("withTheSettingOffASessionsOwnQuestionIsARowWithItsTwoAnswersAndHisApproveGoes", async ({ fresh }) => {
+  test.setTimeout(OWN_TEST_MS);
+  const page = await atTheStream(fresh);
+  try {
+    const before = counted(await page.title());
+    ownCall();
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: OWN_WAIT_MS });
+    await expect(row.getByTestId("row-line")).toHaveText(PLAN);
+    await expect(answersOf(row)).toHaveText(["Approve", "Reject"]);
+    await expect.poll(async () => counted(await page.title()), "the title counts it").toBe(before + 1);
+    // Nobody answers it for him: it stands, and the pane's dialog with it, for longer than hera takes to approve one.
+    await page.waitForTimeout(STAYS_MS);
+    await expect(row).toHaveCount(1);
+    expect(paneText(OWN), "the pane of a question nobody has answered").not.toContain(APPROVED);
+    // His own Approve, on the row: an answer as any other, typed into the pane by hera.
+    await rowButton(row, "answer:1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered Approve \u00B7 " + OWN);
+    await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+    await expect.poll(() => paneText(OWN), "the pane takes his Approve").toContain(APPROVED);
+  } finally {
+    endOwnCall();
+  }
+});
+
+test("withTheSettingOnTheNextSuchQuestionIsNeverARowAndIsListedUnderReadInNoneOfHisNumbers", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(OWN_TEST_MS);
+  const page = await atTheStream(fresh);
+  try {
+    await openHistory(page);
+    const numbers = await dayNumbers(page);
+    await setTo(page, true);
+    const before = counted(await page.title());
+    // The list is watched from before the question is asked until after hera has approved it, in every drawing.
+    const seen = await watchOwnRows(page);
+    ownCall();
+    await expect.poll(() => paneText(OWN), { message: "hera approves it in the pane, by herself", timeout: OWN_WAIT_MS }).toContain(APPROVED);
+    await page.waitForTimeout(AFTER_MS);
+    const saw = await seen();
+    expect(saw.rows, "the rows of dev-approve's that the list drew at any time").toEqual([]);
+    expect(Math.max(...saw.titles.map(counted)), "the most the title counted through it, of " + JSON.stringify(saw.titles)).toBeLessThanOrEqual(before);
+    await expect(ownRows(page)).toHaveCount(0);
+
+    // Read lists it, under hera's own line; and his day's numbers are what they were.
+    await openHistory(page);
+    const listed = page.getByTestId("history-row").filter({ has: page.getByTestId("history-row-title").and(page.getByText(OWN, { exact: true })) }).first();
+    await expect(listed.getByTestId("history-reason")).toHaveText(/^Auto-approved 1 \u00B7 \d{2}:\d{2}$/, { timeout: FRAME_WAIT_MS });
+    expect(await dayNumbers(page), "his day's numbers, with an approval of hera's in the day").toEqual(numbers);
+  } finally {
+    await ended(page);
+  }
+  await takeSettingsReports(guard, browserName, 2);
+});
+
+test("aProtectedQuestionIsARowAsBeforeAndIsNeverApproved", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(OWN_TEST_MS);
+  const page = await atTheStream(fresh);
+  try {
+    await setTo(page, true);
+    const before = counted(await page.title());
+    ownCall({ protected: true });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and leaves it to him").toHaveCount(1, { timeout: OWN_WAIT_MS });
+    await expect(row.getByTestId("row-line")).toHaveText(BUILD);
+    await expect(row.getByTestId("row-bang"), "the row's mark of a protected question").toHaveCount(1);
+    await expect(answersOf(row)).toHaveText(["Approve", "Reject"]);
+    await expect.poll(async () => counted(await page.title()), "the title counts it").toBe(before + 1);
+    // It stands for longer than hera takes to approve a plain one, and the pane's dialog with it.
+    await page.waitForTimeout(STAYS_MS);
+    await expect(row).toHaveCount(1);
+    expect(paneText(OWN), "the pane of a question that is his alone").not.toContain("Approved:");
+    expect(paneText(OWN)).toContain(BUILD);
+    await rejectedInThePane(page);
+  } finally {
+    await ended(page);
+  }
+  await takeSettingsReports(guard, browserName, 2);
+});
+
+test("untickedTheNextSuchQuestionIsARowAgain", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(OWN_TEST_MS);
+  const page = await atTheStream(fresh);
+  try {
+    // Ticked: hera approves the first, and it is no row.
+    await setTo(page, true);
+    ownCall();
+    await expect.poll(() => paneText(OWN), { message: "hera approves the first in the pane", timeout: OWN_WAIT_MS }).toContain(APPROVED);
+    await expect(ownRows(page)).toHaveCount(0);
+    // Unticked: the next is his, a row with its two answers, and nobody answers it.
+    await setTo(page, false);
+    ownCall();
+    const row = ownRows(page);
+    await expect(row, "hera reads the second call, and its item is a row").toHaveCount(1, { timeout: OWN_WAIT_MS });
+    await expect(row.getByTestId("row-line")).toHaveText(PLAN);
+    await expect(answersOf(row)).toHaveText(["Approve", "Reject"]);
+    await page.waitForTimeout(STAYS_MS);
+    await expect(row).toHaveCount(1);
+    expect(paneText(OWN), "the pane of the second question").toContain(PLAN);
+    await rejectedInThePane(page);
+  } finally {
+    await ended(page);
+  }
+  await takeSettingsReports(guard, browserName, 3);
 });
