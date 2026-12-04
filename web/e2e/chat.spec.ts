@@ -69,7 +69,7 @@ import {
   typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openItem, question,
+  ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
   RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -624,7 +624,11 @@ test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard },
 
 test("aStewardsControlAsksWithItsEffect", async ({ fresh, guard }) => {
   const { page, seen } = await ownDevice(fresh, 0);
-  await open(page, rowOf(page, STEWARD_QUESTION));
+  // The steward's question is no row of the Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward messages
+  // altogether"): it is opened by the link to its tag, as a notification's link and the steward's own screen in the Fleet open it.
+  await expect(page.getByTestId("stream")).not.toHaveAttribute("data-gathering", "true", { timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, STEWARD_QUESTION)).toHaveCount(0);
+  await openByLink(page, STEWARD_QUESTION);
   await chatFromTheMenu(page);
   const typed = typedIn(STEWARD_PANE);
   const confirm = page.getByTestId("confirm"), composer = page.getByTestId("composer");
