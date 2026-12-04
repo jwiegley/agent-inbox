@@ -1275,3 +1275,97 @@ def test_heras_sessions_and_state_are_keyed_by_hera_whatever_the_gateway_is_name
     assert cat.status_of_source() == "ok"
     run(cat.refresh_remotes())  # a round of the remotes keeps hera's own state
     assert "hera" in cat.hosts() and "athena" not in cat.hosts()
+
+
+# A session back after a run of listings that lacked it (C1.8's rule 9; CC-126): the count that says what rule 9's
+# two minutes keep out. One line for each, by ids alone.
+
+def backs(caplog):
+    events = [json.loads(record.getMessage()) for record in caplog.records]
+    return [{k: v for k, v in e.items() if k != "at"} for e in events if e["event"] == "catalog.session_back"]
+
+
+def test_a_session_back_after_listings_that_lacked_it_is_logged_by_its_id_the_runs_length_and_its_seconds(tmp_path,
+                                                                                                         caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    lost = ROWS[0]["id"]
+
+    def listed(rows, seconds=10):
+        clock.advance(seconds)
+        replies[("list",)] = rows
+        run(cat.refresh_local())
+    run(cat.refresh_local())
+    listed(ROWS)                                                         # listed throughout: nothing to say
+    listed(ROWS[1:])                                                     # the first listing that lacks it
+    run(cat.refresh_remotes())                                           # the remotes' round leaves hera's run alone
+    listed(FAILED)                                                       # one not got neither counts nor ends the run
+    listed(ROWS[1:])
+    assert backs(caplog) == []
+    listed(ROWS)
+    assert backs(caplog) == [{"event": "catalog.session_back", "session": lost, "host": "hera", "listings": 2,
+                              "seconds": 30}]
+    listed(ROWS[1:])                                                     # and each run is its own
+    listed(ROWS)
+    assert backs(caplog)[1:] == [{"event": "catalog.session_back", "session": lost, "host": "hera", "listings": 1,
+                                  "seconds": 10}]
+    listed(ROWS)
+    assert len(backs(caplog)) == 2
+    assert "title" not in json.dumps(backs(caplog)) and ROWS[0]["title"] not in json.dumps(backs(caplog))
+
+
+def test_a_remotes_session_back_is_logged_under_its_own_host_and_a_session_first_seen_is_none(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+
+    def listed(rows, seconds=60):
+        clock.advance(seconds)
+        replies[("remote", "sessions", "clio")] = rows if isinstance(rows, RunResult) else {"sessions": rows,
+                                                                                            "errors": []}
+        run(cat.refresh_remotes())
+    run(cat.refresh_remotes())
+    listed([])                                                           # short but clean
+    run(cat.refresh_local())                                             # hera's round, whose listing holds that id,
+    assert backs(caplog) == []                                           # neither counts for clio nor is its return
+    listed(TIMED_OUT)
+    listed([ROWS[2], ROWS[0]])                                           # ROWS[0] was never clio's: it is new there
+    assert backs(caplog) == [{"event": "catalog.session_back", "session": ROWS[2]["id"], "host": "clio",
+                              "listings": 1, "seconds": 120}]
+    run(cat.refresh_local())                                             # hera's round says nothing of a remote's
+    assert len(backs(caplog)) == 1
+    listed([])
+    replies[("remote", "list")] = [{"name": "andoria-08"}]               # a remote named no more is watched no more
+    run(cat.refresh_remotes())
+    replies[("remote", "list")] = [{"name": "andoria-08"}, {"name": "clio"}]
+    listed([ROWS[2]])
+    assert len(backs(caplog)) == 1
+
+
+def test_a_session_gone_an_hour_is_watched_for_no_more_and_the_watched_are_bounded(tmp_path, caplog, monkeypatch):
+    from agent_inbox.readers import catalog
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+
+    def listed(rows, seconds=10):
+        clock.advance(seconds)
+        replies[("list",)] = rows
+        run(cat.refresh_local())
+    run(cat.refresh_local())
+    listed(ROWS[1:])
+    listed(ROWS[1:], catalog.BACK_WITHIN_S)
+    listed(ROWS[1:])                                                     # past the hour at this listing: forgotten
+    listed(ROWS)
+    assert backs(caplog) == []
+    listed(ROWS[1:])
+    listed(ROWS[1:], catalog.BACK_WITHIN_S - 10)                         # within it still
+    listed(ROWS)
+    assert [(one["listings"], one["seconds"]) for one in backs(caplog)] == [(2, 3600)]
+    assert catalog.BACK_WITHIN_S == 3600.0
+    monkeypatch.setattr(catalog, "MISSED_MOST", 1)
+    listed(ROWS[1:])                                                     # ROWS[0] is missed,
+    listed(ROWS[2:])                                                     # then ROWS[1]: the older is dropped
+    listed(ROWS)
+    assert [one["session"] for one in backs(caplog)[1:]] == [ROWS[1]["id"]]
