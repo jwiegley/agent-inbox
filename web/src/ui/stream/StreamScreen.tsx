@@ -383,7 +383,13 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     for (const row of root.querySelectorAll<HTMLElement>("li[data-was-key]")) {
       if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute("data-was-key") ?? "");
     }
-    if (keys.length > 0 && stable.sweep(keys)) refreshed.value += 1;
+    // The list's stillness is told that the drawing asked for is this sweep: a row that keeps its place in it has not
+    // moved, and keeps its time, so that a press on the row the pointer rests on is not lost to the sweep his own
+    // move began (stream/stillness.ts, `swept`).
+    if (keys.length > 0 && stable.sweep(keys)) {
+      writes.still.swept();
+      refreshed.value += 1;
+    }
   };
   const sweeping = useRef(sweep);
   sweeping.current = sweep;

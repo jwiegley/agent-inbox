@@ -1603,8 +1603,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const aim = useRef<{ y: number | null; touch: boolean; timer: ReturnType<typeof setTimeout> | null }>({ y: null, touch: false, timer: null });");
     expect(text).toContain("    if (root === null || fingers.current.any) return;\n    const y = aim.current.y;\n    if (y === null && !aim.current.touch && root.matches(\":hover\")) return;\n");
     expect(text).toContain("    for (const row of root.querySelectorAll<HTMLElement>(\"li[data-was-key]\")) {\n"
-      + "      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute(\"data-was-key\") ?? \"\");\n    }\n"
-      + "    if (keys.length > 0 && stable.sweep(keys)) refreshed.value += 1;");
+      + "      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute(\"data-was-key\") ?? \"\");\n    }\n");
+    // The drawing the sweep asks for is said to the list's stillness first: a row that keeps its place in it has not moved and keeps its time, so that
+    // a press on the row the pointer rests on is not lost to the sweep that his own move onto it began (stream/stillness.ts, `swept`).
+    expect(text).toContain("    if (keys.length > 0 && stable.sweep(keys)) {\n      writes.still.swept();\n      refreshed.value += 1;\n    }");
     // It is asked after every drawing; when a pointer is lifted, in a turn of its own; when a mouse leaves the list; when a finger has been away
     // for AIM_MS, has scrolled the list, or the page is hidden.
     expect(text).toContain("const AIM_MS = 3_000;");

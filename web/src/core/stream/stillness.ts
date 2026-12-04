@@ -135,6 +135,21 @@
 // Send of its last answer, and the rows stand where that Send was pressed.
 // The hold then runs from the close, the rows being drawn already.
 //
+// And the rows of what was leave by themselves (the screen's sweep; John's
+// word of 2026-12-04, that the list keeps itself with no Refresh). Where a
+// pointer rests on the list the screen lets go only of those wholly under
+// it, so the row the pointer is on, and every row above the first that
+// went, stands where it stood: the list keeps its extent meanwhile
+// (ui/look/extent.ts), so not even a list scrolled to its end lets them
+// down. Held like every row that stays when a row leaves, such a row took
+// no press for its settle time: a mouse that moved onto a row and pressed
+// at once let go of a row under it by that move, and the press, on a
+// button that had not moved, answered nothing and said nothing (the
+// browser run of 2026-12-04). The screen says that the drawing it asks for
+// is such a sweep (swept), and in it a row that keeps its place keeps its
+// time and the pointer's move over it; the rows that came up are held as
+// ever, by another hand.
+//
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
 import { Cell } from "../observe";
@@ -281,6 +296,8 @@ export class RowStillness {
   #places: number | null = null;
   // The items a write of John's own holds, as the screen last said (`marked`).
   #marked: ReadonlySet<string> = new Set<string>();
+  // Whether the next drawing is the screen's sweep of rows of what was (swept).
+  #swept = false;
   // Since when the list that came by no press of his holds every row (cameUnasked): from its coming, and anew from the first drawing that has a row; null for a list that his own press brought, and once the hold has had its time.
   #unasked: number | null = null;
 
@@ -292,6 +309,15 @@ export class RowStillness {
   // already (holds).
   cameUnasked(nowMs: number): void {
     this.#unasked = nowMs;
+  }
+
+  // The screen has let go of rows of what was, and asks for the drawing
+  // that takes them out: in it a row that keeps its place has not moved, and
+  // keeps its time and what a pointer did over it. Spent by that drawing, and
+  // only where nothing else happened in it: no item's row left, none came,
+  // and none was drawn of other blocks.
+  swept(): void {
+    this.#swept = true;
   }
 
   // Whether the list still holds every row at `nowMs` because it came by no
@@ -346,12 +372,15 @@ export class RowStillness {
     });
     const came = rows.some((row) => !this.#rows.has(row.id));
     const johns = gone.length > 0 && gone.every((id) => this.#marked.has(id)) && (fewer === null || fewer === gone.length) && !came && !resized;
+    // The screen's own sweep, and nothing besides: the rows over the first that went have not moved.
+    const sweptOnly = this.#swept && gone.length === 0 && !came && !resized;
+    this.#swept = false;
     this.#places = places;
     const next = new Map<string, Still>();
     for (const { id, place, moves, writes, blocks } of rows) {
       const before = this.#rows.get(id);
       const grew = before !== undefined && writes.some((write) => !before.writes.has(write));
-      const stays = before !== undefined && before.place === place && !grew && !left && !resized;
+      const stays = before !== undefined && before.place === place && !grew && (!left || sweptOnly) && !resized;
       let changedAt = before?.changedAt ?? null;
       if (before !== undefined && before.moves !== moves) changedAt = nowMs;
       else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;

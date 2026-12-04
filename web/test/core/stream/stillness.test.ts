@@ -703,6 +703,45 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect(back.still.holds(back.now)).toBe(false);
   });
 
+  // The screen's sweep of rows of what was (John's word of 2026-12-04: no Refresh). A mouse moved onto a row lets go of the rows of what was
+  // wholly under it; the row it is on, and every row above the first that went, has not moved. Held as every row was when a row left, his
+  // press there, on a button that had not moved, answered nothing for the settle time, and said nothing (the browser run of that day).
+  it("aRowThatKeepsItsPlaceThroughTheScreensSweepKeepsItsTimeAndThePointersMove", () => {
+    const row = (id: string, place: number): { id: string; place: number; moves: number; writes: readonly string[]; blocks: string } => ({ id, place, moves: 0, writes: ["answer:A"], blocks: "b" });
+    const began = (): RowStillness => {
+      const still = new RowStillness();
+      // Two rows, a row of what was (a place that is no item's), and two rows under it: five places.
+      still.note([row("a", 0), row("b", 1), row("c", 3), row("d", 4)], T0, 5);
+      // The pointer comes onto the row over the row of what was, long after the list's first drawing.
+      still.pointer(null, 0, 300);
+      still.pointer("b", 40, 300);
+      return still;
+    };
+    const at = T0 + 5_000;
+    // The sweep: the row of what was is gone, and the two under it come up. The row the pointer is on takes his press at once; so does the one
+    // above it, whose rest time is long over; the two that came up are held, a pointer at rest for the rest time.
+    const swept = began();
+    swept.swept();
+    swept.note([row("a", 0), row("b", 1), row("c", 2), row("d", 3)], at, 4);
+    expect([swept.waiting("b", at), swept.takes("b", CLICK, at), swept.takes("a", CLICK, at), swept.waiting("c", at), swept.takes("c", CLICK, at + LIST_SETTLE_MS), swept.takes("d", CLICK, at + REST_MS)])
+      .toEqual([false, true, true, true, false, true]);
+    // The same drawing with no word of a sweep, a place lost by another hand's doing: every row that stays is held, as it was, and the pointer's
+    // move over it is spent: a pointer at rest is refused past the settle time too, for the rest time.
+    const lost = began();
+    lost.note([row("a", 0), row("b", 1), row("c", 2), row("d", 3)], at, 4);
+    expect([lost.waiting("b", at), lost.takes("b", CLICK, at), lost.takes("b", CLICK, at + LIST_SETTLE_MS)]).toEqual([true, false, false]);
+    // The word is spent by one drawing, and holds for nothing else that happens in it: an item's row gone, or one come, is the old rule's.
+    const spent = began();
+    spent.swept();
+    spent.note([row("a", 0), row("b", 1), row("c", 3), row("d", 4)], at, 5);
+    spent.note([row("a", 0), row("b", 1), row("c", 2), row("d", 3)], at + 1, 4);
+    expect(spent.waiting("b", at + 1)).toBe(true);
+    const more = began();
+    more.swept();
+    more.note([row("a", 0), row("b", 1), row("d", 2)], at, 3);
+    expect([more.waiting("a", at), more.waiting("b", at)]).toEqual([true, true]);
+  });
+
   it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {
     const list = new List();
     list.update([first, second]);
