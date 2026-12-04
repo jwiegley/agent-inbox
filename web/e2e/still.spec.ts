@@ -244,7 +244,9 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
   }
 });
 
-// The other ways of the same rule (J147), each with a mouse. A row of what was that stands over a mouse at rest goes
+// The other ways of the same rule (J147), each with a mouse. A row of what was that stands over a mouse at rest stands
+// through a page that is put away and shown again, the mouse resting where it was: the first form of the rule let
+// every such row go at the hiding, and another row stood under the mouse when the page came back. It goes
 // when the mouse moves above it: what comes up is under the mouse then, and the row it is on stays. A row that another
 // hand takes UNDER a mouse at rest never stands: it is gone at once, the rows under it come up, and the row under the
 // mouse has not moved a pixel in any frame. And with the mouse beside the list, in the pane, it is gone at once too.
@@ -270,17 +272,30 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await expect(was, "the row of what was, over the mouse").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
     await page.waitForTimeout(2_000);
     await expect(was, "the row of what was, two seconds on").toHaveCount(1);
+    // The page is put away and shown again under the mouse at rest: the row of what was stands through both, and what is under the mouse is what was.
+    let endPoint = await watchPoint(page, under.x, under.y), endRows = await watchRows(page);
+    await setVisibility(page, "hidden");
+    await page.waitForTimeout(2_000);
+    await setVisibility(page, "visible");
+    await page.waitForTimeout(AFTER_MS);
+    let point = await endPoint(), seen = await endRows();
+    still(seen, "a page put away and shown again under a mouse at rest, a row of what was over it");
+    expect([seen.came, seen.stale[first]], "nothing came, and the row of what was says what it said").toEqual([[], "gone: No longer waiting"]);
+    expect([point.changed, point.replaced, point.takes], "what changed under the mouse through the hiding, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
     const rows = await order(page), place = rows.indexOf("was " + first);
     expect(place, "the place of the row of what was, with a row over it").toBeGreaterThan(0);
     const box = await page.locator('[data-testid="stream"] [data-testid="row"]').nth(place - 1).boundingBox();
     if (box === null) throw new Error("the row over the row of what was has no box");
     const over = { x: box.x + ROW_START.x, y: box.y + ROW_START.y };
-    let endPoint = await watchPoint(page, over.x, over.y), endRows = await watchRows(page);
+    endPoint = await watchPoint(page, over.x, over.y);
+    endRows = await watchRows(page);
     await page.mouse.move(over.x, over.y);
     await expect(was, "the row of what was, the mouse above it").toHaveCount(0, { timeout: 2_000 });
     await page.waitForTimeout(1_000);
-    let point = await endPoint(), seen = await endRows();
-    expect([point.changed, point.replaced], "what changed where the mouse came to rest, and the frames in which another element stood there").toEqual([[], []]);
+    point = await endPoint();
+    seen = await endRows();
+    // The row's own control stands there in every frame, the same element: its words are the row's, with its age, which a minute's turn may change.
+    expect([point.stood.startsWith("row " + (rows[place - 1] ?? "") + " | row-open "), point.replaced], "whether the control of the row over it stood where the mouse came to rest, and the frames in which another element stood there").toEqual([true, []]);
     expect(movedOver(seen, first), "what moved of the rows over it").toEqual([]);
     expect(seen.last, "the rows that stand, in their order").toEqual(seen.stood.filter((id) => id !== first));
 
