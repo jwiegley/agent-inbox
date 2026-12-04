@@ -317,10 +317,17 @@ test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ 
 
 test("aStewardThatHasNotReadItsLabelsOffersMoreAndThePane", async ({ fresh }) => {
   const page = await paired(fresh, "steward");
-  await join(page, [await digested(sample("c17-steward"))]);
+  const steward = sample("c17-steward");
+  await join(page, [await digested(steward)]);
   await openStream(page);
-  const options = page.getByTestId("option");
-  await open(page, rowOf(page, STEWARD), "stewardNotReady");
+  const options = page.getByTestId("option"), item = page.getByTestId("item");
+  // Nothing a steward asks is a row of the Inbox (J131, John's word of 2026-12-03: "Just omit all conductor and steward messages altogether"): the
+  // question is opened by the link to its tag, as a notification's link and the steward's own screen in the Fleet open it.
+  await expect(page.getByTestId("stream")).not.toHaveAttribute("data-gathering", "true", { timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, STEWARD)).toHaveCount(0);
+  await page.goto("/item/" + String(steward["tag"]));
+  await expect(item).toHaveAttribute("data-item", STEWARD, { timeout: ROW_WAIT_MS });
+  await expect(item).toHaveAttribute("data-bar", "stewardNotReady");
   await expect(page.getByTestId("bar-reason")).toHaveText(NOT_READ);
   // Both options stand under the reason, and neither takes a tap.
   await expect(options).toHaveCount(2);
@@ -591,15 +598,40 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
 // `Submit these answers?` with one option. Its row says that it is the review; its screen says the question once,
 // offers the one button that submits, filled, under the word `Review`, and under the button lists every question
 // with its answer under it, plainly (J124, John's word of 2026-12-03: "Title, Metadata, Buttons, Description"; the
-// answers stood over the button until then). hera holds no such item, so nothing is pressed. With INBOX_E2E_SHOTS
-// it is pictured.
+// answers stood over the button until then). With INBOX_E2E_SHOTS it is pictured.
+//
+// Since John's word of 2026-12-03 ("I never want to see an Inbox entry whose only button is "Submit answers". This
+// should always be automatically submitted") such a review is no row, and is submitted for him: the page answers it
+// by itself with its one key as soon as it holds it (src/core/stream/submits.ts), and hera's gateway does the same
+// at its end. hera holds no such item here and refuses that answer with a 404, which this case expects; and a
+// review whose submit came to nothing is listed after all, with its button, so that it is never lost unseen. That
+// is the row and the screen this case then reads; nothing is pressed. A review that offers Cancel beside Submit
+// answers, under another id, is his to answer: it is a row from the first with both buttons, and the page sends
+// nothing for it.
 test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }, info) => {
+  const seen = watch(fresh);
   const page = await paired(fresh, "review");
   const poll = sample("c17-poll");
   const context = ["**All 2 questions**", "1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**"].join("\n\n");
-  await join(page, [await digested({ ...poll, ask: "Submit these answers?", context, context_format: "markdown", form: { step: 3, steps: 3, review: true },
-    options: [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }] })]);
+  const review = { ...poll, ask: "Submit these answers?", context, context_format: "markdown", form: { step: 3, steps: 3, review: true } };
+  const button = (key: string, label: string): Record<string, unknown> => ({ key, label, description: null, recommended: false, enabled: true, disabled_reason: null });
+  await join(page, [
+    await digested({ ...review, options: [button("1", "Submit answers")] }),
+    await digested({ ...review, id: SECOND.id, tag: SECOND.tag, native: { ...objectOf(poll["native"]), router_id: SECOND.router }, options: [button("1", "Submit answers"), button("2", "Cancel")] }),
+  ]);
   await openStream(page);
+  // The review with Submit answers and Cancel is a row, with both.
+  const both = rowOf(page, SECOND.id);
+  await expect(both).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(answersOf(both)).toHaveText(["Submit answers", "Cancel"]);
+  // The one with Submit answers alone was answered by the page itself, once, with its one key; hera, who holds no such item, refused.
+  const submitted = "/v1/items/" + POLL + "/answer";
+  await expect.poll(() => seen.responses("POST", submitted).map((answer) => answer.status), { message: "the page's own submit of the review, and hera's refusal", timeout: ROW_WAIT_MS }).toEqual([404]);
+  expect(seen.bodies("POST", submitted)).toEqual([expect.objectContaining({ choice: "1" })]);
+  expect(seen.bodies("POST", "/v1/items/" + SECOND.id + "/answer"), "nothing is sent for the review that offers Cancel").toEqual([]);
+  // The engine's own line for the refused call is this case's doing.
+  guard.console.splice(0, guard.console.length, ...guard.console.filter((line) => !/the server responded with a status of 404/.test(line)));
+  // A submit that came to nothing: the review is listed after all, with its button.
   const row = rowOf(page, POLL);
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(row.getByTestId("row-mark").first()).toHaveText("Review");
