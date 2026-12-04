@@ -25,6 +25,14 @@ before it: it may have been the user's message.
 `Turn` is fed each `message` entry of a record's tail in its order, by `readers.pinative.judge`, and says at the end
 whether such a hold stands (`Turn.held`). The reading is `pending` with it, as with a session's own question, and
 its item is `shape.wardenhold`'s.
+
+**The confirm mode's dialog.** In its `confirm` mode, the mode of the four Positron hosts, pi-warden opens a
+dialog instead, Pi's own Yes/No selector under its own title, and writes NOTHING until the answer: while the dialog
+stands the record's newest message is the assistant's, with the held call in it and no result, exactly what a
+command that runs looks like. So the record alone cannot say it. `Turn.waiting` gives the calls of the newest
+assistant's message that have no result yet, the reading carries them (`readers.pinative.Reading.waiting`), and
+the reader looks at the session's pane for the dialog whole and for which of them it is (`readers.wardenscreen`,
+`executors.wardenbox`). `WardenAsked` is the call that such a dialog asks about.
 """
 import re
 from collections.abc import Iterable
@@ -35,6 +43,7 @@ from agent_inbox.clock import zoned_seconds
 HEAD = re.compile(r"pi-warden held this ([A-Za-z0-9_-]{1,64}) call before it ran: ")
 AFTER = ". Do not retry it unchanged"  # the fixed words that follow the reasons (pi-warden's `steerReason`)
 HOLD_CALL = "pi-warden-hold:"  # the head of a hold's own id, before the id of its first held call
+CONFIRM_CALL = "pi-warden-confirm:"  # the head of the id of a call that a dialog asks about, before the call's own id
 SEND_OP = "warden"  # the op of the direct route's send that carries the answer to a hold (`executors.wardensteer`)
 # The tools whose input carries a command, and where (pi-warden's `commandOf`): the others are said by their path,
 # where they name one.
@@ -65,6 +74,21 @@ class WardenHeld:
     asked_at: float | None
     calls: tuple[HeldCall, ...]
     said: str
+
+
+@dataclass(frozen=True)
+class WardenAsked:
+    """A held call that pi-warden's dialog asks about (the module's docstring), as the record holds the call and
+    the screen showed the dialog whole, its words not yet sanitized: `call_id`, CONFIRM_CALL and the call's own
+    id, by which its item is named; `asked_at`, the time of the assistant's message that made the call; `tool`,
+    and the call's own `command` or `path`, by the record; `said`, what the dialog says between its title and
+    its rows, as the pane drew it (`executors.wardenbox.Box.said`)."""
+    call_id: str
+    asked_at: float | None
+    tool: str
+    command: str | None
+    path: str | None
+    said: tuple[str, ...]
 
 
 def command_of(tool: str, arguments: object) -> str | None:
@@ -113,6 +137,7 @@ class Turn:
         self._calls: dict[str, dict] = {}  # the calls of the newest assistant's message that ended to use its tools
         self._results: list[dict] = []  # the results since that message
         self._said: tuple[float | None, str] | None = None  # the assistant's message that ended the turn after them
+        self._called_at: float | None = None  # the time of that message of calls
 
     def note(self, entry: dict, message: dict) -> None:
         """Take one `message` entry of the record, `message` its message."""
@@ -124,11 +149,12 @@ class Turn:
             stop = message.get("stopReason")
             if went_on or stop not in ("toolUse", "stop"):
                 self.reset()
+            at = entry.get("timestamp")
+            at = zoned_seconds(at) if isinstance(at, str) else None
             if stop == "toolUse":
-                self._calls, self._results = _calls(message), []
+                self._calls, self._results, self._called_at = _calls(message), [], at
             elif stop == "stop" and not went_on:
-                at = entry.get("timestamp")
-                self._said = (zoned_seconds(at) if isinstance(at, str) else None, _text(message.get("content")))
+                self._said = (at, _text(message.get("content")))
         elif role == "toolResult":
             if self._said is not None:
                 self.reset()
@@ -158,6 +184,21 @@ class Turn:
         if not found:
             return None
         return WardenHeld(HOLD_CALL + next(iter(found)), self._said[0], tuple(found.values()), self._said[1])
+
+    def waiting(self) -> tuple[tuple[str, str, object], ...]:
+        """The calls of the newest assistant's message that have no result yet, each its id, its tool and its
+        arguments, in the message's order, where that message ended to use its tools and nothing of the
+        conversation follows it but results of its own calls; none otherwise. A command that runs is one of
+        these, and so is a call that pi-warden holds in its dialog (the module's docstring)."""
+        if self._said is not None:
+            return ()
+        answered = {result.get("toolCallId") for result in self._results}
+        return tuple((call_id, call["name"], call.get("arguments")) for call_id, call in self._calls.items()
+                     if call_id not in answered and isinstance(call.get("name"), str))
+
+    def called_at(self) -> float | None:
+        """The time of the assistant's message whose calls `waiting` gives, where its entry says one."""
+        return self._called_at
 
 
 def reply_to(entries: Iterable[dict | None], call_id: str) -> str | None:

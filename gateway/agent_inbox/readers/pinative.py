@@ -167,6 +167,13 @@ class Reading:
     # A Claude transcript's alone: the notice of the usage limit that is the newest record of its conversation
     # (`readers.claudenative.Limit`; C8.24), whatever the state, which is of the transcript's own calls.
     limit: object | None = None
+    # A Pi record's alone, with the state `none`: the calls of its newest assistant's message that have no result
+    # yet, each its id, its tool and its arguments, and the time of that message (`readers.wardenheld.Turn.waiting`).
+    # A command that runs is one, and so is a call that pi-warden holds in its dialog, which only the screen tells
+    # apart (`readers.wardenscreen`). They are no part of what a reading is compared by: a record with a call at
+    # work reads `none` as it always did.
+    waiting: tuple = dataclasses.field(default=(), compare=False)
+    waiting_at: float | None = dataclasses.field(default=None, compare=False)
 
 
 UNKNOWN = Reading("unknown")
@@ -296,7 +303,8 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
 
     And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
     about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
-    the answer is the user's next message."""
+    the answer is the user's next message. A reading of `none` carries the calls of the newest assistant's message
+    that have no result yet (`Reading.waiting`), for the reader that looks at the pane for pi-warden's dialog."""
     pending: dict[str, Asked | GoalAsked] = {}
     turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
@@ -332,7 +340,10 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     if pending:
         return Reading("pending", next(iter(pending.values())))
     held = turn.held()
-    return NONE if held is None else Reading("pending", held)
+    if held is not None:
+        return Reading("pending", held)
+    waiting = turn.waiting()
+    return Reading("none", waiting=waiting, waiting_at=turn.called_at()) if waiting else NONE
 
 
 def _draft(data: object) -> tuple | None:
@@ -1071,6 +1082,8 @@ class PiNative:
         self._missed: dict[str, float] = {}
         self._ended: dict[str, float] = {}
         self._goal_unread: dict[str, tuple[str, float, str]] = {}
+        # By Pi session id: the calls that its record last showed with no result (`readers.wardenscreen`)
+        self._warden_waiting: dict[str, tuple[str, ...]] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -1135,7 +1148,7 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
-                     self._unread, self._goal_unseen, self._goal_unread):
+                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting):
             for gone in kept.keys() - named:
                 del kept[gone]
         if self._held is not None:
@@ -1452,8 +1465,14 @@ class PiNative:
 
         `unknown` opens nothing and closes nothing.
 
-        And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives."""
-        from agent_inbox.readers import claudenative  # which imports this module
+        And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives;
+        and for one whose record shows a call with no result yet, which pi-warden may hold in its dialog: what
+        `readers.wardenscreen.screened` gives."""
+        from agent_inbox.readers import claudenative, wardenscreen  # which import this module
+        if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
+            held = await wardenscreen.screened(self, session, reading)
+            if held is not None:
+                return held
         if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, GoalAsked):
             return await self._goal_screened(session, reading)
         dispatch = reading.dispatch if session.tool == "claude" else None

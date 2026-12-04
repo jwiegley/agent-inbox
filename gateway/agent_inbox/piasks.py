@@ -93,12 +93,13 @@ from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
-from agent_inbox.readers.wardenheld import WardenHeld
+from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import native_id, shape_pi_ask
+from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
@@ -153,10 +154,12 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     (C8.14), a Pi session's `ask_user` call by its own (C8.13), and its goal draft's call, whose dialog the
     reader saw whole, by that one's (C8.23); a Claude session's rate-limit options menu by its own (C8.24); a
     call that pi-warden held in a Pi session, and that waits on the user's reply, by its own
-    (`shape.wardenhold`); a call of several questions at the step that `progress` says (C8.18)."""
+    (`shape.wardenhold`), and one that its dialog asks about, which the reader saw whole, by that one's
+    (`shape.wardendialog`); a call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
         shape_limit_menu if isinstance(asked, claudenative.LimitAsked) else \
         shape_warden_hold if isinstance(asked, WardenHeld) else \
+        shape_warden_dialog if isinstance(asked, WardenAsked) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else shape_pi_ask
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
 
