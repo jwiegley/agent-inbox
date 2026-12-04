@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState, Run, Section } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, trailed, upheld } from "../../../src/core/stream/stable";
+import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, swept, trailed, upheld } from "../../../src/core/stream/stable";
 import type { GroupSlot, ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
@@ -529,6 +529,51 @@ describe("the list while it is shown (J91, J100)", () => {
       expect([live(pressed), was(pressed).length], "after his answer to " + key).toEqual([rest.slice(at + 1), at + 1 < rest.length ? 1 : 0]);
     });
     expect(keys(bench.take()), "inbox zero: the list holds no row").toEqual([]);
+  });
+
+  // J147 (John, 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents of the Inbox pane should always be current and
+  // always be actionable"). A row of what was that has another row after it stood until a fresh open, which his Refresh made. The screen lets it
+  // go now, by its key (`sweep`), where its going moves nothing a pointer rests on, and the next taking takes it out: the rows after it come up in
+  // their order, and nothing of it is kept, so that its item, asked again, is an arrival at the list's end as after a row the list's end let go.
+  it("aRowOfWhatWasTheScreenLetsGoIsTakenOutAtTheNextTakingAndNothingOfItIsKept", () => {
+    const bench = new Bench();
+    const order = keys(bench.take()), first = order[0]!, second = order[1]!;
+    bench.leave(first, "Answered at the terminal");
+    const stood = bench.take();
+    expect([live(stood), was(stood)]).toEqual([order.slice(1), [[first, "gone", 0]]]);
+    const key = all(stood)[0]!.key;
+    expect(key, "the row of what was has a key of its own, which is not its item's").not.toBe(first);
+    // A key that is no row of what was is refused, and nothing is kept of it: a row that can be pressed, the item's own id, a key the list does not hold, none at all.
+    expect([bench.list.sweep([second]), bench.list.sweep([first]), bench.list.sweep(["no:such:row"]), bench.list.sweep([])]).toEqual([false, false, false, false]);
+    expect([keys(bench.take()), was(bench.take())], "a taking after keys that were refused").toEqual([keys(stood), [[first, "gone", 0]]]);
+    // The row of what was, named among keys that are refused: taken, and gone at the next taking, with the rows after it in their order.
+    expect(bench.list.sweep([second, key, "no:such:row"])).toBe(true);
+    const after = bench.take();
+    expect([keys(after), was(after)]).toEqual([order.slice(1), []]);
+    // It is asked for once: the taking forgot it, and a second asking finds no such row.
+    expect(bench.list.sweep([key])).toBe(false);
+    expect(keys(bench.take())).toEqual(order.slice(1));
+    // Its item, in the stream again, is an arrival at the list's end, and no row of what was is made of the row that left.
+    bench.items = basicItems();
+    const back = bench.take();
+    expect([keys(back), back.appended.map((slot) => slot.key), was(back)]).toEqual([[...order.slice(1), first], [first], []]);
+    // A fresh open lets go of what the screen asked for and the list has not yet taken out.
+    bench.leave(second, "Answered at the terminal");
+    const again = bench.take(), secondKey = all(again).find((slot) => slot.type === "item" && slot.stale !== null)!.key;
+    expect(bench.list.sweep([secondKey])).toBe(true);
+    bench.reopen();
+    expect(was(bench.take())).toEqual([]);
+  });
+
+  // A row hera reads again is its item's own row, drawn as it was for the moment: the screen cannot let it go, though it names it.
+  it("aRowHeraReadsAgainIsNoRowOfWhatWasAndIsNotLetGo", () => {
+    const bench = new Bench();
+    const order = keys(bench.take());
+    bench.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: true } }));
+    const meanwhile = bench.take();
+    expect(slotOf(meanwhile, poll).stale).toBe("reading");
+    expect(bench.list.sweep([slotOf(meanwhile, poll).key])).toBe(false);
+    expect([keys(bench.take()), slotOf(bench.take(), poll).stale]).toEqual([order, "reading"]);
   });
 
   it("aChangeThatLeavesTheRowsBoxAsItIsUpdatesItsWordsInPlace", () => {
@@ -1103,6 +1148,29 @@ describe("nothing is drawn before a row that stood, and no two rows that stood c
     expect(trailed(reading).gone).toEqual([]);
     const gathering: StableRows = { gathering: true, sections: [], appended: [] };
     expect(trailed(gathering).rows).toBe(gathering);
+  });
+
+  // What the screen lets go (`swept`): the rows of what was it names, wherever they stand, and no other row, whatever it names.
+  it("theRowsOfWhatWasTheScreenLetsGoAreTakenOutWhereverTheyStand", () => {
+    const stale = { "was:1:a": "a", "was:2:c": "c", "was:3:e": "e", "was:4:g": "g" };
+    const rows = list([["questions", ["was:1:a", "b", "was:2:c", "d"]], ["chats", ["was:3:e", "f"]]], ["was:4:g", "h"], stale);
+    // Three of the four rows of what was are named, with a row that can be pressed and a key the list does not hold: those three leave, from the
+    // middle of a section, from the head of another and from what came since; each row that stays is where it was among those that stay.
+    const some = swept(rows, new Set(["was:1:a", "was:3:e", "was:4:g", "b", "h", "no:such:row"]));
+    expect([drawn(some.rows), some.gone]).toEqual([[[["questions", ["b", "was:2:c", "d"]], ["chats", ["f"]]], ["h"]], ["was:1:a", "was:3:e", "was:4:g"]]);
+    // A section whose rows have all gone is not drawn.
+    const emptied = swept(list([["questions", ["was:1:a"]], ["chats", ["f"]]], [], stale), new Set(["was:1:a"]));
+    expect([drawn(emptied.rows), emptied.gone]).toEqual([[[["chats", ["f"]]], []], ["was:1:a"]]);
+    // Nothing named, or nothing named that is a row of what was: the list is given back as it is, the same value, so that nothing is drawn for it.
+    expect([swept(rows, new Set()).rows === rows, swept(rows, new Set(["b", "d", "no:such:row"])).rows === rows, swept(rows, new Set(["b"])).gone]).toEqual([true, true, []]);
+    // A row hera reads again is its item's own row and never leaves so, though it is named; and a list that gathers is left as it is.
+    const reading: StableRows = { gathering: false, sections: [{ section: "questions", slots: [item("was:1:a", "a", "gone"), item("b", "b", "reading"), item("c")] }], appended: [] };
+    const read = swept(reading, new Set(["was:1:a", "b", "c"]));
+    expect([drawn(read.rows), read.gone]).toEqual([[[["questions", ["b", "c"]]], []], ["was:1:a"]]);
+    const gathering: StableRows = { gathering: true, sections: [], appended: [] };
+    expect([swept(gathering, new Set(["was:1:a"])).rows === gathering, swept(gathering, new Set(["was:1:a"])).gone]).toEqual([true, []]);
+    // What is left keeps the rule against what stood: no row is before a row that stood, and those that stood are in their order.
+    expect(broken(rows, some.rows)).toEqual([]);
   });
 
   // Whatever a taking makes: a thousand drawings made by chance, each against the one before it.
