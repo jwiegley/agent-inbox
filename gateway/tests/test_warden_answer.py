@@ -385,7 +385,8 @@ def test_the_reply_after_a_hold_is_read_of_the_first_message_that_follows_it():
     assert reply_to([*record[:6], None, *record[6:], typed(APPROVE)], call_id) is None      # between call and result
 
 
-# With the direct route's own copy allowed, the route is the copy's, as for any message.
+# The op is one that the own way carries where no copy allows the path. Where one does, the own way carries it too,
+# as every send into a Pi session (`tests.test_own_way_for_pi`).
 
 def test_the_answers_op_is_one_that_the_gateways_own_way_carries():
     assert conductor.own_way_carries(SEND_OP, ID, "d" * 32) and conductor.own_way_carries(SEND_OP, None, None)

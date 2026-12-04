@@ -430,10 +430,14 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
     code that it returns is the send's refusal (`send`). A send to a remote's session before its supervised test says
     that its outcome may be unconfirmed (`remote_unproven`, C11.4).
 
-    A gap, named and not closed (the coordinator's ruling of 2026-12-04): the approved copy's send below is not
-    held to a Pi session's own record as the gateway's own way is (`_mid_call`), so a copy that is approved one
-    day must refuse a Pi session in the middle of a call itself before this route types into one; none is
-    approved today, and every such send goes by `_own_way`."""
+    **No copy sends into a Pi session** (the coordinator's ruling of 2026-12-04; CC-138): where the copy allows
+    the path, a write into a Pi session that is no conductor's own goes by the gateway's own way all the same
+    (`_own_way`), whatever its op, a declared poll's label among them. The copy's way would take the session's
+    identity and its baseline from the director's launcher, which knows no Pi session: such a send was refused
+    `session_changed` every time, with nothing typed. The kill switch, the breaker and the path's own refusals
+    are met first, as for any send, so a write that only a copy carries (`own_way_carries`) still waits for one;
+    and the own way holds the send to the session's own record (`_mid_call`). A conductor's own session goes by
+    the copy whatever its tool, as before, and is then not held to that record: none is a Pi session today."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
@@ -456,6 +460,11 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
                 return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
             code = "router_drift" if refusal.code == "router_drift" else "not_sent"
             return _settle(ctx, send_id, attempt, "refused", code, now)
+        if current.tool == "pi" and attempt.conductor is None:
+            # A copy allows the path, and can deliver nothing into a Pi session itself: the director's launcher
+            # knows no Pi session, so its identity and its baseline are never had. The gateway's own way carries
+            # every write into one, under its own guards (the coordinator's ruling of 2026-12-04; CC-138).
+            return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
         identity = await _identity(ctx, copy_dir, current)
         taken = None if identity is None else await Transcripts(ctx.cfg, lambda: copy_dir, run=ctx.run).snapshot(
             identity, current.tool)
@@ -490,7 +499,10 @@ def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool
     grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02). Not an answer from a notification, the pseudo
     device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets. And
     his answer to a call that pi-warden held in a Pi session (WARDEN_OP; `executors.wardensteer`), which is a
-    message into the session's chat and nothing else."""
+    message into the session's chat and nothing else.
+
+    This is what the own way carries WHILE NO COPY ALLOWS THE PATH. Where one allows it, every write into a Pi
+    session goes by the own way, whatever its op (`_locked`; CC-138)."""
     if op in _OWN_WAY_OPS or op in STEWARD_OPS or op == WARDEN_OP:
         return True
     return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
