@@ -40,6 +40,7 @@
 // inFrontOf); and on the stream, what Escape closes first (escapeOrder),
 // which picks Select sends (pickedIds, pickedBatch) and what becomes of them
 // once their write has its answer (picksAfter).
+import type { FocusedField, TypingWatch } from "../core/app/typing";
 import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyContext, KeyPress } from "../core/app/keyMap";
 import type { AppSheet } from "../core/app/over";
@@ -68,6 +69,25 @@ export function pressOf(event: { key: string; metaKey: boolean; ctrlKey: boolean
 export function fieldHasFocus(active: { tagName: string; isContentEditable?: boolean } | null): boolean {
   if (active === null) return false;
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable === true;
+}
+
+// What has the focus as the watch of his typing reads it (core/app/typing.ts):
+// no field; a field of lines, a text area or content that can be edited, in
+// which Return is a line; or a field of one line, an input or a select, in
+// which Return is that field's own act.
+export function focusedField(active: { tagName: string; isContentEditable?: boolean } | null): FocusedField {
+  if (active === null || !fieldHasFocus(active)) return "none";
+  return active.tagName === "TEXTAREA" || active.isContentEditable === true ? "lines" : "line";
+}
+
+// Whether a `keydown` is a letter of his typing that no field takes, as the
+// watch says of the press and of what has the focus: a key that follows his
+// typing in a field which was taken from under his hands. The listener asks
+// this of every event before anything else reads it, a key of a text being
+// composed among them, which is typing as any key into a field is; where it
+// says so the event is kept from the browser, and nothing is handed it.
+export function typedIntoNothing(watch: TypingWatch, event: Parameters<typeof pressOf>[0], active: { tagName: string; isContentEditable?: boolean } | null): boolean {
+  return watch.key(pressOf(event), focusedField(active));
 }
 
 // What the listener reads of the document's active element: its tag, whether

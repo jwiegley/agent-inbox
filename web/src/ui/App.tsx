@@ -64,6 +64,7 @@ import { EmptiedUnder } from "../core/app/emptied";
 import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
+import { TypingWatch } from "../core/app/typing";
 import type { KeyAction } from "../core/app/keyMap";
 import { layoutOf, THREE_QUERY, TWO_QUERY } from "../core/app/layout";
 import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
@@ -102,7 +103,7 @@ import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, undoTaker } from "./keys";
+import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, typedIntoNothing, undoTaker } from "./keys";
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
@@ -506,13 +507,29 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
       focus: focusField,
     },
   });
+  // The watch of his typing (core/app/typing.ts): a key that follows his
+  // typing in a field which was taken from under his hands is a letter, and
+  // acts on nothing. It is asked of every press before anything reads it,
+  // and where it says so the press is kept from the browser and from every
+  // screen; and it is told of every pointer that comes down, wherever in the
+  // page, before any control hears it: his press ends his typing.
+  const typing = useMemo(() => new TypingWatch(now), [now]);
+  useEffect(() => {
+    const pressed = (): void => typing.acted();
+    document.addEventListener("pointerdown", pressed, true);
+    return () => document.removeEventListener("pointerdown", pressed, true);
+  }, [typing]);
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
+      if (typedIntoNothing(typing, event, document.activeElement)) {
+        event.preventDefault();
+        return;
+      }
       if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
-  }, [route, over, reader]);
+  }, [route, over, reader, typing]);
   // Where an action takes effect, for a key and for the palette alike
   // (actOn of ui/keys.ts): the page's own six here, the inspector's at its
   // switch, and every other at the screen in front. Settings' two buttons

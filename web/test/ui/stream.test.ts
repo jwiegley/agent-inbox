@@ -1998,7 +1998,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
       + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n"
       + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
     expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
-    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(3);                  // the key taken or stopped, the navigation's own click, and the freshness line's
+    // The key taken or stopped, the navigation's own click, the freshness line's; and, since 2026-12-04, the letter of his typing that no field takes
+    // (core/app/typing.ts, held by test/core/app/typing.test.ts), which is kept from the browser before anything reads it.
+    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(4);
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");
     // No other file under src/ui listens for a key going down.
     expect(text).not.toContain("keydown");
