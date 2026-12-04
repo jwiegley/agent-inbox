@@ -149,6 +149,9 @@ class Readings:
     def failing(self):
         return {}
 
+    def unread_sessions(self, now):
+        return []
+
 
 def test_nothing_is_typed_while_the_sessions_own_question_is_open(tmp_path):
     ctx, d = paused(tmp_path)

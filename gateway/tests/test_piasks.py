@@ -187,6 +187,9 @@ class Readings:
     def failing(self):
         return dict(self.down)
 
+    def unread_sessions(self, now):
+        return []
+
 
 def listing(at, sessions=None, *, reachable=True, **more):
     sessions = {SID: PI} if sessions is None else sessions

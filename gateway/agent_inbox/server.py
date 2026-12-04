@@ -106,7 +106,7 @@ from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import expire_pending, roster
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.pinative import PiNative, roots_of
+from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
@@ -243,7 +243,7 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     # Each Pi session's own record of its open question (C8.13), and each Claude session's (C8.14): a remote is read
     # only by production's gateway, the development fleet's remote being no host that ssh reaches.
     ctx.pinative = PiNative(ctx, roots=roots_of(cfg), claude_roots=claudenative.roots_of(cfg),
-                            remote=cfg.env == "prod")
+                            remote=cfg.env == "prod", worked=remembered(db), remember=remember_in(db))
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
