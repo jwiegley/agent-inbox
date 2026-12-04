@@ -36,6 +36,7 @@ import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { AUDIT_PAGE_GAP_MS } from "../../../src/core/net/sync";
 import type { SyncChange } from "../../../src/core/net/sync";
 import type { PushPort } from "../../../src/core/push";
+import { autoApproveDrawn } from "../../../src/core/settings/autoApprove";
 import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
 import { SecurityState } from "../../../src/core/security/state";
@@ -501,6 +502,28 @@ describe("the start (7.3, 7.4)", () => {
 });
 
 describe("the engine's changes (7.4, 7.6 item 5)", () => {
+  // The gateway that is live until the next switch has no Auto-approve: its health says nothing of it, and its
+  // `GET /v1/settings` is 404. The pairing's model then knows nothing, Settings draws no block of it
+  // (`autoApproveDrawn`), and the page asks that gateway neither call, when Settings shows and at a press.
+  it("aGatewayWithoutAutoApproveIsAskedNothingAndSettingsDrawsNoBox", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: { at: "2026-11-07T22:20:05.000Z" } }));
+    f.on("GET", "/v1/settings", { status: 404, text: "404: Not Found" });
+    f.on("POST", "/v1/settings/auto-approve", { status: 404, text: "404: Not Found" });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const model = app.autoApprove.get()!;
+    expect([app.syncState.get().name, app.health.get()?.auto_approve, model.known.get()]).toEqual(["live", null, null]);
+    const drawn = (): unknown => autoApproveDrawn({ known: model.known.get(), busy: model.busy.get(), line: model.line.get(), heard: true, offlineLine: "Offline" });
+    expect(drawn()).toBeNull();
+    await model.open();
+    await model.set(true);
+    streams[0]!.push('event: health\ndata: {"at":"2026-11-07T22:20:20.000Z"}\n\n');
+    await settle();
+    expect([drawn(), model.line.get(), f.requests.filter((request) => request.path.startsWith("/v1/settings"))]).toEqual([null, null, []]);
+  });
+
   // hera's Auto-approve (John's word of 2026-12-03) is one for every device: the pairing's model hears it of every health
   // snapshot, the sync's and a frame's, so that the box on a second device follows a change made on the first.
   it("herAutoApproveReachesItsModelByTheSyncAndByAHealthFrame", async () => {
@@ -517,7 +540,7 @@ describe("the engine's changes (7.4, 7.6 item 5)", () => {
     streams[0]!.push("event: health\ndata: " + JSON.stringify({ at: "2026-11-07T22:20:20.000Z", auto_approve: on }) + "\n\n");
     await settle();
     expect([model.known.get(), app.autoApprove.get() === model, f.requests.filter((request) => request.path.startsWith("/v1/settings"))]).toEqual([on, true, []]);
-    // A snapshot of a gateway that says nothing of it leaves what was heard.
+    // A snapshot that says nothing of it leaves what was heard.
     streams[0]!.push('event: health\ndata: {"at":"2026-11-07T22:20:40.000Z"}\n\n');
     await settle();
     expect([model.known.get(), app.health.get()?.auto_approve]).toEqual([on, null]);

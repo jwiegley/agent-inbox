@@ -165,16 +165,20 @@ describe("what the box draws", () => {
   it("isAsHeraHasItAndTakesAPressOnlyWhileSheIsHeardAndHasSaid", () => {
     expect(drawn({})).toEqual({ checked: true, disabled: false, busy: false, line: null, attention: false });
     expect(drawn({ known: OFF })).toEqual({ checked: false, disabled: false, busy: false, line: null, attention: false });
-    // Not said yet, by a gateway that is heard: unticked, and why it cannot be pressed.
-    expect(drawn({ known: null })).toEqual({ checked: false, disabled: true, busy: false, line: L.autoApproveNotSaid, attention: false });
-    // Not heard: as she last had it, or unticked, with the connection's line.
+    // Not heard: as she last had it, with the connection's line.
     expect(drawn({ heard: false })).toEqual({ checked: true, disabled: true, busy: false, line: OFFLINE, attention: false });
-    expect(drawn({ heard: false, known: null })).toEqual({ checked: false, disabled: true, busy: false, line: OFFLINE, attention: false });
     // While its write runs: as she has it, and no second press.
     expect(drawn({ busy: true })).toEqual({ checked: true, disabled: true, busy: true, line: null, attention: false });
     // Her refusal, or the connection's line for a press she did not answer, is the line, in the attention's tone, whatever else holds.
     expect(drawn({ line: "Not sent." })).toEqual({ checked: true, disabled: false, busy: false, line: "Not sent.", attention: true });
     expect(drawn({ line: OFFLINE, heard: false })).toEqual({ checked: true, disabled: true, busy: false, line: OFFLINE, attention: true });
+  });
+
+  // A gateway that does not offer the setting never says it: nothing is drawn of it, no box and no line, heard or not,
+  // whatever else the model holds (J99, J123: he is shown no control he cannot use).
+  it("isNothingAtAllUntilHeraHasSaidThatSheHasTheSetting", () => {
+    for (const over of [{}, { heard: false }, { busy: true }, { line: "Malformed request." }, { heard: false, line: OFFLINE }]) expect(drawn({ known: null, ...over })).toBeNull();
+    expect(drawn({ known: OFF })).not.toBeNull();
   });
 
   it("isNamedAsJohnNamedIt", () => {

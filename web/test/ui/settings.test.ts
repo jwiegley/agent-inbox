@@ -450,6 +450,7 @@ describe("hera's Auto-approve, in Settings", () => {
   function blockOf(over: Partial<Shown> = {}): { nodes: El[]; noted: boolean[] } {
     const noted: boolean[] = [];
     const drawn = autoApproveDrawn({ known: ON, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
+    if (drawn === null) throw new Error("hera has said nothing of the setting: Settings draws no block");
     return { nodes: expand(AutoApproveBlock({ drawn, onSet: (enabled) => void noted.push(enabled) })) as El[], noted };
   }
   const box = (nodes: El[]): El => byTestId(nodes, "auto-approve-toggle");
@@ -476,15 +477,14 @@ describe("hera's Auto-approve, in Settings", () => {
     };
     expect(of({})).toEqual([true, false, undefined, []]);
     expect(of({ known: { ...ON, enabled: false } })).toEqual([false, false, undefined, []]);
-    expect(of({ known: null })).toEqual([false, true, undefined, ["hera has not said whether this is on."]]);
     expect(of({ heard: false })).toEqual([true, true, undefined, [OFFLINE]]);
     expect(of({ busy: true })).toEqual([true, true, "true", []]);
     // hera's refusal is a quote in the attention's tone; why the box cannot be pressed has no tone.
     const refused = blockOf({ line: "Not sent: the request was not understood." }).nodes;
-    expect([lines(refused), byTestId(refused, "auto-approve-line").props["data-tone"], byTestId(blockOf({ known: null }).nodes, "auto-approve-line").props["data-tone"]])
+    expect([lines(refused), byTestId(refused, "auto-approve-line").props["data-tone"], byTestId(blockOf({ heard: false }).nodes, "auto-approve-line").props["data-tone"]])
       .toEqual([["Not sent: the request was not understood."], "attention", undefined]);
     // The room of that line is there whatever it holds: the same section, the same four children, the last of them the room.
-    for (const over of [{}, { known: null }, { heard: false }, { line: "Not sent." }, { busy: true }]) {
+    for (const over of [{}, { known: { ...ON, enabled: false } }, { heard: false }, { line: "Not sent." }, { busy: true }]) {
       const [block] = blockOf(over).nodes;
       expect((block!.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["label", "settings-check"], ["p", "field-status"], ["div", "settings-said"]]);
     }
@@ -509,6 +509,12 @@ describe("hera's Auto-approve, in Settings", () => {
     expect(without).toEqual(withIt.filter((id) => id !== "auto-approve"));
     // The screen hands it while a pairing's session stands, with that session, whose connection's line it says.
     expect(readText("src/ui/settings/SettingsScreen.tsx")).toContain("autoApprove={session !== null && <AutoApproveControl app={app} session={session} />}");
+    // And the control draws no block where core draws none: a gateway that does not offer the setting leaves Settings without it,
+    // no box and no line (J99, J123). The view then has every other part where it stands without the block.
+    const control = readText("src/ui/settings/AutoApprove.tsx");
+    expect(control).toContain("if (drawn === null) return null;\n  return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} />;");
+    expect(autoApproveDrawn({ known: null, busy: false, line: null, heard: true, offlineLine: OFFLINE })).toBeNull();
+    expect(withId(viewOf(model(), { autoApprove: null }).nodes, "auto-approve")).toEqual([]);
   });
 });
 

@@ -6,9 +6,12 @@
 // box turns when she has answered, or when her health says that another
 // device turned it.
 //
-// The block is always drawn while a pairing stands, and its last line's
-// room is always there (settings.css, .settings-said): nothing under it
-// moves when hera's word comes, when a line is said and when it goes.
+// The block is drawn once hera has said that she has the setting, and not
+// before: a gateway that does not offer it leaves Settings with no
+// Auto-approve at all, no box he could not use and no line (J99, J123).
+// Once drawn, its last line's room is always there (settings.css,
+// .settings-said): nothing under it moves when a line is said and when it
+// goes, when the box turns, and when hera is lost and heard again.
 //
 // This file keeps what only a screen has: the model is told when the block
 // mounts, and again whenever hera is heard anew, so that her settings are
@@ -75,5 +78,6 @@ export function AutoApproveControl({ app, session }: AutoApproveControlProps): V
   if (model === null) return null;
   const drawn = autoApproveDrawn({ known: signalOf(model.known).value, busy: signalOf(model.busy).value, line: signalOf(model.line).value, heard,
     offlineLine: session.offlineLine() });
+  if (drawn === null) return null;
   return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} />;
 }

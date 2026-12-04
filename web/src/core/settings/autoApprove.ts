@@ -24,9 +24,10 @@
 // - nothing: never sent, the pairing ended, or the device is revoked, which
 //   is the sync's to act on: nothing changes and nothing is said.
 //
-// Nothing is asked of a gateway that has not said it has the setting: the
-// box is then drawn with why it cannot be pressed (`autoApproveDrawn`), and
-// neither call is made.
+// Nothing is asked of a gateway that has not said it has the setting, and
+// nothing is drawn of it (`autoApproveDrawn`): no box, and no line. He is
+// shown no control he cannot use (J99, J123), and a gateway from before the
+// setting answers both calls 404.
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import * as L from "../lines";
 import { gatewaySettings, setAutoApprove } from "../net/endpoints";
@@ -150,12 +151,18 @@ export interface AutoApproveDrawn { checked: boolean; disabled: boolean; busy: b
 
 // What Settings draws of the model: `known`, `busy` and `line` are its
 // cells' values; `heard` says whether hera is heard now; `offlineLine` is
-// the connection's line. The box is always drawn, so that nothing moves when
-// hera's word comes: unticked and disabled until she has said, with why;
-// as she last had it, disabled, with the connection's line, while she is not
-// heard; and disabled, as it stands, while its write runs.
-export function autoApproveDrawn(shown: { known: AutoApprove | null; busy: boolean; line: string | null; heard: boolean; offlineLine: string }): AutoApproveDrawn {
+// the connection's line.
+//
+// Null, and Settings draws no block at all, until hera has said that she
+// has the setting: a gateway that does not offer it never says, and the
+// page then has no Auto-approve, no box and no line (the lead's ruling of
+// 2026-12-04, by J99 and J123). What she said once is kept with the cache,
+// so the block is there from the first drawing of every later visit, and
+// its room with it: ticked as she has it; as she last had it, disabled,
+// under the connection's line, while she is not heard; and disabled, as it
+// stands, while its write runs.
+export function autoApproveDrawn(shown: { known: AutoApprove | null; busy: boolean; line: string | null; heard: boolean; offlineLine: string }): AutoApproveDrawn | null {
   const { known, busy, heard } = shown;
-  const why = !heard ? shown.offlineLine : known === null ? L.autoApproveNotSaid : null;
-  return { checked: known !== null && known.enabled, disabled: known === null || !heard || busy, busy, line: shown.line ?? why, attention: shown.line !== null };
+  if (known === null) return null;
+  return { checked: known.enabled, disabled: !heard || busy, busy, line: shown.line ?? (heard ? null : shown.offlineLine), attention: shown.line !== null };
 }

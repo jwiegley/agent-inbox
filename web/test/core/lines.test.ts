@@ -270,7 +270,6 @@ const constants: [string, string][] = [
   ["webPushOnThisDevice", "Web push on this device"],
   ["autoApprove", "Auto-approve"],
   ["autoApproveSays", "Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read."],
-  ["autoApproveNotSaid", "hera has not said whether this is on."],
   ["installToTurnPushOn", "Install the app to the Home Screen to turn web push on"],
   ["sendATest", "Send a test"],
   ["keyMap", "Key map"],

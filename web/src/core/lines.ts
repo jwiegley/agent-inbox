@@ -1732,15 +1732,12 @@ export const webPushOnThisDevice = "Web push on this device";
 
 // John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve'". The
 // gateway's own setting, one for every device (core/settings/autoApprove.ts).
-// None of the three is in C11 or in Lines.swift.
+// Neither is in C11 or in Lines.swift.
 export const autoApprove = "Auto-approve";
 
 // Under that checkbox: what it does, in his terms, and where what it did is read. By his choice of the same evening it never answers a protected question.
 export const autoApproveSays = "Approves a session's plain approve-or-decline questions for you. "
   + "Protected ones still come to you, and each approval is listed under Read.";
-
-// Under it while hera, though heard, has not said whether it is on: why the box cannot be pressed.
-export const autoApproveNotSaid = "hera has not said whether this is on.";
 
 // The design, 10.2. In place of that setting where push needs the installed app.
 export const installToTurnPushOn = "Install the app to the Home Screen to turn web push on";
