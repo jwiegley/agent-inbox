@@ -15,7 +15,7 @@
 // in Los Angeles. Every character outside ASCII is written as its escape: the
 // middle dot is "\u00B7" and the dash of an absent value "\u2014".
 import { describe, expect, it } from "vitest";
-import { healthScreen } from "../../../src/core/health/screen";
+import { healthScreen, sessionTitle } from "../../../src/core/health/screen";
 import type { HealthRow, HealthScreen, HealthSection } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
@@ -446,5 +446,62 @@ describe("DialogWireContractTests.swift", () => {
     expect(old.router_copy).not.toBeNull();
     expect(old.router_copy?.capabilities).toBeNull();
     expect(capabilitiesShown(old)).toBe("\u2014");
+  });
+});
+
+// C10.1 `unread_sessions` (the lead's brief of 2026-12-04): the sessions whose own questions hera cannot read now. Health
+// alone says it, in one block, the last, and only while the list names one: each session by its title where the
+// page's copy of the fleet knows its id, else by the id, with its host, why in plain words and since when.
+describe("the sessions whose questions hera cannot read", () => {
+  const UNREAD = '"unread_sessions": [{"session_id": "1f2a3b4c-1793950000", "host": "clio", "cause": "host_unread", "since": "2026-11-07T21:02:00.000Z"}, '
+    + '{"session_id": "9b8a7c6d-1794005000", "host": "hera", "cause": "no_record", "since": "2026-11-06T22:02:00.000Z"}, '
+    + '{"session_id": "0a1b2c3d-1794000000", "host": "hera", "cause": "unreadable", "since": "2026-11-07T22:19:00.000Z"}, '
+    + '{"session_id": "5e6f7a8b-1794010000", "host": "andoria-08", "cause": "a-cause-of-later", "since": null}]';
+  const health = (...blocks: string[]): Health => decodeHealth(parseJson("{" + ['"at": "2026-11-07T22:20:05.000Z"', ...blocks].join(", ") + "}"));
+  const titles: Record<string, string> = { "1f2a3b4c-1793950000": "mail-dev", "0a1b2c3d-1794000000": "ares-pipeline" };
+  const titleOf = (id: string): string | null => titles[id] ?? null;
+  const shown = (h: Health): HealthScreen =>
+    healthScreen({ state: "live", connection: CONNECTION, health: h, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA, titleOf });
+
+  it("standLastEachUnderItsTitleOrItsIdWithItsHostWhyAndSinceWhen", () => {
+    // After the sources in the snapshot, and the last section on the screen: its coming moves no section, and so no `Review router`.
+    const s = shown(health('"sources": {"catalog": "ok"}', UNREAD, '"executors": {"router": 2}'));
+    expect(s.sections.map((one) => one.key)).toEqual(["sources", "executors", "unread_sessions"]);
+    const block = section(s, "unread_sessions");
+    expect(block.title).toBe("Sessions whose questions hera cannot read");
+    expect(block.rows).toEqual([
+      { key: "unread:clio:1f2a3b4c-1793950000", label: "mail-dev", value: "clio \u00B7 its host did not answer \u00B7 since 13:02", note: null },
+      // One the fleet does not list is named by its id; a time of another day carries its day and month, as every time of Health.
+      { key: "unread:hera:9b8a7c6d-1794005000", label: "9b8a7c6d-1794005000", value: "hera \u00B7 hera finds no record of its conversation \u00B7 since 6 Nov 14:02", note: null },
+      { key: "unread:hera:0a1b2c3d-1794000000", label: "ares-pipeline", value: "hera \u00B7 its record could not be read \u00B7 since 14:19", note: null },
+      // A cause this build does not know reads as unreadable, and a `since` hera does not give is left out.
+      { key: "unread:andoria-08:5e6f7a8b-1794010000", label: "5e6f7a8b-1794010000", value: "andoria-08 \u00B7 its record could not be read", note: null },
+    ]);
+    // With no copy of the fleet on the page, every session is named by its id.
+    expect(section(screen(health(UNREAD)), "unread_sessions").rows.map((one) => one.label))
+      .toEqual(["1f2a3b4c-1793950000", "9b8a7c6d-1794005000", "0a1b2c3d-1794000000", "5e6f7a8b-1794010000"]);
+  });
+
+  it("drawNoBlockWhileTheListIsEmptyOrTheGatewaySendsNone", () => {
+    expect(shown(health('"sources": {"catalog": "ok"}', '"unread_sessions": []')).sections.map((one) => one.key)).toEqual(["sources"]);
+    expect(shown(health('"sources": {"catalog": "ok"}')).sections.map((one) => one.key)).toEqual(["sources"]);
+    expect(shown(health('"unread_sessions": "none"')).sections).toEqual([]);
+    // Nothing else of Health reads the list: the line, its alarms and the counts are what they are without it.
+    const withIt = shown(health('"sources": {"catalog": "ok"}', UNREAD)), without = shown(health('"sources": {"catalog": "ok"}'));
+    expect([withIt.freshness, withIt.alarms, withIt.unreadable, withIt.asOf]).toEqual([without.freshness, without.alarms, without.unreadable, without.asOf]);
+  });
+
+  it("nameASessionByItsTitleOnlyWhereThatIsNoPositronText", () => {
+    expect(sessionTitle({ title: "mail-dev", positron: false })).toBe("mail-dev");
+    // A Positron session's title is Positron text (C1.6): Health names it by its id. So it does one with no title, and one the fleet does not list.
+    expect([sessionTitle({ title: "pos-train", positron: true }), sessionTitle({ title: null, positron: false }), sessionTitle({ title: "", positron: false }), sessionTitle(null)])
+      .toEqual([null, null, null, null]);
+  });
+
+  it("sayEachCauseInPlainWords", () => {
+    expect([L.unreadCause("no_record"), L.unreadCause("host_unread"), L.unreadCause("unreadable"), L.unreadCause("later"), L.unreadCause("")]).toEqual([
+      "hera finds no record of its conversation", "its host did not answer", "its record could not be read", "its record could not be read", "its record could not be read"]);
+    expect([L.unreadSession("clio", "host_unread", "14:02"), L.unreadSession("clio", "host_unread", null)])
+      .toEqual(["clio \u00B7 its host did not answer \u00B7 since 14:02", "clio \u00B7 its host did not answer"]);
   });
 });

@@ -164,6 +164,7 @@ function health(): Health {
       hosts_failed: ["clio"] },
     hosts: [{ host: "clio", reachable: false, since: "2026-11-07T21:02:00.000Z", open_items: 11, blocking_items: 9 }],
     sources: { router_store: "ok", discussion_store: "unreadable", state_json: "stale", catalog: "ok", stewards: "locked" },
+    unread_sessions: null,
     writes: { enabled: false, kill_switch: true,
       breaker: { tripped: true, since: "2026-11-07T22:00:00.000Z", cause: "answers_failed" },
       paused: [{ path: "router", cause: "router_drift", since: "2026-11-07T21:50:00.000Z" }] },
@@ -180,7 +181,7 @@ function health(): Health {
 
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
-  return { at: null, gateway: null, scanner: null, hosts: null, sources: null, writes: null, router_copy: null, notifier: null,
+  return { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null, notifier: null,
     executors: null, builds: null, reconciliation: null, web: null, proxy: null, auto_approve: null };
 }
 
@@ -1152,6 +1153,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "hosts": [{"host": "clio", "reachable": false, "since": "2026-11-07T21:02:00.000Z", "open_items": 11, "blocking_items": 9}],
       "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok",
                   "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
+      "unread_sessions": [{"session_id": "1f2a3b4c-1793950000", "host": "clio", "cause": "host_unread", "since": "2026-11-07T21:02:00.000Z"}],
       "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
       "router_copy": {"commit": "${hex("2", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "commits_since": 3, "files_changed": 2, "drift": false,
                       "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
@@ -1168,8 +1170,9 @@ describe("health in the web mode (C10.1, CC-81)", () => {
   it("theSnapshotIsReadKeyForKeyAsC101GivesIt", () => {
     const h = decodeHealth(parseJson(EXAMPLE));
     // Exactly C10.1's keys, in its order: `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120).
-    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors", "builds",
+    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy", "notifier", "executors", "builds",
       "reconciliation", "auto_approve", "web", "proxy"]);
+    expect(h.unread_sessions).toEqual([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" }]);
     expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });
     expect(Object.keys(object(EXAMPLE))).toEqual(Object.keys(h));
     expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.hera.lan" });
@@ -1178,6 +1181,26 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       mail_doctor: "ok", session_output: "ok" });
     // What was read is the document again, value for value.
     expect(asDocument(h)).toEqual(parseJson(EXAMPLE));
+  });
+
+  // C10.1 `unread_sessions`: the sessions whose own questions hera cannot read, after `sources`. The list is read as
+  // served, a cause this build does not know among it; none, and a gateway that sends no list, read apart; and a list
+  // that cannot be read costs the snapshot nothing, since the page only shows it.
+  it("theSessionsHeraCannotReadAreReadAsServed", () => {
+    const read = (list: string) => decodeHealth(parseJson('{"at": "2026-11-07T22:20:05.000Z", "sources": {"catalog": "ok"}, "unread_sessions": ' + list + ', "proxy": "ok"}'));
+    const one = '{"session_id": "1f2a3b4c-1793950000", "host": "clio", "cause": "no_record", "since": "2026-11-07T21:02:00.000Z"}';
+    expect(read("[]").unread_sessions).toEqual([]);
+    expect(decodeHealth(parseJson('{"sources": {"catalog": "ok"}}')).unread_sessions).toBeNull();
+    expect(read("null").unread_sessions).toBeNull();
+    expect(read("[" + one + ', {"session_id": "9b8a7c6d-1794005000", "host": "hera", "cause": "a-cause-of-later", "since": null, "later": 1}]').unread_sessions).toEqual([
+      { session_id: "1f2a3b4c-1793950000", host: "clio", cause: "no_record", since: "2026-11-07T21:02:00.000Z" },
+      { session_id: "9b8a7c6d-1794005000", host: "hera", cause: "a-cause-of-later", since: null }]);
+    // Out of form: no list, an entry that is no object, one without its host, a `since` that is no time. The rest of the snapshot stands.
+    for (const list of ['"none"', "{}", "[7]", '[{"session_id": "1f2a3b4c-1793950000", "cause": "no_record", "since": null}]',
+      '[{"session_id": "1f2a3b4c-1793950000", "host": "clio", "cause": "no_record", "since": "yesterday"}]', "[" + one + ", null]"]) {
+      const h = read(list);
+      expect([list, h.unread_sessions, h.at, h.sources, h.proxy]).toEqual([list, null, "2026-11-07T22:20:05.000Z", { catalog: "ok" }, "ok"]);
+    }
   });
 
   it("theWebBlockMayHaveNoBundle", () => {

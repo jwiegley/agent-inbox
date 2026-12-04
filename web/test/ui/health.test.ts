@@ -255,6 +255,34 @@ describe("Health's view (section 8; C10.1)", () => {
       "tripped since 14:00: 30 typed operations in 60 s"]);
   });
 
+  // C10.1 `unread_sessions`: the block of the sessions whose own questions hera cannot read, the last section and one
+  // card as every other; its rows are a label and a value, and nothing in it takes a press. With no such session the
+  // screen is the one it was, to the element.
+  it("theSessionsHeraCannotReadAreTheLastCardAndOfferNothingToPress", () => {
+    const sample = JSON.parse(fixture("stream-basic")) as { health: object };
+    const withList = (list: unknown): Health => decodeHealth(parseJson(JSON.stringify({ ...sample.health, unread_sessions: list })));
+    const titleOf = (id: string): string | null => (id === "1f2a3b4c-1793950000" ? "mail-dev" : null);
+    const drawn = (health: Health): El[] => viewOf(healthScreen({ state: "live", connection: CONNECTION, health, counts: COUNTS, alarms: [], acknowledged: [], updateReady: false,
+      nowMs: T0, timeZone: LA, titleOf })).nodes;
+    const nodes = drawn(withList([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" },
+      { session_id: "9b8a7c6d-1794005000", host: "hera", cause: "no_record", since: "2026-11-07T22:19:00.000Z" }]));
+    const sections = withId(nodes, "health-section");
+    expect(sections.map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors", "reconciliation",
+      "unread_sessions"]);
+    const block = sections.at(-1)!;
+    expect([block.tag, block.props.class, textOf(byTestId([block], "health-section-title"))]).toEqual(["section", "card", "Sessions whose questions hera cannot read"]);
+    expect(withId(block, "health-row").map((row) => [row.props["data-row"], ids([row]), textOf(byTestId([row], "health-label")), textOf(byTestId([row], "health-value"))])).toEqual([
+      ["unread:clio:1f2a3b4c-1793950000", ["health-row", "health-label", "health-value"], "mail-dev", "clio \u00B7 its host did not answer \u00B7 since 13:02"],
+      ["unread:hera:9b8a7c6d-1794005000", ["health-row", "health-label", "health-value"], "9b8a7c6d-1794005000", "hera \u00B7 hera finds no record of its conversation \u00B7 since 14:19"]]);
+    // Nothing of the block takes a press, and the one button among the sections is where it was: in the router copy's.
+    expect(all([block], (el) => el.tag === "button" || el.tag === "a" || el.props.onClick !== undefined)).toEqual([]);
+    expect(sections.filter((section) => withId(section, "review-open").length > 0).map((section) => section.props["data-section"])).toEqual(["router"]);
+    // An empty list and no list draw what the sample draws.
+    const plain = JSON.stringify(drawn(decodeHealth(parseJson(JSON.stringify(sample.health)))));
+    expect(JSON.stringify(drawn(withList([])))).toBe(plain);
+    expect(withId(drawn(withList([])), "health-section").map((section) => section.props["data-section"])).not.toContain("unread_sessions");
+  });
+
   it("herasValuesAreTextNodesAsServed", () => {
     const hostile = "<img src=x onerror=alert(1)> & <b>dev</b>";
     const sample = JSON.parse(fixture("stream-basic")) as { health: { gateway: object } };
@@ -543,7 +571,9 @@ describe("Health's screen and its Reload: their wiring", () => {
   it("theScreenIsCoresValueOfTheAppsCellsAtANowThatASecondMoves", () => {
     expect(screen).toContain("const TICK_MS = 1_000;");
     expect(screen).toMatch(/const tick = window\.setInterval\(\(\) => \{\n\s+at\.value = now\(\);\n\s+\}, TICK_MS\);\n\s+return \(\) => window\.clearInterval\(tick\);/);
-    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, acknowledged: signalOf\(app\.acknowledgedAlarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+unreadable: signalOf\(app\.unreadable\)\.value,\n\s+\}\);/);
+    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, acknowledged: signalOf\(app\.acknowledgedAlarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+unreadable: signalOf\(app\.unreadable\)\.value, titleOf: \(sessionId\) => sessionTitle\(fleet === null \? null : fleet\.session\(sessionId\)\),\n\s+\}\);/);
+    // A session hera cannot read is named by its title where the page's copy of the fleet lists it: read at each drawing, which a change of the fleet makes, and never asked for here.
+    expect(screen).toContain("const fleet = session === null ? null : session.fleet;\n  if (fleet !== null) void signalOf(fleet.state).value;");
     // It asks hera nothing, and reads no item.
     expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\./);
   });

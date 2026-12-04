@@ -15,6 +15,17 @@
 // carries its day and month, and a value the snapshot gives as null is the
 // dash of an absent value, its row standing.
 //
+// One section is not a block of rows as served: the sessions whose own
+// questions hera cannot read (C10.1 `unread_sessions`), which stands only
+// while the list names one. Each is named by its title where the page's
+// copy of the fleet knows it, and why is said in plain words, the lines'
+// own, since her cause is a code. It is Health's alone: no row of the
+// Inbox, no alarm and no count comes of it, and it offers nothing to press.
+// It is the last section, though the snapshot lists it after the sources:
+// it comes, grows and goes as hera's frames arrive, and a section over
+// `Review router` that did so would move that button under John's pointer.
+// Under the last section stands this device, which has nothing to press.
+//
 // Two things differ from the Swift's view. A row whose time the snapshot
 // gives as null stands with the dash, where the Swift leaves the row out, so
 // that the section reads the same before and after hera's first pass. And a
@@ -26,7 +37,8 @@ import type { Connection, SyncState } from "../net/sync";
 import type { DeviceAlarm } from "../security/alarms";
 import { fleetSourceFailure } from "../side/header";
 import { freshnessSegments, freshnessText } from "../stream/freshness";
-import type { GatewayInfo, Health, HostHealth, NotifierInfo, Reconciliation, RouterCopy, ScannerInfo, Writes } from "../wire/health";
+import type { FleetSession } from "../wire/fleet";
+import type { GatewayInfo, Health, HostHealth, NotifierInfo, Reconciliation, RouterCopy, ScannerInfo, UnreadSession, Writes } from "../wire/health";
 import type { Counts } from "../wire/sync";
 import { parseWireTime } from "../wire/time";
 
@@ -109,6 +121,24 @@ function sourcesSection(sources: { [source: string]: string }): HealthSection {
     row("source:" + source, source, state, fleetSourceFailure(source, state))) };
 }
 
+// The sessions whose own questions hera cannot read now, in the gateway's
+// order: each under its title, where the page's own copy of the fleet knows
+// that session (`titleOf`), else under its id; with its host, why in plain
+// words, and since when. An id is one host's own, so a row is keyed by both.
+function unreadSection(unread: readonly UnreadSession[], titleOf: (sessionId: string) => string | null, clock: Clock): HealthSection {
+  return { key: "unread_sessions", title: L.unreadSessions, rows: unread.map((one) =>
+    row("unread:" + one.host + ":" + one.session_id, titleOf(one.session_id) ?? one.session_id, L.unreadSession(one.host, one.cause, timeOf(one.since, clock)))) };
+}
+
+// The title Health names a session by, of the session as the page's copy of
+// the fleet lists it: its title as served; null, and Health then names it
+// by its id, for a session the fleet does not list, one with no title, and
+// a Positron session, whose title is Positron text (C1.6) and is shown only
+// by the screens that keep that rule.
+export function sessionTitle(session: Pick<FleetSession, "title" | "positron"> | null): string | null {
+  return session === null || session.positron || session.title === null || session.title === "" ? null : session.title;
+}
+
 // Whether answers can be carried out: `enabled`, the kill switch, the
 // breaker, with where it is reset while it is tripped, and each path paused
 // for a cause of its own, in the gateway's order.
@@ -162,11 +192,12 @@ function reconciliationSection(told: Reconciliation): HealthSection {
   ] };
 }
 
-// The sections of `health`, in C10.1's order: a block the snapshot lacks
+// The sections of `health`, in C10.1's order but for the last (the file's
+// head): a block the snapshot lacks
 // leaves its section out, and so does a block that names nothing (no host,
 // no source, no path), which would be a heading alone. The builds draw
 // nothing: a web client has no builds review (the design, section 8).
-function sectionsOf(health: Health, clock: Clock): HealthSection[] {
+function sectionsOf(health: Health, clock: Clock, titleOf: (sessionId: string) => string | null): HealthSection[] {
   const sections: HealthSection[] = [];
   if (health.gateway !== null) sections.push(gatewaySection(health.gateway, health.proxy, clock));
   if (health.scanner !== null) sections.push(scannerSection(health.scanner, clock));
@@ -177,6 +208,8 @@ function sectionsOf(health: Health, clock: Clock): HealthSection[] {
   if (health.notifier !== null) sections.push(notifierSection(health.notifier, clock));
   if (health.executors !== null) sections.push(executorsSection(health.executors));
   if (health.reconciliation !== null) sections.push(reconciliationSection(health.reconciliation));
+  // Last, whatever the snapshot's own order: this one comes and goes while John reads, and under it stands nothing to press.
+  if (health.unread_sessions !== null) sections.push(unreadSection(health.unread_sessions, titleOf, clock));
   return sections.filter((section) => section.rows.length > 0);
 }
 
@@ -199,10 +232,14 @@ function sectionsOf(health: Health, clock: Clock): HealthSection[] {
 // with and the time of its acknowledgement, the dash of an absent value
 // where that cannot be read. The line counts the alarms that stand and no
 // other. `sections` are the snapshot's, none with no snapshot.
-// `updateReady` is the caller's own, for the screen's Reload.
+// `updateReady` is the caller's own, for the screen's Reload. `titleOf`
+// gives the title of a session by its id where the page knows it, for the
+// block of the sessions hera cannot read; without it each is named by its
+// id.
 export function healthScreen(p: {
   state: SyncState["name"]; connection: Connection; health: Health | null; counts: Counts | null; alarms: readonly DeviceAlarm[];
   acknowledged: readonly DeviceAlarm[]; updateReady: boolean; nowMs: number; timeZone: string; unreadable?: number;
+  titleOf?: (sessionId: string) => string | null;
 }): HealthScreen {
   const clock: Clock = { nowMs: p.nowMs, timeZone: p.timeZone };
   const at = p.health === null || p.health.at === null ? null : parseWireTime(p.health.at);
@@ -215,7 +252,7 @@ export function healthScreen(p: {
     alarms: p.alarms.map((alarm) => ({ id: alarm.id, text: alarm.text, since: L.since(timeOf(alarm.raised_at, clock) ?? L.noValue),
       act: alarm.kind === "chainRewound" ? "pair" : "acknowledge" })),
     acknowledged: p.acknowledged.map((alarm) => ({ id: alarm.id, text: alarm.text, at: timeOf(alarm.acknowledged_at, clock) ?? L.noValue })),
-    sections: p.health === null ? [] : sectionsOf(p.health, clock),
+    sections: p.health === null ? [] : sectionsOf(p.health, clock, p.titleOf ?? (() => null)),
     updateReady: p.updateReady,
   };
 }

@@ -39,7 +39,7 @@ import type { InboxApp } from "../../core/app/inboxApp";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
 import { AlarmAcks, isCommit, reviewPlace, updateIsReady } from "../../core/health/controls";
-import { healthScreen } from "../../core/health/screen";
+import { healthScreen, sessionTitle } from "../../core/health/screen";
 import type { HealthScreen as HealthScreenModel } from "../../core/health/screen";
 import * as L from "../../core/lines";
 import type { JsonValue } from "../../core/wire/json";
@@ -150,10 +150,15 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   // one value. The acknowledgements are told of the drawing in the drawing
   // itself, before anything is drawn of them: an Acknowledge that has just
   // come to its place is never drawn live.
+  // The fleet as the page holds it, which names a session hera cannot read by its title (core's `sessionTitle`): read
+  // here at each drawing, which a change of it makes, and never asked for by this screen. The page holds one from a
+  // Fleet view or a pane it showed, until it is next hidden (the purge): without one, such a session is under its id.
+  const fleet = session === null ? null : session.fleet;
+  if (fleet !== null) void signalOf(fleet.state).value;
   const view = healthScreen({
     state: signalOf(app.syncState).value.name, connection: signalOf(app.connection).value, health: signalOf(app.health).value, counts: signalOf(app.counts).value,
     alarms: signalOf(app.alarms).value, acknowledged: signalOf(app.acknowledgedAlarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
-    unreadable: signalOf(app.unreadable).value,
+    unreadable: signalOf(app.unreadable).value, titleOf: (sessionId) => sessionTitle(fleet === null ? null : fleet.session(sessionId)),
   });
   acks.drew(view.alarms.map((alarm) => alarm.id));
   // An acknowledgement that begins or ends draws the screen again.

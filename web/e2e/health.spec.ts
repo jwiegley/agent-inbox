@@ -33,6 +33,15 @@
 // acknowledgement would list it: no test here counts those rows on that
 // profile.
 //
+// The last test is of the sessions whose own questions hera cannot read
+// (C10.1 `unread_sessions`, the lead's brief of 2026-12-04), which the
+// gateway of this tree does not serve yet: the list is staged on the answer
+// of the page's own sync, with the page kept from its stream, whose first
+// `health` frame would be the fixture gateway's and without the list. So
+// what is held here is the page from a snapshot that carries the list to
+// what John sees; that a `health` frame of the stream is read by the same
+// decoder is the unit cases' (test/core/net/sse.test.ts).
+//
 // What the file types and leaves, in a project. Typed operations: eight,
 // each an answer to a poll declared for dev-prose, on five devices, with
 // `> Keep` typed into dev-prose's pane eight times. It leaves no declared
@@ -48,6 +57,7 @@ import { backToFirstBundle, secondBundle, serveBundle } from "./support/bundle";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
+import { lastFleet, openFleet } from "./support/fleetPage";
 import { startPair, uniqueName } from "./support/gateway";
 import { fits } from "./support/look";
 import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, putAway, SETTLE_MS, setVisibility, shownAtHisHand, stopClock, watch } from "./support/page";
@@ -848,4 +858,85 @@ test("aRewoundAuditOffersANewPairingAndNoAcknowledge", async ({ fresh, guard }, 
   }
   // The refusals of the questions asked while hera waited; once the page is live it is refused nothing.
   takeLines(guard, FORBIDDEN_LINE);
+});
+
+// C10.1 `unread_sessions`: the sessions whose own questions hera cannot read now, which only Health says. The block
+// stands while the list names one and not otherwise; it is the last section, so that its coming and its going move
+// no button of Health; each session is under its title where the page holds the fleet, and under its id where it
+// does not, which is wherever the page was hidden since it last showed a Fleet (the purge lets the fleet go); and
+// nothing of it reaches the navigation's counts or the alarms.
+test("theSessionsHeraCannotReadStandLastInHealthAndMoveNoButton", async ({ page }) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  // The Fleet first, for the id and the host that hera's snapshot gives dev-prose.
+  await openFleet(page);
+  const prose = (await lastFleet(page)).sessions.find((one) => one.title === PROSE);
+  if (prose === undefined) throw new Error("the fleet lists no " + PROSE);
+  const UNLISTED = "0f0f0f0f-1790000000", LATER = "1e1e1e1e-1790000001";
+  await openHealth(page);
+  const line = page.getByTestId("freshness"), sections = page.locator('[data-testid="health-section"]');
+  const block = page.locator('[data-testid="health-section"][data-section="unread_sessions"]');
+  const BUTTONS = '[data-testid="health"] button';
+  // What the navigation counts and how many alarms the line names.
+  const counted = async (): Promise<unknown> => [await page.locator('[data-testid^="nav-badge-"]').allTextContents(), await line.getAttribute("data-alarms")];
+  // The page syncs anew, put away and shown again, and does not hear its stream.
+  const syncedAnew = async (): Promise<void> => {
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await setVisibility(page, "visible");
+    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
+  };
+  // The gateway of this tree serves no list: no block.
+  await expect(sections.first()).toBeVisible();
+  await expect(block).toHaveCount(0);
+
+  const stage = await unheardFreshness(page);
+  let endList: (() => Promise<void>) | null = null;
+  try {
+    const without = await standsAtRest(page, BUTTONS), countedWithout = await counted();
+    expect(Object.keys(without.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(without.boxes)).toContain("review-open");
+    await expect(block).toHaveCount(0);
+
+    // Three that hera cannot read: dev-prose, whose host did not answer; one the fleet does not list, with no record;
+    // and one whose cause this page does not know, with no time.
+    endList = await alter(page, SYNCS, (answer) => {
+      const sync = objectOf(answer);
+      return { ...sync, health: { ...objectOf(sync["health"]), unread_sessions: [
+        { session_id: prose.id, host: prose.host, cause: "host_unread", since: sync["server_time"] },
+        { session_id: UNLISTED, host: "hera", cause: "no_record", since: sync["server_time"] },
+        { session_id: LATER, host: "hera", cause: "a-cause-of-later", since: null },
+      ] } };
+    });
+    await syncedAnew();
+    await expect(block).toHaveCount(1, { timeout: LIVE_WAIT_MS });
+    await expect(sections.last(), "the block is the last section").toHaveAttribute("data-section", "unread_sessions");
+    await expect(block.getByTestId("health-section-title")).toHaveText("Sessions whose questions hera cannot read");
+    const rows = block.getByTestId("health-row");
+    await expect(rows).toHaveCount(3);
+    // The page was put away since it showed the Fleet, and holds none: each is under its id.
+    await expect(rows.getByTestId("health-label")).toHaveText([prose.id, UNLISTED, LATER]);
+    await expect(rows.nth(0).getByTestId("health-value")).toHaveText(new RegExp("^" + prose.host + " \u00B7 its host did not answer \u00B7 since [0-9]{1,2}:[0-9]{2}$"));
+    await expect(rows.nth(1).getByTestId("health-value")).toHaveText(/^hera \u00B7 hera finds no record of its conversation \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
+    await expect(rows.nth(2).getByTestId("health-value")).toHaveText("hera \u00B7 its record could not be read");
+    // Nothing in it takes a press; its coming moved no button of Health; and it counts nowhere.
+    await expect(block.locator("button, a, input, [role='button']")).toHaveCount(0);
+    expect(movedSince(without, await standsAtRest(page, BUTTONS)), "the buttons that moved as the block came, from " + JSON.stringify(without.boxes)).toEqual([]);
+    expect(await counted(), "the navigation's counts and the alarms, with the block").toEqual(countedWithout);
+
+    // The Fleet shown, and Health again with the page never put away: dev-prose is under its title, the others under their ids.
+    await page.getByTestId("nav-fleet").click({ timeout: ACT_WAIT_MS });
+    await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
+    await openHealth(page);
+    await expect(rows.getByTestId("health-label")).toHaveText([PROSE, UNLISTED, LATER], { timeout: ACT_WAIT_MS });
+
+    // The list empty again: the block goes, and no button moves.
+    const withIt = await standsAtRest(page, BUTTONS);
+    await endList();
+    endList = null;
+    await syncedAnew();
+    await expect(block).toHaveCount(0, { timeout: LIVE_WAIT_MS });
+    expect(movedSince(withIt, await standsAtRest(page, BUTTONS)), "the buttons that moved as the block went, from " + JSON.stringify(withIt.boxes)).toEqual([]);
+  } finally {
+    if (endList !== null) await endList();
+    await stage.end();
+  }
 });

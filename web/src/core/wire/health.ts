@@ -19,6 +19,11 @@ export interface Health {
   hosts: HostHealth[] | null;
   // How each source reads (`ok`, `unreadable`, `locked` or `stale`), by the source's name as the gateway sends it.
   sources: { [source: string]: string } | null;
+  // The sessions whose own questions hera cannot read now (C10.1
+  // `unread_sessions`), after `sources`: `[]` while there is none. Null from
+  // a gateway that sends no such list, and for a list that cannot be read,
+  // which costs the snapshot nothing: the page only shows it.
+  unread_sessions: UnreadSession[] | null;
   writes: Writes | null;
   router_copy: RouterCopy | null;
   notifier: NotifierInfo | null;
@@ -69,6 +74,16 @@ export interface HostHealth {
   since: string | null;
   open_items: number;
   blocking_items: number;
+}
+
+// A session whose own questions hera cannot read (C10.1 `unread_sessions`).
+export interface UnreadSession {
+  session_id: string;
+  host: string;
+  // `no_record`, `host_unread` or `unreadable`, kept as sent: a cause this build does not know reads as `unreadable` where it is shown.
+  cause: string;
+  // Since when, a timestamp of C0.3.
+  since: string | null;
 }
 
 // Whether answers can be carried out (C10.1 `writes`).
@@ -285,6 +300,13 @@ const decodeNotifier: Read<NotifierInfo> = (raw, at) => ({
   push: orNull(() => partOrNull(raw, "push", at, decodePushCarrier)),
 });
 
+const decodeUnreadSession: Read<UnreadSession> = (raw, at) => ({
+  session_id: str(raw, "session_id", at),
+  host: str(raw, "host", at),
+  cause: str(raw, "cause", at),
+  since: timeOrNull(raw, "since", at),
+});
+
 const decodeLastRefresh: Read<LastRefresh> = (raw, at) => ({
   at: timeOrNull(raw, "at", at),
   status: str(raw, "status", at),
@@ -333,6 +355,7 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     scanner: partOrNull(health, "scanner", path, decodeScanner),
     hosts: partsOrNull(health, "hosts", path, decodeHost),
     sources: partOrNull(health, "sources", path, (sources, at) => dict(sources, at, str)),
+    unread_sessions: orNull(() => partsOrNull(health, "unread_sessions", path, decodeUnreadSession)),
     writes: partOrNull(health, "writes", path, decodeWrites),
     router_copy: partOrNull(health, "router_copy", path, decodeRouterCopy),
     notifier: partOrNull(health, "notifier", path, decodeNotifier),

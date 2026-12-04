@@ -221,6 +221,7 @@ const constants: [string, string][] = [
   ["scanner", "Scanner"],
   ["sources", "Sources"],
   ["writes", "Writes"],
+  ["unreadSessions", "Sessions whose questions hera cannot read"],
   ["routerCopy", "Router copy"],
   ["notifier", "Notifier"],
   ["executors", "Executors"],

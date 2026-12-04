@@ -1431,6 +1431,27 @@ export const sources = "Sources";
 // Lines.swift.
 export const writes = "Writes";
 
+// Health's block of the sessions whose own questions hera cannot read now
+// (C10.1 `unread_sessions`; the lead's wording of 2026-12-04, in John's
+// terms). None of the three below is in C11 or in Lines.swift.
+export const unreadSessions = "Sessions whose questions hera cannot read";
+
+// Why hera cannot read one such session's questions, in plain words, by the
+// cause she names: `no_record`, `host_unread`, and `unreadable`, whose words
+// a cause this build does not know reads as too.
+export function unreadCause(cause: string): string {
+  switch (cause) {
+    case "no_record": return "hera finds no record of its conversation";
+    case "host_unread": return "its host did not answer";
+    default: return "its record could not be read";
+  }
+}
+
+// One such session's row, beside its title: its host, why, and since when. `since` is the {time} of C11.0 as Health reads a time, and null, when the snapshot's cannot be read, leaves it out.
+export function unreadSession(host: string, cause: string, since: string | null): string {
+  return host + " \u00B7 " + unreadCause(cause) + (since === null ? "" : " \u00B7 since " + since);
+}
+
 // Lines.swift.
 export const routerCopy = "Router copy";
 

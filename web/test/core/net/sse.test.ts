@@ -189,7 +189,7 @@ describe("LiveContractTests.swift: the frames", () => {
     const read: Counts = { unread: 45, blocking: 13, rest: 32, badge: 10, check: 1, unreachable: { "clio": 11, "andoria-08": 2 } };
     expect(counts).toEqual({ kind: "counts", counts: read });
 
-    const none: Health = { at: null, gateway: null, scanner: null, hosts: null, sources: null, writes: null, router_copy: null,
+    const none: Health = { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null,
       notifier: null, executors: null, builds: null, reconciliation: null, web: null, proxy: null, auto_approve: null };
     expect(decodeFrame({ id: null, event: "health", data: "{}" })).toEqual({ kind: "health", health: none });
 
