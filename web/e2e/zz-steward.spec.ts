@@ -42,7 +42,7 @@ import { askSteward, dropSteward, openForm, paneHolds, paneText, typedIn, typedO
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, listedIds, member, openByLink, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, listedIds, member, openByLink, openStream, question, ROW_WAIT_MS, rowOf, watch,
   WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -170,7 +170,7 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-test("theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs", async ({ fresh, guard, browserName }, info) => {
+test("theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(OWN_DEVICE_MS);
   // A device of the test's own: hera gives one device five typed operations at once.
@@ -222,10 +222,10 @@ test("theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs", async ({ fresh, guar
   expect(paneText("conductor-dev-steward")).toBe(before);
   expect(sent(seen)).toHaveLength(3);
   expect(seen.responses("POST", write("answer")).map((answer) => answer.status), "hera took each of the three, and held it").toEqual([202, 202, 202]);
-  await takeSelectReports(guard, browserName, 1);
+  // No report is taken for a select: the question is opened by its link since J125, and the filter, whose selects WebKit reports, is not drawn.
 });
 
-test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard, browserName }) => {
+test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard }) => {
   test.setTimeout(OWN_DEVICE_MS);
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("send"));
@@ -297,7 +297,6 @@ test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard, br
   // hera's 409 is the test's own doing.
   await expect.poll(() => guard.console, "the browser's line for hera's 409").toContain(CONFLICT_LINE);
   expect(takeLines(guard, CONFLICT_LINE)).toBe(1);
-  await takeSelectReports(guard, browserName, 1);
 });
 
 // Drop's confirmation opens with the focus on Cancel (S6.9; case 14 of the reviews' list, its focus half): Drop is
