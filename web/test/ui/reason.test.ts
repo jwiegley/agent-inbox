@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import * as L from "../../src/core/lines";
 import { filterChoices } from "../../src/core/stream/choices";
+import { filterParts } from "../../src/core/stream/tools";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
@@ -81,6 +82,11 @@ describe("why a control cannot be pressed", () => {
     const whole = bar({ inspector: toggle });
     expect(["item-back", "item-prev", "item-next"].map((id) => [byTestId(whole, id).props.disabled, byTestId(whole, id).props["aria-describedby"]]))
       .toEqual([[undefined, undefined], [undefined, undefined], [true, undefined]]);
+    // And the up chevron on the list's first item, where there is none to go up to, is drawn as the down one is at the end: there, not to be
+    // pressed, and naming no reason (the lead's word of 2026-12-04). Until then it stood live, and a press on it did nothing.
+    const first = bar({ onPrevious: null, onNext: nothing, position: "1 of 44" });
+    expect(["item-back", "item-prev", "item-next"].map((id) => [byTestId(first, id).props.disabled, byTestId(first, id).props["aria-describedby"], byTestId(first, id).props.onClick !== undefined]))
+      .toEqual([[undefined, undefined, true], [true, undefined, false], [undefined, undefined, true]]);
     expect(all(whole, (el) => el.props["data-testid"] === "item-menu")).toEqual([]);
     // The screen says the pass has ended beside the list by the line the model holds for it, which it draws no more, and by no other mark.
     const screen = readText("src/ui/item/ItemScreen.tsx");
@@ -91,19 +97,25 @@ describe("why a control cannot be pressed", () => {
     expect(readText("src/styles/item.css")).not.toContain("item-end");
   });
 
-  it("aPartOfTheFilterWithNothingToChooseSaysSoOnItsNamesLine", () => {
-    const bare = expand(FilterForm({ choices: filterChoices([item("c17-poll")]), filter: null, onChange: nothing, onDone: nothing })) as El[];
-    for (const part of ["steward", "topic"]) {
-      const select = byTestId(bare, "filter-" + part), why = byTestId(bare, "filter-" + part + "-reason");
-      expect([select.props.disabled, select.props["aria-describedby"], why.tag, why.props.class, textOf(why)], part).toEqual([true, why.props.id, "span", "option-reason", "Nothing to choose."]);
-      // The reason stands between the name and the select; the sheet puts it at the end of the name's line, out of the part's flow (stream.css).
+  // A part of the filter that the stream holds nothing of said so on its name's line, over a select that could not be opened (the polish wave's
+  // audit 2, row 7). John's rule is the stronger one (J141; the lead's word of 2026-12-04): the part is not drawn, so nothing owes a reason, and
+  // neither the line, its place in the sheet nor its words are kept.
+  it("aPartOfTheFilterWithNothingToChooseIsNotDrawnAndSoSaysNoReason", () => {
+    const bare = expand(FilterForm({ parts: filterParts(filterChoices([item("c17-poll")]), null), filter: null, onChange: nothing, onDone: nothing })) as El[];
+    for (const part of ["steward", "topic"])
+      expect(all(bare, (el) => el.props["data-testid"] === "filter-" + part || el.props["data-testid"] === "filter-" + part + "-reason"), part).toEqual([]);
+    // A part with something to choose is a select that can be opened, and names no reason.
+    for (const part of ["host", "group"]) {
+      const select = byTestId(bare, "filter-" + part);
+      expect([select.props.disabled, select.props["aria-describedby"]], part).toEqual([undefined, undefined]);
       const [holder] = all(bare, (el) => el.children.includes(select)) as [El];
-      expect((holder.children as El[]).map((el) => el.tag), part).toEqual(["label", "span", "select"]);
+      expect((holder.children as El[]).map((el) => el.tag), part).toEqual(["label", "select"]);
     }
-    // A part with something to choose has no reason, and names none.
-    expect([byTestId(bare, "filter-host").props["aria-describedby"], all(bare, (el) => el.props["data-testid"] === "filter-host-reason")]).toEqual([undefined, []]);
-    const css = readText("src/styles/stream.css");
-    expect(css).toMatch(/\.stream-filter-part \{\n  position: relative;\n\}\n\n\.stream-filter-part > \.option-reason \{\n  position: absolute;\n  inset-block-start: 0;\n  inset-inline-end: 0;\n\}/);
+    expect(all(bare, (el) => el.props.class === "option-reason" || el.props.disabled !== undefined)).toEqual([]);
+    const sheet = readText("src/ui/stream/FilterSheet.tsx");
+    expect(sheet).not.toMatch(/disabled|describedBy|option-reason|nothingToChoose|-reason/);
+    expect(readText("src/styles/stream.css")).not.toMatch(/\.stream-filter-part/);
+    expect(readText("src/core/lines.ts")).not.toContain("Nothing to choose");
   });
 
   it("theTerminalViewsCopySaysWhyOnTheNotesLineOnlyWhereTheScreenIsToldWhy", () => {

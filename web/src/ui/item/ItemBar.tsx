@@ -87,8 +87,9 @@ export interface ItemBarProps {
   onBack: () => void;
   // Opens the pane of the session that asks the item; null for an item no session asks.
   onPane: (() => void) | null;
-  // The up chevron.
-  onPrevious: () => void;
+  // The up chevron; null on the list's first item and on an item that is no row of the list, where there is none to go up to: the chevron is
+  // drawn there as the down one is at the pass's end, and takes no press (the lead's word of 2026-12-04).
+  onPrevious: (() => void) | null;
   // The down chevron; null once the pass has ended, where there is nothing to skip.
   onNext: (() => void) | null;
   // The menu of the item shown; empty while no item is, and its button is then not drawn.
@@ -120,7 +121,7 @@ export function ItemBar(props: ItemBarProps): VNode {
         {props.status}
         {props.inspector}
         {props.onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="item-pane" onClick={props.onPane} />}
-        <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" onClick={props.onPrevious} />
+        <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" disabled={props.onPrevious === null} onClick={props.onPrevious ?? undefined} />
         <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} onClick={props.onNext ?? undefined} />
         {/* More is drawn only where its menu holds something: with no item shown it would open nothing. */}
         {props.menu.length > 0 && <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} onClick={props.onMenu} />}

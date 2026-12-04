@@ -136,14 +136,25 @@
 }
 
 /* The stream's own controls, over its runs (S5.5; C3.3): Filter, then Select
-   and what it marks read. The filter's panel hangs from this row. */
+   and what it marks read. The filter's panel hangs from this row. Each tool
+   is drawn only while it can be used (core/stream/tools.ts), and the row
+   keeps the room of one line of them whether or not one stands in it: a
+   tool's coming and going moves no row of the list under it. */
 .stream-tools {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-3);
+  min-height: calc(var(--control-min) + var(--s-3) + var(--s-3));
   padding: var(--s-3) var(--s-5);
+}
+
+/* Filter's place, kept unseen before a Select that stands without it: as
+   wide and as tall as the button, and nothing to see or to press. */
+.stream-tool-room {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* Why Mark read cannot be pressed, while Select is on: a line of the tools'
@@ -176,19 +187,6 @@
 
 .menu > .stream-filter {
   padding: var(--s-5);
-}
-
-/* Why a part's select cannot be opened, where it cannot: at the end of the
-   line its name stands on, and out of the part's flow, so that its coming
-   and going change no height and move nothing. */
-.stream-filter-part {
-  position: relative;
-}
-
-.stream-filter-part > .option-reason {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
 }
 
 /* The kinds, each a checkbox with its tag, side by side under their label. */

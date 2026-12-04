@@ -286,7 +286,6 @@ const constants: [string, string][] = [
   // The polish wave's own wording (audit 2, row 7), for John's rule that no control he cannot use goes unexplained: why a disabled control is disabled.
   ["chooseALetter", "Choose a letter first."],
   ["pickNotices", "Pick the notices to mark read."],
-  ["nothingToChoose", "Nothing to choose."],
   ["notListedYet", "Waiting for hera to list it."],
   ["copyWaitsForHost", "Copy waits for the session's host."],
   // The nine entries that are W5's own words (its Appendix A, marked Own), as its ruling F23 leaves them.

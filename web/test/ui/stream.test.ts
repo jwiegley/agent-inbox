@@ -18,6 +18,7 @@ import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import type { OutboxEntry } from "../../src/core/store/outbox";
 import { filterChoices } from "../../src/core/stream/choices";
+import { filterParts } from "../../src/core/stream/tools";
 import { StableStream } from "../../src/core/stream/stable";
 import type { StreamFilter } from "../../src/core/stream/filter";
 import { NO_MARKS } from "../../src/core/stream/local";
@@ -1444,7 +1445,7 @@ describe("the filter's bar and its form (S5.5)", () => {
   function form(filter: StreamFilter | null): { el: El; changes: (StreamFilter | null)[]; done: () => number } {
     const changes: (StreamFilter | null)[] = [];
     let done = 0;
-    const [el] = expand(FilterForm({ choices, filter, onChange: (next) => changes.push(next), onDone: () => { done += 1; } })) as [El];
+    const [el] = expand(FilterForm({ parts: filterParts(choices, filter), filter, onChange: (next) => changes.push(next), onDone: () => { done += 1; } })) as [El];
     return { el: el!, changes, done: () => done };
   }
 
@@ -1520,9 +1521,23 @@ describe("the filter's bar and its form (S5.5)", () => {
     const host = byTestId([el], "filter-host"), topic = byTestId([el], "filter-topic");
     expect([(host.children as El[]).map((option) => textOf(option)), host.props.value]).toEqual([["Any", "andoria-08", "clio", "hera", "vulcan"], "4"]);
     expect([(topic.children as El[]).map((option) => textOf(option)), topic.props.value]).toEqual([["Any", "+nix-config", "+nix"], "2"]);
-    // A part the stream offers nothing for, and that is not set, is a control with nothing to choose.
-    const bare = expand(FilterForm({ choices: filterChoices([item("c17-poll")]), filter: null, onChange: () => undefined, onDone: () => undefined })) as El[];
-    expect(["filter-host", "filter-steward", "filter-topic"].map((id) => byTestId(bare, id).props.disabled)).toEqual([undefined, true, true]);
+    // A part the stream offers nothing for, and that is not set, is not drawn (J141; the lead's word of 2026-12-04): no select that cannot be opened,
+    // and no line in its place. Until then it was a disabled select under `Nothing to choose.`.
+    const one = filterChoices([item("c17-poll")]);
+    const bare = expand(FilterForm({ parts: filterParts(one, null), filter: null, onChange: () => undefined, onDone: () => undefined })) as El[];
+    const selects = (drawn: El[]): string[] => all(drawn, (found) => found.tag === "select").map((found) => String(found.props["data-testid"]));
+    expect([one.stewards, one.topics, selects(bare)]).toEqual([[], [], ["filter-host", "filter-group"]]);
+    expect(all(bare, (found) => found.props.disabled !== undefined || found.props.class === "option-reason")).toEqual([]);
+    // Set, such a part is drawn, so that it can be let go: its one choice beside `Any`.
+    const set = expand(FilterForm({ parts: filterParts(one, { ...NONE, topic: "nix" }), filter: { ...NONE, topic: "nix" }, onChange: () => undefined, onDone: () => undefined })) as El[];
+    expect([selects(set), (byTestId(set, "filter-topic").children as El[]).map((option) => textOf(option)), byTestId(set, "filter-topic").props.value])
+      .toEqual([["filter-host", "filter-group", "filter-topic"], ["Any", "+nix"], "1"]);
+    // With no item at all, as over an empty list whose filter is set: no kinds' group, and only what is set.
+    const none = expand(FilterForm({ parts: filterParts(filterChoices([]), { ...NONE, kinds: ["chat"] }), filter: { ...NONE, kinds: ["chat"] }, onChange: () => undefined,
+      onDone: () => undefined })) as El[];
+    expect([selects(none), all(none, (found) => found.props["data-testid"] === "filter-kind").map((box) => box.props["data-kind"])]).toEqual([[], ["chat"]]);
+    const empty = expand(FilterForm({ parts: filterParts(filterChoices([]), null), filter: null, onChange: () => undefined, onDone: () => undefined })) as El[];
+    expect([selects(empty), all(empty, (found) => found.props.class === "stream-filter-kinds")]).toEqual([[], []]);
   });
 });
 
@@ -1891,7 +1906,21 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenFiltersReviewsAndMarksPickedNoticesReadTogether", () => {
     // The filter's choices are the stream's own whatever the filter hides, and each choice is the model's filter at once.
-    expect(text).toContain("choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={filterTo}");
+    // The form's parts are made of them by core, with what the filter is set to, and a part with nothing to choose is none (core/stream/tools.ts).
+    expect(text).toContain("const parts = filterParts(filterChoices(stream.unfiltered), view.filter);");
+    expect(text).toContain("parts={parts} filter={view.filter} onChange={filterTo}");
+    // The tools are drawn by core's rule and no other: Filter and Select each only while it can be used, in a room that is drawn always and hears
+    // where a pointer rests; and Filter's place is kept unseen before a Select that stands without it.
+    expect(text).toContain("const tools = toolsShown.take(toolsWanted({ rows: drawsARow(screen.sections), notice: drawsANotice(screen.sections), filterSet: view.filter !== null,\n"
+      + "    formOpen: filtering, formHasPart: formHasPart(parts), picking: picked !== null }), toolsPointer.value);");
+    expect(text).toContain('<div class="stream-tools" data-testid="stream-tools" onPointerEnter={overTools} onPointerMove={overTools} onPointerLeave={offTools}>');
+    expect(text).toContain('{tools.filter && <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>}');
+    expect(text).toContain('{tools.select && <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>}');
+    expect(text).toMatch(/\{tools\.room && \(\n\s+<span class="btn btn--quiet stream-tool-room" aria-hidden="true" data-testid="filter-room">/);
+    expect(text).toContain('if (event.pointerType === "touch") return;');
+    const css = readText("src/styles/stream.css");
+    expect(css).toMatch(/\.stream-tools \{[^}]*min-height: calc\(var\(--control-min\) \+ var\(--s-3\) \+ var\(--s-3\)\);[^}]*padding: var\(--s-3\) var\(--s-5\);\n\}/);
+    expect(css).toContain(".stream-tool-room {\n  visibility: hidden;\n  pointer-events: none;\n}");
     expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => filterTo(null)} />");
     // And the list's stillness is told of his filter first, set or cleared, and of a group's line he presses, before the list is drawn by it: the
     // rows his own press brings up keep the settle time for his tap (J139; stillness.ts's `pressed`, held by stillness.test.ts). Nothing else

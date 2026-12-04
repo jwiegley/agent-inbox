@@ -145,8 +145,8 @@ async function topOf(of: Locator): Promise<number> {
 // for a control that John's own press makes ready, on a device of the test's own with three notices joined to its
 // syncs, which hera does not hold. Mark read, while Select is on and nothing is picked, names the line under the
 // tools, `Pick the notices to mark read.`; a notice picked empties that line, whose room is kept, and no row of
-// the list moves. Nothing is written to any item. (The filter's parts with nothing to choose are held without a
-// browser, test/ui/reason.test.ts: the fixture fleet offers a choice for every part.)
+// the list moves. Nothing is written to any item. (A part of the filter with nothing to choose is not drawn since
+// 2026-12-04, and says no reason: test/ui/reason.test.ts, and e2e/tools.spec.ts for the form in a browser.)
 test("markReadSaysWhyItCannotBePressedAndAPickMovesNothing", async ({ fresh }) => {
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("unpicked"));

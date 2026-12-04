@@ -839,7 +839,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
-      <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
+      <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={view?.hasPrevious === true ? () => current?.previous() : null} onNext={shownId === null ? null : () => current?.skip()}
         ended={ended}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over

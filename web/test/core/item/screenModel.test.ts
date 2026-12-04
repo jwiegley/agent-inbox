@@ -824,6 +824,35 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
   });
 
+  // The up chevron has an item to show wherever one stands before the item shown, and at a pass's end on a list that holds one; on the list's
+  // first item, and on an item that is no row of the list, it has none, and the view says so, so that the bar draws it as it draws the down one at
+  // the end: there, and not to be pressed (the lead's word of 2026-12-04). Until then it was drawn live on the first item, where a press did nothing.
+  it("theViewSaysWhetherTheUpChevronHasAnItemToShow", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([m.view.get().id, m.view.get().position, m.view.get().hasPrevious]).toEqual([POLL, "1 of 3", false]);
+    // A press there shows nothing else, as before.
+    m.previous();
+    expect([m.view.get().id, m.view.get().hasPrevious]).toEqual([POLL, false]);
+    m.skip();
+    expect([m.view.get().id, m.view.get().position, m.view.get().hasPrevious]).toEqual([PERMISSION, "2 of 3", true]);
+    m.skip();
+    expect([m.view.get().id, m.view.get().hasPrevious]).toEqual([NOTICE, true]);
+    // At the pass's end the chevron goes back to the order's last.
+    m.skip();
+    expect([m.view.get().id, m.view.get().hasPrevious]).toEqual([null, true]);
+    m.previous();
+    expect([m.view.get().id, m.view.get().hasPrevious]).toEqual([NOTICE, true]);
+    m.previous(); m.previous();
+    expect([m.view.get().id, m.view.get().hasPrevious]).toEqual([POLL, false]);
+    // An item that has left the stream is no row of the list: there is none before it. The second item, opened by itself, and then answered at its terminal.
+    const second = new ItemScreenModel(session, PERMISSION, deps); second.refresh(); await settle();
+    expect([second.view.get().id, second.view.get().position, second.view.get().hasPrevious]).toEqual([PERMISSION, "2 of 3", true]);
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { rev: 2, stream: null, state: "answered", reason }));
+    await session.changed(changeWith(item("permission-r8", { context: null, rev: 2, stream: null, state: "answered", reason }))); second.refresh(); await settle();
+    expect([second.view.get().id, second.view.get().position, second.view.get().hasPrevious]).toEqual([PERMISSION, null, false]);
+  });
+
   // W7's Task 15 (M7; Review Focus 3): `Nothing waiting` is never read off a
   // cache that was just emptied. The item screen stands at the end of a pass
   // when a resync replaces the cache under the engine with nothing: hera is

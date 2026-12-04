@@ -830,15 +830,23 @@ export async function chatNeedsThePane(page: Page): Promise<void> {
 // WebKit reports each select it draws as an inline style of its own making
 // (`style-src-attr`), though no source of the client writes a style: the
 // engine's doing, as Playwright's build of it has it, and a finding against
-// the filter's form, which draws four selects. Chromium reports none.
+// the filter's form. Chromium reports none.
+//
+// The form draws a select for each of its four parts that the list holds
+// something of, and none for a part with nothing to choose (2026-12-04;
+// src/core/stream/tools.ts). Over the fixture fleet's list that is two, the
+// hosts' and the groups': no row of it is a steward's or a topic's, since
+// what a steward says is no row of the Inbox (J125). Until that day the form
+// drew all four, two of them disabled.
 export const SELECT_REPORT = "style-src-attr inline";
-const FILTER_SELECTS = 4;
+const FILTER_SELECTS = 2;
 
 // The engine's reports for the filter's selects, the filter drawn `drawings`
 // times, taken out of the guard: in WebKit (`engine`, a test's `browserName`)
 // exactly those, each with the engine's own line in the console, and in
 // Chromium none. Any other report stays, and fails the test. A screen that
-// draws another number of selects than the filter's four names it (`selects`).
+// draws another number of selects than the filter's two over the fixture
+// fleet's list names it (`selects`).
 export async function takeSelectReports(guard: Guard, engine: string, drawings: number, selects: number = FILTER_SELECTS): Promise<void> {
   const reports = engine === "webkit" ? Array.from({ length: selects * drawings }, () => SELECT_REPORT) : [];
   expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);

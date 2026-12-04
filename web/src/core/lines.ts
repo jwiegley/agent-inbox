@@ -540,9 +540,6 @@ export const chooseALetter = "Choose a letter first.";
 // Under the list's tools while Select is on and Mark read cannot be pressed: no notice the list still holds is picked.
 export const pickNotices = "Pick the notices to mark read.";
 
-// Beside the name of a part of the filter whose select cannot be opened: the stream holds nothing of that part.
-export const nothingToChoose = "Nothing to choose.";
-
 // Over the foot of a session's or a steward's detail while its Terminal view or its Chat cannot be pressed: hera's list of the fleet does not hold it yet.
 export const notListedYet = "Waiting for hera to list it.";
 

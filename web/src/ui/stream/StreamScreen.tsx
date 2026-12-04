@@ -86,11 +86,14 @@ import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
+import { drawsANotice, drawsARow, filterParts, formHasPart, ToolsShown, toolsWanted } from "../../core/stream/tools";
+import type { ToolsPointer } from "../../core/stream/tools";
 import { StableStream } from "../../core/stream/stable";
 import type { RowPress } from "../../core/stream/stillness";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
+import { Icon } from "../Icon";
 import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
@@ -219,6 +222,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);
   // The notices picked to be marked read together; null while Select is off.
   const picking = useSignal<ReadonlySet<string> | null>(null);
+  // The tools over the list as they are drawn (core/stream/tools.ts): which follow what the list wants only where no pointer rests on what would
+  // change; and where a pointer that rests stands by them, as the tools' room hears it. A finger rests nowhere.
+  const toolsShown = useMemo(() => new ToolsShown(), [session]);
+  const toolsPointer = useSignal<ToolsPointer>("away");
+  const overTools = (event: PointerEvent): void => {
+    if (event.pointerType === "touch") return;
+    const on = event.target instanceof Element && event.target.closest('[data-testid="filter-open"]') !== null ? "filter" : "room";
+    if (toolsPointer.value !== on) toolsPointer.value = on;
+  };
+  const offTools = (): void => {
+    if (toolsPointer.value !== "away") toolsPointer.value = "away";
+  };
   // The write of a batch of them is out: Mark read waits, drawn so, until it has its answer.
   const reading = useSignal(false);
   // Moves on each time a wait may have had its time, which draws the screen again; and the timer that moves it, with when it is due.
@@ -1007,11 +1022,25 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     );
   }
 
+  // The tools of this drawing (core/stream/tools.ts): Filter while a filter is set, its form is open, or the list draws a row that the form has a
+  // part for; Select while the list draws a notice's row, and for as long as he is in its mode. Their room is drawn always, so that no row moves
+  // as one comes or goes, and none comes or goes under a pointer that rests on its place.
+  const parts = filterParts(filterChoices(stream.unfiltered), view.filter);
+  const tools = toolsShown.take(toolsWanted({ rows: drawsARow(screen.sections), notice: drawsANotice(screen.sections), filterSet: view.filter !== null,
+    formOpen: filtering, formHasPart: formHasPart(parts), picking: picked !== null }), toolsPointer.value);
+
   return (
     <div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onPointerLeave={unaimedByLeaving} onContextMenu={menuAsked} onFocusIn={focusTaken}>
-      <div class="stream-tools">
-        <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
-        <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>
+      <div class="stream-tools" data-testid="stream-tools" onPointerEnter={overTools} onPointerMove={overTools} onPointerLeave={offTools}>
+        {tools.filter && <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>}
+        {/* Filter's place, kept unseen before a Select that stands without it, so that Select stands where it stood. */}
+        {tools.room && (
+          <span class="btn btn--quiet stream-tool-room" aria-hidden="true" data-testid="filter-room">
+            <Icon name="filter" />
+            <span class="btn-label">{L.filter}</span>
+          </span>
+        )}
+        {tools.select && <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>}
         {picked !== null && (
           <Button variants={["primary"]} testid="select-read" describedBy={describedBy("select-read-reason", unpicked)}
             disabled={pickedBatch(picked, stream.rows) === null} busy={reading.value} onClick={() => void readPicked()}>
@@ -1020,7 +1049,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         )}
         {/* Why Mark read cannot be pressed, on a line of the tools that is kept for as long as Select is on: a pick empties it and moves no row. */}
         {picked !== null && <ReasonRoom id="select-read-reason" reason={unpicked} testid="select-read-reason" />}
-        {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={filterTo} onDone={shut} />}
+        {filtering && <FilterSheet layout={layout} parts={parts} filter={view.filter} onChange={filterTo} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => filterTo(null)} />}
       {/* One list for every section, each section's head a row of it over its rows: a row that a fresh open

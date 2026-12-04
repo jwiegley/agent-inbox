@@ -196,6 +196,9 @@ export interface ItemView {
   title: string;
   // `3 of 44`: the item's place in the stream, of the gateway's unread count; null for an item out of the stream, and before any counts.
   position: string | null;
+  // Whether the up chevron has an item to show: one stands before the item shown in the pass's order, or the pass has ended on a list that holds
+  // one. False on the list's first item and on an item that is no row of the list, where the chevron is drawn and takes no press.
+  hasPrevious: boolean;
   // Whether the item shown is being read whole.
   loading: boolean;
   // The screen of the item shown; null once the pass has ended, and while nothing is held of the item.
@@ -258,7 +261,7 @@ export interface ScreenDeps {
   clearTimeout: (id: unknown) => void;
 }
 
-const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
+const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, hasPrevious: false, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
   endLine: null, positron: false, waits: false, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
@@ -546,7 +549,7 @@ export class ItemScreenModel {
       ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his, step: this.#stepping === id } : null;
     this.view.set({
       id, title: item === null ? "" : navigationTitle(item),
-      position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
+      position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
       positron: item?.positron === true, waits, closedOut: id === null && this.#closedOut,
