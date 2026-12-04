@@ -133,14 +133,19 @@ test("aRowHeraTakesStandsAsItWasThroughHisNextAnswer", async ({ fresh }) => {
   // Nothing of it can be pressed: its own control and each option's button are disabled, and it is no item's row.
   expect(await was.locator("button, input").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the row of what was").not.toContain(false);
   await expect(rowOf(page, id)).toHaveCount(0);
-  // His own answer on the poll: it goes at once (J100), and the row of what was stands.
+  // His own answer on the poll: it goes at once (J100), and the row of what was stands, wherever a row that is no
+  // row of what was stands under it once the poll has gone. With none it is the list's last row then, and leaves by
+  // itself, with nothing under it to move (the case of the trailing rows, below): which of the two this list is
+  // depends on where the rows of the cases before this one stand, and was the other in Firefox's run of this file.
   const poll = rowOf(page, asked);
+  const order = await page.locator('[data-testid="stream"] [data-testid="row"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item") ?? "was " + (row.getAttribute("data-was") ?? "")));
+  const stands = order.slice(order.indexOf("was " + id) + 1).some((row) => !row.startsWith("was ") && row !== asked);
   const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
   const said = (await chat.getByTestId("row-line").textContent()) ?? "";
   await poll.hover();
   await rowButton(poll, "answer:A").click();
   await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
-  await expect(was, "the row of what was stands through his own press").toHaveCount(1);
+  await expect(was, "the row of what was through his own press, in the list " + JSON.stringify(order)).toHaveCount(stands ? 1 : 0);
   // And what his answer brings a moment later moves no row: the session's chat says what he answered, in a line of
   // other words and often of another length, and its row keeps the box it had (src/ui/look/keptBox.ts). Until
   // 2026-12-03 the row grew by a line, four seconds after his press, and every row under it would have moved.
