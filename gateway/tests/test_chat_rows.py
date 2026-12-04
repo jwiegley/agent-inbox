@@ -528,17 +528,20 @@ def test_a_chat_shaped_again_still_reads_from_its_newest_agent_message_of_anothe
 def test_without_the_marker_a_chat_shaped_again_reads_from_its_discussions_newest_as_before_the_phase(tmp_path, source):
     # R2 of the fix wave's return: a copy without the handover behaves as before the phase. There a reply under a
     # prose page's chips is still submitted to the discussion and typed under its newest question (the 20 s path),
-    # so the page's ask and chips stand only from the fold until the next shaping, never steadily.
+    # so the page's chips never stand at all. Its ask and its time do, for as long as the page is the chat's newest
+    # message (the coordinator's ruling of 2026-12-04 on J132): one row, one reading, changed only by a newer
+    # message, where it used to read the page's until the next shaping and its discussion's older one after.
     ctx, store, engine = rows_ctx(tmp_path, handover=False)
     read(ctx, engine, store, NOW)
     ours = reads_from(ctx)
     assert ours == ("Should the index be rebuilt now?", [], ts(NOW - 598), ts(NOW - 598))
     key = a_message_of_another_source(ctx, engine, store, source, NOW + 50)
     theirs = (PROSE_ASK, ["Yes", "No"], ts(NOW + 50), ts(NOW + 50))
-    if source == "send":                    # its executor's own write; the tick that folds the page shapes the chat too
-        assert reads_from(ctx) == theirs
+    paged = (PROSE_ASK, [], ts(NOW + 50), ts(NOW + 50))
+    assert reads_from(ctx) == (theirs if source == "send" else paged)      # the send's is its executor's own write
     read(ctx, Engine(ctx, None), store, NOW + 60)                           # a restart: the chat is shaped again
-    assert reads_from(ctx) == ours and newest_message(ctx.db, CHAT_ID, "agent")[0] == key
+    assert reads_from(ctx) == (ours if source == "send" else paged)
+    assert newest_message(ctx.db, CHAT_ID, "agent")[0] == key
     set_capabilities(ctx, HANDOVER)                                         # the marker gained shapes it once more
     read(ctx, engine, store, NOW + 65)
     assert reads_from(ctx) == theirs
