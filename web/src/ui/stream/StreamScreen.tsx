@@ -115,6 +115,10 @@ import type { SwipeSlot } from "./SwipeRow";
 // How often the rows' ages are read again. An age is in whole minutes at its finest.
 const AGE_TICK_MS = 10_000;
 
+// How long a finger that tapped the list is taken to rest where it tapped, for the rows of what was that may leave
+// by themselves (`sweep`): he works down the list with a still hand, a tap every 400 to 500 ms.
+const AIM_MS = 3_000;
+
 // Whether two orders of the list name the same items in the same places.
 function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, place) => id === b[place]);
@@ -300,7 +304,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // A pointer seen over the list, moving or coming down: the list's
   // stillness is told over which row and where, by which it knows that the
   // pointer has really moved over a row since the row came to its place.
-  const seen = (event: PointerEvent): void => writes.still.pointer(rowUnder(event), event.clientX, event.clientY);
+  const seen = (event: PointerEvent): void => {
+    aimed(event);
+    writes.still.pointer(rowUnder(event), event.clientX, event.clientY);
+  };
 
   // A pointer down on the list is a touch of the list, by which the
   // filter's idle time is counted, and at which the mark of the place John
@@ -314,7 +321,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     // last seen: its tap on one of the row's option buttons is held by the
     // row's wait alone (stream/stillness.ts's touched).
     if (event.pointerType === "mouse") seen(event);
-    else writes.still.touched(rowUnder(event), event.clientX, event.clientY);
+    else {
+      aimed(event);
+      writes.still.touched(rowUnder(event), event.clientX, event.clientY);
+    }
   };
   // The browser's own menu, asked for on the list, swallows a mouse's lift: the mouse is let go (stream/pointers.ts).
   const menuAsked = (): void => fingers.current.menuAsked();
@@ -349,13 +359,80 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     };
   }, [stream]);
 
-  // John's own Refresh (J91): the list is sorted anew, what came since
-  // into its sections, and stands at its top. Nothing waits on it to be
-  // shown or to go (J100).
-  const refresh = (): void => {
-    stable.reopen();
-    refreshed.value += 1;
-    list.current?.closest(".scroll")?.scrollTo({ top: 0 });
+  // The list keeps itself (John, 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents
+  // of the Inbox pane should always be current and always be actionable. Pressing Refresh should matter so little
+  // that you should be able to remove the button entirely"). There is no Refresh. What it was pressed for was the
+  // rows of what was: a row whose item another hand took, hera's word that it was answered at its terminal or by
+  // her own policy, stood inert until a fresh open so that no row under it moved by no press of his (J117). Such a
+  // row leaves by itself now, and J117 is kept by which rows are let go, and when:
+  // - none while a finger or a button is down on the page;
+  // - where a pointer rests on the list (`aim`, the height it was last seen at: a mouse over the list, or a finger
+  //   that tapped it within AIM_MS, who works down the list with a still hand), only the rows wholly under it: the
+  //   rows that come up are under the pointer too, and the row it rests on stays where it is;
+  // - where a mouse is over the list and was never seen to move there, none: where it rests is not known;
+  // - every one, where no pointer rests on the list: a mouse that left it, a finger that scrolled it or has been
+  //   away for AIM_MS, a page that was hidden.
+  // And a press on a row that has just come up is held by the list's stillness, as it was (stream/stillness.ts).
+  const aim = useRef<{ y: number | null; touch: boolean; timer: ReturnType<typeof setTimeout> | null }>({ y: null, touch: false, timer: null });
+  const sweep = (): void => {
+    const root = list.current;
+    if (root === null || fingers.current.any) return;
+    const y = aim.current.y;
+    if (y === null && !aim.current.touch && root.matches(":hover")) return;
+    const keys: string[] = [];
+    for (const row of root.querySelectorAll<HTMLElement>("li[data-was-key]")) {
+      if (y === null || row.getBoundingClientRect().top > y) keys.push(row.getAttribute("data-was-key") ?? "");
+    }
+    if (keys.length > 0 && stable.sweep(keys)) refreshed.value += 1;
+  };
+  const sweeping = useRef(sweep);
+  sweeping.current = sweep;
+  // After every drawing, and whenever a pointer stops resting on the list.
+  useEffect(() => sweeping.current());
+  useEffect(() => {
+    const at = aim.current;
+    const unaimed = (): void => {
+      at.y = null;
+      sweeping.current();
+    };
+    const lifted = (event: PointerEvent): void => {
+      if (at.timer !== null) clearTimeout(at.timer);
+      at.timer = event.pointerType === "mouse" ? null : setTimeout(unaimed, AIM_MS);
+      setTimeout(() => sweeping.current(), 0);
+    };
+    const scrolled = (): void => {
+      if (at.touch) unaimed();
+    };
+    const hidden = (): void => {
+      if (document.visibilityState === "hidden") unaimed();
+    };
+    const scroller = list.current?.closest(".scroll") ?? null;
+    window.addEventListener("pointerup", lifted);
+    window.addEventListener("pointercancel", lifted);
+    scroller?.addEventListener("scroll", scrolled, { passive: true });
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pointerup", lifted);
+      window.removeEventListener("pointercancel", lifted);
+      scroller?.removeEventListener("scroll", scrolled);
+      document.removeEventListener("visibilitychange", hidden);
+      if (at.timer !== null) clearTimeout(at.timer);
+    };
+  }, [stream]);
+  // A pointer seen on the list rests where it was seen; a mouse that leaves the list rests on it no more.
+  const aimed = (event: PointerEvent): void => {
+    const at = aim.current;
+    at.y = event.clientY;
+    at.touch = event.pointerType !== "mouse";
+    if (at.timer !== null) clearTimeout(at.timer);
+    at.timer = null;
+    if (!at.touch) sweeping.current();
+  };
+  const unaimedByLeaving = (event: PointerEvent): void => {
+    if (event.pointerType !== "mouse") return;
+    aim.current.y = null;
+    aim.current.touch = false;
+    sweeping.current();
   };
 
   // The rows on screen, in the scroller's box: the session is told of each
@@ -882,10 +959,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   }
 
   return (
-    <div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>
+    <div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onPointerLeave={unaimedByLeaving} onContextMenu={menuAsked} onFocusIn={focusTaken}>
       <div class="stream-tools">
         <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
-        <Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>
         <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>
         {picked !== null && (
           <Button variants={["primary"]} testid="select-read" describedBy={describedBy("select-read-reason", unpicked)}

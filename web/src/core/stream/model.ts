@@ -87,6 +87,10 @@ export const FILTER_IDLE_MS = 600_000;
 // updates was not drawn meanwhile, so that no finger was down on a row of it.
 export const DEPARTURES_KEPT = 100;
 
+// The director's fixed words for a Pi session's goal draft that it could not verify (the director's
+// monitor_sessions.py): an item that carries them asks nothing that can be answered here.
+export const LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified";
+
 // What a key asks of the stream (section 8): J, K, and Return or O.
 export type StreamKey = "next" | "previous" | "open";
 
@@ -145,7 +149,14 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // questions). NOT by `source`: "conductor" is the wire's name for the gateway's direct route, and every ordinary
   // session's chat and prose question has it; c93a801b read it as the conductor's and hid them all for 21 minutes.
   const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;
-  const rowOfTheInbox = (item: Item): boolean => !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null);
+  // Nor is the director's word that a Pi session's goal draft "could not be verified" a row (John, 2026-12-04, of
+  // "Confirm Goal Draft: local interaction required; the complete pending draft and live controls could not be
+  // verified for Discord Q&A": "It presents *nothing* useful to me, and I don't ever want to see entries like this.
+  // They just force me to mark them read"). It comes as a chat of the session's, with nothing to answer, and is
+  // known by the director's own fixed words (monitor_sessions.py), read off the copy of the item that has its text;
+  // hera is to stop making an item of it.
+  const unverified = (item: Item): boolean => item.kind === "chat" && (whole(item).ask ?? "").includes(LOCAL_ONLY);
+  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null);
   const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);
   // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed

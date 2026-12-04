@@ -217,7 +217,7 @@ export interface WasRowProps {
 export function WasRow({ row, kind, since, timeZone, picking }: WasRowProps): VNode {
   const shown = row.row, own = rowButtons(row.actions), listed = row.actions.listed, lineId = "row-was-" + row.key;
   return (
-    <li class="row" data-testid="row" data-stale={row.stale} data-was={row.itemId} data-kind={kind ?? undefined} data-run={row.run} data-dimmed="true" data-picking={flag(picking)}
+    <li class="row" data-testid="row" data-stale={row.stale} data-was={row.itemId} data-was-key={row.key} data-kind={kind ?? undefined} data-run={row.run} data-dimmed="true" data-picking={flag(picking)}
       data-positron={flag(row.item.positron)} data-withheld={flag(!row.whole)} data-held={flag(row.held)}>
       {picking && (
         <label class="stream-pick">

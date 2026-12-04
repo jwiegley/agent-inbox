@@ -274,7 +274,7 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
 // of what was is one, with the rows inside it.
 export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } {
   if (rows.gathering) return { rows, gone: [] };
-  const was = (slot: Slot | undefined): boolean => slot !== undefined && ((slot.type === "item" && slot.stale !== null && slot.stale !== "reading") || (slot.type === "group" && slot.was !== null));
+  const was = isWas;
   const sections = rows.sections.map((one) => ({ section: one.section, slots: [...one.slots] })), appended = [...rows.appended];
   const gone: string[] = [];
   // From the list's end back: what came since first, then each section from the last.
@@ -283,6 +283,29 @@ export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } 
     while (was(part.at(-1))) gone.push(part.pop()?.key ?? "");
     if (part.length > 0) break;
   }
+  return gone.length === 0 ? { rows, gone } : { rows: { gathering: false, sections: sections.filter((one) => one.slots.length > 0), appended }, gone };
+}
+
+// Whether a slot is a row of what was, or a group of what was: one that nothing can be pressed on.
+function isWas(slot: Slot | undefined): boolean {
+  return slot !== undefined && ((slot.type === "item" && slot.stale !== null && slot.stale !== "reading") || (slot.type === "group" && slot.was !== null));
+}
+
+// The rows of what was that the screen has let go (`StableStream.sweep`), taken out wherever they stand: `rows`
+// without them, and `gone`, their keys. John, 2026-12-04: "I don't want to ever have to click the "Refresh" button.
+// The contents of the Inbox pane should always be current and always be actionable." A row of what was stood until
+// his Refresh so that no row under it moved by no press of his (J117). It leaves by itself now, and J117 is the
+// screen's to keep: it names only the rows whose going moves nothing a pointer rests on (ui/stream/StreamScreen.tsx,
+// `sweep`), and stream/stillness.ts holds a press on every row that came up.
+export function swept(rows: StableRows, leaving: ReadonlySet<string>): { rows: StableRows; gone: string[] } {
+  if (rows.gathering || leaving.size === 0) return { rows, gone: [] };
+  const gone: string[] = [];
+  const keep = (slot: Slot): boolean => {
+    if (!leaving.has(slot.key) || !isWas(slot)) return true;
+    gone.push(slot.key);
+    return false;
+  };
+  const sections = rows.sections.map((one) => ({ section: one.section, slots: one.slots.filter(keep) })), appended = rows.appended.filter(keep);
   return gone.length === 0 ? { rows, gone } : { rows: { gathering: false, sections: sections.filter((one) => one.slots.length > 0), appended }, gone };
 }
 
@@ -328,10 +351,28 @@ export class StableStream {
   // last opened anew. A row drawn in another is `held` to that box.
   readonly #boxes = new Map<string, string>();
 
+  // The rows of what was that the screen has let go, by their keys, until the next taking takes them out (`swept`).
+  readonly #leaving = new Set<string>();
+
+  // The screen lets go of rows of what was, by their keys: the next taking takes them out, and the rows under them
+  // come up. True where one of them is such a row of the list as last drawn; of any other key nothing is kept, so
+  // that the screen asks for no drawing that would change nothing.
+  sweep(keys: readonly string[]): boolean {
+    const standing = new Set([...this.#drawn.sections.flatMap((one) => one.slots), ...this.#drawn.appended].filter(isWas).map((slot) => slot.key));
+    let any = false;
+    for (const key of keys) {
+      if (!standing.has(key)) continue;
+      this.#leaving.add(key);
+      any = true;
+    }
+    return any;
+  }
+
   // The next taking is a fresh open: the list is sorted anew, and every row
   // kept as it was drawn is let go of. It is the screen's to ask only where
   // no row of the list is painted (the head of this file).
   reopen(): void {
+    this.#leaving.clear();
     this.#placed = null;
     this.#drawn = NOTHING;
     this.#askedAt = null;
@@ -410,7 +451,9 @@ export class StableStream {
     const held = fresh ? { rows: made, refused: 0 } : upheld(this.#drawn, made);
     this.#refused = held.refused;
     // And the rows of what was at the list's end leave by themselves: nothing that can be pressed stands after them (`trailed`).
-    const left = trailed(held.rows);
+    const trailing = trailed(held.rows), letGo = swept(trailing.rows, this.#leaving);
+    this.#leaving.clear();
+    const left = { rows: letGo.rows, gone: [...trailing.gone, ...letGo.gone] };
     if (left.gone.length > 0) {
       const gone = new Set(left.gone);
       for (const one of placed.sections) one.keys = one.keys.filter((key) => !gone.has(key));
