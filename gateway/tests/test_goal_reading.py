@@ -498,10 +498,111 @@ def test_an_ask_user_question_is_read_from_its_record_alone_as_before(tmp_path):
     assert read(ctx).asked.call_id == "call_1" and pane.calls == []   # no look: its box is the executor's to read
 
 
-def test_a_draft_that_stands_unreadable_is_no_unread_session_of_healths(tmp_path):
+# Health (C10.1): a dialog that the gateway cannot read is said there, and is not silent.
+
+def unread(ctx):
+    return ctx.pinative.unread_sessions(ctx.clock.now())
+
+
+def test_a_draft_whose_dialog_stays_unreadable_is_one_of_healths_unread_sessions_after_a_minute(tmp_path):
+    ctx, pane = reading_of(tmp_path)
+    assert read(ctx).state == "pending" and unread(ctx) == []
+    pane.lines = CAPTURED["screens"]["draft-50x40-p1"]               # its line of keys cut by a narrow pane
+    began = ctx.clock.now()
+    assert read(ctx).state == "unknown" and unread(ctx) == []        # not at once
+    ctx.clock.t += pinative.DIALOG_UNREAD_AFTER_S - 1
+    assert read(ctx).state == "unknown" and unread(ctx) == []
+    ctx.clock.t += 1
+    assert read(ctx).state == "unknown"
+    assert unread(ctx) == [{"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": began}]
+    assert pinative.DIALOG_UNREAD_AFTER_S == 60.0
+    ctx.clock.t += pinative.UNREAD_AFTER_S + 60                      # and never as a record that cannot be read
+    read(ctx)
+    assert [one["cause"] for one in unread(ctx)] == ["dialog_unread"] and unread(ctx)[0]["since"] == began
+    pane.lines = None                                                # the first look that reads it takes it out
+    assert read(ctx).state == "pending" and unread(ctx) == []
+    pane.lines = CAPTURED["screens"]["draft3-24-p1"]                 # unreadable again: a new minute
+    again = ctx.clock.now()
+    assert read(ctx).state == "unknown" and unread(ctx) == []
+    ctx.clock.t += 61
+    assert unread(ctx) == [{"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": again}]
+
+
+def test_it_is_out_when_the_call_has_its_result_and_when_the_session_is_listed_no_more(tmp_path):
+    ctx, pane = reading_of(tmp_path)
+    pane.lines = CAPTURED["screens"]["draft-7-p1"]
+    read(ctx)
+    ctx.clock.t += 61
+    assert [one["cause"] for one in unread(ctx)] == ["dialog_unread"]
+    pane.lines = None
+    pane.press("Enter")                                              # answered at the terminal: the call has its result
+    assert read(ctx) == NONE and unread(ctx) == []
+    ctx, pane = reading_of(tmp_path / "gone")
+    pane.lines = CAPTURED["screens"]["draft-7-p1"]
+    read(ctx)
+    ctx.clock.t += 61
+    assert len(unread(ctx)) == 1
+    ctx.catalog.listed = {}
+    read(ctx)
+    assert unread(ctx) == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda pane: setattr(pane, "open", False),                       # the call pending, and no dialog on the screen
+    lambda pane: pane.fail.add("look"),                              # a pane that cannot be looked at
+    lambda pane: setattr(pane, "tmux_mode", "1"),                    # scrolled back
+    lambda pane: setattr(pane, "lines", screen(dialog("sisyphus", 1, True))),   # a header of another kind
+])
+def test_every_look_that_does_not_read_the_dialog_counts(tmp_path, change):
+    ctx, pane = reading_of(tmp_path)
+    change(pane)
+    began = ctx.clock.now()
+    read(ctx)
+    ctx.clock.t += 61
+    read(ctx)
+    assert unread(ctx) == [{"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": began}]
+
+
+def test_a_draft_proposed_again_begins_its_own_minute(tmp_path):
     ctx, pane = reading_of(tmp_path)
     pane.lines = CAPTURED["screens"]["draft-50x40-p1"]
-    assert read(ctx).state == "unknown"
-    ctx.clock.t += pinative.UNREAD_AFTER_S + 60
-    assert read(ctx).state == "unknown"
-    assert ctx.pinative.unread_sessions(ctx.clock.now()) == []        # its record was read: nothing is unread
+    read(ctx)
+    ctx.clock.t += 61
+    assert len(unread(ctx)) == 1
+    pane.entries += [said(CALL, text_of("draft-continue")), user("Again."), assistant(propose("tool:2:b"))]
+    pane.save()
+    later = ctx.clock.now()
+    assert read(ctx).state == "unknown" and unread(ctx) == []        # another call: its dialog was not looked at before
+    ctx.clock.t += 61
+    assert unread(ctx) == [{"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": later}]
+
+
+def test_a_session_of_another_host_is_said_with_its_host_and_an_ask_user_question_is_none_of_these(tmp_path):
+    ctx, pane = reading_of(tmp_path / "far", far=True)
+    pane.lines = CAPTURED["screens"]["draft-50x40-p1"]
+    read(ctx, True)
+    ctx.clock.t += 61
+    assert [(one["host"], one["cause"]) for one in unread(ctx)] == [("clio", "dialog_unread")]
+    ctx, pane = reading_of(tmp_path / "ask")
+    pane.entries = [header(), user(), assistant(ask_user("call_1"))]
+    pane.save()
+    pane.open = False
+    read(ctx)
+    ctx.clock.t += 600
+    read(ctx)
+    assert unread(ctx) == []
+
+
+def test_the_longest_unread_is_first_whatever_its_cause(tmp_path):
+    ctx, pane = reading_of(tmp_path)
+    other = dataclasses.replace(PI, id="2b3c4d5e-1794000700", tmux_session=None)   # a session with no record at all
+    ctx.catalog.listed[other.id] = other
+    read(ctx)                                                        # the other's run of unread readings begins
+    ctx.clock.t += 100
+    pane.lines = CAPTURED["screens"]["draft-50x40-p1"]
+    read(ctx)
+    ctx.clock.t += pinative.UNREAD_AFTER_S
+    ctx.pinative._worked[other.id] = None                            # a listing has shown it at work
+    read(ctx)
+    assert [(one["session_id"], one["cause"]) for one in unread(ctx)] == [
+        (other.id, "no_record"), (SID, "dialog_unread")]

@@ -171,8 +171,12 @@ def unknown(cause: str) -> Reading:
 _NO_RECORD_CAUSES = ("no-directory", "no-file")
 _HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
 # The causes of an `unknown` reading that are a screen's, the record itself having been read (C8.20, C8.23): a
-# session so read is none of Health's unread sessions.
+# session so read is none of Health's sessions whose record cannot be read.
 _SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once")
+# C10.1, C8.23: a Pi session whose record shows a goal draft pending and whose dialog no look has read for this
+# long is one of Health's unread sessions, under a cause of its own: it waits for John, and no item says so.
+DIALOG_UNREAD_AFTER_S = 60.0
+DIALOG_UNREAD = "dialog_unread"
 
 
 # The Pi sessions that a listing has shown at work, kept in the store (`remembered`, `remember_in`) so that a
@@ -1014,8 +1018,10 @@ class PiNative:
         self._scripted: dict[str, Reading] = {}
         self._screens: dict[str, tuple] = {}
         # By Pi session id, while its pending goal draft is no question (C8.23): the call and why, which the log
-        # says once (`_goal_screened`).
+        # says once (`_goal_screened`); and the call, when the run of looks that did not read its dialog began,
+        # and the session's host, for Health (`unread_sessions`).
         self._goal_unseen: dict[str, tuple[str, str]] = {}
+        self._goal_unread: dict[str, tuple[str, float, str]] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -1051,7 +1057,7 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
-                     self._unread, self._goal_unseen):
+                     self._unread, self._goal_unseen, self._goal_unread):
             for gone in kept.keys() - named:
                 del kept[gone]
 
@@ -1142,7 +1148,14 @@ class PiNative:
         (`_note_worked`): a Pi session that has not had its first turn has no record either, there is nothing
         to do about it, and John is shown nothing that he can do nothing about (J99, J123; the coordinator's
         ruling of 2026-12-04). The other two causes need no such sight. A Claude session is none of these: its
-        transcript is named by its listing (C8.14)."""
+        transcript is named by its listing (C8.14).
+
+        And one more, whose record WAS read (C8.23; the coordinator's ruling of 2026-12-04): a Pi session whose
+        record shows a goal draft pending while no look at its pane has read the dialog for
+        DIALOG_UNREAD_AFTER_S, `dialog_unread`, `since` the first such look. No item is made of such a dialog,
+        so without this the session would wait with nothing anywhere to say so. It is out at the first look that
+        reads the dialog, when the call has its result, and when another call takes its place, which begins its
+        own count."""
         unread = []
         for session_id, (since, host) in self._unread.items():
             reading = self._readings.get(session_id)
@@ -1152,6 +1165,11 @@ class PiNative:
             if cause == "no_record" and session_id not in self._worked:
                 continue
             unread.append({"session_id": session_id, "host": host, "cause": cause, "since": since})
+        # And each whose record was read, and shows a goal draft pending in a dialog that no look has read for
+        # DIALOG_UNREAD_AFTER_S (`_goal_screened`): DIALOG_UNREAD, since the first look that did not read it.
+        unread += [{"session_id": session_id, "host": host, "cause": DIALOG_UNREAD, "since": since}
+                   for session_id, (_, since, host) in self._goal_unread.items()
+                   if now - since >= DIALOG_UNREAD_AFTER_S]
         return sorted(unread, key=lambda one: (one["since"], one["session_id"]))
 
     def failing(self) -> dict[str, float]:
@@ -1288,6 +1306,7 @@ class PiNative:
         if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, GoalAsked):
             return await self._goal_screened(session, reading)
         self._goal_unseen.pop(session.id, None)
+        self._goal_unread.pop(session.id, None)
         dispatch = reading.dispatch if session.tool == "claude" else None
         if dispatch is None or reading.state == "pending":
             self._scripted.pop(session.id, None)
@@ -1329,7 +1348,9 @@ class PiNative:
 
         Only the first is a question: nothing is shown that cannot be answered (J99), and the next round looks
         again. The log has one line when a call's dialog is first not seen so, with the session's id and the
-        cause and no word of the draft, and none for a round after it while the cause is the same."""
+        cause and no word of the draft, and none for a round after it while the cause is the same. And it is
+        not silent: a call whose dialog no look has read for DIALOG_UNREAD_AFTER_S makes its session one of
+        Health's unread sessions (`unread_sessions`), whichever of the three it was at each look."""
         self._scripted[session.id] = reading
         asked = reading.asked
         try:
@@ -1339,9 +1360,13 @@ class PiNative:
             found, cause = unknown("screen-unread"), "look-failed"
         if cause is None:
             self._goal_unseen.pop(session.id, None)
-        elif self._goal_unseen.get(session.id) != (asked.call_id, cause):
+            self._goal_unread.pop(session.id, None)
+            return found
+        if self._goal_unseen.get(session.id) != (asked.call_id, cause):
             self._goal_unseen[session.id] = (asked.call_id, cause)
             log_event("pinative.goal_unseen", session=session.id, cause=cause)
+        if self._goal_unread.get(session.id, ("",))[0] != asked.call_id:  # this call's first look that read no dialog
+            self._goal_unread[session.id] = (asked.call_id, self._ctx.clock.now(), session.host)
         return found
 
     async def _goal_on_screen(self, session: Session, asked: GoalAsked) -> tuple[Reading, str | None]:
