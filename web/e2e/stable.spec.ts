@@ -30,7 +30,7 @@ import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneK
 import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
-  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf,
+  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, question, RECORDED_WAIT_MS, refreshList, ROW_WAIT_MS, rowButton, rowOf,
   standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -571,7 +571,10 @@ test("theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds", async 
   scan();
   const arrival = rowOf(page, asked);
   await expect(arrival).toBeVisible({ timeout: ROW_WAIT_MS });
-  expect((await drawn(page)).at(-1), "the arrival is the list's last row, under NEW").toEqual({ id: asked, section: "new" });
+  // The arrival stands under NEW, after every row that stood when it came; whatever stands after it came later and is under NEW too. (It was held
+  // to be the list's last row; a Positron row never drawn whole is a new row once its text has come, 9d6803bd, and may come after it.)
+  const rows = await drawn(page), at = rows.findIndex((row) => row.id === asked);
+  expect([rows[at], rows.slice(at).filter((row) => row.section !== "new")], "the arrival under NEW, and what stands after it that is not").toEqual([{ id: asked, section: "new" }, []]);
   // What the page says of itself, or `null` where it has not answered in ANSWERS_MS.
   const asks = (): Promise<{ words: number; rows: number; row: boolean } | null> => Promise.race([
     page.evaluate((id) => ({ words: document.body.innerText.trim().length, rows: document.querySelectorAll('[data-testid="row"]').length,
@@ -599,9 +602,12 @@ test("theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds", async 
 // what it shows." dev-permission's question stands open beside the list.
 // dev-menu's is answered by its row's own button, inside a hold: its row is
 // gone, and the item beside the list is dev-permission's still. The strip's
-// Undo is pressed: dev-menu's row stands again where it stood, and the item
-// beside the list is dev-permission's still, with its options, for as long
-// as he likes. Nothing reaches either pane.
+// Undo is pressed: dev-menu's row is back, and the item beside the list is
+// dev-permission's still, with its options, for as long as he likes. Nothing
+// reaches either pane. Where the row comes back is John's own later word:
+// at the list's end, after every row that stood (the hard rule, J117,
+// 2026-12-03: "Don't EVER insert new items above existing items"), and no
+// longer where it stood.
 test("anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item, and a pointer that hovers");
   test.setTimeout(STABLE_TEST_MS);
@@ -624,10 +630,10 @@ test("anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt", asy
     await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
     await expect(item, "an answer from another row changes nothing beside the list").toHaveAttribute("data-item", beside);
     await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-    // Undo, inside the hold: the row is back where it stood, and the item beside the list is the one he was reading.
+    // Undo, inside the hold: the row is back, at the list's end (J117), and the item beside the list is the one he was reading.
     await undo.click();
     await expect(rowOf(page, menuId)).toBeVisible({ timeout: WRITE_WAIT_MS });
-    expect(await listedIds(page), "the list as it stood before the answer").toEqual(rows);
+    expect(await listedIds(page), "the rows that stood, in their order, and the row he answered after them").toEqual([...rows.filter((one) => one !== menuId), menuId]);
     await expect(item, "the Undo of another item's answer takes nothing from him").toHaveAttribute("data-item", beside);
     await expect(item).toHaveAttribute("data-bar", "options");
     await page.waitForTimeout(AFTER_UNDO_MS);
@@ -740,9 +746,11 @@ test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
 // band, and goes by itself. An answer from the question's row: the strip
 // stands inside the band with its Undo and the bar of its hold, and the
 // answered row is gone meanwhile (J100); the Undo takes the answer back,
-// the row stands again where it stood, and the strip's words change and go.
-// At each step every box of the frame is where it was, the band's own among
-// them, and so is every box of the list but while the answered row is away.
+// the row is back at the list's end (the hard rule, J117, John's word of
+// 2026-12-03; where it stood, until then), and the strip's words change and
+// go; his Refresh sorts the list. At each step every box of the frame is
+// where it was, the band's own among them, and so is every box of the list
+// over the answered row; and once the list is sorted, every box of it.
 // On a phone the item's own page has no navigation under it (J116, John's
 // ruling of 2026-12-02: "On an item page the tab bar is not drawn"): its
 // band is the list's, as wide and as high, and stands at the page's foot,
@@ -842,18 +850,24 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
         { x: at.x + at.width / 2, y: at.y + at.height / 2 }), "what stands at the Undo's middle").toBe("strip-undo");
       expect(moved(firm, await everyBox(page)), "the frame and the rows above while a notice waits behind the Undo").toEqual([]);
     }
-    // Undo: the answer is taken back, the row stands again where it stood (J100), and the strip's words change and go.
+    // Undo: the answer is taken back, the row is back at the list's end (J117), and the strip's words change and go.
     await strip.getByTestId("strip-undo").click();
     await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+    expect((await listedIds(page)).at(-1), "the row he answered, back at the list's end").toBe(id);
     // The notice that waited is shown once the Undo has gone, inside the band, and goes by itself.
     if (waits) {
       await expect(notice).toHaveText(L.copied, { timeout: ACT_WAIT_MS });
       expect(await within(notice, band), "the notice that waited lies inside the band").toBe(true);
       await expect(notice, "the notice that waited goes by itself").toHaveText("", { timeout: NOTICE_GONE_MS });
     }
-    expect(moved(stood, await everyBox(page)), "every box once the answer is undone").toEqual([]);
+    expect(moved(firm, await everyBox(page)), "the frame and the rows above once the answer is undone").toEqual([]);
     await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
-    expect(moved(stood, await everyBox(page)), "every box once the strip is empty").toEqual([]);
+    expect(moved(firm, await everyBox(page)), "the frame and the rows above once the strip is empty").toEqual([]);
+    // His Refresh sorts the list, and with the answer brought into view as it was, every box stands where it stood before the answer.
+    await refreshList(page);
+    await rowButton(menu, "answer:1").scrollIntoViewIfNeeded();
+    await waitedOut(page, LIST_SETTLE_MS);
+    expect(moved(stood, await everyBox(page)), "every box once his Refresh has sorted the list").toEqual([]);
     expect(seen.responses("POST", "/v1/items/" + id + "/answer").map((answer) => answer.status), "the one answer, which was undone").toEqual([202]);
     expect(paneText("dev-menu"), "nothing reached the pane").not.toContain(STRICT_TAKEN);
   } finally {

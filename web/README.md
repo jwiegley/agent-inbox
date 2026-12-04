@@ -5700,7 +5700,8 @@ are gone.
   `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` of
   `e2e/zz-steward.spec.ts`; and, in the desktop projects,
   `anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt`
-  of `e2e/stable.spec.ts`.
+  of `e2e/stable.spec.ts`, where the row comes back at the list's end
+  since the hard rule (J117), and no longer where it stood.
 
 ### An answer hera keeps since J90
 
@@ -5860,7 +5861,10 @@ whose room is there always.
   and in the browser by `aLineThatPassesStandsInTheFootBandAndMovesNothing`
   of `e2e/stable.spec.ts`, which records the box of every part of the
   frame and of every row, shows the notice and each step of the strip, and
-  holds every box to its place; and by the cases that held the old places,
+  holds every box to its place (after his Undo the frame and the rows over
+  the answered one, whose row is back at the list's end by J117; every
+  box again once his Refresh has sorted the list); and by the cases that
+  held the old places,
   which now hold the band: `theUndoStripMovesNoRowWhateverBecomesOfIt`,
   `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind`,
   `theNoticeLineMovesNoRowAsItComesAndGoes`,
