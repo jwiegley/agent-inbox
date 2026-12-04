@@ -100,6 +100,16 @@ time {
   white-space: nowrap;
 }
 
+/* The room of a control that is not offered yet: what it holds is laid out
+   in its parent's own layout, as if the room were not there, and is neither
+   seen nor reached, so that the control's coming moves nothing beside it.
+   The element is inert and hidden from a reader besides, by its own
+   attributes. */
+.kept-room {
+  display: contents;
+  visibility: hidden;
+}
+
 /* The label style (2.3): run headings, table heads, section heads. A label
    is told by its size, its weight and its quiet colour, in its own case. */
 .label {

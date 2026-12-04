@@ -23,7 +23,16 @@
 //   and its two acts: Try again, the filled one, and Answer differently;
 //   its Next is then a plain button beside them.
 // - settled, resolved: the line in the answers' place, and Next for an item
-//   that left the stream, where the screen offers it.
+//   that left the stream, where the screen offers it. Under the line of an
+//   answer that settled uncertain or not applied on an item a session asks
+//   (`toSession`): that session's Terminal view and Chat with the session,
+//   each where the screen hands its press.
+// - unreachable: hera's line for an answer to an item on a host she cannot
+//   reach, in the answers' place, and no answer. The answers' room is kept
+//   under it, the bar the item offers once its host is back laid out there
+//   and neither seen nor reachable (AnswersRoom), so that their coming moves
+//   nothing of the panel or of what stands under it; the Context button,
+//   where the panel offers it, is live in that room, where it will stand.
 // - changed: the one button, `Changed \u00B7 Show new version`.
 // - loading: `Positron item`, where the text will be.
 //
@@ -41,7 +50,7 @@
 import { h } from "preact";
 import type { ComponentChildren, JSX, VNode } from "preact";
 import { optionButtons } from "../../core/item/answerBar";
-import type { AnswerBar as Bar, EscapeButton, OptionButton, PanelStyle, Undelivered } from "../../core/item/answerBar";
+import type { AnswerBar as Bar, EscapeButton, OptionButton, OptionsBar, PanelStyle, Undelivered } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
 import type { Busy, ButtonVariant } from "../look/Button";
@@ -71,6 +80,8 @@ export interface BarActions {
   showNewVersion: () => void;
   // The two acts of the notice of an answer that was not delivered (C8.21; J90); where the screen gives none, the bar draws neither.
   redeliver?: (act: "redeliver" | "reanswer") => void;
+  // Chat with the session that asks the item, under the line of an answer that settled uncertain or not applied; where the screen gives none, the bar draws none.
+  sessionChat?: () => void;
 }
 
 export interface AnswerBarProps {
@@ -92,8 +103,8 @@ export interface AnswerBarProps {
 // The options' box. Its layout is the attribute `data-style`, which the
 // look's sheet selects on; the element is made by `h`, since that attribute's
 // name written in a tag reads to the policy's scan as the style attribute.
-function OptionsBox({ layout, children }: { layout: PanelStyle; children: ComponentChildren }): VNode {
-  const named: Record<string, string> = { "data-style": layout, "data-testid": "bar-options" };
+function OptionsBox({ layout, room, children }: { layout: PanelStyle; room?: boolean; children: ComponentChildren }): VNode {
+  const named: Record<string, string> = room === true ? { "data-style": layout } : { "data-style": layout, "data-testid": "bar-options" };
   const attributes: JSX.HTMLAttributes<HTMLDivElement> = { ...named, "class": "panel-options" };
   return h("div", attributes, children);
 }
@@ -111,7 +122,7 @@ function reasonId(itemId: string, key: string): string {
 // stands, and `reason` is the id of the line that says why it is disabled,
 // where it has one. The one option of a form's review, which submits what
 // its steps chose (`submit`), has the fill too: it is the step's one act.
-export function Option(props: { option: OptionButton; testid: string; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: Busy;
+export function Option(props: { option: OptionButton; testid: string | undefined; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: Busy;
   submit?: boolean; onAnswer: (key: string) => void }): VNode {
   const { option } = props;
   const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended || props.submit === true ? ["primary"] : [];
@@ -130,16 +141,20 @@ export function Option(props: { option: OptionButton; testid: string; reason: st
   );
 }
 
-// The options in their box, each disabled one's reason directly under it.
+// The options in their box, each disabled one's reason directly under it. As
+// a room (`room`), the box and its parts are laid out the same and carry no
+// name a test or a key's press could find them by, nor an id.
 function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: Busy;
-  submit?: boolean; onAnswer: (key: string) => void }): VNode {
+  submit?: boolean; room?: boolean; onAnswer: (key: string) => void }): VNode {
+  const room = props.room === true;
   return (
-    <OptionsBox layout={props.layout}>
+    <OptionsBox layout={props.layout} room={room}>
       {props.buttons.map((option) => [
-        <Option key={option.key} option={option} testid="option" reason={option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
+        <Option key={option.key} option={option} testid={room ? undefined : "option"}
+          reason={room || option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
           armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy} submit={props.submit} onAnswer={props.onAnswer} />,
         option.disabledReason !== null && (
-          <p key={"reason-" + option.key} class="option-reason" id={reasonId(props.itemId, option.key)} data-testid="option-reason">{option.disabledReason}</p>
+          <p key={"reason-" + option.key} class="option-reason" id={room ? undefined : reasonId(props.itemId, option.key)} data-testid={room ? undefined : "option-reason"}>{option.disabledReason}</p>
         ),
       ])}
     </OptionsBox>
@@ -190,14 +205,45 @@ function NotDelivered({ about }: { about: Undelivered }): VNode | null {
 // out in it unseen: on a phone whose network drops and returns the line came and went in room of its own, and every
 // option stood a line lower while hera was lost, the first where the second had stood (read in webkit-phone,
 // 2026-12-03, under John's hard stop of that day: nothing under his pointer changes but by his own act).
-function OfflineRoom({ line }: { line: string | null }): VNode {
+function OfflineRoom({ line, room }: { line: string | null; room?: boolean }): VNode {
   return (
-    <div class="item-bar-offline" data-testid="bar-offline-room">
+    <div class="item-bar-offline" data-testid={room === true ? undefined : "bar-offline-room"}>
       <p class="quote" aria-hidden="true">{L.offlineSends}</p>
       <p class="quote" aria-hidden="true">{L.riskyOutbox}</p>
       {line !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{line}</p>}
     </div>
   );
+}
+
+// The answers' room of an unreachable host's bar: the parts of the bar the
+// item offers once its host is back, `answers`, in that bar's own order and
+// layout, so that each box is where it will be. The look's sheet shows none
+// of them (`.item-bar[data-away]` of item.css): what is not seen is neither
+// reached by a pointer nor given the focus nor read out. Each control is
+// disabled besides, takes no press, and has no name by which a key's press
+// or a test could find it. Not so the Context button, where the panel
+// offers it: it is the bar's own, seen and live, and stands where the
+// answers' bar will have it, so that the context can be read while the host
+// is away and the button does not move when it is back.
+function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffered: boolean; contextFront: boolean; onContext: () => void }): VNode[] {
+  const { answers } = props;
+  const nothing = (): void => undefined;
+  const kept = (button: EscapeButton | null): VNode | null => (button === null || !button.enabled ? null : (
+    <div class="item-escape"><Button variants={["quiet"]} disabled>{button.title}</Button></div>
+  ));
+  return [
+    <OfflineRoom key="offline" line={null} room />,
+    <Options key="options" buttons={answers.buttons} layout={answers.style} itemId={props.itemId} risky={answers.armed} armedKey={null} disabled busy={false}
+      submit={answers.submit} room onAnswer={nothing} />,
+    <p key="armed" class="vh" />,
+    <div key="escapes" class="item-escapes">
+      {answers.moreSheet !== null && <Button variants={["quiet"]} disabled>{L.moreOptions}</Button>}
+      {kept(answers.more)}
+      {kept(answers.reply)}
+      {kept(answers.chat)}
+      {props.contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={props.contextFront} onClick={props.onContext}>{L.context}</Button>}
+    </div>,
+  ];
 }
 
 export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions }: AnswerBarProps): VNode {
@@ -260,10 +306,27 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
         </div>
       );
     }
-    case "settled":
+    case "settled": {
+      // What he can do about an answer that settled uncertain or not applied (the audit of 2026-12-04: the bar was one line with no control): look at
+      // the session's terminal, and chat with the session. Each is drawn where the screen hands its press, and the item has a session (`toSession`).
+      const pane = bar.toSession === true ? actions.pane : null, sessionChat = bar.toSession === true ? actions.sessionChat : undefined;
       return (
         <div class="item-bar" data-testid="bar">
           <Line line={bar.line} />
+          {(pane !== null || sessionChat !== undefined) && (
+            <div class="item-escapes">
+              {pane !== null && <Button variants={["quiet"]} icon="pane" testid="bar-pane" onClick={pane}>{L.pane}</Button>}
+              {sessionChat !== undefined && <Button variants={["quiet"]} icon="chat" testid="bar-session-chat" busy={busy} onClick={sessionChat}>{L.chatWithSession}</Button>}
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "unreachable":
+      return (
+        <div class="item-bar" data-testid="bar" data-away={bar.answers === null ? undefined : "true"}>
+          {bar.answers !== null && <AnswersRoom answers={bar.answers} itemId={itemId} contextOffered={contextOffered} contextFront={contextFront} onContext={actions.context} />}
+          <p class="quote item-bar-away" data-tone="attention" role="status" data-testid="bar-line">{bar.line}</p>
         </div>
       );
     case "resolved":

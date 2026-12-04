@@ -284,11 +284,13 @@
   gap: var(--s-3);
 }
 
-.side-foot > .btn {
+.side-foot > .btn,
+.side-foot > .kept-room > .btn {
   flex: 1;
 }
 
-/* Why the foot's controls do nothing yet, over them: the controls stand at the panel's foot, and the line's going moves neither. */
+/* What stands in the place of the foot's controls until the fleet lists the detail, over the room kept for them: the controls come at the panel's foot,
+   in that room, and the line's going moves neither. */
 .panel > .option-reason + .side-foot {
   margin-block-start: var(--s-3);
 }

@@ -118,22 +118,21 @@ describe("why a control cannot be pressed", () => {
     expect(readText("src/core/lines.ts")).not.toContain("Nothing to choose");
   });
 
-  it("theTerminalViewsCopySaysWhyOnTheNotesLineOnlyWhereTheScreenIsToldWhy", () => {
+  // The terminal view's Copy stood disabled until the session's host was known, and said after the note that it waited for it (the polish wave's
+  // audit 2, row 7). John's rule is the stronger one (J123, J141): it is not drawn until it can be pressed, so it owes no reason, and the line is
+  // gone from the lines. (Its room is kept meanwhile: side.test.ts, `copyIsNotDrawnUntilTheSessionsHostIsKnownAndItsRoomIsKept`.)
+  it("theTerminalViewsCopyIsNotDrawnWhileItCannotBePressedAndSoSaysNoReason", () => {
     const pane = (over: Partial<Parameters<typeof PaneScreenDrawn>[0]>): El[] => expand(PaneScreenDrawn({ sessionId: "0a1b2c3d-1794000000", copy: null, copyLabel: "Copy", onBack: nothing,
       name: "ares-pipeline", ...over })) as El[];
-    const waiting = pane({ copyReason: L.copyWaitsForHost });
-    const note = byTestId(waiting, "pane-note"), why = byTestId(waiting, "pane-copy-reason");
-    expect([byTestId(waiting, "pane-copy").props.disabled, byTestId(waiting, "pane-copy").props["aria-describedby"], why.tag, note.children.includes(why)]).toEqual([true, why.props.id, "span", true]);
-    expect(textOf(note)).toBe("A read-only picture of the session's terminal. To type, use the terminal itself. Copy waits for the session's host.");
-    // The first drawing of each opening has no model yet, and the screen is told nothing: Copy is off and no line comes, which would go again a frame later.
-    const first = pane({});
-    expect([byTestId(first, "pane-copy").props.disabled, byTestId(first, "pane-copy").props["aria-describedby"], all(first, (el) => el.props["data-testid"] === "pane-copy-reason")])
-      .toEqual([true, undefined, []]);
-    // With a command to copy, no reason is drawn whatever is handed.
-    const ready = pane({ copy: nothing, copyReason: L.copyWaitsForHost });
-    expect([byTestId(ready, "pane-copy").props.disabled, byTestId(ready, "pane-copy").props["aria-describedby"], textOf(byTestId(ready, "pane-note"))])
-      .toEqual([undefined, undefined, "A read-only picture of the session's terminal. To type, use the terminal itself."]);
-    expect(readText("src/ui/side/PaneScreen.tsx")).toContain("const copyReason = model !== null && model.attach() === null ? L.copyWaitsForHost : null;");
+    for (const drawn of [pane({}), pane({ copy: nothing })]) {
+      expect(textOf(byTestId(drawn, "pane-note"))).toBe("A read-only picture of the session's terminal. To type, use the terminal itself.");
+      expect(all(drawn, (el) => el.props["data-testid"] === "pane-copy-reason" || el.props["aria-describedby"] !== undefined)).toEqual([]);
+      expect(all(drawn, (el) => el.tag === "button" && el.props["data-testid"] !== undefined && el.props.disabled === true)).toEqual([]);
+    }
+    expect(all(pane({}), (el) => el.props["data-testid"] === "pane-copy")).toEqual([]);
+    expect(byTestId(pane({ copy: nothing }), "pane-copy").props.disabled).toBeUndefined();
+    expect(readText("src/ui/side/PaneScreen.tsx")).not.toMatch(/copyReason|pane-copy-reason|describedBy/);
+    expect(readText("src/core/lines.ts")).not.toMatch(/copyWaitsForHost|Copy waits for/);
   });
 
   // The two whose components open a dialog or keep a screen's state, which a

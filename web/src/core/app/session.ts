@@ -835,6 +835,17 @@ export class InboxSession {
     return this.#dealt.of(this.#counts);
   }
 
+  // Whether `host` is one hera cannot reach, by the health she last sent or
+  // the cache held at the start (C10.1 `hosts`): the hosts whose items the
+  // stream gathers at their section's end (stream/model.ts), and whose
+  // items' own bars offer no answer, since hera would refuse each with
+  // `host_unreachable` (item/answerBar.ts). False for a host the health does
+  // not name, and before any health is held. A health that changes it is
+  // fed to the stream, whose view every screen of an item hears.
+  hostDown(host: string): boolean {
+    return (this.#health?.hosts ?? []).some((one) => one.host === host && !one.reachable);
+  }
+
   // Whether the page may hold Positron text now (C1.6): while it is visible,
   // not from an idle purge until John's next input, and never once the
   // session is closed. A screen asks for no Positron item whole meanwhile,

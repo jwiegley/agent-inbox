@@ -366,6 +366,8 @@ test("copyGivesTheAttachCommand", async ({ page }, info) => {
   // A session on hera: the command as John's own terminal runs it.
   const id = await openPane(page, MENU);
   await page.evaluate(recordCopies, COPIED);
+  // Copy is drawn once the session's host is known, a frame or more after the pane opens (PaneScreen.tsx): until 2026-12-04 it stood there disabled meanwhile.
+  await expect(page.getByTestId("pane-copy")).toBeEnabled({ timeout: LIVE_WAIT_MS });
   await page.evaluate(recordTexts, { testid: "pane-copy", name: SAID });
   await page.getByTestId("pane-copy").click();
   await expect.poll(() => copies(page), "what Copy put on the clipboard").toEqual(["agent-deck session attach " + id]);

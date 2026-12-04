@@ -122,13 +122,21 @@ export function DetailLine({ line, testid }: { line: string | null; testid: stri
   return line === null ? null : <p class="quote" data-tone="attention" role="status" data-testid={testid}>{line}</p>;
 }
 
-// The id of the line over a detail's foot that says why its Terminal view or its Chat cannot be pressed.
-const FOOT_REASON_ID = "detail-foot-reason";
-
 // The foot of a detail (S10.6): Pane, where the screen has one, and Chat,
-// pinned under the scroller on the look's panel. Each does nothing, and is
-// drawn so, until the fleet has listed what the detail shows. Chat leads to
-// the chat's own screen and its composer: a detail has no field of its own.
+// pinned under the scroller on the look's panel. Chat leads to the chat's
+// own screen and its composer: a detail has no field of its own.
+//
+// Each is drawn only where it can be pressed (John's rule, J123 and J141: a
+// control he cannot use is not drawn): where the screen hands its press.
+// Until the fleet has listed what the detail shows it hands none, and the
+// two stood there disabled under a line that said why (the polish wave's
+// audit 2, row 7). Now `line` stands in their place: that hera's list is
+// waited for, or that hera lists the session or the steward no longer
+// (core's `footLine`). While it stands, the room of each control that the
+// listing would bring is kept, laid out and neither seen nor reachable, so
+// that the listing's coming moves nothing of the foot or of what scrolls
+// over it. A steward that is listed and has no session has no Chat, no line
+// and no room: the screen draws no foot for it (StewardDetail.tsx).
 //
 // In one column the foot stands where the lowest rows of the Fleet's list
 // stood a frame before, so both are drawn busy, and take nothing, while
@@ -137,18 +145,18 @@ const FOOT_REASON_ID = "detail-foot-reason";
 // controls' settle time is drawn as ready (Button.tsx, `settling`). Each
 // press is handed on with its event, whose count core judges
 // (`DetailPanels.mayOpen`).
-//
-// A control that does nothing yet says why (the polish wave's audit 2, row
-// 7): one line over the two, which stand at the panel's foot, so that the
-// line's going, once hera has listed the detail, moves neither.
-export function DetailFoot({ pane, chat, waits }: { pane?: ((event: MouseEvent) => void) | null; chat: ((event: MouseEvent) => void) | null; waits: Busy }): VNode {
-  const why = pane === null || chat === null ? L.notListedYet : null;
+export function DetailFoot({ pane, chat, line, waits }: { pane?: ((event: MouseEvent) => void) | null; chat: ((event: MouseEvent) => void) | null; line: string | null;
+  waits: Busy }): VNode {
+  // The room of a control that is not offered, while the line says that its listing may yet come.
+  const room = (control: VNode): VNode | null => (line === null ? null : <span class="kept-room" aria-hidden="true" inert>{control}</span>);
   return (
     <footer class="panel">
-      <Reason id={FOOT_REASON_ID} reason={why} testid="detail-foot-reason" />
+      <Reason id="detail-foot-reason" reason={line} testid="detail-foot-reason" />
       <div class="side-foot">
-        {pane !== undefined && <Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} describedBy={pane === null ? FOOT_REASON_ID : undefined} onClick={pane ?? undefined}>{L.pane}</Button>}
-        <Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} describedBy={chat === null ? FOOT_REASON_ID : undefined} onClick={chat ?? undefined}>{L.chatAction}</Button>
+        {pane === null && room(<Button icon="pane" disabled>{L.pane}</Button>)}
+        {pane !== null && pane !== undefined && <Button icon="pane" testid="detail-pane" busy={waits} onClick={pane}>{L.pane}</Button>}
+        {chat === null ? room(<Button variants={["primary"]} icon="chat" disabled>{L.chatAction}</Button>)
+          : <Button variants={["primary"]} icon="chat" testid="detail-chat" busy={waits} onClick={chat}>{L.chatAction}</Button>}
       </div>
     </footer>
   );

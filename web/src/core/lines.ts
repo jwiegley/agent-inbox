@@ -56,6 +56,12 @@ export function scannerSilent(minutes: number): string {
   return "Scanner silent " + minutes + " min: the stream may be incomplete";
 }
 
+// C11.1 (`host_unreachable`), hera's own line for an answer to an item on a host she cannot reach, as gateway/agent_inbox/vocab.py has it: an
+// item's bar says it in the answers' place while `health.hosts` marks the item's host unreachable, since she would refuse each of them with it.
+export function unreachableAnswerWhenBack(host: string): string {
+  return host + " unreachable: answer when it is back.";
+}
+
 // C10.2: the segment for a host that is not reachable. `age` is the age of its `since`, and null, when the snapshot gives none, leaves it out.
 export function hostUnreachable(host: string, age: string | null): string {
   return age === null ? host + " unreachable" : host + " unreachable " + age;
@@ -503,7 +509,7 @@ export function formStep(step: number, steps: number, review: boolean): string {
 // read-only view of a session's terminal. The place is `the terminal`, and
 // the view `Terminal view`. So, each in place of Lines.swift's text: `pane`,
 // `paneReadOnly`, `needsPaneMark`, `openPaneAction`, `answerInThePane`,
-// `answerInThePaneHeading`, `needsThePaneForNow`, `chatUnavailable`,
+// `answerInThePaneHeading`, `needsThePaneForNow`,
 // `keysPane`, `paneOpenElsewhere`, `changedInThePane` and `youInThePane`.
 // The members keep their names.
 // The owner's ruling of 2026-11-30, in place of Lines.swift's `Pane`: the
@@ -540,11 +546,12 @@ export const chooseALetter = "Choose a letter first.";
 // Under the list's tools while Select is on and Mark read cannot be pressed: no notice the list still holds is picked.
 export const pickNotices = "Pick the notices to mark read.";
 
-// Over the foot of a session's or a steward's detail while its Terminal view or its Chat cannot be pressed: hera's list of the fleet does not hold it yet.
+// At the foot of a session's or a steward's detail, in the place of its Terminal view and its Chat, which are not drawn: no list of the fleet is held
+// yet, by which to know the session or the steward.
 export const notListedYet = "Waiting for hera to list it.";
 
-// After the note of a session's terminal view while Copy cannot be pressed: the command it copies names the session's host, which is not known yet.
-export const copyWaitsForHost = "Copy waits for the session's host.";
+// There once a list of the fleet is held that does not hold it: the two are still not drawn, and the wait is over.
+export const listedNoLonger = "hera no longer lists it.";
 
 // The owner's ruling of 2026-11-30. The label of the closed disclosure that holds a context captured raw from a terminal (`context_format` `pane`), under an item's options.
 export const terminalCapture = "Terminal capture";
@@ -774,9 +781,6 @@ export const conditionTooLong = "Too long: at most 300 characters.";
 
 // C11.1 (`text_too_long`, with CC-24's 4000): a chat's message.
 export const textTooLong = "Too long: at most 4000 characters.";
-
-// C11.1 (`chat_unavailable`); Lines.swift. For a conductor the fleet lists with no session, which has no chat to open.
-export const chatUnavailable = "Chat with this session at its terminal for now.";
 
 // The strip (C11.2)
 

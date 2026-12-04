@@ -1802,7 +1802,7 @@ describe("SettledAnswerContractTests.swift", () => {
       { state: "not_applied", code: null, text: line, at: "2026-11-07T22:20:12.000Z" }, id);
     w.flow.itemsChanged([overtaken], syncedAfter(w, 0));
     expect(w.flow.strip.get()).toMatchObject({ text: line, tone: "neutral" });
-    expect(bar(w, overtaken, read)).toEqual({ type: "settled", line });
+    expect(bar(w, overtaken, read)).toEqual({ type: "settled", line, toSession: true });
   });
 
   // An answer given from a notification, or on another device, shows the
@@ -1977,7 +1977,7 @@ describe("DeclaredPollContractTests.swift", () => {
       const { w, read, now: unsure } = await ended({ state: "uncertain", stream: "rest", reason: { code: "uncertain", text: UNCERTAIN, at } },
         { state: "uncertain", code: null, text: UNCERTAIN, at });
       expect(w.flow.strip.get()).toMatchObject({ text: UNCERTAIN, tone: "warning" });
-      expect(bar(w, unsure, read)).toEqual({ type: "settled", line: UNCERTAIN });
+      expect(bar(w, unsure, read)).toEqual({ type: "settled", line: UNCERTAIN, toSession: true });
       expect(presentRow(unsure, NO_MARKS, w.clock.now(), LA).marks).toContainEqual({ kind: "check" });
       const screen = shownScreen({ item: unsure, version: read, nowMs: w.clock.now(), timeZone: LA, size: "standard", local: NO_MARKS, offline: false });
       expect(optionFor({ type: "choose", index: 0 }, screen)).toBeNull();

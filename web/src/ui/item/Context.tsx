@@ -58,9 +58,12 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
   // buttons, live or a steward's waiting ones, those say each option with
   // its description's first line, and this block is left out. It stays out
   // once he has answered there and the bar he pressed on is kept in its
-  // place: a block that came then would move what stands under it.
+  // place: a block that came then would move what stands under it. And it
+  // is out while the item's host is out of hera's reach and the panel keeps
+  // the answers' room under her line: the block would go again when the
+  // host is back, and move what stands under it then.
   const laid = keptBar === null ? screen.bar : keptBar;
-  const inThePanel = laid.type === "options" || laid.type === "stewardNotReady";
+  const inThePanel = laid.type === "options" || laid.type === "stewardNotReady" || (laid.type === "unreachable" && laid.answers !== null);
   // The order of an item's screen (the owner's ruling of 2026-11-30): the
   // question first, as the screen's heading; then what the asker wrote
   // beside it; then its options, every one, with why where some cannot be

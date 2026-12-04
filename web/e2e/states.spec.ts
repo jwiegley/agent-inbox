@@ -28,7 +28,7 @@
 // a sample too.
 import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { digestOf, objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
@@ -50,6 +50,8 @@ const NOT_READ = "Answer in the pane or on Discord: the steward has not read the
 // The samples `clio-menu` and `clio-notice`, two items of one host.
 const CLIO_MENU = "qna:c1c2c3c4c5c6";
 const CLIO_NOTICE = "page:00112233445566778899aabbccddeeff";
+// The browser's own line in the console for an answer of hera's that is a 422.
+const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Content)";
 // The mark hera gives an item that is answered in the pane alone.
 const NEEDS_PANE = "Labels differ: answer at the terminal.";
 // For how long before now the host of the unreachable items has been out of reach.
@@ -798,6 +800,163 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   await expect(menu.getByTestId("row-title")).toHaveText("clio-research");
   await expect(answersOf(menu)).toHaveCount(0);
   expect((await actionsOf(menu)).filter((action) => action !== "read")).toEqual(["open"]);
+});
+
+// The item's own screen, of an item on a host hera cannot reach (the audit of 2026-12-04). Its row offers Open alone,
+// and the screen it opens drew the question's answers live all the same, each of which hera refuses with
+// `{host} unreachable: answer when it is back.` The bar says that line in the answers' place now, and offers no
+// answer: no option and no escape is there for a press, a test or a key. The answers' room is kept under the line
+// (AnswerBar.tsx, AnswersRoom), so that nothing of the screen moves when the host is back and they come: here
+// hera's own health, which names no host out of reach, comes once the page's stream is let open. The panel, the
+// bar, the place of the first answer and what scrolls under the panel have the same boxes in every frame from
+// before that until the answers can be pressed. And they come by another hand, where a pointer may rest, so they
+// wait the rest time, 600 ms (REST_MS of src/core/stream/stillness.ts), as the list holds a row that another hand
+// brought: at the frame they are first drawn, what stands where the first answer came takes no press, and it takes
+// one only some 600 ms later. A mouse rests there throughout, in the desktop projects.
+test("anUnreachableHostsItemSaysHerasLineForItsAnswersWhichComeStillAndWaitWhenTheHostIsBack", async ({ fresh }, info) => {
+  const REST_MS = 600;
+  const seen = watch(fresh);
+  const page = await paired(fresh, "away");
+  const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
+  await join(page, [await digested(sample("clio-menu"))], down);
+  // The stream's openings wait, unanswered, until the test lets them go on: the page stands on what its sync brought meanwhile.
+  const waiting: Route[] = [];
+  let held = true;
+  await page.route(STREAMS, async (route) => {
+    if (held) waiting.push(route);
+    else await route.continue();
+  });
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await paced(page);
+  await page.goto("/stream");
+  const group = page.locator('[data-testid="group"][data-host="clio"]').first(), item = page.getByTestId("item"), options = page.getByTestId("option");
+  await expect(group).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await group.click();
+  await open(page, rowOf(page, CLIO_MENU), "unreachable");
+
+  // hera's line, in the answers' place; and no answer, no escape and no confirming control, for a press or for a key.
+  const line = item.getByTestId("bar-line");
+  await expect(line).toHaveText("clio unreachable: answer when it is back.");
+  await expect(line).toBeVisible();
+  await expect(options).toHaveCount(0);
+  await expect(item.locator('[data-testid^="escape-"], [data-testid="more-options"], [data-testid="bar-confirm"]')).toHaveCount(0);
+  await expect(item.locator('[data-testid="bar"] button:visible'), "the controls of the bar that are shown").toHaveCount(0);
+  // The first answer's place: its box is laid out, and nothing of it is shown or reached there.
+  const place = await item.locator('[data-testid="bar"] .panel-options button').first().evaluate((one) => {
+    const box = one.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2, hit = document.elementFromPoint(x, y);
+    return { x, y, width: box.width, height: box.height, shown: getComputedStyle(one).visibility, reached: one.contains(hit), disabled: (one as HTMLButtonElement).disabled };
+  });
+  expect([place.width > 40, place.height > 20, place.shown, place.reached, place.disabled], "the first answer's room: " + JSON.stringify(place)).toEqual([true, true, "hidden", false, true]);
+  // A press there, and with a keyboard the first option's digit and Return, send nothing.
+  if (info.project.name.endsWith("-phone")) await page.touchscreen.tap(place.x, place.y);
+  else {
+    await page.mouse.click(place.x, place.y);
+    await page.waitForTimeout(HAND_MS);
+    await page.keyboard.press("1");
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "what a press and the keys wrote to the item while its host is away").toEqual([]);
+  await expect(item).toHaveAttribute("data-item", CLIO_MENU);
+  await expect(item).toHaveAttribute("data-bar", "unreachable");
+
+  // In the page: at every frame from now on, the boxes of the panel, of its bar, of the first answer's place and of what scrolls; the bar that
+  // stands; and what a press at the first answer's place would reach. A mouse rests at that place, where it pressed.
+  await page.evaluate(([x, y]) => {
+    const boxes = (): string => ['[data-testid="item"] [data-testid="panel"]', '[data-testid="item"] [data-testid="bar"]', '[data-testid="item"] [data-testid="bar"] .panel-options button',
+      '[data-testid="item"] .item-scroll', '[data-testid="item"] [data-testid="item-top"]'].map((part) => {
+      const box = document.querySelector(part)?.getBoundingClientRect();
+      return box === undefined ? "none" : [box.left, box.top, box.width, box.height].map((n) => Math.round(n * 2) / 2).join(",");
+    }).join(" | ");
+    const first = boxes();
+    const kept = { frames: 0, first, changed: [] as string[], came: null as number | null, atComing: "", live: null as number | null, on: true };
+    Reflect.set(window, "__awayWatch", kept);
+    const tick = (): void => {
+      if (!kept.on) return;
+      kept.frames += 1;
+      const now = boxes();
+      if (now !== first && !kept.changed.includes(now)) kept.changed.push(now);
+      const answers = document.querySelector('[data-testid="item"]')?.getAttribute("data-bar") === "options";
+      const hit = document.elementFromPoint(Number(x), Number(y))?.closest("button") ?? null;
+      const takes = hit !== null && hit.getAttribute("data-testid") === "option" && !hit.disabled;
+      if (answers && kept.came === null) {
+        kept.came = performance.now();
+        kept.atComing = hit === null ? "no control" : (hit.getAttribute("data-testid") ?? "a button") + (hit.disabled ? " disabled" : " takes a press");
+      }
+      if (answers && takes && kept.live === null) kept.live = performance.now();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, [place.x, place.y] as const);
+  // hera is heard: her health names no host out of reach, and the answers come.
+  held = false;
+  for (const route of waiting) await route.continue();
+  await expect(item).toHaveAttribute("data-bar", "options", { timeout: LIVE_WAIT_MS });
+  await expect(options.first()).toBeEnabled({ timeout: ACT_WAIT_MS });
+  await page.waitForTimeout(500);
+  const watched = await page.evaluate(() => {
+    const kept = Reflect.get(window, "__awayWatch") as { frames: number; first: string; changed: string[]; came: number | null; atComing: string; live: number | null; on: boolean };
+    kept.on = false;
+    return kept;
+  });
+  expect(watched.frames, "the frames read").toBeGreaterThan(30);
+  expect(watched.changed, "the boxes of the panel, its bar, the first answer's place, what scrolls and the item's head that any frame drew otherwise than " + watched.first).toEqual([]);
+  // The answers came where the room was, the first of them at the place that was read; it took no press at the frame it came, and took one only after the rest time.
+  expect(watched.atComing, "what stood at the first answer's place in the first frame that drew the answers").toBe("option disabled");
+  expect((watched.live ?? 0) - (watched.came ?? 0), "ms from the answers' coming until the first of them takes a press").toBeGreaterThanOrEqual(REST_MS - 50);
+  await expect(options).toHaveCount(2);
+  await expect(line).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", CLIO_MENU);
+  expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
+});
+
+// An answer that settled uncertain or not applied, on an item that is in the stream still (the audit of 2026-12-04).
+// Its screen's bar was the one line, hera's reason, with no control: nothing told him what he could do about it.
+// Under the line it now has the two things he can do, for an item a session asks: that session's Terminal view,
+// which is pushed over the item and leads back to it; and Chat with the session, the item's menu's own act, which
+// asks hera for that session's chat. The item is the sample poll, joined as hera would serve it uncertain; hera
+// holds neither it nor its session, so the chat she is asked for is refused, 422, and what the test holds is the
+// asking: the browser's own line for that answer is taken out of the guard.
+test("anAnswerThatSettledUncertainOffersTheSessionsTerminalViewAndChatWithTheSession", async ({ fresh, guard }) => {
+  const seen = watch(fresh);
+  const page = await paired(fresh, "unsure");
+  const reason = "Uncertain: check the session";
+  const unsure = sample("c17-poll", { state: "uncertain", reason: { code: "uncertain", text: reason, at: new Date(Date.now() - 60_000).toISOString() } });
+  const asking = String(objectOf(unsure["asker"])["session_id"]);
+  await join(page, [await digested(unsure)]);
+  await openStream(page);
+  await open(page, rowOf(page, POLL), "settled");
+  const item = page.getByTestId("item"), bar = item.getByTestId("bar"), view = bar.getByTestId("bar-pane"), chat = bar.getByTestId("bar-session-chat");
+  await expect(bar.getByTestId("bar-line")).toHaveText(reason);
+  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(view).toHaveText("Terminal view");
+  await expect(chat).toHaveText("Chat with the session");
+  // The two are the bar's only controls, each shown and, the screen's settle time over, live.
+  await expect(chat).toBeEnabled();
+  expect(await bar.locator("button").evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), (one as HTMLButtonElement).disabled])))
+    .toEqual([["bar-pane", false], ["bar-session-chat", false]]);
+
+  // Terminal view: the session's, pushed over the item; its way back returns to the item, whose bar stands as it was.
+  await view.click();
+  const pane = page.getByTestId("pane");
+  await expect(pane).toBeVisible();
+  await expect(pane).toHaveAttribute("data-session", asking);
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", POLL);
+  await expect(item).toHaveAttribute("data-bar", "settled");
+
+  // Chat with the session: hera is asked for the chat of the session that asks the item, once, and nothing is written to the item.
+  await page.waitForTimeout(HAND_MS);
+  await chat.click();
+  await expect.poll(() => seen.bodies("POST", "/v1/chats").map((body) => member(body, "session")), { message: "the sessions whose chat hera was asked for", timeout: ACT_WAIT_MS })
+    .toEqual([asking]);
+  await expect.poll(() => seen.responses("POST", "/v1/chats").map((answer) => answer.status), { message: "hera's answer to the asking, of a session she does not hold", timeout: ACT_WAIT_MS })
+    .toEqual([422]);
+  await expect.poll(() => guard.console, "the browser's line for hera's 422").toContain(UNPROCESSABLE_LINE);
+  expect(takeLines(guard, UNPROCESSABLE_LINE)).toBe(1);
+  expect(itemWrites(seen), "nothing was written to the item").toEqual([]);
+  await expect(item).toHaveAttribute("data-item", POLL);
 });
 
 // The hard rule, for an unreachable host's group (John, 2026-12-03: "If there is a button under my cursor, there

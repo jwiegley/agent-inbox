@@ -33,6 +33,7 @@ import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
+import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -41,7 +42,7 @@ import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
-import { fixture, webSample } from "../../support/node";
+import { fixture, readText, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { gate, listable } from "../../support/session";
 import { ScriptedFetch } from "../../support/scriptedFetch";
@@ -2843,5 +2844,81 @@ describe("the item's screen while the page is on its way to hera", () => {
     expect(await answering).toEqual({ type: "held", holdId: H });
     expect([posts().map((request) => request.path), session.flow.strip.get()?.undoable, m.view.get().id]).toEqual([[ANSWER], true, PERMISSION]);
     m.close();
+  });
+});
+
+// An item whose host hera cannot reach (C10.1 `hosts`; the audit of 2026-12-04). hera refuses every answer to it with `{host} unreachable: answer when
+// it is back.`, and its own screen drew its answers live all the same. The screen's bar now says her line in the answers' place and offers none, by
+// the health she last sent; and since the change comes by another hand, under whatever pointer rests on the bar, it is held still at each turn:
+// answers he saw stand as he saw them, inert, with her line over the screen's head; and answers that come back wait the rest time, the list's time
+// for a row another hand brought under a pointer at rest.
+describe("the item screen's model: an item on a host hera cannot reach", () => {
+  // hera's health with the poll's host reachable or not, as a change of the stream brings it.
+  const hosts = (reachable: boolean): SyncChange => change({ health: decodeHealth(parseJson(JSON.stringify({ hosts: [
+    { host: "hera", reachable, since: "2026-11-07T22:10:00.000Z", open_items: 3, blocking_items: 2 },
+    { host: "clio", reachable: false, since: null, open_items: 0, blocking_items: 0 }] }))) });
+  const LINE = "hera unreachable: answer when it is back.";
+
+  it("theSessionSaysWhichHostsHeraCannotReachByTheHealthSheLastSent", async () => {
+    expect([session.hostDown("hera"), session.hostDown("clio"), session.hostDown("no-such-host")]).toEqual([false, false, false]);
+    await session.changed(hosts(false));
+    expect([session.hostDown("hera"), session.hostDown("clio"), session.hostDown("no-such-host")]).toEqual([true, true, false]);
+    await session.changed(hosts(true));
+    expect([session.hostDown("hera"), session.hostDown("clio")]).toEqual([false, true]);
+    // The model reads it at each drawing, and the pinned questions of a chat and of a detail the same way.
+    expect(readText("src/core/item/screenModel.ts")).toContain("hostDown: this.#session.hostDown(item.asker.host) });");
+    expect(readText("src/core/chat/questions.ts")).toContain("hostDown: this.#session.hostDown(item.asker.host) });");
+  });
+
+  it("anItemOpenedWhileItsHostIsAwayOffersNoAnswerAndItsAnswersWaitTheRestTimeWhenTheyCome", async () => {
+    await session.changed(hosts(false));
+    const m = await opened(POLL);
+    const away = m.view.get();
+    // Her line in the answers' place, the answers kept for their room, and nothing kept of a bar he saw: he saw none.
+    expect([away.id, away.screen!.bar.type, away.screen!.bar.type === "unreachable" && away.screen!.bar.line, away.kept, away.waits]).toEqual([POLL, "unreachable", LINE, null, false]);
+    expect(away.screen!.bar.type === "unreachable" && away.screen!.bar.answers?.buttons.map((button) => button.key)).toEqual(["1", "2", "3"]);
+    // Nothing answers: no tap, no digit, no Return, and nothing was sent.
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" }), m.moreOptions(), posts().length]).toEqual([null, null, null, null, 0]);
+    // The host is back, by hera's word: the answers are the bar, in the room that was kept for them, and wait from that drawing.
+    await session.changed(hosts(true));
+    m.refresh();
+    const back = m.view.get();
+    expect([back.screen!.bar.type, back.kept, back.waits]).toEqual(["options", null, true]);
+    // Not for the settle time of any change alone: for the rest time, as a row another hand brought under a pointer at rest.
+    expect([SETTLE_MS < REST_MS, REST_MS]).toEqual([true, 600]);
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().length]).toEqual([true, null, null, 0]);
+    await clock.advance(REST_MS - SETTLE_MS - 1);
+    expect([m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([true, null, 0]);
+    await clock.advance(1);
+    expect(m.view.get().waits).toBe(false);
+    expect([await m.tapOption("1"), posts().length]).toEqual([{ type: "held", holdId: H }, 1]);
+    m.close(); await settle();
+  });
+
+  it("theAnswersHeSawStandInertUnderHerLineWhenTheHostGoesAndAreHisAgainWhenItIsBack", async () => {
+    const m = await opened(POLL);
+    const live = m.view.get().screen!.bar;
+    expect(live.type).toBe("options");
+    // The host goes, by no press of his: the bar he saw is kept in its place, seen, and the bar the item has now is her line, which the screen lays over its head.
+    await session.changed(hosts(false));
+    m.refresh();
+    const gone = m.view.get();
+    expect([gone.screen!.bar.type, gone.screen!.bar.type === "unreachable" && gone.screen!.bar.line, gone.kept])
+      .toEqual(["unreachable", LINE, { bar: live, armedKey: null, offlineLine: null, seen: true, step: false }]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await clock.advance(REST_MS);
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().length]).toEqual([null, null, 0]);
+    // Drawn again while it is away, as at each change of the stream: the same.
+    m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().kept?.seen, m.view.get().kept?.bar]).toEqual(["unreachable", true, live]);
+    // Back: the same answers, where they stood, his after the rest time.
+    await session.changed(hosts(true));
+    m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().kept, m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual(["options", null, true, null, 0]);
+    await clock.advance(REST_MS);
+    expect([m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([false, { type: "held", holdId: H }, 1]);
+    m.close(); await settle();
   });
 });

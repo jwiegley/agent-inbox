@@ -481,6 +481,22 @@ export function detailAskedBy(item: Item, fleet: FleetModel | null): Extract<Fle
 //   has no Pane.
 export interface FleetKeyTarget { chatSession: string | null; positron: boolean; pane: PaneSession | null }
 
+// Such a target that has a session to chat with: what a Chat is offered for, and what C opens.
+export type ChatTarget = FleetKeyTarget & { chatSession: string };
+
+// The line at a detail's foot while the fleet does not list what the detail
+// shows, in the place of its Terminal view and its Chat, which are drawn
+// only for a session or a steward that is listed (John's rule, J123 and
+// J141: a control he cannot press is not drawn): that hera's list is waited
+// for while no snapshot is held, and that hera lists it no longer once one
+// is held that does not hold it. Null for what is listed, by the snapshot or
+// by its own detail (`keyTargetOf`); and for the Fleet and a topic, whose
+// screens have no such foot.
+export function footLine(fleet: FleetModel, what: FleetShown): string | null {
+  if ((what.type !== "session" && what.type !== "steward") || keyTargetOf(fleet, what) !== null) return null;
+  return fleet.state.get().snapshot === null ? L.notListedYet : L.listedNoLonger;
+}
+
 // What C and P open for the detail `what`: a session's chat and its pane, on
 // the host the fleet lists it on; a steward's session's chat. Null until the
 // fleet has listed the session or the steward, by its snapshot or its detail

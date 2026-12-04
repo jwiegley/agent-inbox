@@ -29,14 +29,17 @@
 import { describe, expect, it } from "vitest";
 import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
 import { clockOld } from "../../../src/core/side/clock";
+import { footLine, keyTargetOf } from "../../../src/core/side/detailScreens";
 import { FleetModel, RECONNECT_AGAIN_MS } from "../../../src/core/side/fleetModel";
 import type { FleetState } from "../../../src/core/side/fleetModel";
+import { keyChat } from "../../../src/core/side/fleetScreen";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { settle } from "../../support/clock";
 import type { TestClock } from "../../support/clock";
 import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, fleetFull } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
+import { readText } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { withoutWriteId } from "../../support/scriptedFetch";
 import type { ScriptedFetch } from "../../support/scriptedFetch";
@@ -356,7 +359,7 @@ describe("SessionChatContractTests.swift", () => {
     await model.show({ type: "fleet" });
     const director = model.conductor("director");
     expect(director?.session_id).toBe(IDS.director);
-    expect(await model.openChat(director!.session_id)).toEqual({ chatId: "chat:" + IDS.director, line: null });
+    expect(await model.openChat(director?.session_id ?? "")).toEqual({ chatId: "chat:" + IDS.director, line: null });
     expect([opens(), model.state.get().line]).toEqual([['{"session":"' + IDS.director + '"}'], null]);
   });
 });
@@ -379,11 +382,11 @@ describe("a chat's opening is asked of hera once at a time", () => {
       return { status: 200, json: { chat_id: "chat:" + asked, created: true } };
     });
     const first = model.openChat(IDS.andoria), second = model.openChat(IDS.andoria);
-    // Another session's asking is its own, and a conductor with no session still asks nothing.
-    const other = model.openChat(IDS.ares), none = await model.openChat(null);
+    // Another session's asking is its own.
+    const other = model.openChat(IDS.ares);
     await settle();
     // Each of the two askings is signed before it is sent, so which reaches hera first is not fixed: hera is asked once for each session, in either order.
-    expect([[...opens()].sort(), none]).toEqual([['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'].sort(), { chatId: null, line: "Chat with this session at its terminal for now." }]);
+    expect([...opens()].sort()).toEqual(['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'].sort());
     answer();
     const [one, two, three] = await Promise.all([first, second, other]);
     expect([one, two, three]).toEqual([{ chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.ares, line: null }]);
@@ -713,17 +716,23 @@ describe("the plan's own cases", () => {
     expect(model.state.get().line).toBeNull();
   });
 
-  // A conductor the fleet lists with no session has no chat to open: the
-  // line is the client's own, and nothing is sent.
-  it("aConductorWithNoSessionHasNoChatToOpenAndNothingIsSent", async () => {
+  // A conductor the fleet lists with no session has no chat to open, and is
+  // offered none (John's rule, J123 and J141): C opens nothing for it and
+  // its detail draws no Chat (`keyChat`), so the model is never asked for a
+  // chat of no session, which it once answered with a line of the client's
+  // own, `Chat with this session at its terminal for now.` The words are
+  // hera's still, for a session whose chat she refuses.
+  it("aConductorWithNoSessionIsOfferedNoChat", async () => {
     const { f, model } = await fleetFixture();
     scriptFleet(f, "fleet-every-word");
     await model.show({ type: "fleet" });
     const quiet = model.conductor("quiet-steward");
     expect([quiet === null, quiet?.session_id]).toEqual([false, null]);
-    const before = f.requests.length;
-    expect(await model.openChat(quiet!.session_id)).toEqual({ chatId: null, line: "Chat with this session at its terminal for now." });
-    expect(f.requests.length).toBe(before);
+    expect([keyTargetOf(model, { type: "steward", name: "quiet-steward" }), keyChat(model, { type: "steward", name: "quiet-steward" })])
+      .toEqual([{ chatSession: null, positron: false, pane: null }, null]);
+    expect(footLine(model, { type: "steward", name: "quiet-steward" })).toBeNull();
+    expect(readText("src/core/side/fleetModel.ts")).toContain("  openChat(sessionId: string): Promise<SessionChatOpened> {\n    const out = this.#chatsAsked.get(sessionId);");
+    expect(readText("src/core/lines.ts")).not.toMatch(/chatUnavailable|Chat with this session at its terminal/);
   });
 
   // The Fleet's `line` is the snapshot's read's alone: a chat's opening
@@ -745,7 +754,6 @@ describe("the plan's own cases", () => {
     expect((await model.openChat(IDS.andoria)).chatId).toBeNull();
     f.on("POST", CHATS, { fail: true });
     expect((await model.openChat(IDS.andoria)).line).toBe(OFFLINE_LINE);
-    expect((await model.openChat(null)).chatId).toBeNull();
     expect([opens().length, sets, model.state.get() === held, model.state.get().line]).toEqual([3, 0, true, "hera is restarting."]);
   });
 });

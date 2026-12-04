@@ -113,7 +113,7 @@ export interface PinnedQuestion {
 // Positron text, whether it stands in an idle spell, hera's word that an
 // item changed, and the passing line.
 export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "heldText" | "onItemChanged" | "marksOf" | "holdsText" | "idled" | "line"
-  | "arriving">;
+  | "arriving" | "hostDown">;
 
 // What the list is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
@@ -527,7 +527,8 @@ export class OpenQuestions {
       const item = this.#itemOf(stored);
       const version = this.#copies.show(item);
       // No bar says that an answer made now is made offline while the engine is only on its way to hera, and a press made now waits for it (app/arrival.ts).
-      const screen = shownScreen({ item, version: version.item, nowMs, timeZone: this.#deps.timeZone, size, local, offline: !live && !this.#session.arriving });
+      const screen = shownScreen({ item, version: version.item, nowMs, timeZone: this.#deps.timeZone, size, local, offline: !live && !this.#session.arriving,
+        hostDown: this.#session.hostDown(item.asker.host) });
       const collapsed = this.#writing ? collapsedPanel(screen.content, screen.bar) : null;
       drawn.push({ id: item.id, positron: item.positron, screen, shown: version.item.withheld ? null : version, collapsed });
       faces.push({ id: item.id, version: version.item, bar: barFace(pinnedBar({ screen }), screen.offlineLine), collapsed: collapsed === null ? null : JSON.stringify(collapsed) });

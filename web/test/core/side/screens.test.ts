@@ -13,8 +13,8 @@ import type { HistoryState, Route } from "../../../src/core/app/routes";
 import type { TagFound } from "../../../src/core/app/session";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { Cell } from "../../../src/core/observe";
-import { keyTargetOf } from "../../../src/core/side/detailScreens";
-import type { FleetKeyTarget } from "../../../src/core/side/detailScreens";
+import { keyChat } from "../../../src/core/side/fleetScreen";
+import type { ChatTarget } from "../../../src/core/side/detailScreens";
 import { itemUnder, openFleetChat, openPanelItem, openerAmong, openerMark, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
 import type { Marked, SideScreen } from "../../../src/core/side/screens";
 import type { FleetShown } from "../../../src/core/side/shown";
@@ -133,7 +133,7 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
       },
     };
     const push = (to: Route, state: JsonValue): void => void pushed.push([to, state]);
-    const target = keyTargetOf(model, { type: "session", id: IDS.andoria })!;
+    const target = keyChat(model, { type: "session", id: IDS.andoria })!;
     const chats = (): number => f.requests.filter((request) => request.method === "POST" && request.path === "/v1/chats").length;
     return { f, model, session, push, pushed, tagsAsked, target, chats };
   }

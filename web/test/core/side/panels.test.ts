@@ -988,8 +988,12 @@ describe("a detail's open items as panels: the reads of an item (the fix wave of
     // Each panel has its version, the snapshot's own: its words, its digest, and no context, which a panel does not draw.
     expect(panels.view.get().map((panel) => [panel.id, panel.shown?.item.display_digest, panel.shown?.item.withheld, panel.screen.content.context]))
       .toEqual(FIVE.map((id) => [id, b.session.stored(id)!.display_digest, false, null]));
-    // Each bar is the snapshot's own, the permission dialog's among them, which is answered in the pane (S6.7): none waits for a read.
-    expect(panels.view.get().map((panel) => panel.screen.bar.type)).toEqual(["options", "options", "needsPane", "options", "options"]);
+    // Each bar is the snapshot's own, the permission dialog's among them, which is answered in the pane (S6.7): none waits for a read. The last is
+    // an item on a host the sample's health marks unreachable: its panel offers no answer, under hera's line for it (answerBar's `unreachable`).
+    expect(panels.view.get().map((panel) => panel.screen.bar.type)).toEqual(["options", "options", "needsPane", "options", "unreachable"]);
+    const away = panels.view.get().at(-1)!;
+    expect([b.session.hostDown(away.screen.item.asker.host), away.screen.bar.type === "unreachable" && away.screen.bar.line])
+      .toEqual([true, away.screen.item.asker.host + " unreachable: answer when it is back."]);
     // Drawn again, at a purge and a return, and when hera is heard anew: still nothing is asked.
     panels.refresh();
     b.session.setVisible(false);

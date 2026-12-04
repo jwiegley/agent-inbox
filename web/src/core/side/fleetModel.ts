@@ -512,8 +512,9 @@ export class FleetModel {
   // It always asks hera (`startChat`, `POST /v1/chats` with the session,
   // C3.4), whatever `chat_id` the snapshot has for the session: that is what
   // makes sure that hera holds the chat the page then opens. A conductor
-  // that the fleet lists with no session has no chat to open: null gets
-  // `chatUnavailable`, and nothing is sent.
+  // that the fleet lists with no session has no chat to open, and no screen
+  // offers one: its detail draws no Chat, and C opens nothing (`keyChat` of
+  // fleetScreen.ts).
   //
   // hera is asked once at a time for one session's chat: an asking for a
   // session whose asking is still out is given that same asking, and so its
@@ -525,8 +526,7 @@ export class FleetModel {
   // whatever that was, and the next one asks hera again. `line` is the
   // snapshot's read's alone, and an opening neither sets it nor takes it
   // away.
-  openChat(sessionId: string | null): Promise<SessionChatOpened> {
-    if (sessionId === null) return Promise.resolve({ chatId: null, line: L.chatUnavailable });
+  openChat(sessionId: string): Promise<SessionChatOpened> {
     const out = this.#chatsAsked.get(sessionId);
     if (out !== undefined) return out;
     const forget = (): void => {

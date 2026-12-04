@@ -26,7 +26,7 @@ import type { FleetSession } from "../wire/fleet";
 import type { Health } from "../wire/health";
 import { clockOld } from "./clock";
 import { keyTargetOf } from "./detailScreens";
-import type { FleetKeyTarget, PaneSession } from "./detailScreens";
+import type { ChatTarget, PaneSession } from "./detailScreens";
 import type { FleetModel } from "./fleetModel";
 import { headerSegments, listLine, ownSegments } from "./header";
 import { FleetSelection } from "./keys";
@@ -209,9 +209,9 @@ export function fleetListInFront(layout: Layout, side: SideScreen | null): boole
 // (S11): its chat's target, a session's own or a steward's session's. Null
 // where there is no session to chat with: a steward that has none, a topic,
 // the Fleet itself, and what the fleet has not listed.
-export function keyChat(fleet: FleetModel, of: FleetShown): FleetKeyTarget | null {
+export function keyChat(fleet: FleetModel, of: FleetShown): ChatTarget | null {
   const target = keyTargetOf(fleet, of);
-  return target === null || target.chatSession === null ? null : target;
+  return target === null || target.chatSession === null ? null : { ...target, chatSession: target.chatSession };
 }
 
 // The pane P opens for `of`: a session's, on the host the fleet lists it on.

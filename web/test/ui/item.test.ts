@@ -20,6 +20,7 @@ import type { ComponentChildren, VNode } from "preact";
 import { describe, expect, it } from "vitest";
 import type { Route } from "../../src/core/app/routes";
 import { InboxSession } from "../../src/core/app/session";
+import { overTheHead } from "../../src/core/item/answerBar";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import type { ShownScreen } from "../../src/core/item/itemScreen";
 import { ItemOver } from "../../src/core/item/over";
@@ -872,6 +873,81 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     ]);
   });
 
+  // An item whose host hera cannot reach (the audit of 2026-12-04; core's `unreachable`): her line for the refusal stands in the answers' place and
+  // no answer is offered. The answers' room is kept under the line: the bar the item offers once the host is back is laid out part for part as that
+  // bar draws it, each control disabled, with no press and with no name a key's press or a test could find it by, and the look's sheet shows none
+  // of it. So their coming moves nothing. The Context button, where the panel offers it, is the bar's own: live, and where it will stand.
+  it("anUnreachableHostsBarSaysHerasLineOverTheRoomOfTheAnswersAndOffersNone", () => {
+    const { done, actions } = recorder();
+    const poll = item("c17-poll");
+    const live = screenOf(poll), away = shownScreen({ item: poll, version: poll, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false, hostDown: true });
+    const drawn = barOf(away, actions), own = barOf(live, actions);
+    const [bar] = drawn as [El];
+    expect([bar.props["data-testid"], bar.props.class, bar.props["data-away"], ids(drawn)]).toEqual(["bar", "item-bar", "true", ["bar", "bar-line"]]);
+    const line = byTestId(drawn, "bar-line");
+    expect([line.tag, line.props.class, line.props.role, line.props["data-tone"], textOf(line)]).toEqual(["p", "quote item-bar-away", "status", "attention", "hera unreachable: answer when it is back."]);
+    // The line is the bar's last part, laid over the place by the sheet; before it the parts of the answers' bar, in its order, with its classes.
+    const classes = (of: El): unknown[] => (of.children as El[]).filter((part) => typeof part === "object" && part !== null).map((part) => part.props.class);
+    expect(classes(bar)).toEqual([...classes(own[0] as El), "quote item-bar-away"]);
+    // Button for button the answers' own, with its words, disabled, and with nothing to press.
+    const buttons = (nodes: Node[]): El[] => all(nodes, (el) => el.tag === "button");
+    expect(buttons(drawn).map((el) => [textOf(el), el.props.class, el.props.disabled, el.props["data-testid"]]))
+      .toEqual(buttons(own).map((el) => [textOf(el), el.props.class, true, undefined]));
+    expect(buttons(drawn).length).toBeGreaterThan(2);
+    for (const el of buttons(drawn)) if (typeof el.props.onClick === "function") press(el);
+    expect(done).toEqual([]);
+    // Nothing of the room has an id, names a reason, or is an option or an escape to a test.
+    expect(all(drawn, (el) => el.props.id !== undefined || el.props["aria-describedby"] !== undefined)).toEqual([]);
+    // Where the panel offers Context it is live in the room, the one control of the bar.
+    const withContext = barOf(away, actions, { contextOffered: true, contextFront: true });
+    const context = byTestId(withContext, "context-button");
+    expect([ids(withContext), context.props.disabled, context.props["aria-pressed"]]).toEqual([["bar", "context-button", "bar-line"], undefined, "true"]);
+    press(context);
+    expect(done).toEqual(["context"]);
+    // Over the screen's head it is the line alone: no room, and no mark of one.
+    const [over] = expand(AnswerBar({ bar: overTheHead(away.bar), itemId: poll.id, offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions })) as [El];
+    expect([over.props["data-away"], ids([over]), buttons([over])]).toEqual([undefined, ["bar", "bar-line"], []]);
+    // The sheet: what is not the line and not Context is not shown, and the line takes no room.
+    const sheet = rules(readText("src/styles/item.css"));
+    const declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector.replace(/\s+/g, " ") === selector)?.decls;
+    expect(declsOf('.item-bar[data-away="true"]')).toEqual({ position: "relative" });
+    for (const unseen of ['.item-bar[data-away="true"] > :not(.item-bar-away):not(.item-escapes)', '.item-bar[data-away="true"] > .item-escapes > :not([data-testid="context-button"])'])
+      expect(declsOf(unseen), unseen).toEqual({ visibility: "hidden" });
+    expect(declsOf('.item-bar[data-away="true"] > .item-bar-away')).toEqual({ position: "absolute", "inset-inline": "0", top: "0", "margin-top": "0" });
+    // While the room is kept the options are no block of what scrolls, which would go again when the host is back.
+    expect(readText("src/ui/item/Context.tsx")).toContain('const inThePanel = laid.type === "options" || laid.type === "stewardNotReady" || (laid.type === "unreachable" && laid.answers !== null);');
+  });
+
+  // An answer that settled uncertain or not applied, on an item still in the stream (the audit of 2026-12-04): the bar was its one line and no
+  // control. Under the line it now has the two things he can do about it, where the item has a session and the screen hands the press: that
+  // session's Terminal view, and Chat with the session, the item's menu's own act.
+  it("theBarOfAnAnswerThatSettledUncertainOffersTheSessionsTerminalViewAndChatWithIt", () => {
+    const made = recorder(), done = made.done;
+    const poll = item("c17-poll");
+    const uncertain = screenOf({ ...poll, state: "uncertain", reason: { code: "uncertain", text: "Uncertain: check the session", at: "2026-11-07T22:19:40.000Z" } });
+    expect(uncertain.bar).toEqual({ type: "settled", line: "Uncertain: check the session", toSession: true });
+    const actions: BarActions = { ...made.actions, sessionChat: () => void done.push("sessionChat") };
+    const drawn = barOf(uncertain, actions);
+    expect(ids(drawn)).toEqual(["bar", "bar-line", "bar-pane", "bar-session-chat"]);
+    const pane = byTestId(drawn, "bar-pane"), chat = byTestId(drawn, "bar-session-chat");
+    expect([textOf(pane), pane.props.class, textOf(chat), chat.props.class, pane.props.disabled, chat.props.disabled])
+      .toEqual(["Terminal view", "btn btn--quiet", "Chat with the session", "btn btn--quiet", undefined, undefined]);
+    press(pane); press(chat);
+    expect(done).toEqual(["pane", "sessionChat"]);
+    // Chat with the session starts an opening, and waits while the screen's controls do; the Terminal view is a look, and does not.
+    const busy = barOf(uncertain, actions, { busy: true });
+    expect([byTestId(busy, "bar-pane").props.disabled, byTestId(busy, "bar-session-chat").props.disabled, byTestId(busy, "bar-session-chat").props["aria-busy"]]).toEqual([undefined, true, "true"]);
+    // Each is drawn only where the screen hands its press: a chat's pinned panel and a detail's hand no chat of the session, and an item no session asks has no pane.
+    expect([ids(barOf(uncertain, made.actions)), ids(barOf(uncertain, { ...actions, pane: null })), ids(barOf(uncertain, { ...made.actions, pane: null }))])
+      .toEqual([["bar", "bar-line", "bar-pane"], ["bar", "bar-line", "bar-session-chat"], ["bar", "bar-line"]]);
+    expect(all(barOf(uncertain, { ...made.actions, pane: null }), (el) => el.props.class === "item-escapes")).toEqual([]);
+    // No other settled line has them, whatever the screen hands: an item read again.
+    expect(ids(barOf(screenOf({ ...poll, marks: { ...poll.marks, rereading: true } }), actions))).toEqual(["bar", "bar-line"]);
+    // The item's screen hands the menu's act, for an item a session asks.
+    expect(readText("src/ui/item/ItemScreen.tsx"))
+      .toContain("...(screen === null || paneSession(screen.item) === null ? {} : { sessionChat: () => void during(() => chatWithSession(screen.item)) }),");
+  });
+
   // John's word of 2026-12-03, from his phone: "If I see an option presented to me on the screen, what I see should
   // never ever change until I've answered or moved on." An item whose bar offered options on its screen and offers
   // none now by no press of his there, answered at its terminal, read again, changed: the bar he saw is kept in its
@@ -901,7 +977,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(his.props["data-seen"]).toBeUndefined();
     // The screen draws what the bar is now over its head, only for such a bar, with its own hands: Next and Show new version are his to press there.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain('{screen !== null && kept !== null && kept.seen && (\n        <div key="was" class="item-was" data-testid="item-was">\n          <AnswerBar bar={screen.bar} itemId={screen.item.id} '
+    expect(text).toContain('{screen !== null && kept !== null && kept.seen && (\n        <div key="was" class="item-was" data-testid="item-was">\n          <AnswerBar bar={overTheHead(screen.bar)} itemId={screen.item.id} '
       + "offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}\n            actions={kept.step ? { ...actions, next: null } : actions} />");
     // It stands directly under the screen's own bar, before everything else of the screen: what is pinned, the title and its lines, the panel, and what scrolls.
     const at = text.indexOf('class="item-was"');

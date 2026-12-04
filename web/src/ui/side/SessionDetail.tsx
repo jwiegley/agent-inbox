@@ -36,7 +36,7 @@
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import * as L from "../../core/lines";
-import { aboveOpenItems, detailDoing, detailHeading, detailRow, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
+import { aboveOpenItems, detailDoing, detailHeading, detailRow, footLine, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
 import type { DetailDoing, LastResponseView } from "../../core/side/detailScreens";
 import { keyChat, keyPane } from "../../core/side/fleetScreen";
 import type { DetailPanel } from "../../core/side/panels";
@@ -96,9 +96,11 @@ export interface SessionDetailDrawnProps {
   waits: boolean;
   busy: boolean;
   hands: PanelHands;
-  // What Pane and Chat do, each given its press; null until the fleet has listed the session.
+  // What Pane and Chat do, each given its press; null until the fleet has listed the session, and neither is drawn then.
   pane: ((event: MouseEvent) => void) | null;
   chat: ((event: MouseEvent) => void) | null;
+  // The line in their place meanwhile, as core says (footLine); null for a session that is listed.
+  footLine: string | null;
   timeZone: string;
   // The page's own origin, which no link of the last response may go to.
   origin: string;
@@ -114,7 +116,7 @@ export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
   const { row, doing, response } = props;
   return (
     <SideFrame testid="session-detail" sessionId={props.id} positron={row !== null && row.positron} title={props.title} heading={props.heading} onBack={props.onBack}
-      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
+      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
       {row !== null && <SessionHead row={row} timeZone={props.timeZone} />}
       <DetailLine line={props.line} testid="detail-line" />
       {doing !== null && (
@@ -178,8 +180,9 @@ export function SessionDetail(props: SessionDetailProps): VNode {
   const pane = paneOf === null ? null : (event: MouseEvent): void => {
     if (open.panels.mayOpen(event.detail)) props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });
   };
-  const chat = target === null ? null : (event: MouseEvent): void => {
-    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, target, shownNow, props.push));
+  const chatOf = keyChat(fleet, what);
+  const chat = chatOf === null ? null : (event: MouseEvent): void => {
+    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, chatOf, shownNow, props.push));
   };
 
   useSideKeys(props.keys, open.over, {
@@ -201,7 +204,7 @@ export function SessionDetail(props: SessionDetailProps): VNode {
 
   return (
     <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} markdown={markdown} panels={open.shown} waits={open.waits} busy={open.busy}
-      hands={open.hands} pane={pane} chat={chat} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
+      hands={open.hands} pane={pane} chat={chat} footLine={footLine(fleet, what)} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
       sheet={open.sheet} />
   );
 }

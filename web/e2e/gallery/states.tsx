@@ -647,7 +647,7 @@ function sideScreen(screen: VNode): VNode {
 function sessionDetail(): VNode {
   return sideScreen(
     <SessionDetailDrawn id={FIXTURE_SESSION_ID} title={FIXTURE_SESSION} row={SESSION_ROW} line={null} doing={SESSION_DOING} response={LAST_RESPONSE} panels={[]}
-      waits={false} busy={false} hands={NO_HANDS} pane={keep} chat={keep} timeZone={FIXTURE_ZONE} origin={FIXTURE_ORIGIN} onBack={keep} />,
+      waits={false} busy={false} hands={NO_HANDS} pane={keep} chat={keep} footLine={null} timeZone={FIXTURE_ZONE} origin={FIXTURE_ORIGIN} onBack={keep} />,
   );
 }
 
@@ -671,7 +671,7 @@ const STEWARD_SHOWN: StewardShown = {
 function stewardDetail(): VNode {
   return sideScreen(
     <StewardDetailDrawn name={FIXTURE_STEWARD} title={FIXTURE_STEWARD} shown={STEWARD_SHOWN} line={null} panels={[]} waits={false} digestWaits={false} busy={false}
-      hands={NO_HANDS} onDigest={keep} onReadDigest={keep} chat={keep} origin={FIXTURE_ORIGIN} onBack={keep} />,
+      hands={NO_HANDS} onDigest={keep} onReadDigest={keep} chat={keep} footLine={null} origin={FIXTURE_ORIGIN} onBack={keep} />,
   );
 }
 

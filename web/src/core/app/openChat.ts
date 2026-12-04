@@ -33,11 +33,11 @@ export type ChatAsker = Pick<InboxSession, "line" | "chatOpenedOn" | "tagOf"> & 
 // - sessionId: the session to chat with, where the chat asked for is a
 //   session's own (C3.4): a row of the Fleet, a detail, a conductor of the
 //   palette, and an item's menu's Chat with the session. Null with an item
-//   whose own Chat is asked for (C3.3), and for a target of the Fleet that
-//   has no session to chat with.
+//   whose own Chat is asked for (C3.3), and only with one: a target of the
+//   Fleet that has no session to chat with is offered no Chat.
 // - from: the list that asks. The opener does the same for every list, and
 //   judges nothing by it: it names the asker at the call.
-export interface ChatAsked { item: Item | null; sessionId: string | null; from: "stream" | "item" | "history" | "fleet" }
+export type ChatAsked = { from: "stream" | "item" | "history" | "fleet" } & ({ item: Item; sessionId: null } | { item: Item | null; sessionId: string });
 
 // What the asking came to: the chat's id with its tag and no line, or no
 // chat and the line that was said, null where there is none to say.
@@ -52,8 +52,7 @@ export type ChatFromList = { chatId: string; tag: string; line: null } | { chatI
 //   place and refuses, before anything is sent, an item whose Chat is no
 //   such call (`openChat` of item/answerFlow.ts).
 // - Otherwise hera is asked for the session's chat through the fleet's
-//   model, which asks nothing for no session and says that there is none to
-//   chat with (`openChat` of side/fleetModel.ts).
+//   model (`openChat` of side/fleetModel.ts).
 //
 // A refusal's line is hera's as it stands, and nothing else is asked. Once
 // hera has opened the chat, a Chat asked on an item is a correction of
@@ -71,14 +70,14 @@ export async function openChatFromList(session: ChatAsker, asked: ChatAsked): Pr
     if (line !== null) session.line.set(line);
     return { chatId: null, tag: null, line };
   };
-  const { item, sessionId } = asked;
+  const { item } = asked;
   let chatId: string;
-  if (item !== null && sessionId === null) {
-    const opened = await session.flow.openChat(item);
+  if (asked.sessionId === null) {
+    const opened = await session.flow.openChat(asked.item);
     if (opened.type === "refused") return none(opened.line);
     chatId = opened.chatId;
   } else {
-    const opened = await session.fleet.openChat(sessionId);
+    const opened = await session.fleet.openChat(asked.sessionId);
     if (opened.chatId === null) return none(opened.line);
     chatId = opened.chatId;
   }

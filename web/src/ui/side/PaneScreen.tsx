@@ -64,7 +64,6 @@ import { Icon } from "../Icon";
 import { signalOf } from "../cells";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
-import { describedBy } from "../look/Reason";
 import { useSettled } from "../look/useSettled";
 import { useHeadingFocus, useSideKeys } from "./DetailParts";
 import { flag } from "./SessionRow";
@@ -251,12 +250,10 @@ export interface PaneScreenDrawnProps {
   name: string;
   // Whose turn it is to read the pane, as core says; undefined until the session has handed the screen its model.
   turn?: PaneTurn;
-  // Copies the command that attaches a terminal to the session; null while the session's host is not known.
+  // Copies the command that attaches a terminal to the session; null while the session's host is not known, and Copy is not drawn then.
   copy: (() => void) | null;
   // What Copy reads: its name, or for a moment what became of the last copy, as core says (CopySaid.label).
   copyLabel: string;
-  // Why Copy cannot be pressed, a line of core's; null, or not given, where it can be or where the screen has nothing to say yet.
-  copyReason?: string | null;
   onBack: () => void;
   // Where the screen finds its heading once it is drawn.
   heading?: RefObject<HTMLHeadingElement>;
@@ -269,29 +266,32 @@ export interface PaneScreenDrawnProps {
 // The screen as it stands, the detail's whole: a function of its props,
 // which calls no hook. Its bar, with the way back, the heading, which a
 // script can give the focus and which reads `Pane`, a space and the name it
-// is handed, and Copy, which does nothing, and is drawn so,
-// until the session's host is known, and reads the word it is handed; what
-// the frame pins; and the body.
+// is handed, and Copy, which reads the word it is handed; what the frame
+// pins; and the body.
+//
+// Copy is not drawn until the session's host is known, since the command it
+// copies names that host. It stood there disabled until then, with a line
+// after the note that said it waited (the polish wave's audit 2, row 7);
+// John's rule is the stronger one (J123, J141): what he cannot press is not
+// drawn. Its place in the bar is kept meanwhile, laid out and neither seen
+// nor reachable, so that its coming, a frame after each opening and later
+// where the fleet has yet to list the session, moves nothing of the bar.
 export function PaneScreenDrawn(props: PaneScreenDrawnProps): VNode {
   // The heading's own word and the space after it, as the root's heading puts a space before its rest (RootHeading.tsx): the name follows in a span of its own.
   const word = L.pane + " ";
-  // Said only while Copy is off; and as it stands after the note, a space before it.
-  const why = props.copy === null ? props.copyReason ?? null : null;
-  const afterNote = why === null ? null : " " + why;
+  const copy = props.copy;
   return (
     <div class="side" data-testid="pane" data-session={props.sessionId} data-turn={props.turn}>
       <header class="bar">
         <Button variants={["icon", "quiet"]} icon="back" name={L.back} testid="pane-back" onClick={props.onBack} />
         <h1 class="bar-title" data-testid="pane-title" tabindex={-1} ref={props.heading}>{word}<span data-testid="pane-session">{props.name}</span></h1>
         <div class="bar-actions">
-          <Button icon="copy" testid="pane-copy" disabled={props.copy === null} describedBy={describedBy("pane-copy-reason", why)} onClick={props.copy ?? undefined}>{props.copyLabel}</Button>
+          {copy === null
+            ? <span class="kept-room" aria-hidden="true" inert data-testid="pane-copy-room"><Button icon="copy" disabled>{props.copyLabel}</Button></span>
+            : <Button icon="copy" testid="pane-copy" onClick={copy}>{props.copyLabel}</Button>}
         </div>
-        {/* What the screen is, directly under its title: a picture, which takes no typing (the owner's ruling of 2026-11-30). And, after it on the
-            same line, why Copy cannot be pressed where the screen is told why (the polish wave's audit 2, row 7): the note's line is there already. */}
-        <p class="pane-note option-reason" data-testid="pane-note">
-          {L.paneReadOnly}
-          {afterNote !== null && <span id="pane-copy-reason" data-testid="pane-copy-reason">{afterNote}</span>}
-        </p>
+        {/* What the screen is, directly under its title: a picture, which takes no typing (the owner's ruling of 2026-11-30). */}
+        <p class="pane-note option-reason" data-testid="pane-note">{L.paneReadOnly}</p>
       </header>
       {props.pinned}
       {props.children}
@@ -335,9 +335,8 @@ export function PaneScreen(props: PaneScreenProps): VNode {
   useEffect(() => () => said.gone(), [said]);
   void signalOf(said.changes).value;
   useSettled(() => said.saysFor());
-  // Why Copy is off: the session's host is not known, to a model that is there. The screen's first drawing has no model yet, for the length of a
-  // frame at each opening, and says nothing then: a line that came and went with every opening would be a flash (the polish wave's audit 2, row 7).
-  const copyReason = model !== null && model.attach() === null ? L.copyWaitsForHost : null;
+  // Copy is offered once the model has a command to copy: the screen's first drawing has no model yet, for the length of a frame at each opening,
+  // and a session whose host is not known has no command.
   const copy = model === null || model.attach() === null ? null : (): void => {
     const command = model.attach();
     if (command !== null) void said.copy(() => copyText(command));
@@ -355,7 +354,7 @@ export function PaneScreen(props: PaneScreenProps): VNode {
   });
 
   return (
-    <PaneScreenDrawn sessionId={sessionId} name={paneSessionName(sessionId, session.fleet)} turn={view === null ? undefined : view.turn} copy={copy} copyLabel={said.label()} copyReason={copyReason} onBack={props.onBack} heading={heading} pinned={props.pinned}>
+    <PaneScreenDrawn sessionId={sessionId} name={paneSessionName(sessionId, session.fleet)} turn={view === null ? undefined : view.turn} copy={copy} copyLabel={said.label()} onBack={props.onBack} heading={heading} pinned={props.pinned}>
       <PaneBodyOf model={model} />
     </PaneScreenDrawn>
   );

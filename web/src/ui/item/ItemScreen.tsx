@@ -106,7 +106,7 @@ import { openChatFromList } from "../../core/app/openChat";
 import type { HistoryState, Route } from "../../core/app/routes";
 import { linkLine } from "../../core/app/session";
 import type { InboxSession, OpenResult } from "../../core/app/session";
-import { offersContext } from "../../core/item/answerBar";
+import { offersContext, overTheHead } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
@@ -783,6 +783,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     showNewVersion: () => current?.takeNewVersion(),
     // Try again and Answer differently, of the notice of an answer that was not delivered (C8.21; J90): the bar waits while hera is asked.
     redeliver: (act) => void during(async () => current?.redeliver(act)),
+    // Chat with the session, under the line of an answer that settled uncertain or not applied: the menu's own act, for an item a session asks.
+    ...(screen === null || paneSession(screen.item) === null ? {} : { sessionChat: () => void during(() => chatWithSession(screen.item)) }),
   };
 
   // How far the context was scrolled, of its whole length.
@@ -847,7 +849,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
           in flight (`kept.step`), as the panel draws none: the two marks are not set together today, and are read alike. */}
       {screen !== null && kept !== null && kept.seen && (
         <div key="was" class="item-was" data-testid="item-was">
-          <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}
+          <AnswerBar bar={overTheHead(screen.bar)} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}
             actions={kept.step ? { ...actions, next: null } : actions} />
         </div>
       )}

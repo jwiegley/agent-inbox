@@ -77,7 +77,7 @@ describe("Copy id says its word on the page's passing notice (J62; C11.7)", () =
   });
 
   it("theTakenCopysWordIsASuccessAndEveryOtherPassingLineAWarning", () => {
-    expect([passingTone("Copied"), passingTone("Could not copy."), passingTone("No item for that link."), passingTone(L.chatUnavailable)]).toEqual(["success", "warning", "warning", "warning"]);
+    expect([passingTone("Copied"), passingTone("Could not copy."), passingTone("No item for that link."), passingTone("Chat with this session at its terminal for now.")]).toEqual(["success", "warning", "warning", "warning"]);
     expect([L.copied, L.couldNotCopy]).toEqual(["Copied", "Could not copy."]);
   });
 });

@@ -27,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { historyRow } from "../../../src/core/history/screen";
-import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScroll, typeSizeFor } from "../../../src/core/item/answerBar";
+import { answerBar, offersContext, offlineLine, optionButtons, overTheHead, standsUnderTheScroll, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { atTheTerminal, chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
@@ -121,11 +121,11 @@ function another(of: Item): Item {
   return { ...of, display_digest: ZEROS };
 }
 
-interface With { version?: Item | null; size?: TypeSize; local?: LocalState; zone?: string; nowMs?: number }
+interface With { version?: Item | null; size?: TypeSize; local?: LocalState; zone?: string; nowMs?: number; hostDown?: boolean }
 
 function screen(of: Item, w: With = {}): ItemScreen {
   return itemScreen({ item: of, shownVersion: w.version ?? null, nowMs: w.nowMs ?? T0, timeZone: w.zone ?? LA, size: w.size ?? "standard",
-    local: w.local ?? NO_MARKS });
+    local: w.local ?? NO_MARKS, ...(w.hostDown === undefined ? {} : { hostDown: w.hostDown }) });
 }
 
 function bar(of: Item, w: With = {}): AnswerBar {
@@ -476,7 +476,7 @@ describe("ItemScreenContractTests.swift", () => {
       { name: "withheld", change: withheldForm, changed: false, bar: { type: "loading" } },
       { name: "no document", change: (of) => ({ ...of, options: null }), changed: false, bar: { type: "needsPane", reason: "Answer at the terminal." } },
       { name: "uncertain", change: (of) => ({ ...of, state: "uncertain", answer: answer("uncertain", "Uncertain: check the session") }), changed: false,
-        bar: { type: "settled", line: "Uncertain: check the session" } },
+        bar: { type: "settled", line: "Uncertain: check the session", toSession: true } },
       { name: "re-reading", change: (of) => marked(of, { rereading: true }), changed: false, bar: { type: "settled", line: "Changed at the terminal: re-reading" } },
     ];
     rules.forEach((rule, place) => {
@@ -660,19 +660,68 @@ describe("ItemScreenContractTests.swift", () => {
   it("settledLinesStandInForTheAnswers", () => {
     const uncertain = poll({ state: "uncertain", reason: { code: "uncertain", text: "Uncertain: check the session", at: "2026-11-07T22:19:40.000Z" },
       answer: answer("uncertain", "\u26A0 Unconfirmed: check the pane") });
-    expect(bar(uncertain), "the reason before the receipt").toEqual({ type: "settled", line: "Uncertain: check the session" });
+    // An answer that settled uncertain or not applied, on an item a session asks, says besides that the bar offers that session's Terminal view and
+    // Chat with the session under its line (`toSession`): the two things he can do about it. Until 2026-12-04 the bar was the one line.
+    expect(bar(uncertain), "the reason before the receipt").toEqual({ type: "settled", line: "Uncertain: check the session", toSession: true });
     expect(bar(poll({ state: "uncertain", answer: answer("uncertain", "Uncertain: check the session") }))).toEqual({ type: "settled",
-      line: "Uncertain: check the session" });
-    expect(bar(poll({ state: "uncertain" }))).toEqual({ type: "settled", line: "" });
+      line: "Uncertain: check the session", toSession: true });
+    expect(bar(poll({ state: "uncertain" }))).toEqual({ type: "settled", line: "", toSession: true });
 
     const notApplied = "Default applied 17:00Z: hold; your 1 was not applied";
     expect(bar(poll({ state: "not_applied", reason: { code: "not_applied", text: notApplied, at: "2026-11-07T22:19:40.000Z" } }))).toEqual({ type: "settled",
-      line: notApplied });
-    expect(bar(poll({ state: "not_applied", answer: answer("not_applied", notApplied) }))).toEqual({ type: "settled", line: notApplied });
+      line: notApplied, toSession: true });
+    expect(bar(poll({ state: "not_applied", answer: answer("not_applied", notApplied) }))).toEqual({ type: "settled", line: notApplied, toSession: true });
+    // An item that no session asks has no session to look at or to chat with: the line alone, with no such word.
+    const asked = poll({ state: "uncertain" });
+    expect(bar({ ...asked, asker: { ...asked.asker, session_id: null } })).toStrictEqual({ type: "settled", line: "" });
+    // Nor has any other settled line the two: an item read again, one whose write is on its way, and one that waits in the outbox.
+    const sendingIt: LocalState = { ...NO_MARKS, sending: new Set([poll().id]) }, queuedIt: LocalState = { ...NO_MARKS, queued: new Set([poll().id]) };
+    for (const settled of [bar(marked(poll(), { rereading: true })), bar(poll(), { local: sendingIt }), bar(poll(), { local: queuedIt })])
+      expect(settled.type === "settled" && "toSession" in settled, JSON.stringify(settled)).toBe(false);
 
     expect(bar(marked(poll(), { rereading: true }))).toEqual({ type: "settled", line: L.changedInThePane });
     expect(L.changedInThePane).toBe("Changed at the terminal: re-reading");
     for (const state of ["open", "refused"]) expect(panel(bar(poll({ state }))), state + " in the stream is answered again").not.toBeNull();
+  });
+
+  // An item whose host hera cannot reach (C10.1 `hosts`; the audit of 2026-12-04): hera refuses every answer to it with
+  // `{host} unreachable: answer when it is back.`, its row in the list offers Open alone, and its own screen drew its answers live all the same. The
+  // bar now says hera's line in the answers' place and offers none. It keeps the bar the item offers once the host is back (`answers`), by which
+  // the panel keeps the answers' room, so that their coming moves nothing.
+  it("anItemOnAHostHeraCannotReachOffersNoAnswerUnderHerLineAndKeepsItsAnswersForTheirRoom", () => {
+    expect(L.unreachableAnswerWhenBack("clio")).toBe("clio unreachable: answer when it is back.");
+    const live = options(bar(poll()));
+    const away = bar(poll(), { hostDown: true });
+    expect(away).toEqual({ type: "unreachable", line: poll().asker.host + " unreachable: answer when it is back.", answers: live });
+    expect([bar(poll(), { hostDown: false }), bar(poll())]).toEqual([live, live]);
+    // Nothing of it answers: it has no option for a tap or a key, no line for an answer made offline, and its escapes are the kept bar's alone.
+    expect([optionButtons(away, null), optionButtons(away, "1"), offlineLine(away, poll(), true), panel(away)]).toEqual([[], [], null, null]);
+    // The panel is laid out by the answers it keeps room for: it offers its Context button where their bar would, and scrolls with the panel as theirs does.
+    const large = bar(poll(), { hostDown: true, size: "large" });
+    expect([offersContext(away, false), offersContext(away, true), offersContext(large, false), standsUnderTheScroll(away)]).toEqual([false, true, true, false]);
+    // Over the screen's head, where the bar he saw is kept in its place, it is the line alone, and offers no Context of its own.
+    expect(overTheHead(away)).toEqual({ type: "unreachable", line: poll().asker.host + " unreachable: answer when it is back.", answers: null });
+    expect([offersContext(overTheHead(away), true), overTheHead(live) === live]).toEqual([false, true]);
+    // A risky item's, a form's review's and one past four options: each keeps the bar it would offer, as it is.
+    for (const of of [atRisk(poll(), "risky"), sample(YESNO), poll({ options: [...(poll().options ?? []), ...(poll().options ?? []).map((option) => ({ ...option, key: option.key + "x" }))] })]) {
+      const down = bar(of, { hostDown: true });
+      expect(down.type === "unreachable" && down.answers, of.id).toEqual(options(bar(of)));
+    }
+    // Every rule before the options stands whatever the host: what it says of the item is true of it, and none offers an answer hera would refuse for the host.
+    const sendingIt: LocalState = { ...NO_MARKS, sending: new Set([poll().id]) }, queuedIt: LocalState = { ...NO_MARKS, queued: new Set([poll().id]) };
+    const others: [string, Item, With][] = [
+      ["a write on its way", poll(), { local: sendingIt }], ["out of the stream", poll({ stream: null }), {}], ["changed", poll(), { version: another(poll()) }],
+      ["needs the terminal", marked(poll(), { needs_pane: PANE_LINE }), {}], ["withheld", withheldForm(poll()), {}], ["uncertain", poll({ state: "uncertain" }), {}],
+      ["read again", marked(poll(), { rereading: true }), {}], ["a notice", sample(NOTICE), {}], ["a steward that is not ready", sample(NOT_READY), {}],
+      ["in the outbox", poll(), { local: queuedIt }],
+    ];
+    for (const [name, of, w] of others) {
+      expect(bar(of, { ...w, hostDown: true }), name).toEqual(bar(of, w));
+      expect(bar(of, w).type, name).not.toBe("options");
+    }
+    // The screen that shows a version takes the word the same way.
+    expect(shownScreen({ item: poll(), version: null, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS, offline: true, hostDown: true }))
+      .toMatchObject({ bar: { type: "unreachable" }, offlineLine: null });
   });
 
   it("aNoticeOffersNextAndChatWhereTheSessionCanTakeOne", () => {

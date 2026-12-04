@@ -509,7 +509,8 @@ export class ItemScreenModel {
         this.#stepped = { id: item.id, at: this.#deps.now() };
       }
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
-        local: this.#session.local.get(), offline: !live && !this.#session.arriving, about: this.#aboutOf(item, live && !idle) });
+        local: this.#session.local.get(), offline: !live && !this.#session.arriving, about: this.#aboutOf(item, live && !idle),
+        hostDown: this.#session.hostDown(item.asker.host) });
       shown = version.item.withheld ? null : version;
       // The words of a question that was not delivered come after their notice, and move its acts: the controls wait anew then.
       const words = screen.bar.type === "notice" && typeof screen.bar.undelivered?.question === "string";
@@ -519,6 +520,10 @@ export class ItemScreenModel {
     if (id !== this.#answered) this.#answered = null;
     // What can be answered changed with this drawing: its controls wait from now.
     if (faceChanged(this.#face, face)) this.#changedAt = this.#deps.now();
+    // The answers of an item whose host is back, drawn in the place hera's line stood in (answerBar's `unreachable`): they come by themselves, by no
+    // press of his, where a pointer may rest, and wait the rest time, as a form's next step does and as the list holds a row another hand brought.
+    if (id !== null && this.#face !== null && this.#face.id === id && this.#face.bar === "unreachable" && face.bar === "options")
+      this.#stepped = { id, at: this.#deps.now() };
     this.#face = face;
     const waits = this.#waiting();
     const armed = armedKey(this.#armed, screen);
@@ -538,8 +543,9 @@ export class ItemScreenModel {
     // steward has not read its labels. That bar's own buttons, Pane and Not a question, would stand where the options
     // stood: on a phone a tap where the first option had been marked the item `Not a question` (the browser run of
     // 2026-12-03, states.spec's item whose update cannot be read twice). The options are kept as he saw them, as
-    // below, and the bar the item has now is the screen's to lay over its head.
-    const replaced = !his && this.#live !== null && this.#live.bar.type === "options" && (bar === "needsPane" || bar === "stewardNotReady");
+    // below, and the bar the item has now is the screen's to lay over its head. And so where its host has gone out of
+    // hera's reach under him: the answers he saw stand, inert, and her line for it is laid over the screen's head.
+    const replaced = !his && this.#live !== null && this.#live.bar.type === "options" && (bar === "needsPane" || bar === "stewardNotReady" || bar === "unreachable");
     if (id !== null && screen !== null && !replaced && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
       this.#live = { id, bar: screen.bar, armedKey: armed, offlineLine: screen.offlineLine };
     // And an item that offers its controls no longer by no press of his here keeps that bar too, seen and inert:
@@ -665,7 +671,9 @@ export class ItemScreenModel {
   // by themselves, seconds after his press, where the others stood, and a
   // press 300 ms later was aimed before he could have read them (the
   // browser run of 2026-12-03: a press at rest 292 ms after the second
-  // question was drawn answered it; the lead's ruling of that day).
+  // question was drawn answered it; the lead's ruling of that day). The
+  // answers of an item whose host is back wait the same time, from their
+  // coming into the place hera's line stood in (`refresh`).
   #waiting(): boolean {
     const now = this.#deps.now();
     if (now < this.#changedAt) this.#changedAt = now;

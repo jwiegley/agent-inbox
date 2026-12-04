@@ -3688,6 +3688,8 @@ for each project.
 | `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`, opened by the link to its tag (a steward's question is no row of the Inbox since J125, which the case holds first): both options disabled under hera's reason, More and the Pane enabled | all four |
 | `anItemThatNeedsThePaneIsNoRowOfTheInbox` | states | J123 (until it, S6.4's row marked `needs the pane` with no answer): `c17-poll` with `marks.needs_pane` beside the same poll under another id without the mark: the second is a row with its three answers, the first is none, and the Inbox's title counts the rows it lists | all four |
 | `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading the number of the items listed and then `2 on clio`, both counted from the rows (J126; by the gateway's counts until then), and the opened group's row offering Open and no answer | all four |
+| `anUnreachableHostsItemSaysHerasLineForItsAnswersWhichComeStillAndWaitWhenTheHostIsBack` | states | the audit of 2026-12-04, for the item's own screen (`unreachable` of `src/core/item/answerBar.ts`; `AnswersRoom` of `src/ui/item/AnswerBar.tsx`): the sample `clio-menu` under a host out of reach, opened from its group: the bar reads `clio unreachable: answer when it is back.`, hera's own line for the refusal, in the answers' place; no option, no escape and no confirming control is there, the first answer's box is laid out and neither shown nor reached, and a press there and, with a keyboard, `1` and Return write nothing to the item. Then hera's own health, which names no host out of reach, comes: read at every frame, the panel, its bar, the first answer's place, what scrolls and the item's head keep their boxes; at the frame the answers are first drawn the one at that place takes no press, and it takes one only after the rest time, 600 ms less 50 for the frame's own time. A mouse rests on that place in the desktop projects. It fails without the rest time's hold (`296 ms`) and without the room (`the first answer's room` has no box) | chromium-desktop and webkit-phone (run there; nothing of it is a project's own) |
+| `anAnswerThatSettledUncertainOffersTheSessionsTerminalViewAndChatWithTheSession` | states | the audit of 2026-12-04 (`toSession` of `src/core/item/answerBar.ts`): the sample poll joined as an answer that settled `uncertain`: its bar reads hera's reason and, under it, `Terminal view` and `Chat with the session`, its only controls, both live; Terminal view pushes the pane of the session that asks the item, whose way back returns to the item under the same bar; Chat with the session asks hera once for that session's chat (`POST /v1/chats` with the session), which she refuses, 422, for a session she does not hold, and nothing is written to the item | chromium-desktop and webkit-phone (run there) |
 | `anItemResolvedWhileReadKeepsItsTextUnderItsReason` | states | S6.8, on the fleet's own: `dev-menu`'s question answered in its pane while its item is on screen: the bar reads hera's reason with Next, the question still shows with no option, and Next goes on | all four |
 | `aQuestionMarkedReadLeavesAndThePassEndsOnNoLine` | states | S5.7 as J126 left it, on the fleet's own: `dev-permission`'s question marked read, the screen going on from it, and the pass skipped to its end, where the pane shows no item, no question, no option and no line (until J126 a line stood there and counted the question, `1 marked read, still waiting`) | all four |
 | `anItemWhoseUpdateCannotBeReadTwiceNeedsThePane` | states | C0.2 and C2.4, case 44 of the reviews' list, by the parity pass's Task 33, on the fleet's own and a device of the test's own whose stream the test can end: `dev-menu`'s question on screen with its options; the stream is ended, and the sync that follows brings one `item` event, joined by the test, that names the question and cannot be read: the bar reads `Answer in the pane.` with no option, until the whole read that followed, hera's own under a `rev` one above the snapshot's and held back by the test, is let go, and the options are back; the same a second time, with that whole copy held and nothing purged: the bar needs the pane again, a tap where the first option stood and, on a keyboard, a digit write nothing, and the options are back once the read that followed the second update is let go | all four |
@@ -7604,6 +7606,39 @@ above wherever the two differ:
   double click (`mayOpen`); the key C goes through the detail's one run of
   writes; and the fleet's model gives two askings for one session's chat
   the one call (`openChat` of `fleetModel.ts`).
+- **What he cannot press is not drawn: the audit of 2026-12-04, part C**
+  (John's rule, J123 and J141). Five places drew a control that could not
+  be used, or a line with nothing to do about it.
+  An item on a host hera cannot reach (`health.hosts`): its own screen drew
+  its answers live, and hera refuses each with `{host} unreachable: answer
+  when it is back.` The bar is now `unreachable` (`answerBar.ts`): that
+  line in the answers' place, no answer, no escape. The answers' room is
+  kept under the line, laid out and not shown (`AnswersRoom`;
+  `.item-bar[data-away]` of `item.css`), and the options are no block of
+  what scrolls meanwhile, so that nothing moves when the host is back; the
+  Context button, where the panel offers it, is live in that room. The
+  answers that come back wait the rest time, 600 ms, as a form's next step
+  does (`#stepped` of `screenModel.ts`); and where the host goes while he
+  looks at the answers, they stand as he saw them, inert, with the line
+  over the screen's head (`replaced`, `overTheHead`). The pinned questions
+  of a chat and the panels of a detail take the same bar.
+  A session's or a steward's detail of what the fleet does not list: its
+  foot drew Terminal view and Chat disabled under `Waiting for hera to list
+  it.` Neither is drawn until it is listed; the line stands in their place
+  over the room kept for them (`.kept-room` of `base.css`), and reads
+  `hera no longer lists it.` once a snapshot is held that does not hold it
+  (`footLine` of `detailScreens.ts`).
+  The terminal view's Copy, disabled with `Copy waits for the session's
+  host.`: not drawn until the host is known, its room kept; the line is
+  gone from `lines.ts`.
+  A steward the fleet lists with no session: Chat was live and a press said
+  only that there is none to chat with. It is not drawn, the screen then
+  has no foot, and the client's own line for it (`chatUnavailable`) and the
+  model's answer for a chat of no session are gone: `keyChat` gives no
+  target, and the opener's type takes none.
+  An item in the stream whose answer settled `uncertain` or `not_applied`:
+  the bar was one line. Under it now stand Terminal view and Chat with the
+  session, for an item a session asks (`toSession`).
 - **The key over a steward's write controls holds no clock's text** (X3).
   A conductor's row has a still form, its line with no age in it
   (`ConductorRow.still`), and what stands over a steward's controls is
@@ -7944,7 +7979,7 @@ focuses in a browser where the unit tests hold them in core:
 | `aHiddenTabPollsNoPane` | pane | a hidden page is covered, its view is `away` with no text, and over 6 s it begins no read of the pane; shown again it reads within 5 s, and Copy, offered before the hide, is offered again once the pane on top has read the fleet anew, which in one column no other view does | all four |
 | `aReloadOnAPaneIsServedItsFirstRead` | pane | the page is loaded again on `dev-menu`'s pane straight after hera answered a read of it: the new page asks for the pane no sooner than the hand-over's 1,250 ms after the load began, and hera served every read of the pane before and after the load | all four |
 | `theArrowsScrollAFocusedPaneAndNotTheListBesideIt` | pane | in a window 480 CSS pixels tall, with the pane beside the Fleet's list and its box focused: the page leaves every press of Up, Down and Shift-Space to the browser, the list's selected row and the focus stay where they were, and Shift-Space scrolls the box back by a page; in Chromium Up itself scrolls the box by a line. The client's rule is required of every press. That the engine scrolls the box by a key the page left alone is held by a press among five, each given a second (`scrolledByAKey`; the fix wave's Task 56; the whole-branch review's E2b3): in twelve runs in `chromium-desktop` one first Up scrolled nothing, with no scroll event and no write of the box's `scrollTop` by the page, and the second did; the test notes how many presses each key took (`measured`) | desktop |
-| `copyGivesTheAttachCommand` | pane | Copy on `dev-menu`'s pane writes `agent-deck session attach` and its id to the clipboard, and on `dev-remote-shell`'s, opened by P on its selected row beside the list and by the detail's Pane in one column, `ssh -t dev-remote agent-deck session attach` and its id; after the first tap the button reads `Copied` in its own place and `Copy` again within the time core gives the word (`COPY_SAID_MS`), by a record of the button's texts kept in the page, so that a word of 2 s is read whatever the machine's load; the second pane, opened straight after the first was left, is read before it is left, and hera served every read of both | all four |
+| `copyGivesTheAttachCommand` | pane | Copy, which is drawn once the session's host is known and is waited for, on `dev-menu`'s pane writes `agent-deck session attach` and its id to the clipboard, and on `dev-remote-shell`'s, opened by P on its selected row beside the list and by the detail's Pane in one column, `ssh -t dev-remote agent-deck session attach` and its id; after the first tap the button reads `Copied` in its own place and `Copy` again within the time core gives the word (`COPY_SAID_MS`), by a record of the button's texts kept in the page, so that a word of 2 s is read whatever the machine's load; the second pane, opened straight after the first was left, is read before it is left, and hera served every read of both | all four |
 | `aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem` | pane | John's J63 (the parity pass's Task 49): the heading of `dev-menu`'s pane reads `Pane dev-menu`, its name in the span `pane-session`; the heading of `dev-positron`'s reads `Pane Positron item`, the pane's bar holds nothing of that session's name, and the page's title is `Positron item` | all four |
 | `thePaneScrollsInItsOwnBoxAndOpensAtItsFoot` | pane | in a window 480 CSS pixels tall the pane's text is taller than its box, and the box stands within 2 pixels of its foot; the text's `white-space` is `pre` and it can be selected; the document is no wider than the window; and the pane's screen holds no field | all four |
 | `underAPaneADigitYAndESendNothingAndJMovesNothing` | pane | section 8, case 12 of the reviews' list, by the parity pass's Task 31: `dev-menu`'s pane pushed over `dev-menu`'s question by the bar's Pane; under it a digit, Y, E and J write nothing to any item, the pane stands and the item's row is the one that reads as selected: J is the list's beside the pane from 700 (below, "Keys, since the parity pass's Task 25") and moves nothing of the item; Escape goes back to the same item, with its options; and hera served every read of the pane | desktop |

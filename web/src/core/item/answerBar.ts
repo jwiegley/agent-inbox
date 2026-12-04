@@ -11,7 +11,7 @@ import type { LocalState } from "../stream/local";
 import { firstLine } from "../stream/row";
 import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
-import { deviceCanAct, isRefusing } from "./canAct";
+import { deviceCanAct, isRefusing, paneSession } from "./canAct";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { isTypedAnswer } from "./replyText";
 
@@ -77,7 +77,19 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 // - settled: an item still in the stream whose answer has settled where John
 //   must look, or that is being read again; or an item whose write is on its
 //   way, or whose answer waits in the outbox, by the device's own marks: the
-//   line stands in place of the answers.
+//   line stands in place of the answers. `toSession` is set, and only then
+//   present, for an answer that settled `uncertain` or `not_applied` on an
+//   item a session asks: the bar then offers that session's Terminal view
+//   and Chat with the session under its line, the two things he can do
+//   about it. Until 2026-12-04 the bar was the one line, with no control.
+// - unreachable: an item whose host `health.hosts` marks unreachable, which
+//   would otherwise offer its answers: hera refuses each of them with
+//   `{host} unreachable: answer when it is back.`, so the bar says that
+//   line in their place and offers none (John's rule, J123 and J141; the
+//   row offers Open alone already, rowActions.ts). `answers` is the bar the
+//   item offers once its host is back, by which the panel keeps the answers'
+//   room while the line stands in it, so that their coming moves nothing;
+//   null where only the line is drawn (`overTheHead`).
 // - resolved: an item that left the stream while John read it: the line in
 //   place of the answers, with Next as the primary button (S6.8).
 // - changed: the item changed on screen: the panel reads changedShowNewVersion,
@@ -89,8 +101,12 @@ export type AnswerBar =
       more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
-  | { type: "settled"; line: string }
+  | { type: "settled"; line: string; toSession?: true }
+  | { type: "unreachable"; line: string; answers: OptionsBar | null }
   | { type: "resolved"; line: string } | { type: "changed" } | { type: "loading" };
+
+// The bar of an item that offers its answers.
+export type OptionsBar = Extract<AnswerBar, { type: "options" }>;
 
 // What the notice of an answer that was not delivered shows over its two
 // acts, Try again and Answer differently (C8.21; J90). The notice itself
@@ -233,8 +249,8 @@ function settledLine(item: Item): string {
 //    `loading`; and an item with no document to digest needs the pane with
 //    `Answer in the pane.` again.
 // 4. `uncertain` or `not_applied`: `settled`, on the gateway's reason, else
-//    on its receipt's line. Being re-read: `settled`, on `Changed in the
-//    pane: re-reading`.
+//    on its receipt's line, and `toSession` where a session asks the item.
+//    Being re-read: `settled`, on `Changed in the pane: re-reading`.
 // 5. A notice: `notice`, with its Chat, enabled as rule 8 enables an options
 //    bar's. The notice of an answer that was not delivered has what it is
 //    about with it, from `about`, the copy the device holds of the question
@@ -263,7 +279,14 @@ function settledLine(item: Item): string {
 //    where the item is answered; a disabled one keeps the gateway's reason. A
 //    `via` outside the escape's own list is a value this build does not
 //    know, which rule 3 has sent to the pane.
-export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null): AnswerBar {
+//
+// And where `hostDown`, the item's host being one `health.hosts` marks
+// unreachable: the bar that rule 8 would give is `unreachable` instead, on
+// hera's own line for the refusal, with rule 8's bar as its `answers`. Every
+// rule before it stands as it is: what they say of the item is true of it
+// whatever its host, and none of them offers an answer hera would refuse for
+// the host.
+export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null, hostDown: boolean = false): AnswerBar {
   if (local.sending.has(item.id))
     return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(appAnswerOnItsWay(item)?.choice ?? null) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
@@ -274,7 +297,8 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     if (item.withheld) return { type: "loading" };
     return { type: "needsPane", reason: L.answerInThePane };
   }
-  if (item.state === "uncertain" || item.state === "not_applied") return { type: "settled", line: settledLine(item) };
+  if (item.state === "uncertain" || item.state === "not_applied")
+    return { type: "settled", line: settledLine(item), ...(paneSession(item) === null ? {} : { toSession: true as const }) };
   if (item.marks.rereading) return { type: "settled", line: L.changedInThePane };
   if (item.kind === "notice") {
     const undelivered = undeliveredOf(item, about);
@@ -294,8 +318,17 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // buttons hera's line for the greyed Chat, `A typed answer: answer at the terminal`, read as if typing were off.
   const reply = replyButton(item), chat = chatButton(item);
   const chatShown = reply !== null && reply.enabled && isTypedAnswer(item) && chat !== null && !chat.enabled ? null : chat;
-  return { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply, chat: chatShown,
+  const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}) };
+  return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
+}
+
+// `bar` as the screen lays it over its own head, a part of no height, while
+// the bar John saw is kept in its place (`KeptBar.seen` of screenModel.ts):
+// an unreachable host's bar is its line alone there, with no room for
+// answers, which stand kept where he saw them. Every other bar is itself.
+export function overTheHead(bar: AnswerBar): AnswerBar {
+  return bar.type === "unreachable" ? { ...bar, answers: null } : bar;
 }
 
 // The line above `bar`'s options for `item` while hera cannot be reached,
@@ -334,8 +367,13 @@ export function optionButtons(bar: AnswerBar, armedKey: string | null): OptionBu
 // and the panel may cover the context; and whenever the window is short,
 // `compactHeight`, as a phone's is in landscape, where a panel of a few
 // options leaves the context almost no room. Only an options bar offers it.
+//
+// And an unreachable host's bar that keeps its answers' room, by those
+// answers: the panel is laid out as it will be once the host is back, the
+// button stands where it will stand, and is live meanwhile.
 export function offersContext(bar: AnswerBar, compactHeight: boolean): boolean {
-  return bar.type === "options" && (bar.style === "fullWidth" || compactHeight);
+  const laid = bar.type === "unreachable" ? bar.answers : bar;
+  return laid !== null && laid.type === "options" && (laid.style === "fullWidth" || compactHeight);
 }
 
 // Whether the pinned panel keeps the bar under its scrolling region, never in
@@ -354,6 +392,7 @@ export function standsUnderTheScroll(bar: AnswerBar): boolean {
     case "resolved":
     case "notice": return true;
     case "options":
+    case "unreachable":
     case "stewardNotReady":
     case "needsPane":
     case "changed":

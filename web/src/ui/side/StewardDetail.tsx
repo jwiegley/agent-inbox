@@ -40,7 +40,7 @@
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import * as L from "../../core/lines";
-import { aboveStewardsControls, detailHeading, keyTargetOf, shownLine, stewardShown } from "../../core/side/detailScreens";
+import { aboveStewardsControls, detailHeading, footLine, shownLine, stewardShown } from "../../core/side/detailScreens";
 import type { DigestShown, StewardShown } from "../../core/side/detailScreens";
 import { keyChat } from "../../core/side/fleetScreen";
 import type { DetailPanel } from "../../core/side/panels";
@@ -131,8 +131,10 @@ export interface StewardDetailDrawnProps {
   // Digest, given its press.
   onDigest: (event: MouseEvent) => void;
   onReadDigest: () => void;
-  // What Chat does, given its press; null until the fleet has listed the steward.
+  // What Chat does, given its press; null until the fleet has listed the steward, and for a steward that has no session: it is not drawn then.
   chat: ((event: MouseEvent) => void) | null;
+  // The line in its place until the fleet has listed the steward, as core says (footLine); null for a steward that is listed.
+  footLine: string | null;
   // The page's own origin, which no link of DIGEST.md may go to.
   origin: string;
   onBack: () => void;
@@ -143,11 +145,19 @@ export interface StewardDetailDrawnProps {
 }
 
 // The screen as it stands, of what core gave: a function of its props, which calls no hook.
+//
+// Its foot is its Chat's alone. A steward that the fleet lists with no
+// session has none to chat with: Chat stood there live, and a press said
+// only `Chat with this session at its terminal for now.` John's rule (J123,
+// J141): it is not drawn, and with no line to say either the screen has no
+// foot, as a topic's has none.
 export function StewardDetailDrawn(props: StewardDetailDrawnProps): VNode {
   const { shown } = props;
+  const foot = props.chat === null && props.footLine === null ? undefined
+    : <DetailFoot chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />;
   return (
     <SideFrame testid="steward-detail" steward={props.name} title={props.title} heading={props.heading} onBack={props.onBack} pinned={props.pinned}
-      foot={<DetailFoot chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
+      foot={foot} sheet={props.sheet}>
       {shown.row !== null && (
         <DetailSection title={L.status}>
           <StewardStatus row={shown.row} />
@@ -214,8 +224,8 @@ export function StewardDetail(props: StewardDetailProps): VNode {
   const idle = !signalOf(session.shows).value;
   const shown = stewardShown(fleet, name, now(), timeZone);
   const line = shownLine(fleet, what, idle);
-  // What Chat opens, and C with it; null until the fleet has listed the steward.
-  const target = keyTargetOf(fleet, what);
+  // What Chat opens, and C with it; null until the fleet has listed the steward, and for a steward that has no session.
+  const chatOf = keyChat(fleet, what);
 
   const shownNow = useShownNow(state);
   const open = useOpenItems({ app, session, what, above: aboveStewardsControls(line, shown), state, hidden: props.hidden, now, timeZone, size: props.size, shownNow,
@@ -224,11 +234,11 @@ export function StewardDetail(props: StewardDetailProps): VNode {
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingFocus(heading);
 
-  // Chat: hera is asked for the chat of the steward's session, and its screen is pushed; a steward with no session says that it has none to chat with.
+  // Chat: hera is asked for the chat of the steward's session, and its screen is pushed; a steward with no session has no Chat.
   // Nothing is opened while core says the foot may not (the detail's wait, a later click of a double click), and the opening is begun through the
   // detail's one record of its writes: one is out at a time, and the detail's controls wait by it.
-  const chat = target === null ? null : (event: MouseEvent): void => {
-    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, target, shownNow, props.push));
+  const chat = chatOf === null ? null : (event: MouseEvent): void => {
+    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, chatOf, shownNow, props.push));
   };
   // Digest (C3.4): a held write, begun inside the press through the detail's one record of its writes. Core is handed the click's count, and sends
   // nothing while the controls wait, for a later click of a double click, or while a Digest is out for the steward.
@@ -251,7 +261,7 @@ export function StewardDetail(props: StewardDetailProps): VNode {
 
   return (
     <StewardDetailDrawn name={name} title={detailHeading(what, null)} shown={shown} line={line} panels={open.shown} waits={open.waits}
-      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy} hands={open.hands} onDigest={digest} onReadDigest={readDigest} chat={chat} origin={location.origin}
+      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy} hands={open.hands} onDigest={digest} onReadDigest={readDigest} chat={chat} footLine={footLine(fleet, what)} origin={location.origin}
       onBack={props.onBack} heading={heading} pinned={props.pinned} sheet={open.sheet} />
   );
 }

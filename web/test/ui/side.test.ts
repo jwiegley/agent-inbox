@@ -28,7 +28,7 @@ import type { Connection } from "../../src/core/net/sync";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
 import { SETTLE_MS } from "../../src/core/settle";
-import { detailDoing, detailHeading, detailRow, lastResponseView, shownLine, stewardShown, topicShown } from "../../src/core/side/detailScreens";
+import { detailDoing, detailHeading, detailRow, footLine, lastResponseView, shownLine, stewardShown, topicShown } from "../../src/core/side/detailScreens";
 import type { StewardShown } from "../../src/core/side/detailScreens";
 import type { FleetModel } from "../../src/core/side/fleetModel";
 import { fleetScreen } from "../../src/core/side/fleetScreen";
@@ -528,7 +528,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
 function sessionDetail(model: FleetModel, id: string, nowMs: number = T0, more: Partial<SessionDetailDrawnProps> = {}): El[] {
   const what = { type: "session", id } as const, row = detailRow(model, id, nowMs, LA);
   return expand(SessionDetailDrawn({ id, title: detailHeading(what, row), row, line: shownLine(model, what), doing: detailDoing(model, id, nowMs, LA),
-    response: lastResponseView(model, id, nowMs, LA), panels: [], waits: false, busy: false, hands: noHands(), pane: () => undefined, chat: () => undefined, timeZone: LA,
+    response: lastResponseView(model, id, nowMs, LA), panels: [], waits: false, busy: false, hands: noHands(), pane: () => undefined, chat: () => undefined, footLine: null, timeZone: LA,
     origin: "http://127.0.0.1:7444", onBack: () => undefined, ...more })) as El[];
 }
 
@@ -622,16 +622,20 @@ describe("a session's detail (S10.6)", () => {
     expect([part(drawn[0]!, "detail-doing-as-of"), part(drawn[0]!, "detail-doing")]).toEqual(["as of 14:18", "agent: read the menu"]);
   });
 
-  it("aSessionTheFleetHasNotListedDrawsNoHeadItsLineAndControlsThatWait", async () => {
+  it("aSessionTheFleetHasNotListedDrawsNoHeadItsLineAndNeitherControlOfItsFoot", async () => {
     const model = await detailsOf("fleet-full", [IDS.ares]);
+    // Listed, the foot has no line; core says which line stands there otherwise (footLine), and for no screen but a session's or a steward's.
+    expect([footLine(model, { type: "session", id: IDS.ares }), footLine(model, { type: "session", id: "0000dead-1790000000" }), footLine(model, { type: "steward", name: "no-such-steward" }),
+      footLine(model, { type: "fleet" }), footLine(model, { type: "topic", channel: "fleet" })]).toEqual([null, "hera no longer lists it.", "hera no longer lists it.", null, null]);
     model.forget();
-    // After a purge nothing of the session is held: the heading names none, and Pane and Chat do nothing until the fleet lists it again.
-    const drawn = sessionDetail(model, IDS.ares, T0, { line: "Session not listed.", pane: null, chat: null });
+    expect([footLine(model, { type: "session", id: IDS.ares }), footLine(model, { type: "steward", name: "nix-steward" })]).toEqual(["Waiting for hera to list it.", "Waiting for hera to list it."]);
+    // After a purge nothing of the session is held: the heading names none, and neither Pane nor Chat is drawn until the fleet lists it again.
+    const drawn = sessionDetail(model, IDS.ares, T0, { line: "Session not listed.", pane: null, chat: null, footLine: footLine(model, { type: "session", id: IDS.ares }) });
     expect([textOf(byTestId(drawn, "detail-title")), withId(drawn, "detail-head"), withId(drawn, "detail-doing"), withId(drawn, "last-response")])
       .toEqual(["Positron item", [], [], []]);
     const line = byTestId(drawn, "detail-line");
     expect([line.tag, line.props.role, textOf(line)]).toEqual(["p", "status", "Session not listed."]);
-    expect([byTestId(drawn, "detail-pane").props.disabled, byTestId(drawn, "detail-chat").props.disabled]).toEqual([true, true]);
+    expect([withId(drawn, "detail-pane"), withId(drawn, "detail-chat"), textOf(byTestId(drawn, "detail-foot-reason"))]).toEqual([[], [], "Waiting for hera to list it."]);
     expect(all(drawn, (el) => el.tag === "h2")).toEqual([]);
   });
 
@@ -651,9 +655,11 @@ describe("a session's detail (S10.6)", () => {
     expect([settling(sessionDetail(model, IDS.andoria, T0, { waits: true })), settling(sessionDetail(model, IDS.andoria, T0, { busy: true })),
       settling(sessionDetail(model, IDS.andoria, T0, { waits: true, busy: true })), settling(sessionDetail(model, IDS.andoria))])
       .toEqual([["true", "true"], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
-    // Not yet listed: disabled, and not said busy unless the detail waits too.
-    expect(foot(sessionDetail(model, IDS.andoria, T0, { pane: null, chat: null }))).toEqual([[true, undefined], [true, undefined]]);
-    expect(foot(sessionDetail(model, IDS.andoria, T0, { pane: null, chat: null, waits: true }))).toEqual([[true, "true"], [true, "true"]]);
+    // Not yet listed: neither is drawn, the detail waiting or not.
+    for (const waits of [false, true]) {
+      const unlisted = sessionDetail(model, IDS.andoria, T0, { pane: null, chat: null, footLine: "Waiting for hera to list it.", waits });
+      expect([withId(unlisted, "detail-pane"), withId(unlisted, "detail-chat")]).toEqual([[], []]);
+    }
     // The press's own event reaches the hand.
     const counts: unknown[] = [];
     const drawn = sessionDetail(model, IDS.andoria, T0, { pane: (event) => void counts.push(["pane", event.detail]), chat: (event) => void counts.push(["chat", event.detail]) });
@@ -835,7 +841,7 @@ describe("a steward's detail (S10.5, S10.6)", () => {
   // The steward's detail as its screen draws it, of `shown`, with `more` in place of its own.
   function steward(shown: StewardShown, more: Partial<StewardDetailDrawnProps> = {}): El[] {
     return expand(StewardDetailDrawn({ name: "nix-steward", title: detailHeading(NIX, null), shown, line: null, panels: [], waits: false, digestWaits: false, busy: false, hands: noHands(),
-      onDigest: () => undefined, onReadDigest: () => undefined, chat: () => undefined, origin: "http://127.0.0.1:7444", onBack: () => undefined, ...more })) as El[];
+      onDigest: () => undefined, onReadDigest: () => undefined, chat: () => undefined, footLine: null, origin: "http://127.0.0.1:7444", onBack: () => undefined, ...more })) as El[];
   }
 
   it("theDetailDrawsItsStatusItsPurposeItsMembersAndItsDecisionsAsCoreMadeThem", async () => {
@@ -898,10 +904,17 @@ describe("a steward's detail (S10.5, S10.6)", () => {
       .toEqual([[undefined, undefined], [true, "true"], [true, "true"], [undefined, undefined]]);
     expect(controls(steward({ ...shown, digest: { ...shown.digest, reading: true } }, hands))).toEqual([["button", "Digest", undefined, undefined],
       ["button", "Read DIGEST.md", true, undefined]]);
-    // A steward the fleet has not listed has no Digest section, and its Chat does nothing.
-    const none = steward({ listed: false, row: null, purpose: null, members: [], decisions: [], digest: shown.digest }, { chat: null, line: "No such steward." });
-    expect([withId(none, "steward-digest"), withId(none, "steward-read-digest"), all(none, (el) => el.tag === "h2"), byTestId(none, "detail-chat").props.disabled,
-      textOf(byTestId(none, "detail-line"))]).toEqual([[], [], [], true, "No such steward."]);
+    // A steward the fleet has not listed has no Digest section and no Chat: the line that hera lists it no longer stands at its foot.
+    const none = steward({ listed: false, row: null, purpose: null, members: [], decisions: [], digest: shown.digest }, { chat: null, footLine: "hera no longer lists it.",
+      line: "No such steward." });
+    expect([withId(none, "steward-digest"), withId(none, "steward-read-digest"), all(none, (el) => el.tag === "h2"), withId(none, "detail-chat"),
+      textOf(byTestId(none, "detail-foot-reason")), textOf(byTestId(none, "detail-line"))]).toEqual([[], [], [], [], "hera no longer lists it.", "No such steward."]);
+    // A steward that is listed and has no session has none to chat with (John's rule, J123 and J141): no Chat, no line, and so no foot, and its scroller
+    // is the screen's last part, as a topic's is. Chat stood there live, and a press only said `Chat with this session at its terminal for now.`
+    const [alone] = steward(shown, { chat: null }) as [El];
+    expect([partsOf(alone), withId([alone], "detail-chat"), withId([alone], "detail-foot-reason"), all([alone], (el) => el.tag === "footer")])
+      .toEqual([["bar", "scroll scroll--last side-scroll"], [], [], []]);
+    expect(partsOf(free[0]!)).toEqual(["bar", "scroll side-scroll", "panel"]);
   });
 
   // The detail's own wait (what its controls stand under moved a moment ago), with no write under way and no Digest out: the foot's Chat and Read
@@ -985,26 +998,39 @@ describe("the parts of a side screen (3.2)", () => {
   it("aScreenWithNoFootHasItsScrollerLastAndTheFootStandsOnTheLooksPanel", () => {
     const [bare] = expand(SideFrame({ testid: "topic-screen", topic: "fleet", title: "+fleet", onBack: () => undefined })) as [El];
     expect(partsOf(bare)).toEqual(["bar", "scroll scroll--last side-scroll"]);
-    // A foot whose Chat does nothing yet says why, in one line over its controls, which the control names (the polish wave's audit 2, row 7).
-    const [foot] = expand(DetailFoot({ chat: null, waits: false })) as [El];
-    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), byTestId([foot], "detail-chat").props.disabled])
-      .toEqual(["footer", "panel", ["option-reason", "side-foot"], [], true]);
+    // A foot draws a control only where it is handed its press (John's rule, J123 and J141: what he cannot press is not drawn). Until the fleet lists the
+    // detail it is handed none, and the line it is handed stands in their place, over the room kept for each: laid out, hidden from a reader and inert,
+    // with no name a test or a reader could find it by, so that the listing's coming moves nothing. Until 2026-12-04 the two stood there disabled, and
+    // named the line as their reason (the polish wave's audit 2, row 7).
+    const rooms = (foot: El): unknown[] => all([foot], (el) => el.props.class === "kept-room").map((room) => {
+      const [kept] = all([room], (el) => el.tag === "button") as [El];
+      return [room.tag, room.props["aria-hidden"], room.props.inert, textOf(room), kept.props.disabled, kept.props["data-testid"], kept.props.onClick];
+    });
+    const [foot] = expand(DetailFoot({ chat: null, line: "Waiting for hera to list it.", waits: false })) as [El];
+    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), withId(foot, "detail-chat")]).toEqual(["footer", "panel", ["option-reason", "side-foot"], [], []]);
+    expect(rooms(foot)).toEqual([["span", "true", true, "Chat", true, undefined, undefined]]);
     const why = byTestId([foot], "detail-foot-reason");
-    expect([why.tag, textOf(why), byTestId([foot], "detail-chat").props["aria-describedby"] === why.props.id]).toEqual(["p", "Waiting for hera to list it.", true]);
-    const [both] = expand(DetailFoot({ pane: null, chat: () => undefined, waits: false })) as [El];
-    expect([byTestId([both], "detail-pane").props.disabled, byTestId([both], "detail-chat").props.disabled]).toEqual([true, undefined]);
-    // Only the control that does nothing names the line.
-    expect([byTestId([both], "detail-pane").props["aria-describedby"], byTestId([both], "detail-chat").props["aria-describedby"]]).toEqual([byTestId([both], "detail-foot-reason").props.id, undefined]);
-    // A foot whose controls are ready has no such line, and names none.
-    const [ready] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: false })) as [El];
-    expect([partsOf(ready), byTestId([ready], "detail-pane").props["aria-describedby"], byTestId([ready], "detail-chat").props["aria-describedby"]]).toEqual([["side-foot"], undefined, undefined]);
+    expect([why.tag, textOf(why)]).toEqual(["p", "Waiting for hera to list it."]);
+    const [both] = expand(DetailFoot({ pane: null, chat: null, line: "hera no longer lists it.", waits: true })) as [El];
+    expect([withId(both, "detail-pane"), withId(both, "detail-chat"), textOf(byTestId([both], "detail-foot-reason")), rooms(both).map((room) => (room as unknown[])[3])])
+      .toEqual([[], [], "hera no longer lists it.", ["Terminal view", "Chat"]]);
+    // No control of a foot is disabled for a reason, and none names a line.
+    for (const drawn of [foot, both]) expect(all([drawn], (el) => el.props["aria-describedby"] !== undefined)).toEqual([]);
+    // A control that is not offered and has no line over it keeps no room: it will not come.
+    const [chatOnly] = expand(DetailFoot({ pane: null, chat: () => undefined, line: null, waits: false })) as [El];
+    expect([partsOf(chatOnly), rooms(chatOnly), withId(chatOnly, "detail-pane"), byTestId([chatOnly], "detail-chat").props.disabled]).toEqual([["side-foot"], [], [], undefined]);
+    // A foot whose controls are ready has no line and no room.
+    const [ready] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, line: null, waits: false })) as [El];
+    expect([partsOf(ready), rooms(ready), byTestId([ready], "detail-pane").props.disabled, byTestId([ready], "detail-chat").props.disabled]).toEqual([["side-foot"], [], undefined, undefined]);
     // While the detail waits both are drawn busy, which is disabled (the fix wave's X2).
-    const [waiting] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: true })) as [El];
+    const [waiting] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, line: null, waits: true })) as [El];
     expect(["detail-pane", "detail-chat"].map((id) => [byTestId([waiting], id).props.disabled, byTestId([waiting], id).props["aria-busy"]])).toEqual([[true, "true"], [true, "true"]]);
-    // A settle time is said as busy too, and drawn as ready; a control that is not yet listed is not said to settle, and stays drawn out of reach.
-    const [settling] = expand(DetailFoot({ pane: null, chat: () => undefined, waits: "settling" })) as [El];
+    // A settle time is said as busy too, and drawn as ready.
+    const [settling] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, line: null, waits: "settling" })) as [El];
     expect(["detail-pane", "detail-chat"].map((id) => [byTestId([settling], id).props.disabled, byTestId([settling], id).props["aria-busy"], byTestId([settling], id).props["data-settling"]]))
-      .toEqual([[true, "true", undefined], [true, "true", "true"]]);
+      .toEqual([[true, "true", "true"], [true, "true", "true"]]);
+    // The room's button is sized as the one that comes (side.css), and neither is seen (base.css).
+    expect(readText("src/styles/side.css")).toContain(".side-foot > .btn,\n.side-foot > .kept-room > .btn {\n  flex: 1;\n}");
   });
 });
 
@@ -1190,21 +1216,27 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     // the foot may open anything (the fix wave's X2: not in the detail's wait, nor for the later clicks of a double click), and the opening of a chat is
     // begun through the detail's one record of its writes, the button's and the key's alike, so that one is out at a time and the detail's controls wait by it.
     for (const [name, text] of [["session", session], ["steward", steward]] as const) {
-      expect(text, name).toContain("const chat = target === null ? null : (event: MouseEvent): void => {\n"
-        + "    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, target, shownNow, props.push));\n  };");
+      expect(text, name).toContain("const chatOf = keyChat(fleet, what);");
+      expect(text, name).toContain("const chat = chatOf === null ? null : (event: MouseEvent): void => {\n"
+        + "    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, chatOf, shownNow, props.push));\n  };");
       expect(text, name).toContain("if (of !== null) open.run(() => openFleetChat(session, of, shownNow, props.push));");
       expect(text.match(/openFleetChat\(/g), name).toHaveLength(2);
       expect(text, name).not.toContain("void openFleetChat(");
     }
     expect(session).toContain("const pane = paneOf === null ? null : (event: MouseEvent): void => {\n"
       + '    if (open.panels.mayOpen(event.detail)) props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });\n  };');
-    expect(session).toContain("foot={<DetailFoot pane={props.pane} chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />}");
-    expect(steward).toContain("foot={<DetailFoot chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />}");
+    expect(session).toContain("foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />}");
+    expect(steward).toContain("<DetailFoot chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />;");
+    // Each screen hands its foot core's line, and a Chat only for a target that has a session (keyChat): a steward with none has no Chat and no foot.
+    expect(session).toContain("pane={pane} chat={chat} footLine={footLine(fleet, what)}");
+    expect(steward).toContain("chat={chat} footLine={footLine(fleet, what)}");
+    expect(steward).toContain("const foot = props.chat === null && props.footLine === null ? undefined\n");
     expect(session).toContain("panels={open.shown} waits={open.waits} busy={open.busy}");
     expect(steward).toContain('panels={open.shown} waits={open.waits}\n      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy}');
-    // Each names the foot's one line as why it does nothing while it does nothing (the polish wave's audit 2, row 7).
-    expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} describedBy={pane === null ? FOOT_REASON_ID : undefined} onClick={pane ?? undefined}>');
-    expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} describedBy={chat === null ? FOOT_REASON_ID : undefined} onClick={chat ?? undefined}>');
+    // The foot draws each only where it is handed its press, and names no reason: nothing of it is disabled for one (John's rule, J123 and J141).
+    expect(parts).toContain('{pane !== null && pane !== undefined && <Button icon="pane" testid="detail-pane" busy={waits} onClick={pane}>{L.pane}</Button>}');
+    expect(parts).toContain(': <Button variants={["primary"]} icon="chat" testid="detail-chat" busy={waits} onClick={chat}>{L.chatAction}</Button>}');
+    expect(parts).not.toMatch(/FOOT_REASON_ID|describedBy|disabled=\{/);
     expect(topic).toContain('onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })}');
     // Digest is the panels' held write, which is handed the click's count and sends nothing inside the wait, for a later click of a double click, or while a
     // Digest is out for the steward (the fix wave's X1); the screen is drawn again when a Digest comes or goes, and draws the button by core's word. Read
@@ -1400,15 +1432,22 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     expect(all(drawn, (el) => el.tag === "pre")).toHaveLength(1);
   });
 
-  it("copyIsDisabledUntilTheSessionsHostIsKnown", async () => {
+  // John's rule (J123, J141): what he cannot press is not drawn. Copy stood disabled until the host was known; it is no control of the
+  // bar until then, and its room is kept, laid out, hidden from a reader and inert, so that its coming moves nothing of the bar.
+  it("copyIsNotDrawnUntilTheSessionsHostIsKnownAndItsRoomIsKept", async () => {
     const { tab, screenIn } = await paneTabs();
     let host: string | null = null;
     const model = screenIn(tab(), IDS.ares, () => host);
     model.setShown(true); await settle();
     // What the screen hands its drawing is the model's own answer at that drawing: no command, no Copy.
     expect(model.attach()).toBeNull();
-    const waiting = byTestId(paneScreenOf(model.view.get(), { copy: null }), "pane-copy");
-    expect([waiting.props.disabled, waiting.props.onClick, textOf(waiting)]).toEqual([true, undefined, "Copy"]);
+    const waiting = paneScreenOf(model.view.get(), { copy: null });
+    expect(all(waiting, (el) => el.props["data-testid"] === "pane-copy")).toEqual([]);
+    const room = byTestId(waiting, "pane-copy-room");
+    expect([room.tag, room.props.class, room.props["aria-hidden"], room.props.inert, textOf(room)]).toEqual(["span", "kept-room", "true", true, "Copy"]);
+    const [kept] = all([room], (el) => el.tag === "button") as [El];
+    expect([kept.props.disabled, kept.props.onClick, kept.props["data-testid"]]).toEqual([true, undefined, undefined]);
+    expect(readText("src/styles/base.css")).toMatch(/\.kept-room \{\n  display: contents;\n  visibility: hidden;\n\}/);
     host = "hera";
     expect(model.attach()).toBe("agent-deck session attach " + IDS.ares);
     expect(byTestId(paneScreenOf(model.view.get()), "pane-copy").props.disabled).toBeUndefined();
@@ -1435,9 +1474,9 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
       expect(all(drawn, (el) => el.tag === "button").map((el) => el.props["data-testid"]), label).toEqual(["pane-back", "pane-copy"]);
       expect(all(drawn, (el) => /^copy-/.test(String(el.props["data-testid"]))), label).toEqual([]);
     }
-    // Until the session's host is known the button is disabled under the word it is handed, which is Copy: nothing was copied.
-    const waiting = byTestId(paneScreenOf(model.view.get(), { copy: null }), "pane-copy");
-    expect([waiting.props.disabled, textOf(waiting)]).toEqual([true, "Copy"]);
+    // Until the session's host is known there is no Copy, and the room kept for it holds the word it is handed, which is Copy: nothing was copied.
+    const waiting = paneScreenOf(model.view.get(), { copy: null });
+    expect([all(waiting, (el) => el.props["data-testid"] === "pane-copy"), textOf(byTestId(waiting, "pane-copy-room"))]).toEqual([[], "Copy"]);
   });
 
   // While a view of another window reads the pane, the other-window line and
@@ -1995,7 +2034,7 @@ describe("the parity pass: a place kept, a line while idle, and what the hooks k
     expect([textOf(byTestId(detail, "detail-line")), byTestId(detail, "detail-line").props.role, withId(detail, "detail-head")]).toEqual([HIDDEN, "status", []]);
     const steward = expand(StewardDetailDrawn({ name: "nix-steward", title: detailHeading(nix, null), shown: stewardShown(model, "nix-steward", T0, LA), line: shownLine(model, nix, true),
       panels: [], waits: false, digestWaits: false, busy: false, hands: noHands(), onDigest: () => undefined, onReadDigest: () => undefined, chat: () => undefined,
-      origin: "http://127.0.0.1:7444", onBack: () => undefined })) as El[];
+      footLine: null, origin: "http://127.0.0.1:7444", onBack: () => undefined })) as El[];
     expect(textOf(byTestId(steward, "detail-line"))).toBe(HIDDEN);
     const inspector = inspectorOf(model, askedBy(IDS.ares), true, T0, { line: shownLine(model, ares, true) });
     expect(textOf(byTestId(inspector, "inspector-line"))).toBe(HIDDEN);

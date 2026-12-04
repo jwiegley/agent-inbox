@@ -29,7 +29,7 @@ import type { ChatAsker } from "../app/openChat";
 import type { HistoryState, Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
 import type { JsonValue } from "../wire/json";
-import type { FleetKeyTarget } from "./detailScreens";
+import type { ChatTarget } from "./detailScreens";
 import { chatArrives } from "./keys";
 import type { FleetShown } from "./shown";
 
@@ -114,11 +114,11 @@ export function topKey(screen: SideScreen | null): string {
 //
 // hera is asked by the one opener of a chat asked from a list
 // (openChatFromList of app/openChat.ts), as the Fleet's: it asks through
-// the fleet's model, which always asks hera, and asks nothing for a target
-// with no session. No chat comes with the line to show, which that opener
-// puts on the session's passing line, the page's notice: hera's refusal as
-// it stands, the connection's line, or, for a target with no session, that
-// it has none to chat with. A chat whose path cannot be had puts the line
+// the fleet's model, which always asks hera. The target has a session: one
+// with none is offered no Chat (`keyChat` of fleetScreen.ts). No chat comes
+// with the line to show, which that opener puts on the session's passing
+// line, the page's notice: hera's refusal as it stands, or the connection's
+// line. A chat whose path cannot be had puts the line
 // the session gives for it there too, as it is given (`tagOf`): hera's own
 // line for a read it refused for its rate, a second time or with a long
 // wait, and else that the item opens when hera answers. The read for the
@@ -134,7 +134,7 @@ export function topKey(screen: SideScreen | null): string {
 // after the purge. The chat is then pushed at its own tag's path with its id
 // and nothing else, as the stream's own Chat pushes it, and as a chat that
 // was not held: no held Chat's return stands over it.
-export async function openFleetChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, target: FleetKeyTarget, shownNow: () => string | null,
+export async function openFleetChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, target: ChatTarget, shownNow: () => string | null,
   push: (to: Route, state: JsonValue) => void): Promise<void> {
   const asked = shownNow();
   const opened = await openChatFromList(session, { item: null, sessionId: target.chatSession, from: "fleet" });

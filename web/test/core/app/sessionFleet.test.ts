@@ -36,8 +36,9 @@ import { decodeFrame } from "../../../src/core/net/sse";
 import { LOCK_PANE } from "../../../src/core/ports";
 import { IDLE_PURGE_MS } from "../../../src/core/positron/purge";
 import { clockOld } from "../../../src/core/side/clock";
-import { keyTargetOf, positronTitled } from "../../../src/core/side/detailScreens";
-import type { FleetKeyTarget } from "../../../src/core/side/detailScreens";
+import { positronTitled } from "../../../src/core/side/detailScreens";
+import type { ChatTarget } from "../../../src/core/side/detailScreens";
+import { keyChat } from "../../../src/core/side/fleetScreen";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
 import { PANE_EVERY_MS } from "../../../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../../../src/core/side/paneLease";
@@ -882,10 +883,10 @@ describe("the path of what the fleet's screens open (the fix wave of W4, X5)", (
   const limited = (waitS: number): JsonValue => ({ error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.", args: { n: waitS },
     retry_after_s: waitS } });
   // A session with the Fleet shown, whose hera opens andoria's chat; what was pushed; and andoria's row as the keys' target.
-  async function opening(): Promise<{ b: Bench; target: FleetKeyTarget; pushed: [Route, JsonValue][]; push: (to: Route, state: JsonValue) => void }> {
+  async function opening(): Promise<{ b: Bench; target: ChatTarget; pushed: [Route, JsonValue][]; push: (to: Route, state: JsonValue) => void }> {
     const b = await shown();
     b.f.on("POST", CHATS, { status: 200, json: { chat_id: CHAT, created: true } });
-    const target = keyTargetOf(b.session.fleet, { type: "session", id: IDS.andoria });
+    const target = keyChat(b.session.fleet, { type: "session", id: IDS.andoria });
     if (target === null) throw new Error("the sample lists no such session");
     const pushed: [Route, JsonValue][] = [];
     return { b, target, pushed, push: (to, state) => void pushed.push([to, state]) };

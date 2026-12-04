@@ -519,6 +519,30 @@
   visibility: hidden;
 }
 
+/* The bar of an item whose host hera cannot reach (AnswerBar.tsx,
+   `unreachable`): the answers it offers once the host is back are laid out
+   as that bar lays them out and not shown, which takes them from a pointer,
+   from the focus and from a reader too, and hera's line stands over their
+   place, at its top, and takes no room of its own. So the answers' coming
+   moves nothing of the panel or under it. The Context button, where the
+   panel offers it, is shown, and stands where it will stand. A line longer
+   than the place is as tall as it is: it lies over what is not shown. */
+.item-bar[data-away="true"] {
+  position: relative;
+}
+
+.item-bar[data-away="true"] > :not(.item-bar-away):not(.item-escapes),
+.item-bar[data-away="true"] > .item-escapes > :not([data-testid="context-button"]) {
+  visibility: hidden;
+}
+
+.item-bar[data-away="true"] > .item-bar-away {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  margin-top: 0;
+}
+
 /* The row under the options: More, Reply, Chat, Next and the rest, each with
    its reason under it, wrapping where the panel is narrow. */
 .item-escapes {
