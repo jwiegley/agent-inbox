@@ -45,7 +45,11 @@ describe("Settings' screen as one value (section 8)", () => {
       storage: "Storage: persistent",
       homeAssistant: { device: null, state: "off" },
       installHint: "Install: Add to Home Screen, Add to Dock, or the browser's Install",
+      keys: true,
     });
+    // The key map is offered where the device has keys to press, which is wherever the browser does not say otherwise (J141; the lead's word of
+    // 2026-12-04: on a phone it lists keys he has not).
+    expect([settingsScreen({ ...SHOWN, keys: true }).keys, settingsScreen({ ...SHOWN, keys: false }).keys]).toEqual([true, false]);
     // The rows and the path are the rules' own, of the same roster, health, clock and zone.
     expect(settingsScreen(SHOWN).devices).toEqual(deviceRows(ROSTER, OWN, T0, LA));
     expect(settingsScreen(SHOWN).homeAssistant).toEqual(homeAssistantPath(HEALTH, T0, LA));

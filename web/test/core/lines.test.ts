@@ -216,6 +216,8 @@ const constants: [string, string][] = [
   ["dayToday", "Today"],
   ["dayYesterday", "Yesterday"],
   ["searchFoundNothing", "Nothing found."],
+  // The rows' place of a Read that was read through and lists nothing (the lead's word of 2026-12-04).
+  ["nothingAnsweredYet", "Nothing answered yet."],
   ["searchFailed", "Search failed."],
   ["gateway", "Gateway"],
   ["scanner", "Scanner"],

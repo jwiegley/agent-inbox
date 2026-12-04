@@ -272,8 +272,8 @@ describe("Health's view (section 8; C10.1)", () => {
     const block = sections.at(-1)!;
     expect([block.tag, block.props.class, textOf(byTestId([block], "health-section-title"))]).toEqual(["section", "card", "Sessions whose questions hera cannot read"]);
     expect(withId(block, "health-row").map((row) => [row.props["data-row"], ids([row]), textOf(byTestId([row], "health-label")), textOf(byTestId([row], "health-value"))])).toEqual([
-      ["unread:clio:1f2a3b4c-1793950000", ["health-row", "health-label", "health-value"], "mail-dev", "clio \u00B7 its host did not answer \u00B7 since 13:02"],
-      ["unread:hera:9b8a7c6d-1794005000", ["health-row", "health-label", "health-value"], "9b8a7c6d-1794005000", "hera \u00B7 hera finds no record of its conversation \u00B7 since 14:19"]]);
+      ["unread:clio:1f2a3b4c-1793950000", ["health-row", "health-label", "health-value"], "mail-dev", "clio \u00B7 its host did not answer: look at its terminal \u00B7 since 13:02"],
+      ["unread:hera:9b8a7c6d-1794005000", ["health-row", "health-label", "health-value"], "9b8a7c6d-1794005000", "hera \u00B7 hera finds no record of its conversation: look at its terminal \u00B7 since 14:19"]]);
     // A session's name is a label on one line, which the sheet cuts: there, and in no other section.
     expect(all(nodes, (el) => typeof el.props.class === "string" && el.props.class.split(" ").includes("health-name")).map((el) => [el.props.class, el.props["data-testid"], textOf(el)]))
       .toEqual([["field-label health-name", "health-label", "mail-dev"], ["field-label health-name", "health-label", "9b8a7c6d-1794005000"]]);

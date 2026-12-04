@@ -238,6 +238,20 @@ export function putListAt(doc: { querySelector: (selector: string) => unknown },
   return true;
 }
 
+// A device with no keys to press, as far as the browser says: nothing of it hovers, and its one pointer is coarse. A phone and a tablet answer so; a
+// tablet with a trackpad or a mouse does not, and may well have a keyboard.
+const NO_KEYS = "(hover: none) and (pointer: coarse)";
+
+// Whether the device has keys to press: false only where the browser says the above. A window that answers no media query is taken to have them,
+// so that nothing is taken from a page on a guess.
+export function hasKeys(win: { matchMedia?: (query: string) => { matches: boolean } } = window): boolean {
+  try {
+    return win.matchMedia?.(NO_KEYS).matches !== true;
+  } catch {
+    return true;
+  }
+}
+
 // The media query that holds in a window of the display mode the manifest asks for.
 const STANDALONE = "(display-mode: standalone)";
 

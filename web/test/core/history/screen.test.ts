@@ -270,6 +270,25 @@ describe("the History's screen as one value: the plan's own cases", () => {
     expect(historyScreen(viewOf(FOUR(), { unreadable: 3 }), T0, LA).unreadable).toBe("3 items could not be read");
   });
 
+  // A Read that lists nothing stood with its search field and no word (the audit of 2026-12-04). Read through and empty, it says so, in the rows'
+  // place; and so does Recently Answered where he has answered nothing of what Read lists.
+  it("aHistoryReadThroughThatListsNothingSaysSo", () => {
+    const today = "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read";
+    const read = historyScreen(viewOf([], { today }), T0, LA);
+    expect([read.nothing, read.days, read.line, read.progress, read.searchLine]).toEqual(["Nothing answered yet.", [], null, null, null]);
+    expect(historyScreen(viewOf([], { today, recent: true }), T0, LA).nothing).toBe("Nothing answered yet.");
+    // Nothing is said before a read has gone back past today's start, while one is out, or while hera has a page after.
+    expect([historyScreen(viewOf([]), T0, LA).nothing, historyScreen(viewOf([], { today, loading: true }), T0, LA).nothing, historyScreen(viewOf([], { today, hasMore: true }), T0, LA).nothing])
+      .toEqual([null, null, null]);
+    // Nor where something stands against the read, where the page may show no text, or where it holds items it could not read: each has its own line.
+    expect([historyScreen(viewOf([], { today, line: "Nothing to show while hera is unreachable" }), T0, LA).nothing, historyScreen(viewOf([], { today }), T0, LA, true).nothing,
+      historyScreen(viewOf([], { today, unreadable: 2 }), T0, LA).nothing]).toEqual([null, null, null]);
+    // Nor over rows; and a search says its own.
+    expect([historyScreen(viewOf(FOUR(), { today }), T0, LA).nothing, historyScreen(viewOf([], { today, search: found([]), typed: "nix" }), T0, LA).nothing,
+      historyScreen(viewOf([], { today, search: { type: "asking" }, typed: "nix" }), T0, LA).nothing, historyScreen(viewOf([], { today, search: { type: "failed", line: "x" }, typed: "nix" }), T0, LA).nothing])
+      .toEqual([null, "Nothing found.", null, null]);
+  });
+
   it("everyEndOfASearchIsDrawn", () => {
     // Asked for: the words of what loads, in the rows' place, and no row.
     const asking = historyScreen(viewOf([], { search: { type: "asking" }, typed: "nix", unreadable: 2 }), T0, LA);

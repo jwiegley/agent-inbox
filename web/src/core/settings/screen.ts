@@ -55,6 +55,9 @@ export interface SettingsShown {
   persistent: boolean | null;
   health: Health | null;
   installed: boolean;
+  // Whether the device has keys to press, as far as the browser says: false only where it says that nothing hovers and its pointer is coarse, a
+  // phone's or a tablet's with no keyboard to speak of. Left out, it has.
+  keys?: boolean;
   nowMs: number;
   timeZone: string;
 }
@@ -79,6 +82,9 @@ export interface SettingsScreenModel {
   homeAssistant: { device: string | null; state: string } | null;
   // How the app is installed (9.1), which an installed window is not told.
   installHint: string | null;
+  // Whether the foot offers the key map: not on a device that has no keys to press, where it lists keys he cannot press (J141; the lead's word of
+  // 2026-12-04). The command palette stays there: on such a device its button is the one way to it, and its entries are taken by a tap.
+  keys: boolean;
 }
 
 export function settingsScreen(shown: SettingsShown): SettingsScreenModel {
@@ -92,6 +98,7 @@ export function settingsScreen(shown: SettingsShown): SettingsScreenModel {
     storage: persistent === null ? null : persistent ? L.storagePersistent : L.storageMayClear,
     homeAssistant: homeAssistantPath(shown.health, shown.nowMs, shown.timeZone),
     installHint: shown.installed ? null : L.installHint,
+    keys: shown.keys ?? true,
   };
 }
 

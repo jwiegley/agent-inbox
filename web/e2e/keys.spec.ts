@@ -904,18 +904,18 @@ test("aKeyHeldDownActsOnce", async ({ page, profile }, info) => {
   expect(itemWrites(seen), "the one Reply, and nothing else").toEqual(["/v1/items/" + menu + "/reply"]);
 });
 
-test("theTwoSheetsOpenFromSettings", async ({ page, guard, browserName }, info) => {
+// On a phone, which has no keys to press (the browser says that nothing of it hovers and its pointer is coarse), Settings' foot offers the command
+// palette, whose button is the one way to it there, and no key map, which would list keys he has not (J141; the lead's word of 2026-12-04). Until
+// that day both stood there, and this case opened the key map's sheet by a tap as well.
+test("onAPhoneSettingsOpensThePaletteAndOffersNoKeyMap", async ({ page, guard, browserName }, info) => {
   test.skip(!onAPhone(info), "the phone projects: no keyboard");
   await openStream(page);
   await openSettings(page);
-  const keys = page.locator(KEYS_SHEET), palette = page.locator(PALETTE_SHEET);
-
-  // `Key map` at Settings' foot: the key map's sheet, which its own close button closes.
-  await page.getByTestId("open-key-map").tap();
-  await expect(keys).toBeVisible();
-  await expect(page.getByTestId("key-map")).toBeVisible();
-  await keys.getByTestId("sheet-close").tap();
-  await expect(keys).toHaveCount(0);
+  const palette = page.locator(PALETTE_SHEET);
+  expect(await page.evaluate(() => window.matchMedia("(hover: none) and (pointer: coarse)").matches), "the project's browser says it has no keys").toBe(true);
+  await expect(page.getByTestId("open-palette")).toBeVisible();
+  await expect(page.getByTestId("open-key-map")).toHaveCount(0);
+  await expect(page.locator(KEYS_SHEET)).toHaveCount(0);
 
   // `Command palette`: the palette, and a tap on an entry chooses it, here the Inbox.
   await page.getByTestId("open-palette").tap();

@@ -127,7 +127,7 @@ export interface HistoryScreenModel {
   searchLine: string | null;
   // How many items could not be read: of a search's pages while a search has found any, else of the history's.
   unreadable: string | null;
-  // hera has no hit for the words.
+  // hera has no hit for the words; or, with no search on, the history was read through and lists nothing.
   nothing: string | null;
   days: HistoryDayView[];
   // Why the page after a search's rows did not come.
@@ -170,7 +170,11 @@ export function historyScreen(view: HistoryView, nowMs: number, timeZone: string
     progress: search?.type === "asking" ? L.search : null,
     searchLine: search?.type === "failed" ? search.line : null,
     unreadable: unreadable > 0 ? L.itemsCouldNotBeRead(unreadable) : null,
-    nothing: results !== null && hasNothing(results) ? L.searchFoundNothing : null,
+    // With no search on: a history that was read back past today's start (`today`), that has no page after, that holds no item the page could not
+    // read, that nothing stands against (`line`), and that lists no row, his own filter to what he answered among it. Then it says so, where the
+    // screen stood with its field and no word. While a read is out, and before the first has ended, nothing is said.
+    nothing: results !== null ? (hasNothing(results) ? L.searchFoundNothing : null)
+      : search === null && days.length === 0 && view.today !== null && !view.loading && !view.hasMore && unreadable === 0 && view.line === null && !idle ? L.nothingAnsweredYet : null,
     // The footer stands under the rows: while the first read is out, no row held yet and the day's line not known, it is not drawn where the rows
     // will come, to be moved down by them. Once a read has ended it stands through every later one, with rows over it or with none.
     days, pageLine: results?.pageLine ?? null, more: view.hasMore, loading: view.loading,

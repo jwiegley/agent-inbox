@@ -1426,6 +1426,10 @@ export function confirmUndoDecision(decision: string): string {
 // Lines.swift. What the search shows when hera has no hit for what John typed.
 export const searchFoundNothing = "Nothing found.";
 
+// Own (the lead's word of 2026-12-04). In the rows' place of a Read that was read through and lists nothing, and of Recently Answered where he has
+// answered nothing of what it lists: the screen stood there with its search field and no word.
+export const nothingAnsweredYet = "Nothing answered yet.";
+
 // Lines.swift. What the search shows when it could not be done and hera gave
 // no line of its own: here, for a search whose call was never sent
 // (`searchLine` of history/search.ts).
@@ -1463,13 +1467,15 @@ export const unreadSessions = "Sessions whose questions hera cannot read";
 // able to read on its screen for a minute. No item is made of that draft,
 // so the line says where it is answered, in the words the page has for an
 // answer it cannot take ("answer at the terminal"); `unreadable`'s words
-// would say of it what is not so.
+// would say of it what is not so. Each of the other three says where to
+// look as well (the lead's word of 2026-12-04): whether such a session asks
+// anything hera cannot say, and its terminal is the one place that shows it.
 export function unreadCause(cause: string): string {
   switch (cause) {
-    case "no_record": return "hera finds no record of its conversation";
-    case "host_unread": return "its host did not answer";
+    case "no_record": return "hera finds no record of its conversation: look at its terminal";
+    case "host_unread": return "its host did not answer: look at its terminal";
     case "dialog_unread": return "its goal draft's dialog could not be read: answer at the terminal";
-    default: return "its record could not be read";
+    default: return "its record could not be read: look at its terminal";
   }
 }
 

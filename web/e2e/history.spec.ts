@@ -477,7 +477,8 @@ test("aSearchAsksHeraOnceAndItsWordsAreInNoUrlTitleStateOrStore", async ({ fresh
   await historyRead(seen);
   await waitedOut(page, SEARCH_DEBOUNCE_MS);
   expect(asks.searches(), "the one search, and none after the reload").toEqual([WORDS_ASKED]);
-  await expect(page.getByTestId("history-nothing")).toHaveCount(0);
+  // No search's line stands: where the place says anything, it is that the history itself lists nothing (since 2026-12-04), never that a search found none.
+  await expect(page.getByTestId("history-nothing").filter({ hasText: NOTHING_FOUND })).toHaveCount(0);
 });
 
 test("aSearchWhoseCharactersNeedEncodingIsSignedAsSent", async ({ fresh }) => {

@@ -52,7 +52,7 @@ import * as L from "../../core/lines";
 import { HOLD_RANGE, LogExport, ReplyEditor, doubleChosen, holdChosen, settingsScreen, swipeChosen, themeChosen } from "../../core/settings/screen";
 import type { SettingsScreenModel } from "../../core/settings/screen";
 import type { Settings, Theme } from "../../core/store/settings";
-import { installedWindow } from "../../ports";
+import { hasKeys, installedWindow } from "../../ports";
 import { signalOf } from "../cells";
 import { ReloadButton } from "../health/Reload";
 import { Button } from "../look/Button";
@@ -156,7 +156,7 @@ export function SettingsView({ screen, theme, replies, autoApprove, push, reload
       )}
       <section class="setting">
         {exporting !== null && <Button testid="export-times" busy={exporting} onClick={onExport}>{L.exportTimeLog}</Button>}
-        {onSheet !== undefined && <Button testid="open-key-map" onClick={(event) => onSheet({ type: "keyMap" }, event.currentTarget)}>{L.keyMap}</Button>}
+        {onSheet !== undefined && screen.keys && <Button testid="open-key-map" onClick={(event) => onSheet({ type: "keyMap" }, event.currentTarget)}>{L.keyMap}</Button>}
         {onSheet !== undefined && <Button testid="open-palette" onClick={(event) => onSheet({ type: "palette" }, event.currentTarget)}>{L.commandPalette}</Button>}
         {reload}
       </section>
@@ -181,8 +181,9 @@ export interface SettingsScreenProps {
 }
 
 export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dispatch }: SettingsScreenProps): VNode {
-  // Whether the window is an installed app's: a window's own, for as long as it lives.
+  // Whether the window is an installed app's: a window's own, for as long as it lives. And whether the device has keys to press, as the browser says.
   const installed = useMemo(() => installedWindow(), []);
+  const keys = useMemo(() => hasKeys(), []);
 
   // The quick replies' editor and the time log's export, of this pairing's settings and log.
   const editor = useMemo(() => (session === null ? null : new ReplyEditor({
@@ -197,7 +198,7 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
   const device = signalOf(app.device).value;
   const screen = settingsScreen({
     settings, roster: signalOf(app.roster).value, ownDeviceId: device === null ? null : device.deviceId, persistent: signalOf(app.persistent).value,
-    health: signalOf(app.health).value, installed, nowMs: now(), timeZone,
+    health: signalOf(app.health).value, installed, keys, nowMs: now(), timeZone,
   });
   // The editor is told of the drawing in the drawing itself, before anything
   // is drawn of it: a button that has just come to its place is never drawn

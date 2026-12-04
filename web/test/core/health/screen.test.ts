@@ -471,12 +471,12 @@ describe("the sessions whose questions hera cannot read", () => {
     const block = section(s, "unread_sessions");
     expect(block.title).toBe("Sessions whose questions hera cannot read");
     expect(block.rows).toEqual([
-      { key: "unread:clio:1f2a3b4c-1793950000", label: "mail-dev", value: "clio \u00B7 its host did not answer \u00B7 since 13:02", note: null },
+      { key: "unread:clio:1f2a3b4c-1793950000", label: "mail-dev", value: "clio \u00B7 its host did not answer: look at its terminal \u00B7 since 13:02", note: null },
       // One the fleet does not list is named by its id; a time of another day carries its day and month, as every time of Health.
-      { key: "unread:hera:9b8a7c6d-1794005000", label: "9b8a7c6d-1794005000", value: "hera \u00B7 hera finds no record of its conversation \u00B7 since 6 Nov 14:02", note: null },
-      { key: "unread:hera:0a1b2c3d-1794000000", label: "ares-pipeline", value: "hera \u00B7 its record could not be read \u00B7 since 14:19", note: null },
+      { key: "unread:hera:9b8a7c6d-1794005000", label: "9b8a7c6d-1794005000", value: "hera \u00B7 hera finds no record of its conversation: look at its terminal \u00B7 since 6 Nov 14:02", note: null },
+      { key: "unread:hera:0a1b2c3d-1794000000", label: "ares-pipeline", value: "hera \u00B7 its record could not be read: look at its terminal \u00B7 since 14:19", note: null },
       // A cause this build does not know reads as unreadable, and a `since` hera does not give is left out.
-      { key: "unread:andoria-08:5e6f7a8b-1794010000", label: "5e6f7a8b-1794010000", value: "andoria-08 \u00B7 its record could not be read", note: null },
+      { key: "unread:andoria-08:5e6f7a8b-1794010000", label: "5e6f7a8b-1794010000", value: "andoria-08 \u00B7 its record could not be read: look at its terminal", note: null },
     ]);
     // With no copy of the fleet on the page, every session is named by its id.
     expect(section(screen(health(UNREAD)), "unread_sessions").rows.map((one) => one.label))
@@ -509,22 +509,25 @@ describe("the sessions whose questions hera cannot read", () => {
     expect(section(shown(health(one)), "unread_sessions").rows).toEqual([
       { key: "unread:hera:0a1b2c3d-1794000000", label: "ares-pipeline", value: "hera \u00B7 its goal draft's dialog could not be read: answer at the terminal \u00B7 since 14:19",
         note: null },
-      { key: "unread:clio:1f2a3b4c-1793950000", label: "mail-dev", value: "clio \u00B7 its record could not be read \u00B7 since 14:19", note: null },
+      { key: "unread:clio:1f2a3b4c-1793950000", label: "mail-dev", value: "clio \u00B7 its record could not be read: look at its terminal \u00B7 since 14:19", note: null },
     ]);
   });
 
   it("sayEachCauseInPlainWords", () => {
     expect([L.unreadCause("no_record"), L.unreadCause("host_unread"), L.unreadCause("unreadable"), L.unreadCause("later"), L.unreadCause("")]).toEqual([
-      "hera finds no record of its conversation", "its host did not answer", "its record could not be read", "its record could not be read", "its record could not be read"]);
+      "hera finds no record of its conversation: look at its terminal", "its host did not answer: look at its terminal", "its record could not be read: look at its terminal", "its record could not be read: look at its terminal", "its record could not be read: look at its terminal"]);
     // A goal draft whose dialog hera cannot read on the session's screen (C8.23): its record WAS read, so the line does not say that it was not, and
     // says where the draft is answered, since no item is made of it.
     expect(L.unreadCause("dialog_unread")).toBe("its goal draft's dialog could not be read: answer at the terminal");
     expect([L.unreadSession("hera", "dialog_unread", "14:02"), L.unreadSession("hera", "dialog_unread", null)])
       .toEqual(["hera \u00B7 its goal draft's dialog could not be read: answer at the terminal \u00B7 since 14:02",
         "hera \u00B7 its goal draft's dialog could not be read: answer at the terminal"]);
+    // Each of the other three says where to look, as this one says where to answer (the lead's word of 2026-12-04): hera cannot say whether such a
+    // session asks anything, and its terminal is the one place that shows it. Until then they said why and nothing more.
+    for (const cause of ["no_record", "host_unread", "unreadable", "a-cause-of-later"]) expect(L.unreadCause(cause), cause).toMatch(/: look at its terminal$/);
     // A cause that only begins or ends so is one this build does not know.
-    expect([L.unreadCause("dialog_unread_2"), L.unreadCause("Dialog_Unread")]).toEqual(["its record could not be read", "its record could not be read"]);
+    expect([L.unreadCause("dialog_unread_2"), L.unreadCause("Dialog_Unread")]).toEqual(["its record could not be read: look at its terminal", "its record could not be read: look at its terminal"]);
     expect([L.unreadSession("clio", "host_unread", "14:02"), L.unreadSession("clio", "host_unread", null)])
-      .toEqual(["clio \u00B7 its host did not answer \u00B7 since 14:02", "clio \u00B7 its host did not answer"]);
+      .toEqual(["clio \u00B7 its host did not answer: look at its terminal \u00B7 since 14:02", "clio \u00B7 its host did not answer: look at its terminal"]);
   });
 });

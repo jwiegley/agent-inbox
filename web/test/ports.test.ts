@@ -13,7 +13,7 @@
 // the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
 import {
-  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, fieldHoldsText, hearWorker, installedWindow, keepRegistration, listOffset, pointerRests, putListAt,
+  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, fieldHoldsText, hearWorker, hasKeys, installedWindow, keepRegistration, listOffset, pointerRests, putListAt,
   registerWorker, watchEveryInput, watchInput,
 } from "../src/ports";
 import { TestClock, settle } from "./support/clock";
@@ -354,6 +354,21 @@ describe("an installed app's window (9.1)", () => {
     for (const other of [false, "yes", 1, null, undefined]) expect(installedWindow(win(false), { standalone: other }), String(other)).toBe(false);
     // A window that answers no media query is a tab.
     expect(installedWindow({}, {})).toBe(false);
+  });
+});
+
+// The lead's word of 2026-12-04: Settings offers the key map and the command palette only where the device has keys to press, and the page says it
+// has none only where the browser says so, never on a guess.
+describe("a device with keys to press", () => {
+  it("hasNoneOnlyWhereTheBrowserSaysThatNothingHoversAndItsPointerIsCoarse", () => {
+    const asked: string[] = [];
+    const win = (matches: boolean): { matchMedia: (query: string) => { matches: boolean } } => ({ matchMedia: (query) => { asked.push(query); return { matches }; } });
+    expect(hasKeys(win(true))).toBe(false);
+    expect(asked).toEqual(["(hover: none) and (pointer: coarse)"]);
+    expect(hasKeys(win(false))).toBe(true);
+    // A window that answers no media query, and one whose query throws, is taken to have them.
+    expect(hasKeys({})).toBe(true);
+    expect(hasKeys({ matchMedia: () => { throw new Error("no media"); } })).toBe(true);
   });
 });
 

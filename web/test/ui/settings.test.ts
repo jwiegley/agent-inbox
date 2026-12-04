@@ -206,6 +206,10 @@ describe("Settings' view (section 8)", () => {
     // Handed no hand, as while no session stands, the view draws neither.
     const bare = viewOf(model()).nodes;
     expect([withId(bare, "open-key-map"), withId(bare, "open-palette")]).toEqual([[], []]);
+    // On a device with no keys to press, a phone's page, the key map is not drawn, which would list keys he has not; the palette is, whose button
+    // is the one way to it there and whose entries a tap takes.
+    const keyless = viewOf(model({ keys: false }), { onSheet: (action, opener) => void opened.push([action, opener]) }).nodes;
+    expect([withId(keyless, "open-key-map"), withId(keyless, "open-palette").length, ids(keyless).slice(-2)]).toEqual([[], 1, ["export-times", "open-palette"]]);
   });
 
   // Reload is drawn only while an update is offered, and takes a press at
@@ -629,8 +633,10 @@ describe("Settings' screen and its push control: their wiring", () => {
 
   it("theScreenIsCoresValueOfTheSettingsAndTheAppsCells", () => {
     expect(screen).toContain("const settings = session === null ? null : signalOf(session.settings).value;");
-    expect(screen).toMatch(/const screen = settingsScreen\(\{\n\s+settings, roster: signalOf\(app\.roster\)\.value, ownDeviceId: device === null \? null : device\.deviceId, persistent: signalOf\(app\.persistent\)\.value,\n\s+health: signalOf\(app\.health\)\.value, installed, nowMs: now\(\), timeZone,\n\s+\}\);/);
+    expect(screen).toMatch(/const screen = settingsScreen\(\{\n\s+settings, roster: signalOf\(app\.roster\)\.value, ownDeviceId: device === null \? null : device\.deviceId, persistent: signalOf\(app\.persistent\)\.value,\n\s+health: signalOf\(app\.health\)\.value, installed, keys, nowMs: now\(\), timeZone,\n\s+\}\);/);
     expect(screen).toContain("const installed = useMemo(() => installedWindow(), []);");
+    // Whether the device has keys to press is the browser's to say, asked once for the window (ports.ts, `hasKeys`).
+    expect(screen).toContain("const keys = useMemo(() => hasKeys(), []);");
     // It asks hera nothing itself, reads no item, and draws no heading of the root's.
     expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\.|RootHeading|document\.title|location\.|history\./);
   });

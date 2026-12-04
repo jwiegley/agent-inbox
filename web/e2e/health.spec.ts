@@ -950,9 +950,9 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
     await syncedAnew();
     await expect(rows).toHaveCount(4, { timeout: LIVE_WAIT_MS });
     await expect(rows.getByTestId("health-label")).toHaveText([prose.id, UNLISTED, LATER, DRAFTING]);
-    await expect(rows.nth(0).getByTestId("health-value")).toHaveText(new RegExp("^" + prose.host + " \u00B7 its host did not answer \u00B7 since [0-9]{1,2}:[0-9]{2}$"));
-    await expect(rows.nth(1).getByTestId("health-value")).toHaveText(/^hera \u00B7 hera finds no record of its conversation \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
-    await expect(rows.nth(2).getByTestId("health-value")).toHaveText("hera \u00B7 its record could not be read");
+    await expect(rows.nth(0).getByTestId("health-value")).toHaveText(new RegExp("^" + prose.host + " \u00B7 its host did not answer: look at its terminal \u00B7 since [0-9]{1,2}:[0-9]{2}$"));
+    await expect(rows.nth(1).getByTestId("health-value")).toHaveText(/^hera \u00B7 hera finds no record of its conversation: look at its terminal \u00B7 since [0-9]{1,2}:[0-9]{2}$/);
+    await expect(rows.nth(2).getByTestId("health-value")).toHaveText("hera \u00B7 its record could not be read: look at its terminal");
     // The draft's line says that it is the dialog that could not be read, never the record, and where the draft is answered; and it is whole on
     // the screen, on as many lines as it needs, cut nowhere.
     const drafting = rows.nth(3).getByTestId("health-value");

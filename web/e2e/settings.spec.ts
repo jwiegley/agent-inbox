@@ -80,9 +80,10 @@ const SETTINGS_TEST_MS = 300_000;
 const HELD_MS = 10_000;
 // The two projects of the strip's test, one engine in each layout: Settings in the detail beside a list, and in the one pane.
 const STRIP_PROJECTS: readonly string[] = ["chromium-desktop", "webkit-phone"];
-// The two controls of Settings whose place the strip's test reads, each by its test id: Key map, of the foot, and
-// the Remove of the first quick reply, which writes at once and has no undo.
-const STOOD: readonly string[] = ["open-key-map", "reply-remove"];
+// The two controls of Settings whose place the strip's test reads, each by its test id: Command palette, of the foot
+// (Key map until 2026-12-04, which a phone's Settings draws no more), and the Remove of the first quick reply, which
+// writes at once and has no undo.
+const STOOD: readonly string[] = ["open-palette", "reply-remove"];
 // How far a control may stand from where it stood and still count as not moved, in CSS pixels.
 const STILL_PX = 0.5;
 // Every control that Settings draws.
