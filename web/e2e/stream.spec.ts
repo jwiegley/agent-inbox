@@ -2872,7 +2872,7 @@ test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile
 // Case 22 of the reviews' list (`menuStands` of src/core/stream/stillness.ts, `drawn` of src/core/stream/over.ts: a
 // row's menu is shut for good once its row is not drawn). dev-menu's question is answered from its row's menu,
 // opened by More, and hera's refusal of that answer is staged by the test, in hera's own form: the row leaves at
-// the press and is back at the refusal, whose line the strip reads. No menu stands on it then, its More says so,
+// the press and is back at the refusal, which the strip says of the answer and its session, with hera's line. No menu stands on it then, its More says so,
 // and nothing took the focus: a menu that had only been hidden while its row was away would stand open again on
 // the row that came back, and put the focus on its first item. Nothing of the answer reached hera, and the menu
 // stands in its pane.
@@ -2901,7 +2901,7 @@ test("aRowRefusedFromItsMenuComesBackWithNoMenuOpenAndTheFocusUnmoved", async ({
     // The answer went, by the screen's path, and was refused; the strip reads hera's line, and the row is back.
     await expect.poll(() => seen.responses("POST", write(id, "answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([UNREACHABLE.status]);
     expect(seen.bodies("POST", write(id, "answer"))).toEqual([expect.objectContaining({ choice: "1", path: "screen" })]);
-    await expect(page.getByTestId("strip-line")).toHaveText(UNREACHABLE.reason);
+    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 dev-menu \u00B7 " + UNREACHABLE.reason);
     await expect(row).toBeVisible();
     // A hand's time, in which a menu that came back with its row would have opened and taken the focus.
     await page.waitForTimeout(HAND_MS);

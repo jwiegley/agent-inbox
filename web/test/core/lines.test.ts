@@ -317,6 +317,11 @@ const constants: [string, string][] = [
   // words are this client's, to be entered in C11.7 with the ruling.
   ["rowGone", "No longer waiting"],
   ["rowChanged", "Changed: see the end"],
+  // John's word of 2026-12-05 (a press either becomes an answer or the page tells him plainly that it did not): why an answer that hera never took
+  // was not sent, and the strip's one control beside the line that says so. The words are this client's.
+  ["neverReachedHera", "it did not reach hera"],
+  ["neverReachedHeraBack", "it did not reach hera: the question is back in the list"],
+  ["openItsItem", "Open"],
 ];
 
 describe("the lines this client composes", () => {
@@ -338,6 +343,11 @@ describe("the lines this client composes", () => {
     expect(L.documentTitle(0)).toBe("Inbox");
     expect(L.documentTitle(9)).toBe("Inbox (9)");
     expect(L.notSentHeraRefused(502)).toBe("Not sent: hera refused (502)");
+    // An answer that did not go, named as the strip named it in its hold, with why; and one whose call got no reply.
+    expect(L.answerNotSent("Birch", "inbox-selftest-live", "Too many requests: wait 1 s.")).toBe("Not sent \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Too many requests: wait 1 s.");
+    expect(L.answerNotSent("1", "ares-pipeline", L.neverReachedHeraBack)).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 it did not reach hera: the question is back in the list");
+    expect(L.answerNotSent("1", "ares-pipeline", L.notSentHeraRefused(404))).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 hera refused (404)");
+    expect(L.answerNoReply("Birch", "inbox-selftest-live")).toBe("No reply from hera \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 it may not have been sent");
     expect(L.itemsCouldNotBeRead(1)).toBe("1 item could not be read");
     expect(L.itemsCouldNotBeRead(3)).toBe("3 items could not be read");
   });

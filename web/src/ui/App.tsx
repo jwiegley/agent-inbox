@@ -102,7 +102,7 @@ import { HealthScreen } from "./health/HealthScreen";
 import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
-import { Strip } from "./item/Strip";
+import { actedOffTheStrip, Strip } from "./item/Strip";
 import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, typedIntoNothing, undoTaker } from "./keys";
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
@@ -522,17 +522,30 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     document.addEventListener("pointerdown", pressed, true);
     return () => document.removeEventListener("pointerdown", pressed, true);
   }, [typing]);
+  // The line that says an answer did not go stands until his next act (the
+  // flow's `acted`; Strip.tsx): a click anywhere but on the strip, heard
+  // before the control it lands on hears it, so that the answer it may give
+  // finds the strip free; and a key, below. A click, and no pointer coming
+  // down: the finger that begins a scroll is no act.
+  useEffect(() => {
+    const clicked = (event: MouseEvent): void => {
+      if (actedOffTheStrip(event.target, null)) session?.flow.acted(now());
+    };
+    document.addEventListener("click", clicked, true);
+    return () => document.removeEventListener("click", clicked, true);
+  }, [session, now]);
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
       if (typedIntoNothing(typing, event, document.activeElement)) {
         event.preventDefault();
         return;
       }
+      if (actedOffTheStrip(event.target, event.key)) session?.flow.acted(now());
       if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
-  }, [route, over, reader, typing]);
+  }, [route, over, reader, typing, session, now]);
   // Where an action takes effect, for a key and for the palette alike
   // (actOn of ui/keys.ts): the page's own six here, the inspector's at its
   // switch, and every other at the screen in front. Settings' two buttons
@@ -605,6 +618,17 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const undo = (): void => {
     const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);
     if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();
+  };
+  // The control beside the strip's line that says an answer did not go: the
+  // item of that answer is opened again, as its row's own control opens it,
+  // and the line goes with the press (the flow's `opened`, which takes none
+  // while the line rests).
+  const openNotSent = (): void => {
+    const itemId = session?.flow.opened(now()) ?? null;
+    if (session === null || itemId === null) return;
+    void session.markOpened(itemId);
+    const tag = session.stored(itemId)?.tag;
+    if (tag !== undefined) push({ name: "item", tag }, { v: 1, item_id: itemId });
   };
   // The stream of the session in force, as it now reads.
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
@@ -836,7 +860,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const failed = framed && step.name === "failed" && <PairFailed line={step.line} />;
   // The undo strip (4.11): on every paired screen from the start, empty
   // while the flow has none, where the frame places it.
-  const strip = framed && <Strip session={session} now={now} onUndo={undo} />;
+  const strip = framed && <Strip session={session} now={now} onUndo={undo} onOpen={openNotSent} />;
   // The link's arrival is told what the paired page shows, before the stream
   // is drawn from it: under 700 its arrival is the item's own screen, and no
   // row's, and a page that shows another item, or none, has left the link.

@@ -564,7 +564,8 @@ describe("HeraAsFixedContractTests.swift", () => {
     expect(await flow.reply(show(held(b, POLL)), "Both.")).toEqual(refusedWith(ON_IPHONE));
     expect([draftOf(b, POLL)?.line, draftOf(b, POLL)?.text]).toEqual([ON_IPHONE, "Both."]);
     const answer = await flow.answer(show(held(b, POLL)), "1", null, "screen");
-    expect([answer, flow.strip.get()?.text]).toEqual([refusedWith(ON_IPHONE), ON_IPHONE]);
+    // The strip had said the answer was on its way: it says that it was not sent, which answer of which session's, and hera's line as it stands.
+    expect([answer, flow.strip.get()?.text]).toEqual([refusedWith(ON_IPHONE), "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 " + ON_IPHONE]);
     expect([sentTo(b.f, "POST", replyOf(POLL)).length, sentTo(b.f, "POST", answerOf(POLL)).length]).toEqual([1, 1]);
   });
 

@@ -14,7 +14,7 @@
 // "\u00B7", the check mark "\u2713".
 import { describe, expect, it } from "vitest";
 import { holdMs } from "../../../src/core/item/hold";
-import { FREE_PLACE, OUTCOME_MS, offersUndoOfHold, stripHeldMs, stripHolds, stripLine, stripPlace, withoutUndo } from "../../../src/core/item/strip";
+import { FREE_PLACE, OUTCOME_MS, offersUndoOfHold, stripHeldMs, stripHolds, stripLine, stripPlace, stripRestMs, stripRests, withoutUndo } from "../../../src/core/item/strip";
 import type { Strip, StripPlace } from "../../../src/core/item/strip";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
@@ -26,6 +26,22 @@ const POLL = "qna:2b3b5c56de32";
 function strip(text: string, undoable: boolean): Strip {
   return { text, undoable, tone: "neutral", target: POLL, untilMs: null, holdId: null };
 }
+
+// The line that says an answer did not go (John's word of 2026-12-05): it comes by itself into the place the Undo stood in, so its control
+// takes no press, and no act of his answers it, for the list's rest time from its coming (J139); and no other strip rests.
+describe("the rest of a line that says an answer did not go", () => {
+  const NOT_SENT: Strip = { text: "Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 Too many requests: wait 1 s.", undoable: false, tone: "danger", target: POLL, untilMs: null,
+    holdId: null, opens: POLL, sinceMs: T0 };
+
+  it("itRestsSixHundredMillisecondsFromItsComingAndNoOtherStripDoes", () => {
+    expect([0, 1, 599, 600, 601, 60_000].map((ms) => [stripRests(NOT_SENT, T0 + ms), stripRestMs(NOT_SENT, T0 + ms)])).toEqual(
+      [[true, 600], [true, 599], [true, 1], [false, 0], [false, 0], [false, 0]]);
+    // A clock that reads before its coming rests nothing, so that no rest outlasts its time.
+    expect([stripRests(NOT_SENT, T0 - 1), stripRestMs(NOT_SENT, T0 - 60_000)]).toEqual([false, 0]);
+    for (const other of [null, strip("Answered 1 \u00B7 ares-pipeline \u00B7 Undo", true), strip("Item changed: look again.", false)])
+      expect([stripRests(other, T0), stripRestMs(other, T0)]).toEqual([false, 0]);
+  });
+});
 
 describe("the hold and the strip", () => {
   // The plan's line, then the Swift's (AnswerFlowTests.swift), whose second argument is whether the hold is doubled.

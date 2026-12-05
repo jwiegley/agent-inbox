@@ -279,6 +279,16 @@ function outcome(w: World, text: string, target: string, tone: StripTone = "neut
   return { text, undoable: false, tone, target, untilMs: w.clock.now() + 2000, holdId: null };
 }
 
+// The strip of a line that says an answer did not go (John's word of 2026-12-05): `text` on `target` in the danger's tone, with the control that opens
+// the item again, come at `w`'s now and for no set time.
+function standing(w: World, text: string, target: string): Strip {
+  return { text, undoable: false, tone: "danger", target, untilMs: null, holdId: null, opens: target, sinceMs: w.clock.now() };
+}
+// What such a line names the answer `key` to `it` by, as the strip named it in its hold: the option's label, and the title.
+const saidOf = (it: Item, key: string): string => L.optionSaid(key, it.options?.find((option) => option.key === key)?.label ?? null);
+const notSentLine = (it: Item, key: string, why: string): string => L.answerNotSent(saidOf(it, key), stripTitle(it), why);
+const noReplyLine = (it: Item, key: string): string => L.answerNoReply(saidOf(it, key), stripTitle(it));
+
 // The Queued strip on `target`, with Undo for 2 s from `w`'s now.
 function queuedStrip(w: World, target: string): Strip {
   return { text: QUEUED, undoable: true, tone: "neutral", target, untilMs: w.clock.now() + 2000, holdId: null };
@@ -432,7 +442,9 @@ describe("the answer flow: the plan's own cases", () => {
     expect(await flow.answer(risky, "1", null, "screen")).toEqual({ type: "uncertain", line: "Uncertain: check the session" });
     expect(await outbox.all()).toEqual([]);
     expect([...flow.marks.get().sending]).toEqual(["qna:9f3c0d1e2a4b"]);                 // hera may hold it: a sync settles it, nothing sends it again
-    expect(flow.strip.get()).toMatchObject({ text: "Uncertain: check the session", tone: "warning", undoable: false });
+    // The strip names the answer and its session, and says what the device knows: no reply, so it may not have been sent.
+    expect(flow.strip.get()).toMatchObject({ text: "No reply from hera \u00B7 " + saidOf(risky.item, "1") + " \u00B7 " + stripTitle(risky.item) + " \u00B7 it may not have been sent",
+      tone: "danger", undoable: false, untilMs: null, opens: "qna:9f3c0d1e2a4b" });
   });
 
   it("undoInsideTheHold", async () => {
@@ -520,7 +532,7 @@ describe("AnswerFlowTests.swift", () => {
     w.f.on("POST", ANSWER, { status: 409, json: { error: { code: "already_answered", reason: "Already answered on Discord: 2.", args: { key: "2" }, retry_after_s: null },
       winner: { by: "discord", device_id: null, via: null, choice: "2", at: "2026-11-07T22:19:58.000Z" } } });
     expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: "Already answered on Discord: 2." });
-    expect(w.flow.strip.get()?.text).toBe("Already answered on Discord: 2.");
+    expect(w.flow.strip.get()).toEqual(standing(w, "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 Already answered on Discord: 2.", POLL));
     expect(sending(w)).toEqual([]);
   });
 });
@@ -635,10 +647,13 @@ describe("AnswerFlowContractTests.swift", () => {
   // A lost answer that may not wait, risky, protected or a Positron item's,
   // may be held on hera all the same, so it is uncertain, never refused and
   // never kept in the outbox. Its item stays `sending`, a second answer is
-  // refused, and the strip says `Uncertain: check the session`, in warning. A
+  // refused, and the strip says so of the answer and its session, `No reply
+  // from hera \u00B7 Yes \u00B7 {title} \u00B7 it may not have been sent`, in the danger's
+  // tone, with the control that opens the item, until his next act (John's
+  // word of 2026-12-05; before, `Uncertain: check the session` for 2 s). A
   // sync settles it: one served at least 60 s after the request that shows
-  // the item without the answer drops it with `Offline: answer it when hera
-  // is reachable.`, an earlier one keeps it; a hold of it, which its item's
+  // the item without the answer drops it, and the strip says that it was
+  // not sent and that the question is back, an earlier one keeps it; a hold of it, which its item's
   // answer names, is taken as its own, with no DELETE, and its receipt
   // settles it; and an Undo John asks for meanwhile waits for that hold,
   // whose DELETE then goes.
@@ -649,7 +664,7 @@ describe("AnswerFlowContractTests.swift", () => {
       w.f.on("DELETE", holdOf(H), cancelled(H, target.id));
       expect(await w.flow.answer(show(target), "1", null, "screen"), target.id).toEqual({ type: "uncertain", line: UNCERTAIN });
       expect([await w.outbox.all(), sending(w), queued(w), posts(w.f).length]).toEqual([[], [target.id], [], 1]);
-      expect(w.flow.strip.get()).toEqual(outcome(w, UNCERTAIN, target.id, "warning"));
+      expect(w.flow.strip.get()).toEqual(standing(w, noReplyLine(target, "1"), target.id));
       return w;
     }
     const f = await lost(sample(YESNO));
@@ -659,7 +674,7 @@ describe("AnswerFlowContractTests.swift", () => {
     expect(sending(f), "a sync 59 s on keeps it").toEqual([YESNO]);
     f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 60));
     expect([sending(f), deletes(f.f), posts(f.f).length]).toEqual([[], [], 1]);
-    expect(f.flow.strip.get()).toEqual(outcome(f, "Offline: answer it when hera is reachable.", YESNO));
+    expect(f.flow.strip.get()).toEqual(standing(f, notSentLine(sample(YESNO), "1", "it did not reach hera: the question is back in the list"), YESNO));
 
     // A Positron item's: the same, and nothing of it is kept.
     await lost(sample(POLL, { positron: true }));
@@ -2086,7 +2101,7 @@ describe("the answer flow: this client's own", () => {
     for (const [label, failure] of failures) {
       const w = await world({ client: { call: () => Promise.reject(failure) } });
       expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), label).toEqual({ type: "refused", line: "Answer at the terminal." });
-      expect(w.flow.strip.get(), label).toEqual(outcome(w, "Answer at the terminal.", POLL));
+      expect(w.flow.strip.get(), label).toEqual(standing(w, notSentLine(sample(POLL), "1", "Answer at the terminal."), POLL));
       expect([sending(w), queued(w), await w.outbox.all()], label).toEqual([[], [], []]);
     }
     // A routine answer whose item's id is out of form: its call is never built.
@@ -2125,7 +2140,7 @@ describe("the answer flow: this client's own", () => {
     risky.f.on("DELETE", holdOf(H), cancelled(H, DIALOG));
     expect(await risky.flow.answer(show(dialog), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
     expect([await risky.outbox.all(), sending(risky), queued(risky)]).toEqual([[], [DIALOG], []]);
-    expect(risky.flow.strip.get()).toEqual(outcome(risky, UNCERTAIN, DIALOG, "warning"));
+    expect(risky.flow.strip.get()).toEqual(standing(risky, noReplyLine(dialog, "1"), DIALOG));
     risky.flow.itemsChanged([withAnswer({ ...dialog, state: "held" }, heldReceipt(POLL_LINE), firstAnswerId(risky.f),
       { hold_id: H, due_at: formatWireTime(risky.clock.now() + 3000) })], null);
     expect(await risky.flow.undo()).toEqual({ type: "undone" });
@@ -2138,7 +2153,8 @@ describe("the answer flow: this client's own", () => {
       const g = await world();
       g.f.on("POST", ANSWER, answer);
       expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen"), line).toEqual({ type: "refused", line });
-      expect([await g.outbox.all(), sending(g), queued(g), g.flow.strip.get()], line).toEqual([[], [], [], outcome(g, line, POLL)]);
+      expect([await g.outbox.all(), sending(g), queued(g), g.flow.strip.get()], line).toEqual([[], [], [], standing(g, notSentLine(sample(POLL), "1", line), POLL)]);
+      expect(g.flow.strip.get()?.text.match(/Not sent/g), "said once").toHaveLength(1);
     }
   });
 
@@ -2779,17 +2795,17 @@ describe("the answer flow: this client's own", () => {
   // its request that shows the item without it (`aLostAnswerThatMayNotWaitIsUncertain`).
   // Where the item then carries another answer, as one John gave in another
   // window of the browser, one of another device's or one given in the pane,
-  // the write goes and takes its line with it: `Offline: answer it when hera
-  // is reachable.` is said only of an item that carries no answer, which
-  // John can answer again.
+  // the write goes and takes its line with it, the one that said hera gave
+  // no reply among them: that it was not sent is said only of an item that
+  // carries no answer, which John can answer again.
   it("aLostAnswerLetGoTakesItsOfflineLineWithIt", async () => {
-    // The risky answer lost, and its `Uncertain` line over, 2 s on.
+    // The risky answer lost: its line, that hera gave no reply, stands 2 s on, as it stands until his next act.
     async function lost(): Promise<World> {
       const w = await world();
       w.f.on("POST", answerOf(YESNO), { fail: true });
       expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
       await w.clock.advance(2000); w.flow.tick(w.clock.now());
-      expect([sending(w), w.flow.strip.get()]).toEqual([[YESNO], null]);
+      expect([sending(w), w.flow.strip.get()?.text]).toEqual([[YESNO], noReplyLine(sample(YESNO), "1")]);
       return w;
     }
     // hera's `server_time` `seconds` after the request began, at T0.
@@ -2813,7 +2829,7 @@ describe("the answer flow: this client's own", () => {
     // The item with no answer at all: it is John's to answer again, and the line says so.
     const open = await lost();
     open.flow.itemsChanged([sample(YESNO)], served(60));
-    expect([sending(open), open.flow.strip.get()]).toEqual([[], outcome(open, "Offline: answer it when hera is reachable.", YESNO)]);
+    expect([sending(open), open.flow.strip.get()]).toEqual([[], standing(open, notSentLine(sample(YESNO), "1", "it did not reach hera: the question is back in the list"), YESNO)]);
   });
 });
 
@@ -3090,7 +3106,7 @@ describe("a hold on a device whose clock is off hera's", () => {
         expect(sending(w), aheadMs + ": a sync that hera served " + seconds + " s on keeps it").toEqual([YESNO]);
       }
       w.flow.itemsChanged([sample(YESNO)], herasTime(60));
-      expect([sending(w), w.flow.strip.get()?.text], String(aheadMs)).toEqual([[], L.riskyOutbox]);
+      expect([sending(w), w.flow.strip.get()?.text], String(aheadMs)).toEqual([[], notSentLine(sample(YESNO), "1", L.neverReachedHeraBack)]);
     }
     // As it was, with no measure: 50 s behind, a sync that hera served 10 s on lets the answer go.
     const before = await world({}, T0 - 50_000);
@@ -3119,7 +3135,7 @@ describe("a hold on a device whose clock is off hera's", () => {
       w.flow.streamHeard([sample(POLL)], began + 120_000);
       expect(sending(w), aheadMs + ": a feed without the item keeps it").toEqual([YESNO]);
       w.flow.streamHeard([sample(YESNO)], began + 65_000);
-      expect([sending(w), w.flow.strip.get()?.text, w.flow.strip.get()?.undoable], String(aheadMs)).toEqual([[], L.riskyOutbox, false]);
+      expect([sending(w), w.flow.strip.get()?.text, w.flow.strip.get()?.undoable], String(aheadMs)).toEqual([[], notSentLine(sample(YESNO), "1", L.neverReachedHeraBack), false]);
       // And it is his to answer again: the next press is a write of its own.
       w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
       expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen"), String(aheadMs)).toEqual({ type: "held", holdId: H });
@@ -3169,5 +3185,135 @@ describe("a hold on a device whose clock is off hera's", () => {
     w.f.on("POST", ANSWER, accepted(H));
     await w.flow.answer(show(sample(POLL)), "1", null, "screen");
     expect(w.flow.strip.get()?.untilMs).toBe(T0 + 3000);
+  });
+});
+
+// John, 2026-12-05: "For `omlx-titan`, in agent-inbox I selected 'Confirm goal', but this selection never actually happened in the session." The
+// strip said `Answered`, the screen went on to the next item, and what came then was a line of no item for 2 s. An answer that did not go is said
+// of the answer and its session, in the danger's tone, with the one control that opens the item again, and stands until his next act.
+describe("the line that says an answer did not go", () => {
+  const REFUSED = "Too many requests: wait 1 s.";
+  const LINE = "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 " + REFUSED;
+  // A world whose answer of option 1 to the poll hera has refused at the door, the line standing.
+  async function refusedAtTheDoor(): Promise<World> {
+    const w = await world();
+    w.f.on("POST", ANSWER, refuses(429, "rate_limited", REFUSED));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: REFUSED });
+    expect([w.flow.strip.get(), sending(w)]).toEqual([standing(w, LINE, POLL), []]);
+    return w;
+  }
+
+  it("itStandsUntilHisNextActAndNoActInsideItsRestEndsIt", async () => {
+    const w = await refusedAtTheDoor();
+    const came = w.clock.now();
+    // No time ends it: ticks through five minutes leave it as it came.
+    for (const ms of [2_000, 8_000, 290_000]) {
+      await w.clock.advance(ms); w.flow.tick(w.clock.now());
+      expect(w.flow.strip.get()).toEqual({ ...standing(w, LINE, POLL), sinceMs: came });
+    }
+    w.flow.acted(w.clock.now());
+    expect(w.flow.strip.get(), "his act ends it").toBeNull();
+
+    // An act within the rest time of its coming was aimed before he could have read it: the line stands, and its control takes no press.
+    const r = await refusedAtTheDoor();
+    await r.clock.advance(599);
+    r.flow.acted(r.clock.now());
+    expect([r.flow.opened(r.clock.now()), r.flow.strip.get()?.text]).toEqual([null, LINE]);
+    await r.clock.advance(1);
+    // The control's press: the item to open, and the line gone with it.
+    expect([r.flow.opened(r.clock.now()), r.flow.strip.get()]).toEqual([POLL, null]);
+    // Nothing else is a line his act ends, or that the control opens from: an Undo's strip, and an outcome.
+    const h = await world();
+    h.f.on("POST", ANSWER, accepted(H));
+    await h.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await h.clock.advance(1_000);
+    h.flow.acted(h.clock.now());
+    expect([h.flow.opened(h.clock.now()), h.flow.strip.get()?.undoable]).toEqual([null, true]);
+  });
+
+  // Another write's Undo is never taken from the strip: the line waits, and has the strip once nothing stands in it. And a line that comes
+  // while it stands, an outcome of another write, has the strip for its own time, after which the line is back: nothing ends it but his act.
+  it("itWaitsForAnotherWritesUndoAndComesBackAfterALineThatTookItsPlace", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, refuses(429, "rate_limited", REFUSED));
+    w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    // He has gone on and answered the next item: its Undo has the strip when the first one's refusal comes.
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    posted.open();
+    expect(await answering).toEqual({ type: "refused", line: REFUSED });
+    expect([w.flow.strip.get()?.undoable, w.flow.strip.get()?.target], "the newer write keeps its Undo").toEqual([true, YESNO]);
+    // That hold applied and its receipt come: the outcome's 2 s, and then the line.
+    w.flow.holdsChanged([hold(w, H, YESNO, "applied")], null);
+    w.flow.itemsChanged([settled(YESNO, String(bodyOf(w.f, posts(w.f)[1] ?? -1).answer_id), "recorded", RECORDED)], null);
+    expect(w.flow.strip.get()?.text).toBe(RECORDED);
+    await w.clock.advance(2_000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toEqual(standing(w, LINE, POLL));
+
+    // A line of another's that comes while it stands takes the strip for its time, and the line is back after it, resting anew.
+    const k = await refusedAtTheDoor();
+    await k.clock.advance(5_000);
+    k.f.on("POST", "/v1/items/" + YESNO + "/read", refuses(409, "item_changed", "Item changed: look again."));
+    await k.flow.write({ type: "read" }, show(sample(YESNO)));
+    expect(k.flow.strip.get()).toEqual(outcome(k, "Item changed: look again.", YESNO));
+    await k.clock.advance(2_000); k.flow.tick(k.clock.now());
+    expect(k.flow.strip.get()).toEqual(standing(k, LINE, POLL));
+  });
+
+  // He answers the item again: the line has had its answer, and the new write's Undo has the strip with nothing owed after it.
+  it("hisNextAnswerToTheItemTakesItsPlaceForGood", async () => {
+    const w = await refusedAtTheDoor();
+    await w.clock.advance(100);
+    w.f.on("POST", ANSWER, accepted(H));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()?.undoable).toBe(true);
+    w.flow.holdsChanged([hold(w, H, POLL, "cancelled")], null);
+    await w.clock.advance(60_000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get(), "the line does not come back").toBeNull();
+  });
+
+  // A call with no reply: the device cannot tell, and says so of the answer. hera's own word then takes that line's place: that the answer
+  // did not reach her and the question is back, a minute on; or nothing, where she has the answer after all, whose receipt is the strip's.
+  it("theLineOfACallWithNoReplyGivesWayToHerasOwnWord", async () => {
+    const w = await world();
+    const began = w.clock.now();
+    w.f.on("POST", answerOf(YESNO), { fail: true });
+    await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    expect(w.flow.strip.get()).toEqual(standing(w, "No reply from hera \u00B7 Yes \u00B7 " + stripTitle(sample(YESNO)) + " \u00B7 it may not have been sent", YESNO));
+    await w.clock.advance(70_000);
+    w.flow.streamHeard([sample(YESNO)], began + 70_000);
+    expect([sending(w), w.flow.strip.get()]).toEqual([[], standing(w, notSentLine(sample(YESNO), "1", "it did not reach hera: the question is back in the list"), YESNO)]);
+    // And where its question has left the stream meanwhile, the line does not say that it is back.
+    const gone = await world();
+    gone.f.on("POST", answerOf(YESNO), { fail: true });
+    await gone.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    gone.flow.streamHeard([sample(YESNO, { stream: null })], gone.clock.now() + 70_000);
+    expect(gone.flow.strip.get()?.text).toBe(notSentLine(sample(YESNO), "1", "it did not reach hera"));
+
+    // hera has it: the line that said it may not have been sent goes, at the frame that brings the answer.
+    const h = await world();
+    h.f.on("POST", answerOf(YESNO), { fail: true });
+    await h.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    h.flow.itemsChanged([heldAnswer(h, YESNO, firstAnswerId(h.f), H)], null);
+    expect([sending(h), h.flow.strip.get()?.opens]).toEqual([[YESNO], undefined]);
+  });
+
+  // A Positron item's: the line names its option's label and its session's title while the device holds them, and neither once Positron text
+  // is purged, standing or waiting for the strip (C1.6).
+  it("aPositronItemsLineNamesNeitherItsLabelNorItsTitleOnceItsTextIsPurged", async () => {
+    const positron = sample(POLL, { positron: true });
+    const withheldLine = L.answerNotSent("1", "Positron item", REFUSED);
+    const w = await world();
+    w.f.on("POST", ANSWER, refuses(429, "rate_limited", REFUSED));
+    await w.flow.answer(show(positron), "1", null, "screen");
+    expect(w.flow.strip.get()?.text).toBe(LINE);
+    w.flow.withholdPositronTitles();
+    expect([w.flow.strip.get()?.text, w.flow.strip.get()?.opens]).toEqual([withheldLine, POLL]);
+    // Displaced after the purge, it comes back withheld still.
+    w.f.on("POST", "/v1/items/" + YESNO + "/read", refuses(409, "item_changed", "Item changed: look again."));
+    await w.flow.write({ type: "read" }, show(sample(YESNO)));
+    await w.clock.advance(2_000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()?.text).toBe(withheldLine);
   });
 });

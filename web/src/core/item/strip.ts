@@ -1,13 +1,17 @@
 // The strip: the line at the top of the screen about John's latest write
 // (S6.5, S6.6, C11.2), `Answered 1 \u00B7 ares-pipeline \u00B7 Undo` while the write is
-// held, then its outcome, or why it was refused. Strip.swift, carried.
+// held, then its outcome, or why it was refused; and, of an answer that did
+// not go after the screen had gone on from its item, a line that says so
+// and stands until his next act (`opens`). Strip.swift, carried.
 import { undo } from "../lines";
 import { SETTLE_MS } from "../settle";
+import { REST_MS } from "../stream/stillness";
 
 // How the strip reads: `success` beside a confirmed receipt's check mark,
-// `warning` for an answer whose effect John must check, `neutral` for
-// everything else (S6.5).
-export type StripTone = "neutral" | "success" | "warning";
+// `warning` for an answer whose effect John must check, `danger` for an
+// answer that did not go (`opens`, below), `neutral` for everything else
+// (S6.5).
+export type StripTone = "neutral" | "success" | "warning" | "danger";
 
 export interface Strip {
   // The line, shown as it stands: the page's own (lines.ts) until hera's
@@ -28,6 +32,31 @@ export interface Strip {
   // in that hold (offersUndoOfHold). Null until hera has said, and for a
   // queued answer and an outcome.
   holdId: string | null;
+  // Only on the line that says an answer did not go (John's word of
+  // 2026-12-05, on a Confirm that never reached its session: a press either
+  // becomes an answer or the page tells him plainly that it did not): the
+  // item of that answer, which the strip's one control opens again, where
+  // its Undo stood a moment before. Such a line has no time: it stands until
+  // his next act (`stripRests`, and the flow's `acted`).
+  opens?: string;
+  // And when that line came into the strip, by the page's clock.
+  sinceMs?: number;
+}
+
+// Whether the line that says an answer did not go, `strip`, still rests at
+// `nowMs`: it came less than REST_MS ago, the list's time for what comes by
+// no press of his (J139). Its control takes no press meanwhile, having come
+// by itself into the place the Undo stood in; and an act of his meanwhile
+// was aimed before he could have read the line, and is no answer to it. A
+// clock that reads before its coming rests nothing, so that the rest never
+// outlasts its time. False for any other strip.
+export function stripRests(strip: Strip | null, nowMs: number): boolean {
+  return strip !== null && strip.opens !== undefined && strip.sinceMs !== undefined && nowMs >= strip.sinceMs && nowMs - strip.sinceMs < REST_MS;
+}
+
+// How long from `nowMs` until that rest is over; 0 where nothing rests.
+export function stripRestMs(strip: Strip | null, nowMs: number): number {
+  return strip !== null && strip.sinceMs !== undefined && stripRests(strip, nowMs) ? strip.sinceMs + REST_MS - nowMs : 0;
 }
 
 // How long the strip shows an outcome or a refusal before it goes.

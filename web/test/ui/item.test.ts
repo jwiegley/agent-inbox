@@ -45,7 +45,7 @@ import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
-import { holdBar, StripRegion } from "../../src/ui/item/Strip";
+import { actedOffTheStrip, holdBar, StripRegion } from "../../src/ui/item/Strip";
 import { itemKey, keyDown, pressOf, takerOf } from "../../src/ui/keys";
 import { SheetShell } from "../../src/ui/look/SheetShell";
 import { tapEnds, tapTaken } from "../../src/ui/look/tapEnds";
@@ -1616,13 +1616,56 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
       }
   });
 
+  // The line that says an answer did not go (John's word of 2026-12-05): the danger's tone, the line, and the one control that opens the
+  // answer's item, in the Undo's place and so with no room kept for an Undo beside it. While the line rests the control takes no press and is
+  // drawn as ready, as a row's is in its settle time (J139: nothing dims); after, its press hands the item on.
+  it("anAnswerThatDidNotGoIsItsLineInTheDangersToneAndTheOneControlThatOpensItsItem", () => {
+    const NOT_SENT: Strip = { text: "Not sent \u00B7 Confirm \u00B7 dev-goal \u00B7 Too many requests: wait 1 s.", undoable: false, tone: "danger", target: "itm_01", untilMs: null,
+      holdId: null, opens: "itm_01", sinceMs: T0 };
+    const opened: string[] = [];
+    const region = (rests: boolean, kept: boolean): El => (expand(StripRegion({ strip: NOT_SENT, bar: null, onUndo: () => undefined, onOpen: (id) => opened.push(id), rests, kept })) as [El])[0];
+    for (const kept of [true, false]) {
+      const stands = region(false, kept);
+      expect([stands.props["data-tone"], stands.props["data-undoable"], stands.props["data-kept"]]).toEqual(["danger", undefined, undefined]);
+      expect((stands.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-testid"]])).toEqual([["p", "strip-line", "strip-line"], ["button", "btn", "strip-open"]]);
+      const [line, open] = stands.children as [El, El];
+      expect([textOf(line), textOf(open), open.props.disabled, open.props["data-settling"]]).toEqual([NOT_SENT.text, "Open", undefined, undefined]);
+      press(open);
+    }
+    expect(opened).toEqual(["itm_01", "itm_01"]);
+    const resting = region(true, true).children[1] as El;
+    expect([resting.props.disabled, resting.props["aria-busy"], resting.props["data-settling"], resting.props["data-writing"]]).toEqual([true, "true", "true", undefined]);
+    // The screen hands the region the flow's word on the rest, and draws again when it is over; the root opens the item and hears his acts.
+    const screen = readText("src/ui/item/Strip.tsx");
+    expect(screen).toContain("onOpen={onOpen} rests={stripRests(strip, read)}");
+    expect(screen).toContain("const restMs = stripRestMs(strip, read);");
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const itemId = session?.flow.opened(now()) ?? null;");
+    expect(shell).toContain("if (actedOffTheStrip(event.target, null)) session?.flow.acted(now());");
+    expect(shell).toContain('document.addEventListener("click", clicked, true);');
+    // The sheet: the bar and the line in the danger's colour.
+    const sheet = readText("src/styles/base.css");
+    expect([decl(sheet, '.strip[data-tone="danger"]', "border-inline-start-color"), decl(sheet, '.strip[data-tone="danger"] .strip-line', "color")]).toEqual(["var(--danger)", "var(--danger)"]);
+  });
+
+  // His act that ends such a line is a click or a key anywhere but on the strip; Tab and the modifiers are no act, by which he reaches the control.
+  it("anActOffTheStripIsAClickOrAKeyThatIsNotOnItAndNoKeyThatOnlyMovesTheFocus", () => {
+    const inStrip = { closest: (selector: string): unknown => (selector === ".strip" ? {} : null) } as unknown as EventTarget;
+    const elsewhere = { closest: (): unknown => null } as unknown as EventTarget;
+    const noElement = {} as unknown as EventTarget;
+    expect([actedOffTheStrip(elsewhere, null), actedOffTheStrip(noElement, null), actedOffTheStrip(null, null), actedOffTheStrip(inStrip, null)]).toEqual([true, true, true, false]);
+    expect(["1", "Enter", "Escape", "j", " "].map((key) => actedOffTheStrip(elsewhere, key))).toEqual([true, true, true, true, true]);
+    expect(["Tab", "Shift", "Control", "Alt", "Meta"].map((key) => actedOffTheStrip(elsewhere, key))).toEqual([false, false, false, false, false]);
+    expect(actedOffTheStrip(inStrip, "Enter"), "Return on the strip's own control is that control's press").toBe(false);
+  });
+
   // How the root and the item's screen are joined to the strip, the keys, the cover and the size of type, read from their text: each line hands a
   // press, a key or a drawing to a piece that a case of its own runs, named beside it.
   it("theRootDrawsTheStripAndHandsTheItemsScreenItsKeysAndTheSizeOfType", () => {
     const shell = readText("src/ui/App.tsx");
     // One strip, on every paired screen, whose Undo is the undo of the item's screen where one stands and else of the screen in front (undoTaker, held by keys.test.ts), and the flow's own where no screen takes it.
     expect(shell.match(/<Strip /g)).toHaveLength(1);
-    expect(shell).toContain("const strip = framed && <Strip session={session} now={now} onUndo={undo} />;");
+    expect(shell).toContain("const strip = framed && <Strip session={session} now={now} onUndo={undo} onOpen={openNotSent} />;");
     expect(shell).toContain("const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);");
     expect(shell).toContain('if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();');
     // The item's screen takes the keys of its route, unless a sheet or a menu of the list beside it is open and none of its own is: which screen is in front is plain code (frontOf, held by keys.test.ts).

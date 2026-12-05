@@ -675,7 +675,10 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
     await settle();
     // He is on the item that followed, and stays there: the refusal is the strip's to say, and the item is a row of the list again.
-    expect([m.view.get().id, session.flow.strip.get()?.text, session.stream.orderedIds]).toEqual([PERMISSION, "Item changed: look again.", [POLL, PERMISSION, NOTICE]]);
+    const strip = session.flow.strip.get();
+    expect([m.view.get().id, strip?.text, session.stream.orderedIds]).toEqual([PERMISSION, "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 Item changed: look again.", [POLL, PERMISSION, NOTICE]]);
+    // And it names the item he went on from, with the control that opens it again, for no set time: he reads another item by now.
+    expect([strip?.tone, strip?.opens, strip?.untilMs, strip?.undoable]).toEqual(["danger", POLL, null, false]);
     await clock.advance(10 * SETTLE_MS);
     expect(m.view.get().id).toBe(PERMISSION);
     // His own way back to it: the whole read goes again, and the item shows the question he read under the bar that says it changed.

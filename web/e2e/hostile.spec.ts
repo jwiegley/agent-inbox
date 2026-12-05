@@ -27,6 +27,7 @@
 // test asks for its questions first, and answers none of them. The
 // dashboard's two tests set nothing, type nothing and open no chat.
 import type { Page } from "@playwright/test";
+import { optionSaid } from "../src/core/lines";
 import { PANE_DRAW_COLUMNS, PANE_DRAW_LINES } from "../src/core/side/pane";
 import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, HEX64, objectOf, withItem } from "./support/digest";
@@ -256,7 +257,10 @@ test("hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText", async ({ page, pr
   expect(shown).toMatch(HEX64);
   expect(seen.bodies("POST", answers).map((body) => member(body, "display_digest"))).toEqual([shown]);
   expect(itemWrites(seen)).toEqual([answers]);
-  await expect(page.getByTestId("strip-line")).toHaveText("Item changed: look again.");
+  // The strip says that it was not sent, naming the option by its label as the strip cuts it and the session by its title, both the hostile text,
+  // drawn as characters there too (John's word of 2026-12-05), with hera's line.
+  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 " + optionSaid("1", HOSTILE) + " \u00B7 " + HOSTILE + " \u00B7 Item changed: look again.");
+  expect(await ran(page)).toEqual({ pwned: undefined, made: 0 });
   expect(paneText("dev-menu"), "nothing of the refused answer reached the pane, whose menu stands").toContain(MENU_OPEN);
   // hera's 409 is the test's own doing.
   await expect.poll(() => guard.console, "the browser's line for hera's 409").toContain(CONFLICT_LINE);

@@ -38,6 +38,15 @@
 // where it came down on the Undo, the region's one button, and nothing's
 // otherwise; it is never a row's.
 //
+// And the line that says an answer did not go (core/item/strip.ts, `opens`;
+// John's word of 2026-12-05): in the danger's tone, with one control where
+// the Undo stood a moment before, which opens that answer's item again. The
+// control takes no press while the line rests, having come by itself, and
+// is drawn as ready meanwhile, as a row's is in its settle time. The line
+// has no time: it stands until his next act, a click or a key that is not on
+// the strip (`actedOffTheStrip`, which the page's root asks of each), or the
+// control's own press.
+//
 // The frame places it (Frame.tsx; J95): in the foot band, after the notice,
 // at the foot of the one pane under 700 CSS pixels and of the detail from
 // there. The band's room is there always, so none of the strip's steps
@@ -47,7 +56,7 @@ import type { VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import { holdMs } from "../../core/item/hold";
-import { FREE_PLACE, stripHeldMs, stripHolds, stripLine, stripPlace } from "../../core/item/strip";
+import { FREE_PLACE, stripHeldMs, stripHolds, stripLine, stripPlace, stripRestMs, stripRests } from "../../core/item/strip";
 import type { Strip as StripValue } from "../../core/item/strip";
 import * as L from "../../core/lines";
 import { focusAtShut } from "../../core/stream/over";
@@ -90,6 +99,10 @@ export interface StripRegionProps {
   holding?: boolean;
   // Whether the strip's line followed its Undo with no break (core's `StripPlace.followed`): it is drawn where it stood beside the Undo, in the box the strip had with it.
   kept?: boolean;
+  // The press of the control beside a line that says an answer did not go, with the item it opens.
+  onOpen?: (itemId: string) => void;
+  // Whether that line still rests (core's `stripRests`): its control takes no press, and is drawn as ready.
+  rests?: boolean;
 }
 
 // The region, and in it the strip as it stands. It is a function of its
@@ -103,13 +116,16 @@ export interface StripRegionProps {
 // gives it the strip's box at its tallest, and in the Undo's place stands
 // its room, as tall as the button and as wide as nothing. So the words do
 // not move as the Undo and the bar go (John's word of 2026-12-02).
-export function StripRegion({ strip, bar, onUndo, holding, kept }: StripRegionProps): VNode {
-  const follows = kept === true && strip !== null && !strip.undoable;
+export function StripRegion({ strip, bar, onUndo, holding, kept, onOpen, rests }: StripRegionProps): VNode {
+  const opens = strip?.opens;
+  // The control stands where the Undo stood: with it there, the Undo's room is the control's own.
+  const follows = kept === true && strip !== null && !strip.undoable && opens === undefined;
   return (
     <div class="strip" role="status" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
       data-holding={holding === true ? "true" : undefined} data-kept={follows ? "true" : undefined} onTouchEnd={tapTaken}>
       {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
       {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}
+      {opens !== undefined && <Button testid="strip-open" busy={rests === true && "settling"} onClick={() => onOpen?.(opens)}>{L.openItsItem}</Button>}
       {follows && <span class="strip-undo-place" aria-hidden="true" />}
       {bar !== null && <progress value={bar.left} max={bar.whole} />}
     </div>
@@ -123,6 +139,20 @@ export interface StripProps {
   now: () => number;
   // The Undo button's press: the undo of the screen in front.
   onUndo: () => void;
+  // The press of the control beside a line that says an answer did not go: the page opens the item.
+  onOpen: (itemId: string) => void;
+}
+
+// Whether a click or a key whose target is `target` is an act of John's off
+// the strip, which ends the line that says an answer did not go (the flow's
+// `acted`): anything but what is in the strip's own region, whose control
+// has its own press. A key that only moves the focus or holds a chord, Tab
+// and the four modifiers, is no act: he may be on his way to the control.
+export function actedOffTheStrip(target: EventTarget | null, key: string | null): boolean {
+  if (key !== null && ["Tab", "Shift", "Control", "Alt", "Meta"].includes(key)) return false;
+  // An element says what it stands in; a target that is none, the document or a window, stands in nothing.
+  const closest: unknown = target === null ? undefined : Reflect.get(target, "closest");
+  return !(typeof closest === "function" && closest.call(target, ".strip") !== null);
 }
 
 // The strip of the session's flow, with the one thing the region does not
@@ -133,7 +163,7 @@ export interface StripProps {
 // Undo went: it is held from the very drawing at which the Undo goes, so
 // that no frame shows the place free in between, and is drawn again once
 // the settle time has passed.
-export function Strip({ session, now, onUndo }: StripProps): VNode {
+export function Strip({ session, now, onUndo, onOpen }: StripProps): VNode {
   const strip = session === null ? null : signalOf(session.flow.strip).value;
   const settings = session === null ? null : signalOf(session.settings).value;
   const whole = settings === null ? 0 : holdMs(settings.hold_seconds, settings.double_hold);
@@ -151,8 +181,11 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   const read = now();
   place.current = stripPlace(place.current, strip, read);
   const heldMs = stripHeldMs(place.current, read);
-  // It is drawn again once the place's settle time has passed: each drawing sets the timer anew (the look's one hook).
-  useSettled(() => (heldMs > 0 ? heldMs : null));
+  const restMs = stripRestMs(strip, read);
+  // It is drawn again once the place's settle time has passed, and once a line that says an answer did not go has had its rest: each drawing sets
+  // the timer anew, for the nearer of the two (the look's one hook).
+  const waitMs = heldMs > 0 && restMs > 0 ? Math.min(heldMs, restMs) : Math.max(heldMs, restMs);
+  useSettled(() => (waitMs > 0 ? waitMs : null));
   // An Undo that goes while it has the focus leaves the focus on nothing:
   // it is handed to the question on screen, or to the selected row
   // (focusHome.ts; the polish wave's audit 1, row 15). Whether the Undo has
@@ -164,5 +197,6 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   useLayoutEffect(() => {
     if (undoHandsTheFocusOn({ hadFocus: undoFocused, offered, focusNowhere: focusAtShut(document.activeElement, document.body) === "nowhere" })) focusHome(document)?.focus({ preventScroll: true });
   });
-  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} kept={place.current.followed} />;
+  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} onOpen={onOpen} rests={stripRests(strip, read)}
+    holding={stripHolds(place.current, read)} kept={place.current.followed} />;
 }

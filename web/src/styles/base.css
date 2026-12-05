@@ -1760,6 +1760,17 @@ time {
   border-inline-start-color: var(--attention);
 }
 
+/* An answer that did not go (Strip.tsx; core/item/strip.ts, `opens`): the
+   bar and the line in the danger's colour, and the one control that opens
+   the answer's item where the Undo stood. */
+.strip[data-tone="danger"] {
+  border-inline-start-color: var(--danger);
+}
+
+.strip[data-tone="danger"] .strip-line {
+  color: var(--danger);
+}
+
 /* The foot band (J95, the owner's ruling of 2026-12-01: "show it at the
    bottom so that the text on the screen does not hop up and down when it
    reveals and then removes the notice"): the one place where a line that

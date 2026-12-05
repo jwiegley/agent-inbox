@@ -1007,7 +1007,8 @@ test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async 
 
     // hera's refusal, late: the strip says it, and the screen is where he is, under the sheet he opened.
     letGo();
-    await expect(page.getByTestId("strip-line")).toHaveText(CHANGED_LINE, { timeout: WRITE_WAIT_MS });
+    // It says that the answer was not sent, which answer of which session's, and hera's line as it stands (John's word of 2026-12-05).
+    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 dev-menu \u00B7 " + CHANGED_LINE, { timeout: WRITE_WAIT_MS });
     await page.waitForTimeout(HAND_MS);
     await expect(item, "the refusal brought the screen back to nothing").toHaveAttribute("data-item", second);
     await expect(sheet, "the sheet he opened stands").toHaveAttribute("data-sheet", /^(?:reply|condition)$/);

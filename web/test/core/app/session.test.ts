@@ -736,7 +736,8 @@ describe("one session for a pairing: the plan's own cases", () => {
     b.session.connectionChanged("live", { ...CONNECTION, lastHeardMs: began + 65_000 });
     b.session.tick(b.clock.now());
     await settle();
-    expect([sending(b), b.session.stream.orderedIds.includes(POLL), b.session.flow.strip.get()?.text]).toEqual([[], true, "Offline: answer it when hera is reachable."]);
+    expect([sending(b), b.session.stream.orderedIds.includes(POLL), b.session.flow.strip.get()?.text])
+      .toEqual([[], true, "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 it did not reach hera: the question is back in the list"]);
   });
 
   // The rows' Positron text is fetched only while hera is heard and the page is visible, and never kept across a purge.

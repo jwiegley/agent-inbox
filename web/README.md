@@ -5262,8 +5262,10 @@ actually happened in the session"). A call that is reset, or that a proxy
 answers for hera, tells the device nothing: hera may hold the answer or may
 never have had the request. An answer that may wait in the outbox goes
 there; a risky or protected one, and a Positron item's, is `uncertain`: the
-strip says `Uncertain: check the session`, and its item stays `sending`, out
-of the list, until its item says what became of it. hera can still take the
+strip says that hera gave no reply and that the answer may not have been
+sent (below; it said `Uncertain: check the session`, of no item, and sent
+him to a terminal for an answer hera never had), and its item stays
+`sending`, out of the list, until its item says what became of it. hera can still take the
 request for a minute, while its signature is fresh (C4.3). After that
 minute a sync's page that shows the item without the answer says she never
 took it, and the write is let go (`learn` of `src/core/item/answerFlow.ts`).
@@ -5277,8 +5279,8 @@ engine is live): hera sends an item's frame as she takes its answer, in
 order, so a stream heard a minute after the request began and
 `HEARD_MARGIN_MS`, 5 s, more, by the device's clock alone, that has brought
 the item no answer of that id says she never took it. The row is back,
-within the stream's keep-alive of 15 s after that, and the answer is his to
-give again; nothing is sent again by itself. Held by
+within the stream's keep-alive of 15 s after that, where it stood, and the
+answer is his to give again; nothing is sent again by itself. Held by
 `aLiveStreamsSilenceLetsALostAnswerGoAMinuteAndTheMarginAfterItsRequest`
 and
 `aLiveStreamsSilenceLeavesAnAnswerItsItemCarriesAndLetsAWaitingUndoGoWithNothingSaid`
@@ -5287,6 +5289,58 @@ of `test/core/item/answerFlow.test.ts`,
 `test/core/app/session.test.ts`, and in a browser by
 `aConfirmWhoseCallGotNoReplyIsHisToGiveAgainOnAPageThatStaysLive` of
 `e2e/goal-draft.spec.ts`.
+
+**An answer that did not go is said plainly, until his next act** (the same
+word of his; the lead's ruling of that day: a press either becomes an answer
+or the page tells him plainly that it did not). At his press the strip says
+`Answered` and the screen goes on to the next item (J104). What came when
+the answer then did not go was hera's reason alone, or C11.2's uncertain
+line, of no item, in the neutral tone, for 2 s under an item it was not of:
+all that a taken answer shows, and a line he did not read. Now the strip
+says, of the answer by its option's label and of its session by its title,
+as it named them in the hold (`answerNotSent`, `answerNoReply` of
+`src/core/lines.ts`):
+
+- `Not sent \u00B7 {label} \u00B7 {title} \u00B7 {hera's reason as it stands}` where hera
+  refused it, at her door (a rate, a signature) or in her handler (the item
+  changed, was answered elsewhere), and where the device never sent it;
+- `No reply from hera \u00B7 {label} \u00B7 {title} \u00B7 it may not have been sent`
+  where its call got no reply and the device cannot tell;
+- `Not sent \u00B7 {label} \u00B7 {title} \u00B7 it did not reach hera: the question is
+  back in the list` once hera, heard a minute on, never took it (above), in
+  place of `Offline: answer it when hera is reachable.` on a page that is
+  live.
+
+Each is in the danger's tone (`.strip[data-tone="danger"]`), with one
+control in the Undo's place, `Open` (`strip-open`), which opens that item
+again; and each has no time (`Strip.opens`, `untilMs` null): it stands until
+his next act, a click or a key anywhere but on the strip (`actedOffTheStrip`
+of `src/ui/item/Strip.tsx`, asked by the root's listeners; Tab and the
+modifiers are no act, a finger that begins a scroll makes no click), or the
+control's own press (`AnswerFlow.acted`, `opened`). For REST_MS, 600 ms, from
+its coming the line rests (`stripRests`): the control takes no press, drawn
+as ready, and an act of his does not end the line, having been aimed before
+he could read it. Nothing else ends it. A write's Undo is never taken from
+the strip, so the line waits while another write's Undo stands; a line that
+comes while it stands, another answer's receipt, has the strip for its own
+time, and the line is back after it (`#owed`, `#showOwed` of
+`src/core/item/answerFlow.ts`). A later word of the same answer takes the
+earlier one's place; his next answer to the item, or hera's frame that shows
+she has the answer after all, ends it for good. A Positron item's line names
+neither label nor title once its text is purged (C1.6). The item's row is
+back where it stood, by the stable list's rule for a refusal, and takes no
+press from a pointer at rest for its settle and rest times, as any row that
+another hand brought (J117, J139). Not changed: a refusal at the tap, where
+the screen stays on the item and the strip's line is of what he looks at;
+the refusal of a Mark read or a Not a question; and the flow's results,
+which carry hera's reason alone. Held by `the line that says an answer did
+not go` of `test/core/item/answerFlow.test.ts`, the strip's rest in
+`test/core/item/strip.test.ts`, the region's and the root's cases in
+`test/ui/item.test.ts`, and in a browser by
+`aConfirmThatHeraRefusesAtHerDoorIsSaidPlainlyUntilHisNextActAndItsItemOpensFromTheStrip`
+and
+`theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPointerAtRest`
+of `e2e/goal-draft.spec.ts`.
 
 **The outbox** (`src/core/store/outbox.ts`; 7.5). A routine answer of a
 personal item, given out of hera's reach, waits on the device with the

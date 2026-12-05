@@ -873,6 +873,31 @@ export function submittingAnswers(title: string): string {
   return "Submitting answers \u00B7 " + title + " \u00B7 Undo";
 }
 
+// Own (John's word of 2026-12-05, on a Confirm that never reached its session: a press either becomes an answer or the page tells him plainly
+// that it did not). An answer that the strip had said was on its way, and that did not go, the screen gone on from its item: that it was not
+// sent, which answer of which session's, by what the strip named them (`optionSaid`, the title), and why: hera's own reason as it stands
+// (C11.0), or the device's.
+export function answerNotSent(said: string, title: string, why: string): string {
+  return "Not sent \u00B7 " + said + " \u00B7 " + title + " \u00B7 " + (why.startsWith(NOT_SENT_HEAD) ? why.slice(NOT_SENT_HEAD.length) : why);
+}
+
+// What a reason of the device's own begins with where it says the same already (`notSentHeraRefused`): the line says it once.
+const NOT_SENT_HEAD = "Not sent: ";
+
+// Own. Why, for an answer whose call got no reply and which hera, heard a minute on, never took: where its question stands in the list again,
+// and where it has left meanwhile.
+export const neverReachedHera = "it did not reach hera";
+export const neverReachedHeraBack = "it did not reach hera: the question is back in the list";
+
+// Own. An answer whose call got no reply, while the device cannot tell whether hera has it: said of the answer and its session, in place of
+// C11.2's `Uncertain: check the session`, which named neither and sent him to a terminal for an answer that hera never had.
+export function answerNoReply(said: string, title: string): string {
+  return "No reply from hera \u00B7 " + said + " \u00B7 " + title + " \u00B7 it may not have been sent";
+}
+
+// Own. The strip's one control beside such a line, which opens the answer's item again.
+export const openItsItem = "Open";
+
 // C11.2: an answer on its way; null while the device knows no key for it, as for a write that is no answer.
 export function sending(key: string | null): string {
   return key === null ? "Sending" : "Sending " + key;

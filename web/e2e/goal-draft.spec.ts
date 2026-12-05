@@ -34,11 +34,11 @@
 // cancels at the terminal, Escape, as John would there (`ended`).
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { HEARD_MARGIN_MS } from "../src/core/item/answerFlow";
-import { expect, pairIn, test } from "./fixtures";
+import { expect, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { openHistory, toTheStream } from "./support/appPage";
 import { endGoalDraft, goalDraft, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { open, openStream, option, RECORDED_WAIT_MS, takeCutLines, watch } from "./support/page";
+import { FRAMES_MS, letPass, LIST_SETTLE_MS, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, stopClock, takeCutLines, watch } from "./support/page";
 
 const GOAL = "dev-goal";
 // The dialog's header, which is the item's question.
@@ -64,8 +64,16 @@ const GOAL_WAIT_MS = 60_000;
 const RECEIPT_WAIT_MS = 5_000 + GOAL_WAIT_MS + RECORDED_WAIT_MS;
 // A test of the session: the pairing, the draft read, the answer and Read.
 const GOAL_TEST_MS = 300_000;
-// What the strip says of an answer whose call got no reply, which hera may hold all the same (C11.2).
-const UNCERTAIN = "Uncertain: check the session";
+// What the strip says of a Confirm whose call got no reply, while the device cannot tell whether hera has it; and once hera, heard a minute on,
+// never took it (`answerNoReply` and `answerNotSent` of src/core/lines.ts).
+const NO_REPLY = "No reply from hera \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 it may not have been sent";
+const NEVER_REACHED = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 it did not reach hera: the question is back in the list";
+// hera's refusal at her door of a request signed by a clock that is off, as the middleware words it (the gateway's vocab.py), and the strip's line of
+// a Confirm she refused so.
+const CLOCK_OFF = "Request refused: this device's clock is off by more than a minute.";
+const NOT_SENT = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 " + CLOCK_OFF;
+// The list's line for a press that a pointer at rest made on a row another hand brought there (src/core/lines.ts, `listMoved`).
+const LIST_MOVED = "The list moved. Press again.";
 // How long a live page takes to let go of such an answer that hera never took: the minute in which she could still take the request, the margin
 // past it, her stream's keep-alive of 15 s (C2.4), by which she is heard after it, and the page's tick; and as much again for a loaded host.
 const LET_GO_MS = 2 * (60_000 + HEARD_MARGIN_MS + 15_000 + 1_000);
@@ -210,9 +218,10 @@ test("aDraftThatChangesTheRunningGoalSaysSoFirstAndContinueKeepsIt", async ({ fr
 
 // John, 2026-12-05: "For `omlx-titan`, in agent-inbox I selected 'Confirm goal', but this selection never actually happened in the session." A
 // Confirm whose call gets no reply, the connection reset before hera has the request: she holds nothing, and the dialog stands in the pane. The
-// device cannot tell, so the strip says `Uncertain: check the session` and the draft's row is out of the list while she may still take the request.
+// device cannot tell, so the strip says that hera gave no reply and the answer may not have been sent, of this answer and this session, and the
+// draft's row is out of the list while she may still take the request.
 // She cannot once its minute is up; and on a page that stays live, never hidden and never loaded anew, the row is back then, the answer his to
-// give again, which makes the goal. Before, nothing let go of such an answer while the stream stayed live, since an item that hera does not change
+// give again, which makes the goal, and the strip says that it did not reach hera and that the question is back. Before, nothing let go of such an answer while the stream stayed live, since an item that hera does not change
 // brings no frame and a live stream no sync's page: the question had left his Inbox for as long as the page stood (measured for 300 s).
 test("aConfirmWhoseCallGotNoReplyIsHisToGiveAgainOnAPageThatStaysLive", async ({ fresh, guard }) => {
   test.setTimeout(GOAL_TEST_MS + LET_GO_MS);
@@ -225,19 +234,133 @@ test("aConfirmWhoseCallGotNoReplyIsHisToGiveAgainOnAPageThatStaysLive", async ({
     // The one call of his Confirm is cut on its way: nothing of it reaches hera.
     await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.abort("connectionreset"), { times: 1 });
     await option(page, "1").click();
-    await expect(page.getByTestId("strip-line")).toHaveText(UNCERTAIN);
+    // The strip says what the device knows, of the answer and its session, and goes on saying it.
+    await expect(page.getByTestId("strip-line")).toHaveText(NO_REPLY);
+    await expect(page.getByTestId("strip")).toHaveAttribute("data-tone", "danger");
     await toTheStream(page);
     await expect(goalRows(page), "out of the list while hera may hold the answer").toHaveCount(0);
     expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "one call, and hera has nothing of it: the dialog stands").toEqual([1, true]);
     // The page stays as it is. Its minute up, the row is back, with its three answers.
     await expect(goalRows(page), "the draft is a row again once hera can take that request no more").toHaveCount(1, { timeout: LET_GO_MS });
     expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "nothing was sent again by itself").toEqual([1, true]);
+    // And the strip says so: not sent, and the question back. The click that took him to the list was made inside the first line's rest, or ended it:
+    // either way this one is hera's own word, come since.
+    await expect(page.getByTestId("strip-line")).toHaveText(NEVER_REACHED);
     await draftScreen(page, await draftRow(page), NEW_DRAFT);
     await answeredBy(page, 1, CREATED, PANE_CREATED);
     expect(answers(), "his second Confirm is the one answer hera has").toBe(2);
     // Chromium writes its own line for the call that was cut; WebKit and Firefox write none.
     expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
   } finally {
+    await ended(page);
+  }
+});
+
+// The same word of his, and the gateway's own records of it: no hold, no answer and no audit row for his first press, which is what a refusal at
+// hera's door leaves. The strip said `Answered` and the screen went on to the next item, as it does for an answer taken; 30 ms later the strip
+// read hera's reason alone, of no item, in the neutral tone, and was empty 3 s on. Now it says that the answer was NOT sent, which answer of which
+// session's, and why, in the danger's tone, and stands for as long as he does nothing; and the one control in the strip's place opens that item
+// again, where the answer is his to give.
+test("aConfirmThatHeraRefusesAtHerDoorIsSaidPlainlyUntilHisNextActAndItsItemOpensFromTheStrip", async ({ fresh, guard }) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const statuses = (): number[] => seen.responses("POST", "/answer").map((answer) => answer.status);
+  const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line"), opens = page.getByTestId("strip-open");
+  try {
+    goalDraft();
+    const id = await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.fulfill({ status: 401, contentType: "application/json",
+      body: JSON.stringify({ error: { code: "signature_stale", reason: CLOCK_OFF, args: {}, retry_after_s: null } }) }), { times: 1 });
+    await option(page, "1").click();
+    await expect(line).toHaveText(NOT_SENT);
+    await expect(strip).toHaveAttribute("data-tone", "danger");
+    await expect(page.getByTestId("strip-undo"), "no Undo: nothing was sent").toHaveCount(0);
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the draft at his press").toHaveCount(0);
+    expect([statuses(), paneText(GOAL).includes(PANE_DIALOG)], "hera refused it, and the dialog stands").toEqual([[401], true]);
+    // It stands: twice as long as the line stood before, with nothing done, it reads the same.
+    await page.waitForTimeout(6_000);
+    await expect(line).toHaveText(NOT_SENT);
+    await expect(opens, "the control that opens the draft again, his to press").toBeEnabled();
+    // The control: the draft's own screen again, and the line gone with the press.
+    await opens.click();
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await expect(line).toHaveCount(0);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
+    await answeredBy(page, 1, CREATED, PANE_CREATED);
+    expect(statuses(), "his second Confirm is the one answer hera has").toEqual([401, 202]);
+    // Chromium and WebKit write their own line for the refusal; Firefox writes none.
+    expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
+// And the row of such a Confirm, given by the row's own button with the pointer left where it pressed (J117, J139): the row leaves at his press and
+// is back where it stood once hera has refused, here a second later, by no press of his. So it takes no press from the pointer at rest: none for
+// its settle time, when nothing is sent and nothing said yet; and past that, inside its rest time, the list says `The list moved. Press again.` and
+// sends nothing. His next press is then his answer. The page's clock is the test's, so that each press falls where it is meant to.
+test("theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPointerAtRest", async ({ fresh, guard }) => {
+  test.setTimeout(GOAL_TEST_MS);
+  await fresh.clock.install();
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const statuses = (): number[] => seen.responses("POST", "/answer").map((answer) => answer.status);
+  const sent = (): number => seen.paths("POST").filter((path) => path.endsWith("/answer")).length;
+  let stopped = false;
+  try {
+    goalDraft();
+    const row = await draftRow(page);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    const confirm = row.locator('[data-testid="row-action"][data-action="answer:1"]');
+    await expect(confirm).toBeEnabled();
+    const box = await confirm.boundingBox();
+    if (box === null) throw new Error("the row's Confirm is not drawn");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const under = (): Promise<string | null> => page.evaluate(([px, py]) => document.elementFromPoint(px ?? 0, py ?? 0)?.closest('[data-testid="row"]')?.getAttribute("data-item") ?? null, [x, y]);
+    // hera refuses when the test lets her.
+    let refuse: () => void = () => undefined;
+    const let_ = new Promise<void>((go) => { refuse = go; });
+    await page.route((url) => url.pathname.endsWith("/answer"), async (route) => {
+      await let_;
+      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "signature_stale", reason: CLOCK_OFF, args: {}, retry_after_s: null } }) });
+    }, { times: 1 });
+    await page.mouse.move(x - 40, y - 20);
+    await page.mouse.move(x, y, { steps: 3 });
+    await stopClock(page);
+    stopped = true;
+    await pressAtRest(page);
+    await letPass(page, FRAMES_MS);
+    await expect(goalRows(page), "the row leaves at his press").toHaveCount(0);
+    // A second on, his hand where it was, hera refuses: the row is back where it stood, under the pointer.
+    await letPass(page, 1_000);
+    refuse();
+    await expect.poll(statuses).toEqual([401]);
+    await letPass(page, FRAMES_MS);
+    await expect(goalRows(page), "the row is back").toHaveCount(1);
+    expect(await under(), "where it stood").toBe(id);
+    await expect(page.getByTestId("strip-line")).toHaveText(NOT_SENT);
+    // At once, the pointer at rest: nothing is sent.
+    await pressAtRest(page);
+    await letPass(page, FRAMES_MS);
+    expect(sent(), "a press inside the row's settle time").toBe(1);
+    // Past its settle time and inside its rest: nothing is sent, and the list says why.
+    await letPass(page, LIST_SETTLE_MS);
+    await pressAtRest(page);
+    await letPass(page, FRAMES_MS);
+    expect(sent(), "a press of the pointer at rest inside the row's rest time").toBe(1);
+    await expect(page.getByTestId("stream-line")).toHaveText(LIST_MOVED);
+    // The clock the machine's again; his next press is his answer, and hera takes it.
+    await page.clock.resume();
+    stopped = false;
+    await pressAtRest(page);
+    await expect.poll(statuses, { timeout: RECEIPT_WAIT_MS }).toEqual([401, 202]);
+    await expect(page.getByTestId("strip-line")).toHaveText(CREATED, { timeout: RECEIPT_WAIT_MS });
+    expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
+  } finally {
+    if (stopped) await page.clock.resume();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await ended(page);
   }
 });

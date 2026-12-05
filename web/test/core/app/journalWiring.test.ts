@@ -485,10 +485,13 @@ describe("the journal in the one door (5.5, 7.8; Review Focus 3)", () => {
 });
 
 describe("what a journal that keeps nothing comes to (5.5; the pre-flight's F5)", () => {
-  it("theAnswersStripShowsTheLineForTwoSecondsAndNothingIsQueued", async () => {
+  it("theAnswersStripSaysThatItWasNotSentAndWhyAndNothingIsQueued", async () => {
     theJournalKeepsNothing();
     expect(await flow.answer(shown(POLL), "1", null, "screen")).toEqual({ type: "refused", line: STORE });
-    expect(flow.strip.get()).toMatchObject({ text: STORE, undoable: false, target: POLL, untilMs: START + 2_000 });
+    // Said of the answer and its session, in the danger's tone, with the control that opens the item again, and for no set time (John's word of
+    // 2026-12-05: a press either becomes an answer or the page tells him plainly that it did not).
+    expect(flow.strip.get()).toEqual({ text: "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 " + STORE, undoable: false, tone: "danger", target: POLL, untilMs: null,
+      holdId: null, opens: POLL, sinceMs: START });
     expect([[...flow.marks.get().sending], [...flow.marks.get().queued], await waiting()]).toEqual([[], [], []]);
     // The item can be answered again: nothing of the refused answer stands in its way.
     app.journal.record = () => Promise.resolve();

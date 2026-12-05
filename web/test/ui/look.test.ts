@@ -920,7 +920,7 @@ describe("what the screens share, each written once", () => {
       ["health/ReviewScreen.tsx", "useSettled(() => asked.waitsFor());"],
       ["history/HistoryScreen.tsx", "useSettled(() => {\n    const lefts = [writes.waitsFor(), undo.waitsFor()].filter((left): left is number => left !== null);\n"
         + "    return lefts.length === 0 ? null : Math.min(...lefts);\n  });"],
-      ["item/Strip.tsx", "useSettled(() => (heldMs > 0 ? heldMs : null));"],
+      ["item/Strip.tsx", "useSettled(() => (waitMs > 0 ? waitMs : null));"],
       ["settings/SettingsScreen.tsx", "useSettled(() => (editor === null ? null : editor.waitsFor()));"],
       ["side/PaneScreen.tsx", "useSettled(() => said.saysFor());"],
     ];

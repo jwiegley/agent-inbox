@@ -162,7 +162,8 @@ test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async 
   expect(shown).toMatch(HEX64);
   expect(answersTo(seen, id)[0]?.digest, "the digest of the version shown").toBe(shown);
   expect(shown, "the digest of hera's own item").not.toBe(heras);
-  await expect(page.getByTestId("strip-line")).toHaveText("Item changed: look again.");
+  // The strip says that it was not sent, of the answer and of the session as the version shown named it, with hera's line (John's word of 2026-12-05).
+  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 " + EARLIER + " \u00B7 Item changed: look again.");
   // Since J104 the screen went on at the press, and hera's refusal brings nothing back: the strip says why, the
   // item is a row of the list again, and the screen is not taken back to it. In one column the list is one step
   // back from the item the pass went on to; where the pass ended at his press the list is in front already.

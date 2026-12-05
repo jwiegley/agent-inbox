@@ -153,7 +153,9 @@ describe("what the listener reads for the watch (ui/keys.ts, ui/App.tsx)", () =>
     const app = readText("src/ui/App.tsx");
     expect(app).toContain("const typing = useMemo(() => new TypingWatch(now), [now]);");
     // Asked before the key is read by anything, and the event prevented where it says so.
+    // Between the two, a key that is his act ends the strip's line that says an answer did not go (ui/item/Strip.tsx): no letter typed into nothing does.
     expect(app).toContain("      if (typedIntoNothing(typing, event, document.activeElement)) {\n        event.preventDefault();\n        return;\n      }\n"
+      + "      if (actedOffTheStrip(event.target, event.key)) session?.flow.acted(now());\n"
       + "      if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();");
     // Every pointer that comes down, heard on the document before any control hears it.
     expect(app).toContain("const pressed = (): void => typing.acted();");
