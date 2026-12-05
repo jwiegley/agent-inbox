@@ -588,9 +588,13 @@ def test_any_other_fault_is_internal_and_logs_only_its_class(tmp_path, store):
     run(go())
     raw = (tmp_path / "gateway.log").read_text()
     lines = [json.loads(line) for line in raw.splitlines()]
+    write = [line for line in lines if line["event"] == "api.write_refused"]   # each write's own line (CC-145)
+    lines = [line for line in lines if line["event"] != "api.write_refused"]
     assert [(line["event"], line["error"]) for line in lines] == [("api.internal", "runtimeerror"),
                                                                     ("api.internal", "keyerror")]
     assert all(set(line) == {"at", "event", "error"} for line in lines) and "Push" not in raw
+    assert [(line["op"], line["status"], line["code"], line["device"]) for line in write] == [
+        ("post.fails", 500, "internal", d), ("post.unknown-code", 500, "internal", d)]   # the code that was answered
 
 def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_path, store, caplog, monkeypatch):
     ctx = app_ctx(tmp_path, store)
@@ -798,6 +802,7 @@ def test_a_loopback_listener_whose_port_is_held_is_logged_by_its_name_and_serves
             await listeners.cleanup()
     run(go())
     lines = map(json.loads, (tmp_path / "gateway.log").read_text().splitlines())
+    lines = [line for line in lines if line["event"] != "api.write_refused"]   # a refused write's own line (CC-145)
     assert [(line["event"], line.get("listener"), line.get("error")) for line in lines] == [
         ("server.listener_failed", "loopback", "eaddrinuse"), ("server.listening", "loopback", None)]
 

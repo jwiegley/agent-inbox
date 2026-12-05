@@ -300,6 +300,7 @@ def test_in_production_loopback_mode_a_page_in_a_browser_on_hera_reaches_no_chec
     run(go())
     log_event("test.listening")                                              # the positive beside the negative
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert events == ["test.listening"]                # neither `ha.refused` nor `proxy.no_forwarded_address`
 
 
@@ -327,6 +328,7 @@ def test_a_rebinding_page_reaches_no_check_of_the_intake_though_it_writes_the_fo
     run(go())
     log_event("test.listening")                                              # the positive beside the negative
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert "ha.refused" not in events and "proxy.no_forwarded_address" not in events and "test.listening" in events
 
 

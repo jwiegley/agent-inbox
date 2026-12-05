@@ -164,6 +164,7 @@ def test_a_production_request_with_no_forwarded_address_is_its_peers_and_is_logg
                 401, "signature_missing")
     run(go())
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert ctx.unforwarded is True and events.count("proxy.no_forwarded_address") == 1   # latched until the next start
 
 
@@ -176,6 +177,7 @@ def test_development_takes_a_request_with_no_forwarded_address_as_the_direct_way
     run(go())
     log_event("test.listening")                                                # the positive beside the negative
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert ctx.unforwarded is False and events == ["test.listening"]
 
 
@@ -202,6 +204,7 @@ def proxy_state(ctx):
 def proxy_lines(caplog):
     """How many times the log holds `proxy.no_forwarded_address` so far."""
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     return events.count("proxy.no_forwarded_address")
 
 
@@ -220,6 +223,7 @@ def test_in_production_a_browsers_own_request_with_no_forwarded_address_says_not
     run(go())
     log_event("test.listening")                                                # the positive beside the negative
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert events == ["test.listening"]
 
 
@@ -322,6 +326,7 @@ def test_in_production_one_of_home_assistants_calls_turns_nothing_whatever_origi
     run(go())
     log_event("test.listening")                                                # the positive beside the negative
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert events == ["test.listening"]
 
 
@@ -336,6 +341,7 @@ def test_in_development_the_names_own_origin_with_no_forwarded_address_turns_not
     run(go())
     log_event("test.listening")                                                # the positive beside the negative
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    events = [event for event in events if event != "api.write_refused"]   # a refused write's own line (CC-145)
     assert events == ["test.listening"]
 
 
