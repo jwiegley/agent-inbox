@@ -180,11 +180,14 @@ class Reading:
     # A Claude transcript's alone: the notice of the usage limit that is the newest record of its conversation
     # (`readers.claudenative.Limit`; C8.24), whatever the state, which is of the transcript's own calls.
     limit: object | None = None
-    # A Pi record's alone, with the state `none`: the calls of its newest assistant's message that have no result
-    # yet, each its id, its tool and its arguments, and the time of that message (`readers.wardenheld.Turn.waiting`).
-    # A command that runs is one, and so is a call that pi-warden holds in its dialog, which only the screen tells
-    # apart (`readers.wardenscreen`). They are no part of what a reading is compared by: a record with a call at
-    # work reads `none` as it always did.
+    # A Pi record's alone, whatever the state that its lines gave: the calls of its newest assistant's message
+    # that have no result yet, each its id, its tool and its arguments, and the time of that message
+    # (`readers.wardenheld.Turn.waiting`). A command that runs is one, and so is a call that pi-warden holds in
+    # its dialog, which only the screen tells apart (`readers.wardenscreen`, for the state `none`); a pending
+    # question's own call is one; and so is a goal draft's call whose draft was not read (DRAFT_UNREAD), behind
+    # which a dialog may stand. Nothing of John's is typed into a session that shows any
+    # (`executors.conductor._mid_call`). They are no part of what a reading is compared by: a record with a call
+    # at work reads `none` as it always did.
     waiting: tuple = dataclasses.field(default=(), compare=False)
     waiting_at: float | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone, whatever the state: the state of the session's goal as its record's entries last say
@@ -420,15 +423,16 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
         return unknown(cause)
     # A goal call stands only while its own draft is the newest and open still
     pending = {call_id: asked for call_id, asked in pending.items() if drafts.get(call_id, draft) == draft}
+    waiting = turn.waiting()
+    calls = {"waiting": waiting, "waiting_at": turn.called_at()} if waiting else {}
     if pending:
-        return Reading("pending", next(iter(pending.values())))
+        return Reading("pending", next(iter(pending.values())), **calls)
     if undrafted:
-        return unknown(DRAFT_UNREAD)
+        return Reading("unknown", None, DRAFT_UNREAD, **calls)
     held = turn.held()
     if held is not None:
         return Reading("pending", held)
-    waiting = turn.waiting()
-    return Reading("none", waiting=waiting, waiting_at=turn.called_at()) if waiting else NONE
+    return Reading("none", **calls) if waiting else NONE
 
 
 _ANY_DRAFT = ("goal", "", None)  # a draft that stands for one not read, to ask which calls would open a dialog
