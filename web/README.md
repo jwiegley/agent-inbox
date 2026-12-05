@@ -5984,7 +5984,16 @@ acts. The page's side:
   switch inside the hold (`agent-inbox disable`), reads the receipt of a
   kept answer on the strip in the foot band with nothing typed and no row
   to answer again (the question has none from his press on, J100), lifts
-  the switch, and reads the pane typed by hera's own next try. The notice's screen and its two acts are held in the browser, in
+  the switch, and reads the pane typed by hera's own next try. The switch
+  is hera's for every answer: while it is set every other question is one
+  for its terminal alone, which is no row of the Inbox (J123), so its row
+  is a row of what was, which stands in its box while his pointer rests
+  on the list under it or on it, and leaves by itself where his pointer
+  rests on no part of the list (J147). The case holds that rule of the
+  rows above his answer and of what stands under his pointer, and so
+  stands alone: until 2026-12-04 it held that no row above moved, which
+  was true only of the list that the cases before it in the file leave,
+  with dev-menu's question the newest and first. The notice's screen and its two acts are held in the browser, in
   all four projects, by
   `tryAgainOnTheNoticeOfAnAnswerNotDeliveredDeliversTheSameAnswer` and
   `answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival` of
