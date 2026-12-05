@@ -27,15 +27,27 @@ word is ever a state.
   `completed`, which follows the completing tool's own result and leaves `complete`; with another goal than the
   one last spoken of, nothing is known of the new one until it is spoken of.
 
-A line of the record that cannot be read may be any of these, so after one nothing is known until the next.
+A line of the record that cannot be read, and that names one of these as its own member (`may_tell`), may be
+the goal's newest word, so after one nothing is known until the next. One that names none is none of them.
 
 **What the record does not say.** `/goal-pause` and `/goal-resume` write nothing to the record by themselves;
-a resume shows at once by its continuation event, a pause by hand only as above. A goal whose last word is
-further back than the tail is not known. Then there is no state, which is what is served: never a guess.
+a resume shows at once by its continuation event, a pause by hand only as above.
+
+**A tail is not the record** (CC-143). The reader takes a record's last bytes, and a goal's last word often lies
+before them: a goal that was blocked and left so while the session went on, most of all. Measured on hera on
+2026-12-04, read-only and by codes: eleven records said a goal's state in their last 24 MiB, the tail alone said
+it for six, and not for one of the three that were blocked. So three things hold together. What a read's lines
+told is told apart from their telling nothing (`Tracker.told`, `Told`): a tail that says nothing of a goal is no
+record that says that the session has none. What was last witnessed of a session stands through the reads that
+tell nothing (`kept`), in the reader's memory. And the first read of a record looks further back than its tail,
+for the lines that may tell of a goal alone (`may_tell`; `readers.pinative.goal_lines`), which are noted before
+the tail's own. A witness that lies further back than that look, after a restart, is not known until the goal is
+next spoken of: then there is no state, which is what is served, never a guess.
 
 **Since.** The time at which the state began, where the record shows it: a tool's own `updatedAt` for a state
-that is not `active`; else the time of the first entry that says the state after the tail has said something
-else of a goal. A state that the tail shows only as standing has no time.
+that is not `active`; else the time of the first entry that says the state after the lines have said something
+else of a goal. A state that the lines show only as standing has no time, and keeps the one that an earlier
+read knew it to have begun at.
 
 Only the state and its time leave this module (`Goal`); the goal's id is kept beside them to tell one goal from
 the next, and is served nowhere. The goal's words, its objective, its reasons and its tasks are never read into
@@ -54,6 +66,22 @@ GOAL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 HEAD = re.compile(r"\[PI GOAL ([A-Z]+(?: [A-Z]+){0,3}) goalId=([A-Za-z0-9_.:-]{1,128})\]")  # at a state block's start
 
 
+# A line that names one of pi-goal-x's tools as a result's `toolName`, or one of its three entries as its
+# `customType`: as a member of the line's own JSON, since inside a string of it every quote is escaped
+_TELLS = (r'"toolName"\s*:\s*"(?:%s)"|"customType"\s*:\s*"(?:%s)"'
+          % ("|".join(sorted(TOOLS)), "|".join((EVENT, FOCUS, LIVE))))
+_TELLS_TEXT, _TELLS_BYTES = re.compile(_TELLS, re.ASCII), re.compile(_TELLS.encode(), re.ASCII)
+
+
+def may_tell(line: bytes | str) -> bool:
+    """Whether `line`, a record's, may be one of the entries that say a goal's state, by what it names and
+    without parsing it: one of TOOLS as its `toolName`, or EVENT, FOCUS or LIVE as its `customType`. Every such
+    entry is one, and a line that only quotes one in a text is none, its quotes being escaped there; what else
+    is one says nothing once it is parsed (`Tracker.note`). The far side's command picks its lines by the same
+    pattern (`readers.pinative.REMOTE_SCRIPT`)."""
+    return (_TELLS_BYTES if isinstance(line, bytes) else _TELLS_TEXT).search(line) is not None
+
+
 @dataclasses.dataclass(frozen=True)
 class Goal:
     """The state of a session's goal, in pi-goal-x's word, and when it began, where the record shows that."""
@@ -64,6 +92,32 @@ class Goal:
     def served(self, stamp) -> dict:
         """C3.7's `goal` of a session's row: the state and its time as `stamp` writes one, or null."""
         return {"state": self.state, "since": None if self.since is None else stamp(self.since)}
+
+
+@dataclasses.dataclass(frozen=True)
+class Told:
+    """What the lines of one read told of the session's goal, where they told anything: `goal`, its state, None
+    where they said that the session has none or left nothing known; and `focus`, the goal that they left the
+    session attending to with nothing said of its state, None otherwise."""
+    goal: Goal | None
+    focus: str | None = None
+
+
+def kept(before: Goal | None, told: Told | None) -> Goal | None:
+    """What stands of a session's goal after a read whose lines told `told`, where the reads before it left
+    `before`. Lines that told nothing leave it. A focus on the goal that stood, with nothing said of its state,
+    leaves it too, and on another leaves none. A state that the read shows only as standing, the same goal's,
+    or a completion whose focus entry names none, is the one that stood, with the time it was known to begin."""
+    if told is None:
+        return before
+    now = told.goal
+    if before is None:
+        return now
+    if now is None:
+        return before if told.focus == before.goal_id else None
+    if now.since is None and now.state == before.state and now.goal_id in (before.goal_id, ""):
+        return before
+    return now
 
 
 def _time(value: object) -> float | None:
@@ -92,14 +146,20 @@ class Tracker:
     def __init__(self) -> None:
         self._goal: Goal | None = None
         self._said = False  # whether anything of a goal was said before, so that a change is a beginning
+        self._focus: str | None = None  # the goal last focused on with nothing known of its state (`Told.focus`)
 
     def goal(self) -> Goal | None:
         return self._goal
 
+    def told(self) -> Told | None:
+        """What the entries noted told of the goal; None where none of them said anything of one."""
+        return Told(self._goal, None if self._goal is not None else self._focus) if self._said else None
+
     def note(self, entry: object) -> None:
-        """Take one line of the record: its object, or None for a line that could not be read."""
+        """Take one line of the record: its object, or None for a line that could not be read and may have been
+        a word of the goal's (`may_tell`)."""
         if not isinstance(entry, dict):
-            self._goal, self._said = None, True  # it may have been the goal's newest word
+            self._goal, self._said, self._focus = None, True, None  # it may have been the goal's newest word
             return
         kind = entry.get("type")
         if kind == "message":
@@ -127,7 +187,7 @@ class Tracker:
         """A tool's own word, in a result of the time `at`, of the goal as it left it: null for none. An active
         goal's `updatedAt` is its last change of any kind, a task's among them, and no beginning of its state."""
         if goal is None:
-            self._goal, self._said = None, True
+            self._goal, self._said, self._focus = None, True, None
         elif isinstance(goal, dict):
             status = goal.get("status")
             self._state(goal.get("id"), status, at if status == "active" else _time(goal.get("updatedAt")),
@@ -138,7 +198,7 @@ class Tracker:
         the state's own beginning whatever came before."""
         if not (isinstance(goal_id, str) and GOAL_ID.fullmatch(goal_id) and isinstance(state, str)
                 and STATE.fullmatch(state)):
-            self._goal, self._said = None, True  # a word of a goal that cannot be read as one
+            self._goal, self._said, self._focus = None, True, None  # a word of a goal that cannot be read as one
             return
         kept = self._goal
         if kept is None or (kept.goal_id, kept.state) != (goal_id, state):
@@ -150,14 +210,17 @@ class Tracker:
     def _focused(self, data: object, at: float | None) -> None:
         """A focus entry: which goal the session attends to now, and why."""
         if not isinstance(data, dict):
-            self._goal, self._said = None, True
+            self._goal, self._said, self._focus = None, True, None
             return
         goal_id = data.get("focusedGoalId")
         if goal_id is None:
+            self._focus = None
             if data.get("reason") != "completed":
                 self._goal = None
             elif self._goal is None or self._goal.state != "complete":  # the completing result is not in the tail
                 self._goal = Goal("complete", at if self._said else None)
-        elif self._goal is not None and self._goal.goal_id != goal_id:
-            self._goal = None  # another goal: nothing is known of it until it is spoken of
+        elif self._goal is None or self._goal.goal_id != goal_id:
+            # Another goal than the one spoken of, or none spoken of: nothing is known of it until it is
+            self._goal = None
+            self._focus = goal_id if isinstance(goal_id, str) and GOAL_ID.fullmatch(goal_id) else None
         self._said = True

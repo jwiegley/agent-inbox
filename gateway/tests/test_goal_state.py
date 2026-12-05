@@ -202,11 +202,15 @@ def test_a_focus_entry_says_which_goal_the_session_attends_to():
     assert goal_of([result(), {**focus(GOAL, "selected"), "data": "x"}]) is None
 
 
-def test_a_line_that_cannot_be_read_leaves_nothing_known_until_the_next_word():
+def test_a_line_that_cannot_be_read_and_may_be_a_goals_leaves_nothing_known_until_the_next_word():
+    # CC-143: only a line that names a word of a goal's as its own member may have been the goal's newest
+    # (`goalstate.may_tell`; `tests.test_goal_earlier`). Any other, a long line of a tool's among them, is none.
     blocked = lines(result())[0]
-    assert judge([blocked, b'{"type": "message", not json'], whole=True).goal is None
-    assert judge([blocked, b"x" * (pinative.LINE_MOST + 1)], whole=True).goal is None
-    again = judge([b'{"not json', blocked], whole=True).goal
+    assert judge([blocked, blocked[:-1]], whole=True).goal is None
+    assert judge([blocked, blocked[:-2] + b"x" * pinative.LINE_MOST + b'"}'], whole=True).goal is None
+    assert judge([blocked, b'{"type": "message", not json'], whole=True).goal.state == "blocked"
+    assert judge([blocked, b"x" * (pinative.LINE_MOST + 1)], whole=True).goal.state == "blocked"
+    again = judge([blocked[:-1], blocked], whole=True).goal
     assert (again.state, ts(again.since)) == ("blocked", "2026-12-05T03:34:01.399Z")
 
 
@@ -270,14 +274,15 @@ def test_the_reader_keeps_each_local_sessions_goal_as_its_file_says_it(tmp_path)
     assert kept(ctx) == {SID: ("active", "2026-12-05T03:34:06.185Z")}
 
 
-def test_an_unread_record_a_record_with_no_goal_and_a_session_listed_no_more_have_none(tmp_path):
+def test_a_record_with_no_goal_and_a_session_listed_no_more_have_none_and_an_unread_record_changes_nothing(tmp_path):
     ctx = reader(tmp_path)
     path = write(tmp_path / "pi", SID, entries=upto(RUNS, "blocked"))
     run(ctx.pinative.refresh_local())
     assert kept(ctx) == {SID: ("blocked", "2026-12-05T03:34:01.399Z")}
-    path.unlink()                                                    # unread
+    path.unlink()                                                    # unread: it says nothing, so what stood stands (CC-143)
     run(ctx.pinative.refresh_local())
-    assert kept(ctx) == {} and ctx.pinative.readings()[SID][0].state == "unknown"
+    assert kept(ctx) == {SID: ("blocked", "2026-12-05T03:34:01.399Z")}
+    assert ctx.pinative.readings()[SID][0].state == "unknown"
     write(tmp_path / "pi", SID, entries=upto(RUNS, "blocked"))
     run(ctx.pinative.refresh_local())
     assert kept(ctx) == {SID: ("blocked", "2026-12-05T03:34:01.399Z")}
@@ -315,9 +320,9 @@ def test_a_remote_sessions_goal_is_read_from_the_tail_that_its_hosts_one_command
     sent["entries"] = upto(RUNS, "paused-by-agent")
     run(ctx.pinative.refresh_remotes())
     assert kept(ctx) == {SID: ("paused", "2026-12-05T03:34:12.337Z")}
-    sent["fail"] = True                                              # the host's command fails: unread, so none
-    run(ctx.pinative.refresh_remotes())
-    assert kept(ctx) == {} and len(calls) == 4
+    sent["fail"] = True                                              # the host's command fails: unread, and what
+    run(ctx.pinative.refresh_remotes())                              # stood stands (CC-143)
+    assert kept(ctx) == {SID: ("paused", "2026-12-05T03:34:12.337Z")} and len(calls) == 4
 
 
 # The fleet's row.

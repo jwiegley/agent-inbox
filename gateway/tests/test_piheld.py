@@ -590,7 +590,7 @@ def test_a_file_held_open_that_has_not_changed_is_not_read_again(tmp_path, monke
     machine.pi(holds=(live,))
     ctx, reader = reader_with(tmp_path, machine)
     reads, real = [], pinative.read_local
-    monkeypatch.setattr(pinative, "read_local", lambda *args: reads.append(args) or real(*args))
+    monkeypatch.setattr(pinative, "read_local", lambda *args, **more: reads.append(args) or real(*args, **more))
     run(reader.refresh_local())
     ctx.clock.t = T0 + 10
     run(reader.refresh_local())

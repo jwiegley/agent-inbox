@@ -633,7 +633,7 @@ def test_a_file_that_has_not_changed_is_not_read_again_and_its_reading_stands_as
     ctx, reader = reader_of([pi()], tmp_path)
     reads = []
     real = pinative.read_local
-    monkeypatch.setattr(pinative, "read_local", lambda *args: reads.append(args) or real(*args))
+    monkeypatch.setattr(pinative, "read_local", lambda *args, **more: reads.append(args) or real(*args, **more))
     run(reader.refresh_local())
     ctx.clock.t = T0 + 10
     run(reader.refresh_local())
@@ -656,10 +656,10 @@ def test_a_read_that_fails_is_one_sessions_alone(tmp_path, monkeypatch):
     ctx, reader = reader_of([pi(), pi(OTHER)], tmp_path)
     real = pinative.read_local
 
-    def failing(roots, session_id):
+    def failing(roots, session_id, **more):
         if session_id == SID:
             raise RuntimeError("boom")
-        return real(roots, session_id)
+        return real(roots, session_id, **more)
     monkeypatch.setattr(pinative, "read_local", failing)
     run(reader.refresh_local())
     assert reader.readings()[SID][0] == Reading("unknown", None, "read-failed")
