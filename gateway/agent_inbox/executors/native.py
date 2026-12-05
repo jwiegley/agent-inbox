@@ -561,9 +561,9 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
     session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
     no lines where the context has no reader to say where the records are, and where the read fails.
 
-    A Pi session of this host is read by the reader itself (`PiNative.record_now`), which reads the file that
-    it would read at its own round, the one that the session's Pi holds open where that is not its directory's
-    (CC-134), after a look of its own. Within one answer (`send_native_answer`) it is told what the answer's
+    A Pi session is read by the reader itself (`PiNative.record_now`), which reads the file that it would
+    read at its own round, the one that the session's Pi holds open where that is not its directory's (CC-134;
+    on another host by the reader's one command there, CC-141), after a look of its own. Within one answer (`send_native_answer`) it is told what the answer's
     first read was of: a session whose Pi was restarted since, or whose record is another file, reads `unknown`
     from then on, and no key follows."""
     reader = ctx.pinative
@@ -577,6 +577,9 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
             if callable(now):
                 return await now(session, _RECORD_SEEN.get())
             return await asyncio.to_thread(pinative.read_record, reader.roots, session.id)
+        now = getattr(reader, "record_now", None)
+        if callable(now):  # the same file as the reader's rounds read, by the same command (CC-141)
+            return await now(session, _RECORD_SEEN.get(), destination)
         argv = pinative.remote_argv(destination, {session.id: None})
         if argv is None:
             return pinative.unknown("no-destination"), []
