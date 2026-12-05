@@ -162,9 +162,14 @@ export interface StreamScreenProps {
   // change of it: null while none is selected, and once the screen has gone.
   // The inspector follows it where the detail shows no item.
   onSelected?: (itemId: string | null) => void;
+  // Tells the page whether the list reads clear, the line of an empty Inbox
+  // standing under it, at each change of that: false once the screen has
+  // gone. Beside a detail the page draws the fleet's summary in the pane
+  // the Inbox cleared, and not here (FleetGlance.tsx).
+  onClear?: (clear: boolean) => void;
 }
 
-export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, hidden, keys, onSelected }: StreamScreenProps): VNode {
+export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, hidden, keys, onSelected, onClear }: StreamScreenProps): VNode {
   const stream = session.stream;
   // The list as it stands while this screen shows it (J91). A session's own: another pairing's stream is another's.
   const stable = useMemo(() => new StableStream(), [session]);
@@ -928,6 +933,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     telling.current?.(selectedId);
   }, [selectedId]);
   useEffect(() => () => telling.current?.(null), []);
+  // And whether the list reads clear, likewise.
+  const clear = screen.clear !== null;
+  const tellingClear = useRef(onClear);
+  tellingClear.current = onClear;
+  useEffect(() => {
+    tellingClear.current?.(clear);
+  }, [clear]);
+  useEffect(() => () => tellingClear.current?.(false), []);
   const picked = picking.value;
   // Why Mark read cannot be pressed while Select is on: nothing is picked that the list still holds (the polish wave's audit 2, row 7).
   const unpicked = picked !== null && pickedBatch(picked, stream.rows) === null ? L.pickNotices : null;
@@ -1074,7 +1087,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       </ul>
       {screen.gathering && <p class="empty" data-testid="stream-gathering">{L.gatheringList}</p>}
       {screen.clear !== null && <EndLine line={screen.clear} />}
-      {screen.clear !== null && <FleetGlance session={session} nowMs={at.value} timeZone={timeZone} />}
+      {/* The fleet at a glance, under that line, in one column: beside a detail it stands in the pane the Inbox cleared (App.tsx). */}
+      {screen.clear !== null && layout === "one" && <FleetGlance session={session} now={now} timeZone={timeZone} />}
       {/* The room the list holds at its foot, of no height until a row he dealt with leaves a scrolled list (look/extent.ts). It has a key: a
           `div` without one takes the place of any other such among its siblings, and the room made anew would hold nothing. */}
       <div key="held" class="stream-held" />

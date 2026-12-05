@@ -992,7 +992,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // dot and one word (J116), which the item's screen is handed for its bar
   // and a chat's: there the frame hands that screen no room for the line.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />");
+    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell).toContain('const single = layout.value === "one";');

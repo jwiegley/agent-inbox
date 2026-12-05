@@ -111,6 +111,11 @@ export interface FrameProps {
   // list's scroller; nothing while no pairing's session stands. It keeps
   // listeners and timers, and nothing else here does.
   stream?: ComponentChildren;
+  // What the detail holds on the stream's own route, beside the list, where
+  // no screen stands over it: the fleet at a glance once the Inbox lists
+  // nothing (J158), which the app draws; nothing otherwise, and never in one
+  // column, where the list has it.
+  beside?: ComponentChildren;
   // The stream's title, inboxTitle's line, whose counts the stream's heading
   // carries after its name; null before a session stands.
   streamTitle?: string | null;
@@ -197,7 +202,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle, navToggle }: FrameProps): VNode {
+export function Frame({ notices, layout, route, freshness, failed, strip, stream, beside, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle, navToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -208,8 +213,8 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   const heading = label === undefined ? null
     : root === "stream" ? <RootHeading name={label} rest={rest} testid="stream-title" />
     : <RootHeading name={label} />;
-  // What the detail holds: on Settings, Settings' screen; on Health, Health's.
-  const detail = route.name === "settings" ? settings : route.name === "health" ? health : null;
+  // What the detail holds: on Settings, Settings' screen; on Health, Health's; on the stream's, what the app hands for beside the list.
+  const detail = route.name === "settings" ? settings : route.name === "health" ? health : route.name === "stream" ? beside : null;
   // The foot band (J95), which the frame draws once: the notice line and
   // the undo strip, the two lines of the page that come for a moment and go
   // again, in a room of one height that is there always. In one pane it is

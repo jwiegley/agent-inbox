@@ -545,6 +545,14 @@
   padding: 0 var(--s-6) var(--s-8);
 }
 
+/* Beside a list, in the detail's pane: its own room at the top, as a screen
+   of that pane has, and lines no wider than a column of reading, so that a
+   host stands by its session's title. */
+.col--detail .glance {
+  padding-top: var(--s-6);
+  max-width: var(--measure);
+}
+
 .glance-head {
   color: var(--text-muted);
   margin: 0 0 var(--s-3);

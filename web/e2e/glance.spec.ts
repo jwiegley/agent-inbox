@@ -17,9 +17,11 @@ import { objectOf } from "./support/digest";
 import { lastFleet, noteFleet } from "./support/fleetPage";
 import type { ServedSession } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, openStream, rowButton, rowOf, ROW_WAIT_MS } from "./support/page";
+import { HAND_MS, openStream, option, rowButton, rowOf, ROW_WAIT_MS } from "./support/page";
 
 const GLANCE_TEST_MS = 240_000;
+// How long the page may take to clear the pane of an item that an empty Inbox no longer lists (INBOX_ZERO_CLEAR_MS, and a write's own time).
+const CLEARED_WAIT_MS = 30_000;
 
 // The colour of each status hera serves (C3.8), as John's word has it: the test's own table.
 const COLOUR: Record<string, string> = {
@@ -89,6 +91,13 @@ async function ownList(context: BrowserContext, mine: string): Promise<void> {
 
 const glanceOf = (page: Page): Locator => page.getByTestId("fleet-glance");
 
+// Where the summary stands, drawn once: in one column in the list, under the line of an empty Inbox; beside a
+// detail, in two columns and in three, in the detail's pane, which is the blank he is left at there, and not in
+// the list's column. `[in the list, in the detail]`.
+async function stands(page: Page): Promise<[number, number]> {
+  return [await page.locator('[data-testid="list"] [data-testid="fleet-glance"]').count(), await page.locator('[data-testid="detail"] [data-testid="fleet-glance"]').count()];
+}
+
 // The summary's lines as drawn: each line's colour, title and host, in the order they stand.
 function drawn(page: Page): Promise<[string | null, string, string][]> {
   return page.locator('[data-testid="fleet-glance-line"]').evaluateAll((lines) => lines.map((line) => [line.getAttribute("data-colour"),
@@ -115,6 +124,11 @@ test("theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough", async ({ fresh }, inf
 
   // On a fresh open of an Inbox that lists nothing, with no Fleet opened before it.
   await expect(glanceOf(page), "the summary under an empty Inbox").toBeVisible({ timeout: LIVE_WAIT_MS });
+  expect(await stands(page), "drawn once: in the list in one column, in the detail's pane beside one").toEqual(phone ? [1, 0] : [0, 1]);
+  if (phone) {
+    const line = await clear.boundingBox(), summary = await glanceOf(page).boundingBox();
+    expect((summary?.y ?? 0) >= (line?.y ?? 0) + (line?.height ?? 0) - 0.5, "under the line of an empty Inbox").toBe(true);
+  }
   await expect.poll(async () => drawn(page), "a line a session, each its colour").toEqual(expected((await lastFleet(page)).sessions));
 
   // An item arrives: the summary leaves, and comes back when it is answered.
@@ -133,4 +147,38 @@ test("theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough", async ({ fresh }, inf
   await expect(clear).toBeVisible();
   await expect(glanceOf(page), "the summary, once the Inbox is answered through").toBeVisible({ timeout: LIVE_WAIT_MS });
   await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
+  expect(await stands(page)).toEqual(phone ? [1, 0] : [0, 1]);
+});
+
+// Beside a detail the last item is answered on its own screen, in the detail's pane, and that is the screen the
+// page then clears (J138): the summary comes there by itself, in the blank he is left at, a few seconds after the
+// answer. The desktop projects, where a detail stands beside the list.
+test("besideAListTheSummaryComesInThePaneThatTheLastAnswerEmptied", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a detail beside the list");
+  test.setTimeout(GLANCE_TEST_MS);
+  const mine = "Keep the fixture glance of " + info.project.name + " in its pane at " + String(Date.now());
+  await ownList(fresh, mine);
+  const { page } = await pairIn(fresh, uniqueName("glance"));
+  await openStream(page);
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(glanceOf(page)).toBeVisible({ timeout: LIVE_WAIT_MS });
+  const only = declaredPoll(mine + ", its one row?");
+  const row = rowOf(page, only);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(glanceOf(page)).toHaveCount(0);
+  // Opened beside the list, and answered there.
+  await row.getByTestId("row-open").click();
+  const item = page.getByTestId("item");
+  await expect(item).toHaveAttribute("data-item", only);
+  await expect(glanceOf(page), "no summary while an item's screen has the pane").toHaveCount(0);
+  const keep = option(page, "A");
+  await expect(keep).toBeEnabled({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(HAND_MS);
+  await keep.click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId("stream-clear")).toBeVisible();
+  // The pane is cleared by the page, and the summary stands in it.
+  await expect(item, "the item's screen is cleared from the pane").toHaveCount(0, { timeout: CLEARED_WAIT_MS });
+  await expect(glanceOf(page), "the summary, in the pane the last answer emptied").toBeVisible({ timeout: LIVE_WAIT_MS });
+  expect(await stands(page)).toEqual([0, 1]);
 });

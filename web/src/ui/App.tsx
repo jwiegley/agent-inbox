@@ -118,6 +118,7 @@ import { PaneScreen } from "./side/PaneScreen";
 import { SessionDetail } from "./side/SessionDetail";
 import { StewardDetail } from "./side/StewardDetail";
 import { TopicScreen } from "./side/TopicScreen";
+import { FleetGlance } from "./stream/FleetGlance";
 import { StreamScreen } from "./stream/StreamScreen";
 import { isWriting, watchViewport } from "./viewport";
 
@@ -460,6 +461,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // The row of the stream the keys act on, as the stream's screen says: the
   // inspector follows it where the detail shows no item.
   const selected = useSignal<string | null>(null);
+  // Whether the stream's list reads clear, as its screen last said (StreamScreen's `onClear`).
+  const listClear = useSignal(false);
 
   // The session of the pairing in force.
   const session = signalOf(app.session).value;
@@ -846,10 +849,21 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
     <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={pushFromList} hidden={covered.value} layout={layout.value} keys={streamKeys}
+      onClear={(clear) => {
+        listClear.value = clear;
+      }}
       onSelected={(itemId) => {
         selected.value = itemId;
       }} />
   );
+  // The fleet at a glance (J158), beside a list that reads clear: in two
+  // columns and in three the blank he is left at is the detail's pane, which
+  // the page has cleared by then (J138, above), and the summary stands there
+  // and not under the list's line, where one column has it (FleetGlance.tsx).
+  // On the stream's own route alone: an item's screen, or a screen pushed
+  // over the list, has the pane while it stands (Frame.tsx).
+  const beside = framed && session !== null && layout.value !== "one" && route.value.name === "stream" && listClear.value
+    && <FleetGlance session={session} now={now} timeZone={timeZone} />;
   // The side screen the entry in front names (section 8), a session's
   // detail, a steward's, a topic or a session's pane, around what is pinned
   // under its bar. On the Fleet's route and the stream's the frame gives it
@@ -977,7 +991,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined} data-pushed={pushed ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={session === null ? badges(counts, signalOf(app.alarms).value.length) : { ...badges(counts, signalOf(app.alarms).value.length), stream: streamListed ?? 0 }} onGo={go} />}
-      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
+      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}
