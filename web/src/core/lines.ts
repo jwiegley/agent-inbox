@@ -895,6 +895,16 @@ export function answerNoReply(said: string, title: string): string {
   return "No reply from hera \u00B7 " + said + " \u00B7 " + title + " \u00B7 it may not have been sent";
 }
 
+// Own (the lead's ruling of 2026-12-05). An answer whose first call got no reply, while the device sends it once more under the same answer id,
+// and one that hera's door refused for its rate, while the device waits the seconds hera named before it sends it once more: each in its hold's
+// form, with the strip's Undo, so that he is told nothing is lost yet and nothing uncertain.
+export function answerSendingAgain(said: string, title: string): string {
+  return "Sending again \u00B7 " + said + " \u00B7 " + title + " \u00B7 Undo";
+}
+export function answerWaitingToSend(said: string, title: string): string {
+  return "Waiting to send \u00B7 " + said + " \u00B7 " + title + " \u00B7 Undo";
+}
+
 // Own. The strip's one control beside such a line, which opens the answer's item again.
 export const openItsItem = "Open";
 

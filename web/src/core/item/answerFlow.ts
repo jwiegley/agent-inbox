@@ -346,6 +346,8 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // device's own, as they were before the page measured.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
   offline: () => boolean; arriving?: () => Promise<void> | null; now: () => number; onDevice?: (herasMs: number) => number; timeZone: string;
+  // The page's sleep, by which an answer's second try is bounded and a door's 429 is waited out (`again`); without it neither is timed, and no 429 is waited.
+  sleep?: (ms: number) => Promise<void>;
   deviceId: string | null; newId?: () => string;
   onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void;
   heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort }
@@ -378,6 +380,18 @@ const LOST_BOUND_MS = 60_000;
 // took it (`streamHeard`): the way of a frame from hera to the page, and
 // more.
 export const HEARD_MARGIN_MS = 5_000;
+
+// An answer's one more try (`again`; the lead's ruling of 2026-12-05, on
+// John's Confirm that never reached its session). A call that got no reply
+// is made again only within RESEND_WITHIN_MS of the press, so that the
+// second try is the same press and no answer sent later; that try is given
+// up after RESEND_TRY_MS; and a door's 429 is waited out only where hera
+// names RESEND_WAIT_MOST_S or less.
+export const RESEND_WITHIN_MS = 5_000;
+export const RESEND_TRY_MS = 5_000;
+export const RESEND_WAIT_MOST_S = 5;
+// The status with which hera's door and her handler refuse a device for its rate (C3.1).
+const TOO_MANY_REQUESTS = 429;
 
 // The line of an Undo that hera could not be asked, or whose answer waits
 // for a sync: C11.7's `Offline`, in its bare form, since the flow is told
@@ -1120,7 +1134,8 @@ export class AnswerFlow {
     } catch {
       return this.#changing(() => this.#unsent(write, NOT_BUILT));
     }
-    const reply = await this.call(() => answerCall(item.id, answerBody(parts, digest), parts.answer_id));
+    const send = (signal?: AbortSignal): Promise<CallResult<HoldAccepted>> => this.call(() => answerCall(item.id, answerBody(parts, digest), parts.answer_id), signal);
+    const reply = await this.#again(write, item, await send(), send);
     switch (reply.type) {
       case "accepted": {
         const undoNow = this.#changing(() => this.#accept(write, reply.value));
@@ -1151,6 +1166,72 @@ export class AnswerFlow {
           return refused(L.deviceRevoked);
         });
     }
+  }
+
+  // One more try of an answer's call, where one more can make the press the
+  // answer (the lead's ruling of 2026-12-05): what the first try came to,
+  // `first`, or what the second came to. The second goes under the same
+  // answer id and `given_at`, `outbox` false, signed anew: hera takes it
+  // where she never had the first, and replays the first's 202 where she
+  // had it and its reply was lost, acting once either way and counting one
+  // answer (C3.1, CC-18; the gateway's `_answer`, `_replay` and
+  // `held_to_its_first_record`, which lets a write refused before go on
+  // under its id). Once, and never where John asked to undo the answer
+  // meanwhile, or a sync has settled it.
+  //
+  // - A call that got no reply, of an answer that may not wait in the
+  //   outbox: at once, where the first try ended within RESEND_WITHIN_MS of
+  //   the press, and given up after RESEND_TRY_MS. A connection that the
+  //   proxy had just closed takes no POST and the browser sends none again
+  //   by itself; the next one goes on a connection of its own. An answer
+  //   that may wait goes to the outbox instead, as before (`lost`).
+  // - hera's 429 that names a wait of RESEND_WAIT_MOST_S or less, as her
+  //   door's rate does: after that wait. Any other refusal is said at once:
+  //   a signature the clock put out of its minute, a replayed nonce and a
+  //   bad signature are not mended by a second try.
+  //
+  // Meanwhile the strip says which, in the hold's form and with its Undo
+  // (`answerSendingAgain`, `answerWaitingToSend`), and the write's own line
+  // is back in it before the reply is read.
+  async #again(write: TrackedWrite, item: Item, first: CallResult<HoldAccepted>, send: (signal?: AbortSignal) => Promise<CallResult<HoldAccepted>>): Promise<CallResult<HoldAccepted>> {
+    const sleep = this.#deps.sleep;
+    const mayGo = (): boolean => !this.#closed && !write.undoRequested && this.#isTracked(write);
+    if (!mayGo()) return first;
+    let second: Promise<CallResult<HoldAccepted>>;
+    if (first.type === "lost") {
+      if (mayWait(item) || write.requestedAtMs === null || this.#deps.now() - write.requestedAtMs > RESEND_WITHIN_MS) return first;
+      this.#changing(() => this.#sayOfItsWay(write, L.answerSendingAgain));
+      const given = new AbortController();
+      let over = false;
+      if (sleep !== undefined) void sleep(RESEND_TRY_MS).then(() => { if (!over) given.abort(); }, () => undefined);
+      second = send(given.signal).finally(() => { over = true; });
+    } else if (first.type === "refused" && first.status === TOO_MANY_REQUESTS && sleep !== undefined) {
+      const waitS = first.refusal.error.retry_after_s;
+      if (waitS === null || waitS <= 0 || waitS > RESEND_WAIT_MOST_S) return first;
+      this.#changing(() => this.#sayOfItsWay(write, L.answerWaitingToSend));
+      await sleep(waitS * 1000);
+      // He undid it meanwhile: hera never had it, and the refusal ends it with nothing said (`answer`).
+      if (!mayGo()) return first;
+      second = send();
+    } else {
+      return first;
+    }
+    const reply = await second;
+    this.#changing(() => this.#sayItsOwnLine(write));
+    return reply;
+  }
+
+  // While `write`, an answer, is tried once more: the strip, where it is the write's own and offers its Undo, says so in `compose`'s words of the
+  // option and the title its line names; and its own line again (`sayItsOwnLine`).
+  #sayOfItsWay(write: TrackedWrite, compose: (said: string, title: string) => string): void {
+    const shown = this.#shown, named = write.named;
+    if (this.#stripOwner !== write || shown === null || !shown.undoable || named === null) return;
+    this.#show({ ...shown, text: compose(named.said, named.title) }, write, named.withheld === null ? null : compose(named.withheld.said, named.withheld.title));
+  }
+
+  #sayItsOwnLine(write: TrackedWrite): void {
+    const shown = this.#shown;
+    if (this.#stripOwner === write && shown !== null && shown.undoable && shown.text !== write.line) this.#show({ ...shown, text: write.line }, write);
   }
 
   // Reply and held Chat (C3.3, "A Reply's and a held Chat's text in the app"; S9.5)

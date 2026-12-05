@@ -1690,7 +1690,8 @@ describe("the outbox's flush: this client's own", () => {
     on.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
     on.f.on("DELETE", holdOf(H2), cancelled(H2, YESNO));
     expect(await b.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "held", holdId: H2 });
-    const second = String(bodyOf(on.f, posts(on.f)[1]!).answer_id);
+    // The first window's answer was tried twice (the flow's `again`): the other window's is the browser's third POST.
+    const second = String(bodyOf(on.f, posts(on.f)[2]!).answer_id);
     a.flow.holdsChanged([hold(a, H2, YESNO, "held")], null);
     expect(await a.flow.undo(), "the hold is not its own: its Undo waits for a sync").toEqual({ type: "waiting" });
     a.flow.itemsChanged([heldAnswer(a, YESNO, second, H2)], null);

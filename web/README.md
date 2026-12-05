@@ -5342,6 +5342,45 @@ and
 `theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPointerAtRest`
 of `e2e/goal-draft.spec.ts`.
 
+**An answer's one more try** (`again` of `src/core/item/answerFlow.ts`; the
+lead's ruling of 2026-12-05, on the same word of John's). Most presses that
+did not become answers need not have been lost. A POST on a kept-alive
+connection that the proxy has just closed gets no reply, and a browser
+sends no POST again by itself; and hera's door refuses a device that asks
+too much in a minute with a 429 that names the seconds to wait. So an
+answer has one more try, and only one:
+
+- Its call got no reply, and it may not wait in the outbox (a routine
+  answer waits there, as before): it goes again at once, under the same
+  answer id and `given_at`, `outbox` false, signed anew, where the first
+  try ended within `RESEND_WITHIN_MS`, 5 s, of his press, and the second is
+  given up after `RESEND_TRY_MS`, 5 s. hera takes it where she never had
+  the first, and where she had it and her reply was lost she replays the
+  first's 202 (`replayed`), acting once and counting one answer (C3.1,
+  CC-18; the gateway's `_answer`, `_replay` and `held_to_its_first_record`).
+  The strip says `Sending again \u00B7 {label} \u00B7 {title}` with its Undo
+  meanwhile. Two tries with no reply are what the strip then calls `No
+  reply from hera`, and the stream's silence settles a minute on (above).
+- hera's 429 names a wait of `RESEND_WAIT_MOST_S`, 5 s, or less: the strip
+  says `Waiting to send \u00B7 {label} \u00B7 {title}` with its Undo, and the
+  same answer goes once more after the wait. An Undo meanwhile ends it
+  with nothing sent and nothing said. Refused a second time, it is said
+  as not sent. A wait hera does not name, or names longer, and every other
+  refusal are said at once: a signature the clock put out of its minute, a
+  replayed nonce and a bad signature are not mended by a second try. (Until
+  this day `aWriteThatHeraRefusesForItsRateIsNotSentAgainByThisRule` held
+  that an answer refused for its rate went once; it is turned, and renamed
+  `anAnswerThatHeraRefusesForItsRateGoesOnceMoreAfterHerWaitByTheFlowsOwnRule`.)
+
+Held by `an answer's one more try` of `test/core/item/answerFlow.test.ts`,
+and in a browser, against the fixture's gateway, which is hera's own code,
+by `aConfirmWhoseCallGotNoReplyGoesAgainAtOnceAndMakesTheGoal`,
+`aConfirmWhoseReplyWasLostIsReplayedByHeraAndTheGoalIsMadeOnce` (hera's
+second answer reads `replayed`, and the pane makes its goal once, for a
+draft that is risky) and
+`aConfirmThatHerasDoorRefusesForItsRateWaitsHerSecondAndGoesOnceMore` of
+`e2e/goal-draft.spec.ts`.
+
 **The outbox** (`src/core/store/outbox.ts`; 7.5). A routine answer of a
 personal item, given out of hera's reach, waits on the device with the
 digest of the version shown. Nothing risky or protected, no Reply, no held

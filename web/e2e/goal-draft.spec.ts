@@ -36,9 +36,9 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { HEARD_MARGIN_MS } from "../src/core/item/answerFlow";
 import { expect, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { openHistory, toTheStream } from "./support/appPage";
-import { endGoalDraft, goalDraft, paneKeys, paneText } from "./support/fleet";
+import { endGoalDraft, goalDraft, paneKeys, paneText, times } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { FRAMES_MS, letPass, LIST_SETTLE_MS, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, stopClock, takeCutLines, watch } from "./support/page";
+import { FRAMES_MS, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, stopClock, takeCutLines, watch } from "./support/page";
 
 const GOAL = "dev-goal";
 // The dialog's header, which is the item's question.
@@ -72,6 +72,8 @@ const NEVER_REACHED = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B
 // a Confirm she refused so.
 const CLOCK_OFF = "Request refused: this device's clock is off by more than a minute.";
 const NOT_SENT = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 " + CLOCK_OFF;
+// What the strip says while a Confirm that hera's door refused for its rate waits the second she named, with its Undo (`answerWaitingToSend`).
+const WAITING_TO_SEND = "Waiting to send \u00B7 " + SAID[0] + " \u00B7 " + GOAL;
 // The list's line for a press that a pointer at rest made on a row another hand brought there (src/core/lines.ts, `listMoved`).
 const LIST_MOVED = "The list moved. Press again.";
 // How long a live page takes to let go of such an answer that hera never took: the minute in which she could still take the request, the margin
@@ -220,6 +222,7 @@ test("aDraftThatChangesTheRunningGoalSaysSoFirstAndContinueKeepsIt", async ({ fr
 // Confirm whose call gets no reply, the connection reset before hera has the request: she holds nothing, and the dialog stands in the pane. The
 // device cannot tell, so the strip says that hera gave no reply and the answer may not have been sent, of this answer and this session, and the
 // draft's row is out of the list while she may still take the request.
+// (The page tries once more at once, which is how most such presses become the answer, below; here that try is cut too.)
 // She cannot once its minute is up; and on a page that stays live, never hidden and never loaded anew, the row is back then, the answer his to
 // give again, which makes the goal, and the strip says that it did not reach hera and that the question is back. Before, nothing let go of such an answer while the stream stayed live, since an item that hera does not change
 // brings no frame and a live stream no sync's page: the question had left his Inbox for as long as the page stood (measured for 300 s).
@@ -231,26 +234,27 @@ test("aConfirmWhoseCallGotNoReplyIsHisToGiveAgainOnAPageThatStaysLive", async ({
   try {
     goalDraft();
     await draftScreen(page, await draftRow(page), NEW_DRAFT);
-    // The one call of his Confirm is cut on its way: nothing of it reaches hera.
-    await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.abort("connectionreset"), { times: 1 });
+    // The call of his Confirm is cut on its way, and so is the one more try the page makes at once (`again` of answerFlow.ts): nothing of
+    // either reaches hera.
+    await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.abort("connectionreset"), { times: 2 });
     await option(page, "1").click();
     // The strip says what the device knows, of the answer and its session, and goes on saying it.
     await expect(page.getByTestId("strip-line")).toHaveText(NO_REPLY);
     await expect(page.getByTestId("strip")).toHaveAttribute("data-tone", "danger");
     await toTheStream(page);
     await expect(goalRows(page), "out of the list while hera may hold the answer").toHaveCount(0);
-    expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "one call, and hera has nothing of it: the dialog stands").toEqual([1, true]);
+    expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "two calls, and hera has nothing of either: the dialog stands").toEqual([2, true]);
     // The page stays as it is. Its minute up, the row is back, with its three answers.
     await expect(goalRows(page), "the draft is a row again once hera can take that request no more").toHaveCount(1, { timeout: LET_GO_MS });
-    expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "nothing was sent again by itself").toEqual([1, true]);
+    expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "nothing more was sent by itself").toEqual([2, true]);
     // And the strip says so: not sent, and the question back. The click that took him to the list was made inside the first line's rest, or ended it:
     // either way this one is hera's own word, come since.
     await expect(page.getByTestId("strip-line")).toHaveText(NEVER_REACHED);
     await draftScreen(page, await draftRow(page), NEW_DRAFT);
     await answeredBy(page, 1, CREATED, PANE_CREATED);
-    expect(answers(), "his second Confirm is the one answer hera has").toBe(2);
-    // Chromium writes its own line for the call that was cut; WebKit and Firefox write none.
-    expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
+    expect(answers(), "his second Confirm is the one answer hera has").toBe(3);
+    // Chromium writes its own line for each call that was cut; WebKit and Firefox write none.
+    expect(takeCutLines(guard)).toBeLessThanOrEqual(2);
   } finally {
     await ended(page);
   }
@@ -360,6 +364,103 @@ test("theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPoint
     expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
   } finally {
     if (stopped) await page.clock.resume();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
+// The cure for most of these presses (the lead's ruling of 2026-12-05): a Confirm whose call gets no reply is tried once more at once, under the
+// same answer id and `given_at`, and that try is the answer. Here the first call is cut before hera has it, as a connection that the proxy had
+// just closed loses a POST: the second reaches her, the strip never says that anything was lost, and the goal is made. Before, the one call was
+// all, the strip said `Uncertain: check the session`, and the draft left the list with hera holding nothing.
+test("aConfirmWhoseCallGotNoReplyGoesAgainAtOnceAndMakesTheGoal", async ({ fresh, guard }) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const sent = (): unknown[] => seen.bodies("POST", "/answer");
+  try {
+    goalDraft();
+    await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    const said: string[] = [];
+    await page.exposeFunction("stripSaid", (line: string) => { said.push(line); });
+    await page.evaluate(() => {
+      const note = (): void => {
+        const line = document.querySelector('[data-testid="strip-line"]')?.textContent ?? "";
+        if (line !== "") void (Reflect.get(window, "stripSaid") as (line: string) => Promise<void>)(line);
+      };
+      new MutationObserver(note).observe(document.querySelector('[data-testid="strip"]') ?? document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.abort("connectionreset"), { times: 1 });
+    await option(page, "1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText(CREATED, { timeout: RECEIPT_WAIT_MS });
+    await expect.poll(() => paneText(GOAL), "the pane says what its dialog took").toContain(PANE_CREATED);
+    // Two calls, the same answer: its id, the moment of his press, and no answer of the outbox's.
+    expect(sent().map((body) => [member(body, "answer_id"), member(body, "given_at"), member(body, "outbox")])).toEqual([
+      [member(sent()[0], "answer_id"), member(sent()[0], "given_at"), false], [member(sent()[0], "answer_id"), member(sent()[0], "given_at"), false]]);
+    expect(seen.responses("POST", "/answer").map((answer) => answer.status), "hera had the second alone, and took it").toEqual([202]);
+    // What the strip said on the way: that it was answered, in its hold; that it was sent again, where a drawing caught that; and the receipt. Never
+    // that it was not sent, or that hera gave no reply.
+    const allowed = ["Answered " + SAID[0] + " \u00B7 " + GOAL, "Sending again \u00B7 " + SAID[0] + " \u00B7 " + GOAL, CREATED];
+    expect(said.filter((line) => !allowed.includes(line)), "every line the strip said").toEqual([]);
+    expect(said).toContain("Answered " + SAID[0] + " \u00B7 " + GOAL);
+    expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
+// And where hera HAD the first call and only her reply was lost: the second, under the same answer id, is replayed by her (C3.1, `replayed`), and
+// she acts once. The fixture's gateway is hera's own code: the goal is made once, in the pane, by a draft that is risky.
+test("aConfirmWhoseReplyWasLostIsReplayedByHeraAndTheGoalIsMadeOnce", async ({ fresh, guard }) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  try {
+    goalDraft();
+    await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    const lost = loseAnswerOnce(page, "/answer");
+    await option(page, "1").click();
+    await lost;
+    await expect(page.getByTestId("strip-line")).toHaveText(CREATED, { timeout: RECEIPT_WAIT_MS });
+    await expect.poll(() => paneText(GOAL), "the pane says what its dialog took").toContain(PANE_CREATED);
+    const sent = seen.bodies("POST", "/answer");
+    expect(sent.map((body) => member(body, "answer_id")), "two calls under one answer id").toEqual([member(sent[0], "answer_id"), member(sent[0], "answer_id")]);
+    const answered = seen.responses("POST", "/answer");
+    expect([answered.at(-1)?.status, member(answered.at(-1)?.json, "replayed")], "hera's answer to the second: the first's, replayed").toEqual([202, true]);
+    expect(times(paneText(GOAL), PANE_CREATED), "the goal is made once").toBe(1);
+    expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
+  } finally {
+    await ended(page);
+  }
+});
+
+// And hera's door, which refuses a device that asks too much in a minute and names the second to wait (429 `rate_limited`): the page waits it out,
+// the strip saying so with its Undo, and sends the same answer once more, which hera takes. Before, the refusal's line passed in the strip and the
+// draft was his to answer again, if he saw it.
+test("aConfirmThatHerasDoorRefusesForItsRateWaitsHerSecondAndGoesOnceMore", async ({ fresh, guard }) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  try {
+    goalDraft();
+    await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.fulfill({ status: 429, contentType: "application/json",
+      body: JSON.stringify({ error: { code: "rate_limited", reason: "Too many requests: wait 2 s.", args: { n: 2 }, retry_after_s: 2 } }) }), { times: 1 });
+    await option(page, "1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText(WAITING_TO_SEND);
+    await expect(page.getByTestId("strip-undo"), "his Undo stands while it waits").toBeVisible();
+    expect(seen.paths("POST").filter((path) => path.endsWith("/answer")), "nothing more goes before hera's two seconds are up").toHaveLength(1);
+    await expect(page.getByTestId("strip-line")).toHaveText(CREATED, { timeout: RECEIPT_WAIT_MS });
+    await expect.poll(() => paneText(GOAL), "the pane says what its dialog took").toContain(PANE_CREATED);
+    const sent = seen.bodies("POST", "/answer");
+    expect([sent.length, member(sent[1], "answer_id")], "once more, the same answer").toEqual([2, member(sent[0], "answer_id")]);
+    expect(seen.responses("POST", "/answer").map((answer) => answer.status)).toEqual([429, 202]);
+    // The browser's own line for the staged 429, where it writes one.
+    const refused = guard.console.filter((written) => /status of 429/.test(written));
+    expect(refused.length).toBeLessThanOrEqual(1);
+    guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 429/.test(written)));
+  } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await ended(page);
   }

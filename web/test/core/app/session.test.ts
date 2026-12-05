@@ -4107,13 +4107,22 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     expect([read, tag, opened]).toEqual([{ item: null, live: false }, { tag: null, line: "Offline: that item opens when hera answers." }, { type: "offline" }]);
   });
 
-  it("aWriteThatHeraRefusesForItsRateIsNotSentAgainByThisRule", async () => {
+  // An answer is asked once more by a rule of its own, the flow's (`again`; the lead's ruling of 2026-12-05, on John's Confirm that never reached
+  // its session): where hera names a wait of a few seconds, the same answer goes once more after it, under the same id, so that his press becomes
+  // the answer; and where that too is refused, it is his to give again, and the strip says that it was not sent. Until that day an answer that
+  // hera refused for its rate went once and no more.
+  it("anAnswerThatHeraRefusesForItsRateGoesOnceMoreAfterHerWaitByTheFlowsOwnRule", async () => {
     const b = await following();
-    b.f.on("POST", answerOf(POLL), { status: 429, json: { error: { code: "device_rate", reason: "Too many answers in a minute: wait a moment.", args: {}, retry_after_s: 2 } } });
-    const result = await b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    b.f.on("POST", answerOf(POLL), { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 2 s.", args: { n: 2 }, retry_after_s: 2 } } });
+    const answering = b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await later(b, 1_999);
+    expect(sentTo(b.f, "POST", answerOf(POLL)), "hera's two seconds are waited out").toHaveLength(1);
+    await later(b, 1);
+    expect((await answering).type).toBe("refused");
     await later(b, 5_000);
-    expect(result.type).toBe("refused");
-    expect(sentTo(b.f, "POST", answerOf(POLL)), "the answer went once; it is John's to give again").toHaveLength(1);
+    const sent = bodiesTo(b.f, answerOf(POLL));
+    expect([sent.length, new Set(sent.map((body) => body["answer_id"])).size, sent.map((body) => body["outbox"])], "once more, the same answer, and no third time").toEqual([2, 1, [false, false]]);
+    expect(b.session.flow.strip.get()?.text).toBe("Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 Too many requests: wait 2 s.");
   });
 });
 

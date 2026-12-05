@@ -36,7 +36,7 @@ import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { answerBar } from "../../../src/core/item/answerBar";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
-import { AnswerFlow, HEARD_MARGIN_MS, stripTitle } from "../../../src/core/item/answerFlow";
+import { AnswerFlow, HEARD_MARGIN_MS, RESEND_TRY_MS, RESEND_WAIT_MOST_S, RESEND_WITHIN_MS, stripTitle } from "../../../src/core/item/answerFlow";
 import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
@@ -663,7 +663,8 @@ describe("AnswerFlowContractTests.swift", () => {
       w.f.on("POST", answerOf(target.id), { fail: true });
       w.f.on("DELETE", holdOf(H), cancelled(H, target.id));
       expect(await w.flow.answer(show(target), "1", null, "screen"), target.id).toEqual({ type: "uncertain", line: UNCERTAIN });
-      expect([await w.outbox.all(), sending(w), queued(w), posts(w.f).length]).toEqual([[], [target.id], [], 1]);
+      // Two calls: the first, and the one more try that such an answer has at once, under the same id (`again`).
+      expect([await w.outbox.all(), sending(w), queued(w), posts(w.f).length]).toEqual([[], [target.id], [], 2]);
       expect(w.flow.strip.get()).toEqual(standing(w, noReplyLine(target, "1"), target.id));
       return w;
     }
@@ -673,7 +674,7 @@ describe("AnswerFlowContractTests.swift", () => {
     f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 59));
     expect(sending(f), "a sync 59 s on keeps it").toEqual([YESNO]);
     f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 60));
-    expect([sending(f), deletes(f.f), posts(f.f).length]).toEqual([[], [], 1]);
+    expect([sending(f), deletes(f.f), posts(f.f).length]).toEqual([[], [], 2]);
     expect(f.flow.strip.get()).toEqual(standing(f, notSentLine(sample(YESNO), "1", "it did not reach hera: the question is back in the list"), YESNO));
 
     // A Positron item's: the same, and nothing of it is kept.
@@ -2824,7 +2825,7 @@ describe("the answer flow: this client's own", () => {
       w.flow.itemsChanged([answered(w)], served(59));
       expect(sending(w), label + ": a sync 59 s on keeps it").toEqual([YESNO]);
       w.flow.itemsChanged([answered(w)], served(60));
-      expect([sending(w), w.flow.strip.get(), deletes(w.f), posts(w.f).length], label).toEqual([[], null, [], 1]);
+      expect([sending(w), w.flow.strip.get(), deletes(w.f), posts(w.f).length], label + ": its two tries, and nothing sent since").toEqual([[], null, [], 2]);
     }
     // The item with no answer at all: it is John's to answer again, and the line says so.
     const open = await lost();
@@ -3315,5 +3316,154 @@ describe("the line that says an answer did not go", () => {
     await w.flow.write({ type: "read" }, show(sample(YESNO)));
     await w.clock.advance(2_000); w.flow.tick(w.clock.now());
     expect(w.flow.strip.get()?.text).toBe(withheldLine);
+  });
+});
+
+// The lead's ruling of 2026-12-05, on John's "I selected 'Confirm goal', but this selection never actually happened in the session": an answer has
+// one more try where one more can make his press the answer. A call that got no reply, of an answer that may not wait in the outbox, goes again
+// at once under the same answer id and `given_at`, `outbox` false: hera takes it where she never had the first, and replays the first where she
+// had it (C3.1). And hera's 429 that names a few seconds is waited out, and the answer goes once more. Once, and bounded.
+describe("an answer's one more try", () => {
+  const SENDING_AGAIN = "Sending again \u00B7 Yes \u00B7 " + stripTitle(sample(YESNO)) + " \u00B7 Undo";
+  const WAITING = "Waiting to send \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 Undo";
+  const RATE = "Too many requests: wait 1 s.";
+  const rate = (seconds: number | null): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: RATE, args: {}, retry_after_s: seconds } } });
+  // A world whose flow has the page's sleep, on the test's clock.
+  const timed = (): Promise<World> => {
+    const clock = new TestClock(T0);
+    return world({ now: clock.now, sleep: (ms) => new Promise<void>((wake) => { clock.setTimeout(wake, ms); }) }, T0).then((w) => ({ ...w, clock }));
+  };
+  // The answers hera is scripted to give to the POSTs of `path`, one after another, and `{ fail: true }` once they are spent.
+  const inTurn = (w: World, path: string, ...answers: Scripted[]): void => w.f.on("POST", path, () => answers.shift() ?? { fail: true });
+  const ids = (w: World): unknown[] => posts(w.f).map((at) => [bodyOf(w.f, at).answer_id, bodyOf(w.f, at).given_at, bodyOf(w.f, at).outbox]);
+
+  it("aCallWithNoReplyGoesAgainAtOnceUnderTheSameIdAndHisPressIsTheAnswer", async () => {
+    const w = await world();
+    const lost = gate(w.f, "POST", answerOf(YESNO), { fail: true });
+    const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await arrived(w.f, 1);
+    // The second try is held too, so that the strip is read while it is out: it says so, with its Undo, and the item is on its way.
+    const second = gate(w.f, "POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    lost.open();
+    await arrived(w.f, 2);
+    expect([w.flow.strip.get()?.text, w.flow.strip.get()?.undoable, sending(w)]).toEqual([SENDING_AGAIN, true, [YESNO]]);
+    second.open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    const [one, two] = ids(w);
+    expect([posts(w.f).length, two, (two as unknown[])[2]], "the same answer id and given_at, and no answer of the outbox's").toEqual([2, one, false]);
+    // The write's own line is the strip's again, in its hold.
+    expect([w.flow.strip.get()?.text, w.flow.strip.get()?.holdId, w.flow.strip.get()?.undoable]).toEqual([L.answered("Yes", stripTitle(sample(YESNO))), H, true]);
+  });
+
+  it("twoCallsWithNoReplyAreSaidAndNoThirdIsMade", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(YESNO), { fail: true });
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([posts(w.f).length, sending(w), w.flow.strip.get()]).toEqual([2, [YESNO], standing(w, noReplyLine(sample(YESNO), "1"), YESNO)]);
+    await w.clock.advance(30_000); w.flow.tick(w.clock.now());
+    expect(posts(w.f).length, "nothing is sent later by itself").toBe(2);
+  });
+
+  // No second try: an answer that may wait, which the outbox keeps and sends; one he asked to undo meanwhile; and one whose first try ended more
+  // than RESEND_WITHIN_MS after his press, which would be an answer sent later and no part of his press.
+  it("anAnswerThatMayWaitOneHeUndidAndOneWhoseFirstTryEndedLateAreNotTriedAgain", async () => {
+    expect([RESEND_WITHIN_MS, RESEND_TRY_MS, RESEND_WAIT_MOST_S]).toEqual([5_000, 5_000, 5]);
+    const routine = await world();
+    routine.f.on("POST", ANSWER, { fail: true });
+    expect(await routine.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(posts(routine.f).length).toBe(1);
+
+    const { w: undone } = await lostAfterUndo();
+    expect(posts(undone.f).length).toBe(1);
+
+    for (const [ms, tries] of [[5_000, 2], [5_001, 1]] as const) {
+      const late = await world();
+      const first = gate(late.f, "POST", answerOf(YESNO), { fail: true });
+      const answering = late.flow.answer(show(sample(YESNO)), "1", null, "screen");
+      await arrived(late.f, 1);
+      await late.clock.advance(ms);
+      first.open();
+      expect(await answering, String(ms)).toEqual({ type: "uncertain", line: UNCERTAIN });
+      expect(posts(late.f).length, "the first try ended " + String(ms) + " ms after his press").toBe(tries);
+    }
+  });
+
+  it("theSecondTryIsGivenUpAfterFiveSeconds", async () => {
+    const w = await timed();
+    const first = gate(w.f, "POST", answerOf(YESNO), { fail: true });
+    const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await arrived(w.f, 1);
+    // The second try gets nothing, for as long as it is left out.
+    w.f.on("POST", answerOf(YESNO), { hang: true });
+    first.open();
+    await arrived(w.f, 2);
+    await w.clock.advance(4_999);
+    await settle();
+    expect(w.flow.strip.get()?.text).toBe(SENDING_AGAIN);
+    await w.clock.advance(1);
+    expect(await answering).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([posts(w.f).length, w.flow.strip.get()?.text]).toEqual([2, noReplyLine(sample(YESNO), "1")]);
+  });
+
+  it("aDoorsRateIsWaitedOutAndTheAnswerGoesOnceMore", async () => {
+    const w = await timed();
+    inTurn(w, ANSWER, rate(1), accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await settle();
+    // While it waits the strip says so, with its Undo; and nothing goes before hera's second is up.
+    expect([w.flow.strip.get()?.text, w.flow.strip.get()?.undoable, sending(w)]).toEqual([WAITING, true, [POLL]]);
+    await w.clock.advance(999);
+    await settle();
+    expect(posts(w.f).length).toBe(1);
+    await w.clock.advance(1);
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    const [one, two] = ids(w);
+    expect([posts(w.f).length, two]).toEqual([2, one]);
+    expect([w.flow.strip.get()?.text, w.flow.strip.get()?.holdId]).toEqual([L.answered("File (2) only", "ares-pipeline"), H]);
+
+    // Refused a second time: it is said that it was not sent, and no third goes.
+    const twice = await timed();
+    inTurn(twice, ANSWER, rate(1), rate(1), accepted(H));
+    const again = twice.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(twice.f, 1);
+    await settle();
+    await twice.clock.advance(1_000);
+    expect(await again).toEqual({ type: "refused", line: RATE });
+    await twice.clock.advance(10_000);
+    await settle();
+    expect([posts(twice.f).length, sending(twice), twice.flow.strip.get()?.text]).toEqual([2, [], notSentLine(sample(POLL), "1", RATE)]);
+  });
+
+  // Said at once, with no second try: a wait hera does not name or names past RESEND_WAIT_MOST_S, a refusal that a second try does not mend,
+  // and any 429 on a flow that has no sleep to wait by.
+  it("aLongWaitARefusalOfItsSignatureAndAFlowWithNoSleepAreSaidAtOnce", async () => {
+    const stale: Scripted = refuses(401, "signature_stale", "Request refused: this device's clock is off by more than a minute.");
+    for (const [label, answer, line] of [["no wait named", rate(null), RATE], ["six seconds", rate(6), RATE], ["none", rate(0), RATE],
+      ["a signature out of its minute", stale, "Request refused: this device's clock is off by more than a minute."]] as const) {
+      const w = await timed();
+      w.f.on("POST", ANSWER, answer);
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), label).toEqual({ type: "refused", line });
+      expect([posts(w.f).length, w.flow.strip.get()?.text], label).toEqual([1, notSentLine(sample(POLL), "1", line)]);
+    }
+    const untimed = await world();
+    untimed.f.on("POST", ANSWER, rate(1));
+    expect(await untimed.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: RATE });
+    expect(posts(untimed.f).length).toBe(1);
+  });
+
+  // He undoes it while it waits for hera's second: hera never had it, nothing more is sent, and nothing is said of an answer he took back.
+  it("anUndoWhileItWaitsSendsNothingMore", async () => {
+    const w = await timed();
+    inTurn(w, ANSWER, rate(1), accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await settle();
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    await w.clock.advance(1_000);
+    expect(await answering).toEqual({ type: "refused", line: RATE });
+    await w.clock.advance(5_000);
+    await settle();
+    expect([posts(w.f).length, sending(w), w.flow.strip.get(), deletes(w.f)]).toEqual([1, [], null, []]);
   });
 });

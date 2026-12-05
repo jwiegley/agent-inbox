@@ -347,6 +347,9 @@ describe("the lines this client composes", () => {
     expect(L.answerNotSent("Birch", "inbox-selftest-live", "Too many requests: wait 1 s.")).toBe("Not sent \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Too many requests: wait 1 s.");
     expect(L.answerNotSent("1", "ares-pipeline", L.neverReachedHeraBack)).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 it did not reach hera: the question is back in the list");
     expect(L.answerNotSent("1", "ares-pipeline", L.notSentHeraRefused(404))).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 hera refused (404)");
+    // An answer's one more try, in its hold's form: the strip draws each without the Undo its template ends in.
+    expect([L.answerSendingAgain("Birch", "inbox-selftest-live"), L.answerWaitingToSend("1", "ares-pipeline")]).toEqual([
+      "Sending again \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Undo", "Waiting to send \u00B7 1 \u00B7 ares-pipeline \u00B7 Undo"]);
     expect(L.answerNoReply("Birch", "inbox-selftest-live")).toBe("No reply from hera \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 it may not have been sent");
     expect(L.itemsCouldNotBeRead(1)).toBe("1 item could not be read");
     expect(L.itemsCouldNotBeRead(3)).toBe("3 items could not be read");
