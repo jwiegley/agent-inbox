@@ -537,3 +537,79 @@
   gap: var(--s-4);
   margin-top: var(--s-3);
 }
+
+/* The fleet at a glance (J158), under the line of an Inbox that lists
+   nothing: one line a session, its dot in one of four colours. Lines only;
+   nothing here takes a press. */
+.glance {
+  padding: 0 var(--s-6) var(--s-8);
+}
+
+.glance-head {
+  color: var(--text-muted);
+  margin: 0 0 var(--s-3);
+}
+
+.glance-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.glance-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+  font-size: var(--fs-ui);
+  padding: var(--s-1) 0;
+  white-space: nowrap;
+}
+
+.glance-line[data-old] {
+  opacity: 0.6;
+}
+
+.glance-dot {
+  flex: none;
+  align-self: center;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  border: 1px solid currentColor;
+  background-color: currentColor;
+}
+
+.glance-line[data-colour="green"] .glance-dot {
+  color: var(--ok);
+}
+
+.glance-line[data-colour="yellow"] .glance-dot {
+  color: var(--attention);
+}
+
+.glance-line[data-colour="red"] .glance-dot {
+  color: var(--danger);
+}
+
+.glance-line[data-colour="grey"] .glance-dot {
+  background-color: transparent;
+  color: var(--text-muted);
+}
+
+.glance-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.glance-word,
+.glance-host {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.glance-host {
+  margin-left: auto;
+}

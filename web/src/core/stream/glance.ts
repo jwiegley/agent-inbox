@@ -1,0 +1,78 @@
+// The fleet at a glance, under an Inbox that lists nothing (John's ruling of
+// 2026-12-04, J158): one line a session, each with one of four colours.
+//
+//   green   it is working now;
+//   yellow  it waits on something, is paused, or asks a question;
+//   red     it is blocked (an error of the session's; a goal that reads
+//           blocked, once hera serves a session's goal);
+//   grey    it is at rest: none of the three.
+//
+// The colour is read from the served status alone, the nine of C3.8, and a
+// status this build does not know is grey. Pure: the rows are the Fleet's
+// own (`FleetModel.fleetRow`), so a line says the word the Fleet says.
+import type { FleetRow } from "../side/rows";
+
+export type GlanceColour = "green" | "yellow" | "red" | "grey";
+
+export function glanceColour(status: string): GlanceColour {
+  switch (status) {
+    case "working":
+      return "green";
+    case "needs_you":
+    case "limited":
+    case "paused":
+    case "stale":
+    case "unreachable":
+      return "yellow";
+    case "error":
+      return "red";
+    default:
+      return "grey";
+  }
+}
+
+export interface GlanceLine {
+  id: string;
+  colour: GlanceColour;
+  title: string;
+  // The Fleet's word for the session; null for a status with no word.
+  word: string | null;
+  host: string;
+  // The row is as of an old listing (the Fleet's own grey).
+  old: boolean;
+}
+
+// The colours in the order the lines stand: what most wants a look first.
+const ORDER: readonly GlanceColour[] = ["red", "yellow", "green", "grey"];
+
+export interface Glance {
+  lines: GlanceLine[];
+  // How many lines bear each colour, in ORDER.
+  counts: { colour: GlanceColour; n: number }[];
+}
+
+// The glance of the Fleet's rows: by colour in ORDER, then by title and id,
+// so that a line moves only when its session's colour changes.
+export function glance(rows: readonly FleetRow[]): Glance {
+  const lines = rows.map((row): GlanceLine => ({
+    id: row.id, colour: glanceColour(row.status), title: row.title, word: row.word, host: row.host, old: row.grey,
+  }));
+  lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  return { lines, counts: ORDER.map((colour) => ({ colour, n: lines.filter((line) => line.colour === colour).length })) };
+}
+
+// What each colour is called in the summary's head.
+export const GLANCE_WORD: Record<GlanceColour, string> = { red: "blocked", yellow: "waiting", green: "working", grey: "at rest" };
+
+// The head's line: `3 working \u00B7 2 waiting \u00B7 41 at rest`, a colour with no session left out.
+export function glanceHead(counts: Glance["counts"]): string {
+  return counts.filter((count) => count.n > 0).map((count) => count.n + " " + GLANCE_WORD[count.colour]).join(" \u00B7 ");
+}
+
+// The summary's name, as a screen reader says it.
+export const GLANCE_LABEL = "Fleet";
+
+// What a screen reader says before a line's word, where the dot's colour says it to the eye.
+export function glanceSpoken(colour: GlanceColour): string {
+  return GLANCE_WORD[colour] + ": ";
+}

@@ -106,6 +106,7 @@ import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
 import { settleIn } from "../look/useSettled";
 import { EndLine } from "./EndLine";
+import { FleetGlance } from "./FleetGlance";
 import { FilterBar } from "./FilterBar";
 import { FilterSheet } from "./FilterSheet";
 import { Group } from "./Group";
@@ -1073,6 +1074,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       </ul>
       {screen.gathering && <p class="empty" data-testid="stream-gathering">{L.gatheringList}</p>}
       {screen.clear !== null && <EndLine line={screen.clear} />}
+      {screen.clear !== null && <FleetGlance session={session} nowMs={at.value} timeZone={timeZone} />}
       {/* The room the list holds at its foot, of no height until a row he dealt with leaves a scrolled list (look/extent.ts). It has a key: a
           `div` without one takes the place of any other such among its siblings, and the room made anew would hold nothing. */}
       <div key="held" class="stream-held" />
