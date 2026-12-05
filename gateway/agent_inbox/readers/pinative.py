@@ -70,7 +70,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import wardenheld
+from agent_inbox.readers import pigoal, wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -175,6 +175,10 @@ class Reading:
     # work reads `none` as it always did.
     waiting: tuple = dataclasses.field(default=(), compare=False)
     waiting_at: float | None = dataclasses.field(default=None, compare=False)
+    # A Pi record's alone, whatever the state: what its entries last said of the session's goal
+    # (`readers.pigoal.Goal`; C3.7), None where the lines read said nothing of one. No part of what a reading is
+    # compared by either: a goal's state opens and closes no question.
+    goal: object | None = dataclasses.field(default=None, compare=False)
 
 
 UNKNOWN = Reading("unknown")
@@ -305,7 +309,18 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
     about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
     the answer is the user's next message. A reading of `none` carries the calls of the newest assistant's message
-    that have no result yet (`Reading.waiting`), for the reader that looks at the pane for pi-warden's dialog."""
+    that have no result yet (`Reading.waiting`), for the reader that looks at the pane for pi-warden's dialog.
+
+    Every reading, `unknown` too, carries what the lines last said of the session's goal (`Reading.goal`;
+    `readers.pigoal`), which is the fleet's to show (C3.7) and decides nothing here."""
+    goal = pigoal.Witness()
+    reading = _judge(lines, whole, goal)
+    found = goal.found()
+    return reading if found is None else dataclasses.replace(reading, goal=found)
+
+
+def _judge(lines: list[bytes] | list[str], whole: bool, goal: pigoal.Witness) -> Reading:
+    """`judge`, telling `goal` each entry that it reads."""
     pending: dict[str, Asked | GoalAsked] = {}
     turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
@@ -317,6 +332,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
             known, cause = False, "bad-line"
             turn.reset()
             continue
+        goal.note(entry)
         if entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             draft = _draft(entry.get("data"))
         if entry.get("type") != "message":
@@ -1229,6 +1245,9 @@ class PiNative:
         self._missed: dict[str, float] = {}
         self._ended: dict[str, float] = {}
         self._goal_unread: dict[str, tuple[str, float, str]] = {}
+        # By Pi session id: what its record last said of its goal (`readers.pigoal.Goal`; C3.7), kept through
+        # the reads whose lines say nothing of one, since a tail holds only a record's last bytes
+        self._goals: dict[str, pigoal.Goal] = {}
         # By Pi session id: the calls that its record last showed with no result (`readers.wardenscreen`)
         self._warden_waiting: dict[str, tuple[str, ...]] = {}
         # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
@@ -1236,6 +1255,13 @@ class PiNative:
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
+
+    def goals(self) -> dict[str, pigoal.Goal]:
+        """What each listed Pi session's own record last said of its goal, by session id (`readers.pigoal`;
+        C3.7): the newest witness that any read of the session has given, kept while later reads say nothing of
+        a goal, which a tail that holds no entry of it does. A session of which nothing was witnessed since
+        this process began has no entry."""
+        return dict(self._goals)
 
     @property
     def roots(self) -> tuple[Path, ...]:
@@ -1324,7 +1350,8 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
-                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon):
+                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
+                     self._goals):
             for gone in kept.keys() - named:
                 del kept[gone]
         if self._held is not None:
@@ -1369,6 +1396,8 @@ class PiNative:
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
             self._readings[session.id], self._at[session.id] = await self._screened(session, reading), at
+            if reading.goal is not None:
+                self._goals[session.id] = pigoal.kept(self._goals.get(session.id), reading.goal)
             if identity is None:
                 self._local.pop(session.id, None)
             else:
@@ -1618,6 +1647,8 @@ class PiNative:
         for session_id, (name, size, reading) in found.items():
             shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
             self._readings[session_id], self._at[session_id] = shown, at
+            if reading.goal is not None:
+                self._goals[session_id] = pigoal.kept(self._goals.get(session_id), reading.goal)
             if name is None or size is None or reading.state == "unknown":
                 self._far.pop(session_id, None)
             else:

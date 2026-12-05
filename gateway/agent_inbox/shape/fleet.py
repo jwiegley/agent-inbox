@@ -278,6 +278,16 @@ def limit_at(state: StateView | None, where: str | None, now: float) -> float | 
     return min((at for at in state.limit_jobs.get(where, ()) if at >= now), default=None)
 
 
+def goal_block(goal: object | None) -> dict | None:
+    """C3.7's `goal` of a Session, of what the reader last witnessed in the session's own record
+    (`readers.pigoal.Goal`): its state, since when, a time that C0.3 can carry or none, and who stopped it. None
+    for no witness, and for a record that says the session has no goal. The goal's id is not served."""
+    if goal is None or goal.state is None:
+        return None
+    since = carried(goal.since)
+    return {"state": goal.state, "since": None if since is None else ts(since), "by": goal.by}
+
+
 def response_block(said: Said | None) -> dict | None:
     """C3.7's `last_response` of what the said read kept: its text as that read made it, with its escape sequences
     removed, sanitized and cut at the last line end within 64 KiB (`readers.said.kept_of`), `truncated` saying

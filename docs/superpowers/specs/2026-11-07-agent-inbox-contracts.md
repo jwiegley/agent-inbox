@@ -1190,7 +1190,9 @@ A **Session**:
 | `last_activity_at` | timestamp | yes | agent-deck's `last_activity_at`, read in any of its three forms (§10.3), as C0.3's |
 | `open_items` | [string] | no | the ids of the items whose `asker.session_id` is this session and that are open: in the unread stream, or `held`, `sending` or `awaiting_confirmation`; oldest `since` first |
 | `chat_id` | string | yes | `chat:<session>` when the store holds that chat, else `null`; `POST /v1/chats` opens one (C3.4). A Conductor's `chat_id` names the same chat whether or not the store holds it (C3.2) |
+| `goal` | object | yes | what the session's own record last said of its goal (CC-142; below): `{"state", "since", "by"}`, or `null` where the gateway has witnessed nothing of one, where the record says that the session has none, and for a session of a tool whose goal the gateway does not read |
 
+- **A Session's `goal`** (CC-142; John's word of 2026-12-04: a line a session under an empty Inbox, red where "the goal is showing as blocked"). For a Pi session it is pi-goal-x's goal as the session's own record last said it, read where the gateway already reads that record for a pending question (C8.13), on its own host and on another, and never from a pane: `state` is one of pi-goal-x's five, `active`, `paused`, `blocked`, `budget_limited`, `complete`; `since` is when that state began, a timestamp or `null`, the goal's own `updatedAt` at a goal tool's result and the entry's time otherwise, and the earlier one's while the same goal goes on being said in the same state, so that for a stopped goal it is when the goal stopped, and for `active` no more than the earliest witness of its running that the gateway holds; `by` is who stopped it, `agent` or `user`, `null` where the record names neither. Three kinds of entry say it: the result of a goal tool (`update_goal`, `get_goal`, `update_goal_task`, `set_goal_tasks`, `create_goal`, `propose_goal_draft`), whose `details.goal` is the goal whole, and `null` for no goal; the `pi-goal-event` checkpoint that each continuation of a running goal is sent, `active`; and a `pi-goal-focus` entry, `created` or `resumed` for `active`, `completed` for `complete`, `cleared`, `aborted` or `unfocused` for no goal, and any other focus on a goal for that goal as it was last witnessed, nothing known where it was another's. The newest of them decides. **How sure it is:** `blocked` is always witnessed, since only the agent's own `update_goal` blocks a goal, and so are a pause and a completion of the agent's; a goal that is resumed shows a newer checkpoint. John's own pause, by its key or `/goal-pause`, writes no entry, so the record goes on saying `active` until a goal tool next runs; `budget_limited`, which the runtime sets, likewise. The gateway reads a record's last 262,144 bytes and keeps the last witness of each session in memory: after a restart a session's goal is `null` until its record's tail holds a witness again. A client shows a state that it does not know as it shows no goal. Claude Code's and Codex's sessions have `null` (Claude Code's `/goal` leaves `goal_status` attachments, met or not, which the gateway does not read yet).
 - A Session carries no said line, no doing text and no last response, for any session: the on-screen read and the session detail serve them (below). So no value of the snapshot moves with a session's every turn, and the snapshot holds no Positron session's words but its title (C1.6).
 - Archived sessions are left out and counted in their host's `archived`. A host whose listing fails keeps its last good listing: its sessions stay as that listing left them, each `unreachable` (C3.8), its row's `as_of` that listing's (§10.4).
 - A remote's row carries no `background_work` and no `conductor_name` (agent-deck's `internal/session/ssh.go`), so a remote session's `role` and `conductor` are `null`, and its Working or Idle rests on its `substate_detail` (C3.8).
@@ -1293,32 +1295,32 @@ A Topic's `steward` is one of the snapshot's Conductors: of the stewards that `c
      "positron": false, "role": null, "conductor": null,
      "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:08:10.000Z",
-     "open_items": ["qna:2b3b5c56de32"], "chat_id": null},
+     "open_items": ["qna:2b3b5c56de32"], "chat_id": null, "goal": null},
     {"id": "9b8a7c6d-1794005000", "host": "hera", "title": "positron-eval-harness", "tool": "claude", "group": "Positron",
      "positron": true, "role": null, "conductor": null,
      "status": "working", "reason": {"code": "turn_running", "text": "turn running"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:19:58.000Z",
-     "open_items": [], "chat_id": null},
+     "open_items": [], "chat_id": null, "goal": null},
     {"id": "3c4d5e6f-1794001200", "host": "hera", "title": "conductor-director", "tool": "codex", "group": "conductor",
      "positron": false, "role": "director", "conductor": "director",
      "status": "idle", "reason": {"code": "at_prompt", "text": "at its prompt"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:19:24.000Z",
-     "open_items": [], "chat_id": "chat:3c4d5e6f-1794001200"},
+     "open_items": [], "chat_id": "chat:3c4d5e6f-1794001200", "goal": null},
     {"id": "5e6f7a8b-1794003600", "host": "hera", "title": "conductor-nix-steward", "tool": "claude", "group": "conductor",
      "positron": false, "role": "steward", "conductor": "nix-steward",
      "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:11:02.000Z",
-     "open_items": ["stq:nix-steward:nix-4"], "chat_id": "chat:5e6f7a8b-1794003600"},
+     "open_items": ["stq:nix-steward:nix-4"], "chat_id": "chat:5e6f7a8b-1794003600", "goal": null},
     {"id": "7f6e5d4c-1794002400", "host": "andoria-08", "title": "ledger-semantics", "tool": "claude", "group": "my-sessions",
      "positron": false, "role": null, "conductor": null,
      "status": "working", "reason": {"code": "background_workflow", "text": "background workflow running"},
      "as_of": "2026-11-12T22:19:12.000Z", "last_activity_at": "2026-11-12T22:19:01.000Z",
-     "open_items": [], "chat_id": null},
+     "open_items": [], "chat_id": null, "goal": null},
     {"id": "1a2b3c4d-1794000600", "host": "clio", "title": "pi-translate", "tool": "pi", "group": "my-sessions",
      "positron": false, "role": null, "conductor": null,
      "status": "unreachable", "reason": {"code": "host_unreachable", "text": "clio unreachable since 12:14"},
      "as_of": "2026-11-12T20:13:02.000Z", "last_activity_at": "2026-11-12T20:05:40.000Z",
-     "open_items": [], "chat_id": null}
+     "open_items": [], "chat_id": null, "goal": null}
   ],
   "conductors": [
     {"name": "director", "role": "director", "session_id": "3c4d5e6f-1794001200", "title": "conductor-director",
@@ -1349,7 +1351,7 @@ The detail of the session that waits on John, as `GET /v1/sessions/0a1b2c3d-1794
               "positron": false, "role": null, "conductor": null,
               "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
               "as_of": "2026-11-12T22:20:11.000Z", "last_activity_at": "2026-11-12T22:08:10.000Z",
-              "open_items": ["qna:2b3b5c56de32"], "chat_id": null},
+              "open_items": ["qna:2b3b5c56de32"], "chat_id": null, "goal": null},
   "said": "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.",
   "said_at": "2026-11-12T22:08:09.000Z",
   "doing": null,
@@ -4304,3 +4306,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-139.** The hidden unit after the web client's Inbox entry's count is `waiting` (C11.12; the coordinator's ruling of 2026-12-04 on J126). Since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right and no badge") that count is the number of rows the Inbox lists, of every run, and no longer C2.6's `badge`; its unit still read `blocking or time-sensitive`, so an entry over two blocking questions and two chats in the rest was described as `4 blocking or time-sensitive` (found 2026-12-04, tracing a browser case that held the drawn count to hera's). `waiting` is the page's own word for what the Inbox lists, as its empty list reads `Nothing waiting`. C2.6's `badge` is unchanged and counts as it did; it is still the number of the installed app's icon and of a push, which can therefore be lower than the Inbox entry's.
 - **CC-140.** pi-warden's dialog on hera is looked for 3 s after its call is first read waiting, not a round later (C8.25; the coordinator's ruling of 2026-12-04, on a measurement in a browser: the dialog's row came about 30 s after the dialog opened, and a held call blocks its session). The two readings that make a look worth its cost stay; the second is brought forward by a timer of the session's own, which reads the session's record again and looks at its pane only where the same calls still have no result. Measured on the fixture fleet with the reader's and the engine's own periods, eight dialogs each: the item was in the store 5.0 to 15.0 s after the dialog stood in the pane, 10.5 s in the mean, where without the timer it was 11.6 to 19.9 s, 16.1 s in the mean. A remote's session is unchanged, since there the second reading is an ssh command.
 - **CC-141.** The look at which record a session's Pi holds open is made on other hosts too (C8.13, C8.15, C10.1; John's report of 2026-12-04, that two sessions of a remote asked him to accept a pi-goal-x goal and nothing showed in the Inbox): three of that host's five Pi sessions kept their records in Pi's own default sessions place, their directories under `agent-deck` empty, so the reader read `no-file` of each and two pending goal drafts made no item. The host's one command now takes each Pi session's tmux name and does the look there (tmux, `ps`, then `/proc/<pid>/fd` or `lsof`), chooses the file as CC-134 does, and says what it found; the gateway judges it, keeps a contradicted copy from being read again, says `record_elsewhere` in Health for a record it cannot take, and reads the same file for its own answer, with no key once the Pi or the file is another. A reader with no look, and a session with no tmux name in its form, are asked about as before.
+- **CC-142.** A Session of the fleet says its goal's state (C3.7; John's word of 2026-12-04, for the line a session that the page shows under an empty Inbox: "red if the goal is showing as 'blocked'"): hera served a session's status and nothing of its goal. For a Pi session the gateway now reads, in the record that it already reads for a pending question, what pi-goal-x's entries last said of the goal, the result of a goal tool, a continuation's checkpoint and a change of focus, and serves `goal`, `{"state", "since", "by"}`, on the session's row; `null` where nothing was witnessed. No pane is read for it. A blocked goal is always witnessed; John's own pause is not, and `budget_limited` only at the next goal tool. The first example and the app's vector gain the key, `null` in each of their six sessions.

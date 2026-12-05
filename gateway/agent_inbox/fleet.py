@@ -49,7 +49,7 @@ from agent_inbox.readers.said import SaidReader
 from agent_inbox.readers.scanstate import HERA, StateView
 from agent_inbox.readers.stewards import Decision, StewardFiles, StewardStatus, read_digest, ready, stale
 from agent_inbox.sanitize import cut, cut_bytes, sanitize
-from agent_inbox.shape.fleet import Around, limit_at, location, stalled, word_of
+from agent_inbox.shape.fleet import Around, goal_block, limit_at, location, stalled, word_of
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import open_items
 
@@ -161,6 +161,21 @@ def _role_of(name: str) -> str | None:
     if name == DIRECTOR:
         return "director"
     return "steward" if STEWARD.fullmatch(name) else None
+
+
+def _goals(reader: object | None) -> dict:
+    """What the reader of the sessions' own records last witnessed of each session's goal, by session id
+    (`readers.pinative.PiNative.goals`); none with no reader, with one that says none, and where it fails: the
+    fleet is served all the same, its rows without a goal."""
+    said = getattr(reader, "goals", None)
+    if not callable(said):
+        return {}
+    try:
+        found = said()
+    except Exception as error:
+        log_event("fleet.goals_failed", error=type(error).__name__.lower())
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 class FleetCollector:
@@ -305,6 +320,7 @@ class FleetCollector:
             asked_by.setdefault(item["asker"]["session_id"], []).append(item)
         chats = {row["id"] for row in ctx.db.execute("SELECT id FROM items WHERE id >= 'chat:' AND id < 'chat;'")}
         closed = _cards_closed(ctx.db, min((carried(state.listed_at) or now for state in hosts.values()), default=now))
+        goals = _goals(ctx.pinative)
 
         host_rows, session_rows = [], []
         for host, sessions in by_host:
@@ -316,7 +332,8 @@ class FleetCollector:
                               "archived": len(sessions) - len(shown),
                               "mail_paused": self.mail.paused() if host == HERA else None})
             session_rows.extend(self._session(session, state, roles.get(session.id), asked_by.get(session.id, []),
-                                              chats, closed.get(session.id), now) for session in shown)
+                                              chats, closed.get(session.id), now, goals.get(session.id))
+                                for session in shown)
         return {"at": ts(now),
                 "sources": {
                     "conductors": {"period_s": PERIODS["conductors"],
@@ -331,10 +348,11 @@ class FleetCollector:
                 "topics": [self._topic(channel, picked) for channel in self.mail.channels()]}
 
     def _session(self, session: Session, host: HostState, conductor: str | None, items: list[dict], chats: set[str],
-                 closed: float | None, now: float) -> dict:
+                 closed: float | None, now: float, goal: object | None = None) -> dict:
         """C3.7's Session of a catalog row on `host`: `conductor` the director or the steward whose session it is, by
         the pick; `items` its open items, oldest first; `chats` the store's chats; `closed` when the last of its
-        cards to close did (`_cards_closed`), None for none of late.
+        cards to close did (`_cards_closed`), None for none of late; `goal` what the reader last witnessed of its
+        goal in its own record (`readers.pigoal.Goal`), None for nothing.
 
         Its `role` and `conductor`: the pick's; else `conductor` with the name its row gives, sanitized, for any other
         session agent-deck names a conductor's (`conductor_name_of`, which names none for a remote's row); else none.
@@ -373,7 +391,7 @@ class FleetCollector:
                 "conductor": named, "status": word,
                 "reason": {"code": code, "text": text}, "as_of": _time(host.listed_at),
                 "last_activity_at": _time(session.last_activity_at), "open_items": [item["id"] for item in items],
-                "chat_id": chat if chat in chats else None}
+                "chat_id": chat if chat in chats else None, "goal": goal_block(goal)}
 
     def _conductor(self, name: str, session: Session | None, opened: list[dict], now: float) -> dict:
         """CC-22's Conductor for the director or a steward that `conductor status` names, with C3.7's `steward`.
