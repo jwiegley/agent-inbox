@@ -50,7 +50,7 @@ const constants: [string, string][] = [
   ["themeLight", "Light"],
   ["themeDark", "Dark"],
   ["brandName", "Agent Inbox"],
-  ["inboxBadgeUnit", "blocking or time-sensitive"],
+  ["inboxBadgeUnit", "waiting"],
   ["close", "Close"],
   ["latest", "Latest"],
   ["keys", "Keys"],

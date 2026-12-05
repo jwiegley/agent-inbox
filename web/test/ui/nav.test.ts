@@ -30,9 +30,9 @@ describe("the navigation", () => {
 
   it("aBadgeIsSpokenWithItsUnitAndGoneAtZero", () => {
     const inbox = byTestId(tree, "nav-badge-stream"), health = byTestId(tree, "nav-badge-health");
-    expect([inbox.props.id, inbox.props["data-tone"], textOf(inbox)]).toEqual(["nav-badge-stream", "attention", "9 blocking or time-sensitive"]);
+    expect([inbox.props.id, inbox.props["data-tone"], textOf(inbox)]).toEqual(["nav-badge-stream", "attention", "9 waiting"]);
     expect([health.props["data-tone"], textOf(health)]).toEqual(["danger", "2 device alarms"]);
-    expect(all([inbox], (e) => e.props.class === "vh").map(textOf)).toEqual([" blocking or time-sensitive"]);
+    expect(all([inbox], (e) => e.props.class === "vh").map(textOf)).toEqual([" waiting"]);
     expect(byTestId(tree, "nav-stream").props["aria-describedby"]).toBe("nav-badge-stream");
     expect(all(tree, (e) => e.props.class === "badge")).toHaveLength(2);                 // none drawn empty
     expect(byTestId(tree, "nav-fleet").props["aria-describedby"]).toBeUndefined();

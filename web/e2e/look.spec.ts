@@ -92,8 +92,8 @@ const THEMES = ["light", "dark"] as const;
 const BACKGROUND = { light: "rgb(245, 245, 242)", dark: "rgb(21, 23, 26)" } as const;
 const SYSTEM_METAS = ["#f5f5f2", "#15171a"];
 
-// What the Inbox entry's badge counts, read out after its digits (C11.12).
-const BADGE_UNIT = "blocking or time-sensitive";
+// What the Inbox entry's badge counts, read out after its digits (C11.12; CC-139: the rows the Inbox lists).
+const BADGE_UNIT = "waiting";
 
 // What a test plants on the window: a mark that a load of the page would lose, and the theme the root had at the mount.
 const MARK = "inboxLookMark";
@@ -530,7 +530,7 @@ test("aBadgeIsSpokenWithItsUnit", async ({ page, fresh }) => {
     await expect(badge).toHaveCount(0);
     await expect(entry).not.toHaveAttribute("aria-describedby");
   } else {
-    await expect(badge).toHaveText(/^\d+ blocking or time-sensitive$/);
+    await expect(badge).toHaveText(/^\d+ waiting$/);
     await expect(badge).toHaveAttribute("id", "nav-badge-stream");
     await expect(entry).toHaveAttribute("aria-describedby", "nav-badge-stream");
   }

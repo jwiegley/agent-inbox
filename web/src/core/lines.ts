@@ -1002,8 +1002,10 @@ export const themeDark = "Dark";
 // C11.12: the brand, beside its mark (the addendum, 3.1; the design's 9.1 `name`).
 export const brandName = "Agent Inbox";
 
-// C11.12: the hidden unit after the Inbox entry's count, which is C2.6's `badge` (the addendum, 3.1).
-export const inboxBadgeUnit = "blocking or time-sensitive";
+// C11.12: the hidden unit after the Inbox entry's count (the addendum, 3.1), which is the number of rows the Inbox
+// lists, of every run (J126; `StreamView.listed`): the page's own word for them, as in `Nothing waiting`. Until CC-139
+// it read `blocking or time-sensitive`, the unit of C2.6's `badge`, which that count was before J126.
+export const inboxBadgeUnit = "waiting";
 
 // C11.12: the hidden unit after the Health entry's count of `n` (the addendum, 3.1).
 export function healthBadgeUnit(n: number): string {
