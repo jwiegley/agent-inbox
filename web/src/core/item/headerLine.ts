@@ -35,6 +35,11 @@ function nonEmpty(value: string | null): string | null {
 //   (L.waitingPlace): `Waiting at a {place} for {age}`, then the tool
 //   (`Claude`, `Codex` or `Pi`, and one this build does not know as it was
 //   sent) and the group, each when the asker has one.
+//   But for pi-warden's two items, known by the rule of their risk
+//   (L.wardenForm): `Held by pi-warden for {age}` for a call that it held
+//   with no dialog, and `Asked by pi-warden for {age}` for its approval
+//   dialog, each with the tool and the group after it as above. A withheld
+//   item carries no rule, and reads as its source has it.
 // - A `steward` item: `Q {q-id}`, then `blocks {n} items` when it blocks any.
 //   The q-id is in the id too (`stq:<steward>:<q-id>`), for an item whose
 //   `native` lacks it.
@@ -46,7 +51,9 @@ function statusOf(item: Item, sinceMs: number, nowMs: number, timeZone: string):
   const waited = ageLong(sinceMs, nowMs);
   const place = L.waitingPlace(item.source);
   if (place !== null) {
-    const segments = [L.waitingAt(place, waited)];
+    // pi-warden's own two items say whose they are, and not the dialog that their source names (L.wardenWaits).
+    const wardens = L.wardenForm(item.risk.rule);
+    const segments = [wardens === null ? L.waitingAt(place, waited) : L.wardenWaits(wardens, waited)];
     const tool = nonEmpty(item.asker.tool);
     if (tool !== null) segments.push(L.toolName(tool));
     const group = nonEmpty(item.asker.group);

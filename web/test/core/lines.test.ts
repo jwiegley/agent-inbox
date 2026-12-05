@@ -458,6 +458,7 @@ describe("the lines this client composes", () => {
   it("anItemIsPiWardensByItsRisksRuleAlone", () => {
     expect([L.wardenForm("warden-hold"), L.wardenForm("warden-confirm")]).toEqual(["hold", "dialog"]);
     for (const rule of [null, "", "permission-dialog", "vocab:git push", "warden", "warden-hold "]) expect(L.wardenForm(rule), String(rule)).toBeNull();
+    expect([L.wardenWaits("hold", "3 min"), L.wardenWaits("dialog", "1 h")]).toEqual(["Held by pi-warden for 3 min", "Asked by pi-warden for 1 h"]);
   });
 
   it("the strip's lines", () => {

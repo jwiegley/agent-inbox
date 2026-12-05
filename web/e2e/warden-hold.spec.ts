@@ -131,6 +131,8 @@ async function heldScreen(page: Page, row: Locator, ask: string, says: readonly 
   const id = await open(page, row);
   await expect(page.getByTestId("panel-question")).toHaveText(ask);
   await expect(page.getByTestId("item-header")).toHaveText(/^POLL ! \u00B7 dev-warden \u00B7 hera \u00B7 /);
+  // Whose question it is, where an item of its source would say that it waits at a menu.
+  await expect(page.getByTestId("item-status")).toHaveText(/^Held by pi-warden for \d+ min \u00B7 Pi \u00B7 dev-fleet$/);
   const answers = page.getByTestId("option");
   await expect(answers.locator(".item-option-label")).toHaveText([APPROVE, DECLINE]);
   await expect(answers.locator(".item-option-detail"), "each answer says what it sends").toHaveText([...says]);

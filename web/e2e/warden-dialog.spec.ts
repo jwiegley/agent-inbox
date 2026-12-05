@@ -107,6 +107,8 @@ async function dialogScreen(page: Page, row: Locator): Promise<string> {
   const id = await open(page, row);
   await expect(page.getByTestId("panel-question")).toHaveText(ASK);
   await expect(page.getByTestId("item-header")).toHaveText(/^POLL ! \u00B7 dev-warden \u00B7 hera \u00B7 /);
+  // Whose question it is, where an item of its source would say that it waits at a menu.
+  await expect(page.getByTestId("item-status")).toHaveText(/^Asked by pi-warden for \d+ min \u00B7 Pi \u00B7 dev-fleet$/);
   const answers = page.getByTestId("option");
   await expect(answers.locator(".item-option-label")).toHaveText([YES, NO]);
   // An answer takes no press for the settle time of a screen that has just come; then both can be pressed.

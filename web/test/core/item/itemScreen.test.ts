@@ -1215,6 +1215,21 @@ describe("DeclaredPollContractTests.swift", () => {
     expect(shown(withheld).bar).toEqual({ type: "loading" });
   });
 
+  // pi-warden's two items are a session's own call's, whose source is `menu`, and neither waits at a menu: the header says whose question each
+  // is, by the rule that its risk stands on and by nothing of its words (the lead's word of 2026-12-04). Withheld, the rule is not there, and
+  // the line is its source's.
+  it("theHeaderOfPiWardensTwoItemsSaysWhoseTheyAreAndNotAMenu", () => {
+    const base = declared(DECLARED_POLL);
+    const own = (rule: string | null): Item => ({ ...base, source: "menu", asker: { ...base.asker, tool: "pi", group: "dev-fleet" }, risk: { level: "protected", rule, context_word: null } });
+    expect([headerLines(own("warden-hold"), T0, LA).status, headerLines(own("warden-confirm"), T0, LA).status, headerLines(own("vocab:git push"), T0, LA).status]).toEqual([
+      "Held by pi-warden for 11 min \u00B7 Pi \u00B7 dev-fleet", "Asked by pi-warden for 11 min \u00B7 Pi \u00B7 dev-fleet", "Waiting at a menu for 11 min \u00B7 Pi \u00B7 dev-fleet"]);
+    const bare = own("warden-hold");
+    expect(headerLines({ ...bare, asker: { ...bare.asker, tool: null, group: null } }, T0, LA).status).toBe("Held by pi-warden for 11 min");
+    expect(headerLines(withheldForm({ ...own("warden-hold"), positron: true }), T0, LA).status).toBe("Waiting at a menu for 11 min \u00B7 Pi \u00B7 dev-fleet");
+    // A source that waits at no dialog says nothing of pi-warden, whatever its rule.
+    expect(headerLines({ ...own("warden-hold"), source: "pane" }, T0, LA).status).toBe("");
+  });
+
   // The Swift's four lines on `KeyMap.option` are the key map's, which is not
   // built yet; they are owed under this name where it is.
   it("itIsDrawnAsAnyPollWithLetters", async () => {

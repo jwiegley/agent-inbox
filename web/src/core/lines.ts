@@ -653,6 +653,14 @@ export function wardenForm(rule: string | null): "hold" | "dialog" | null {
   return rule === "warden-hold" ? "hold" : rule === "warden-confirm" ? "dialog" : null;
 }
 
+// Own (the lead's word of 2026-12-04). The status segment of pi-warden's two items, in the place of `Waiting at
+// a menu`, which the items' source would have it say and which is false of both: a call that pi-warden held waits
+// at no menu, the session at its prompt until a message comes; and its approval dialog is pi-warden's question
+// and no menu of the session's. `form` is the item's (`wardenForm`).
+export function wardenWaits(form: "hold" | "dialog", age: string): string {
+  return (form === "hold" ? "Held by pi-warden for " : "Asked by pi-warden for ") + age;
+}
+
 // S6.2; Lines.swift. The status segment of a chat or a page's question, whose asker waits on John.
 export function waitingForYou(age: string): string {
   return "Waiting for you for " + age;
