@@ -14,6 +14,17 @@ import type { FleetRow } from "../side/rows";
 
 export type GlanceColour = "green" | "yellow" | "red" | "grey";
 
+// The colour of a session whose served status is `status`.
+//
+// THE SEAM FOR A SESSION'S GOAL. John's red is "if the goal is showing as
+// blocked", and hera serves no goal's state with a session yet (the
+// gateway's job, under way on 2026-12-04). Until its field lands, red is an
+// error's alone, which is the lead's reading of the same day: a session in
+// error is blocked too. When the field lands this function takes it beside
+// the status, and two of its values decide before the status does: a goal
+// that reads blocked is red, and one that reads paused is yellow, his
+// "is paused", which until then is the status `paused` alone, a steward's.
+// Nothing else here need change: `glance` hands it a row.
 export function glanceColour(status: string): GlanceColour {
   switch (status) {
     case "working":

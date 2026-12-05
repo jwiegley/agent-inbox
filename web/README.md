@@ -2476,6 +2476,27 @@ Firefox; nothing of it is a project's own.
 | `aCommandThatTheDialogCutAndAWideOneAreWholeInTheirBlockWithBothAnswersInReach` | two captures in turn, drawn by the stand-in: a command of 13 lines and 925 characters, of which the item has the dialog's first 500 and `\u2026` on its seven lines with `command clipped` under it, and Yes from the page is `\u2713 Recorded`, the record holding the tool's result; and one line of 353 characters, which the pane wraps onto three and the item has as one, whole, wrapped inside its block, and No from the page is `\u2713 Recorded`, the record holding the declined call; for each the page scrolls nowhere sideways and both answers, brought into the window, stand whole inside it under no other part |
 | `withAutoApproveOnADialogIsARowAsBeforeAndIsNeverAnswered` | hera's Auto-approve ticked in Settings: the dialog is a row with its two answers, stands twenty seconds, its dialog in the pane still and no result in the record; the setting is left off |
 
+**The fleet at a glance, in the browser** (`e2e/glance.spec.ts`; John's word
+of 2026-12-04, J158, and J160; below, "The fleet at a glance, since J158").
+Each case stands on a device of its own whose Inbox lists only what the case
+declares, of the stream's frames as of its syncs (`ownList`: the page's own
+`fetch` is wrapped before the client takes it, since a session's chat that
+hera pages after an answer comes by a frame and was a row under a list a
+case had just emptied). The fleet is hera's, read by the page as it stands:
+the summary's lines are held against the snapshot hera served that page, by
+a table of colours that is the spec's own. Two cases set the fixture fleet
+(`dev-fleet set`) and put it back in a `finally`. Run in `chromium-desktop`,
+`webkit-phone` and Firefox.
+
+| Test | Holds |
+|---|---|
+| `theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough` | on a fresh open of an Inbox that lists nothing, with no Fleet opened before: the summary, once, in the list under the line of an empty Inbox on a phone and in the detail's pane on a desktop; a line for every session hera served but a conductor's (J160), each in the colour of its status and in the summary's order; its head counts the lines; it leaves when an item arrives and stands again once that is answered by its row's button |
+| `besideAListTheSummaryComesInThePaneThatTheLastAnswerEmptied` | the desktop projects: the one row opened beside the list and answered on its own screen; the page clears the pane (J138) and the summary stands in it |
+| `aSessionThatBeginsToWorkTurnsItsLineAndMovesNoControl` | `dev-idle` set to run a turn with the summary standing and no Fleet open: its line turns from grey to green and stands higher; every line is what hera served; every control of the page stands where it stood, with a mouse at rest on the line that moved |
+| `at390PxNoLineScrollsSidewaysAndALongTitleIsCutBeforeItsWordAndHost` | every project at 390 px, a title of 116 characters: the title cut by the ellipsis, its word and host whole after it inside the window, nothing scrolling sideways, and the last line whole over the list's foot with the list at its end |
+| `aLineOfAHostOutOfReachIsYellowAndDimmedAsOfItsLastListing` | the fixture's remote out of reach: its two sessions yellow, marked old and drawn dimmed; no line of hera's own is |
+| `tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack` | ten idle minutes on the test's clock: the list under its cover's one button, no summary anywhere; his press on the button brings back the list's line and the summary, read anew |
+
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
 `gateway/README.md`, "Phase 2C's notifier run" and "In the web mode"; the
 design's 5.6, 10.1 and D14). The gateway's sixteen rows were run by hand
@@ -6810,6 +6831,76 @@ offers are this client's.
   short window or large type, the pane's layout is as it was. This
   replaces the cap of the same day that let a tall panel scroll in
   itself under a room of seven rems.
+
+### The fleet at a glance, since J158
+
+John, 2026-12-04 (J158): "Once I finish answering all items in the inbox,
+and it takes me to a relatively blank screens, I'd like to see a
+one-line-per-session summary of the current health of my entire fleet:
+Green if it's currently working; yellow if it's waiting on something, is
+paused, or is presently asking a question; red if the goal is showing as
+"blocked"; and gray if it's inactive and not presently in any of those
+states." And an hour on (J160): "The conductors and stewards almost never
+actually 'need' me. Don't show them in the status list."
+
+- **What it is.** One line a session: a dot in its colour, the session's
+  title, the Fleet's word for it and its host, under a head that counts
+  each colour (`2 blocked \u00B7 5 waiting \u00B7 4 working \u00B7 6 at rest`). Red
+  first, then yellow, green and grey, each by title, so that a line moves
+  only when its session's colour changes. Lines only: nothing of it takes
+  a press, so a line that changes its colour or its place changes no
+  control under a pointer. A session that bears a role's mark, the
+  director's, a steward's or another conductor's, has no line. The rule
+  and its words are core's (`src/core/stream/glance.ts`); the rows are
+  the Fleet's own (`FleetModel.fleetRow`), so a line says the word the
+  Fleet says.
+- **The colours, and the two readings that stand until hera serves a
+  goal.** The colour is read from the served status, the nine of C3.8:
+  `working` is green; `needs_you`, `limited`, `paused`, `stale` and
+  `unreachable` are yellow; `idle`, `stopped` and a status this build
+  does not know are grey. *An error is red too:* John names a blocked
+  goal, and a session in `error` is as blocked as a session gets (the
+  lead's reading of 2026-12-04). *Red for a goal that reads blocked waits
+  on hera:* she serves no goal's state with a session yet. When that
+  field lands, a goal that reads blocked is red and one that reads paused
+  is yellow, before the status is asked: the seam is `glanceColour`,
+  which says so in its own comment.
+- **Where it stands,** once: in one column under the line of an empty
+  Inbox, in the list (`StreamScreen`); beside a detail, in two columns
+  and in three, in the detail's pane, which the page clears once the
+  Inbox lists nothing (J138) and which is the blank he is left at there
+  (`App.tsx`, `beside`; `Frame.tsx`). The list's column is 319 px in two
+  columns and 383 to 415 px in three, and at 319 px a title of 24
+  characters is cut; the pane is 505 px at a window of 900, 657 at 1200
+  and 865 at 1440, and the lines keep to `--measure` there. From 700 to
+  about 760 px the pane is a little narrower than the list (305 px
+  against 319): it stands in the pane all the same, one rule for a
+  layout. An item's screen and a screen pushed over the list keep the
+  pane while they stand.
+- **It is a view of the fleet while it stands** (`FleetGlance`'s effect;
+  `FleetModel.show`): the snapshot is read when it comes, at a `fleet`
+  frame of another revision, every 30 s, on a return to the front and
+  after a reconnection. It asks for no row's lines. The first form was no
+  view, and drew nothing on a page that had shown no Fleet since its
+  load.
+- **What it does not pretend.** A line as of an old listing is dimmed
+  (`data-old`: a listing more than three of its host's periods old, a
+  host out of reach, a snapshot read more than 90 s ago) and keeps its
+  colour. With no snapshot nothing is drawn: for the moment before the
+  first read, and after a purge of Positron text, which the snapshot
+  holds in its titles (C1.6). After ten idle minutes the list is under
+  its idle cover and reads not clear, so no summary stands beside it
+  either; his press on the cover brings both back. Input is a key, a
+  press or typing (`watchInput`): a mouse that only moves and a wheel
+  are none, so an empty Inbox left open and only looked at loses its
+  summary after ten minutes.
+- **Every session that is no conductor's has a line,** the stopped among
+  them, where the Fleet's own list folds those under their host. The
+  fixture fleet draws 17; about 19 fit a phone's list and 28 the pane at
+  1440 by 900 before it scrolls, with the list or the pane.
+
+Held by `e2e/glance.spec.ts` ("The fleet at a glance, in the browser",
+above), `test/core/stream/glance.test.ts` and `test/ui/glance.test.ts`.
 
 ## W3: what is built
 
