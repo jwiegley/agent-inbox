@@ -17,8 +17,8 @@ from agent_inbox.shape import wardenhold
 from agent_inbox.shape.goaldraft import is_goal
 from agent_inbox.shape.limitmenu import is_limit
 from agent_inbox.shape.piask import NATIVE_TEXT
-from agent_inbox.shape.wardenhold import (APPROVES, CLIP, DECLINES, TOOLS, WARDEN_RULE, approve_text, decline_text,
-                                          is_hold, shape_warden_hold, text_of)
+from agent_inbox.shape.wardenhold import (APPROVES, CLIP, DECLINES, ONE_EACH, TOOLS, WARDEN_RULE, approve_text,
+                                          decline_text, is_hold, sent_by, shape_warden_hold, text_of)
 from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
 from agent_inbox.withdrawal import asks as holds_place
@@ -94,9 +94,22 @@ def test_several_held_calls_are_one_item_that_lists_each_and_has_no_command_of_i
         "**1. bash**", "```\ngit clean -fd\n```", "Why pi-warden held it: " + WHY,
         "**2. bash**", "````\necho ```x```\n````", "Why pi-warden held it: prints a fence",
         "**3. write**", "```\nwrite b.txt\n```", "**The agent asks:**", ASKS])
+    # Approve says what will happen (the coordinator's ruling of 2026-12-04): pi-warden releases ONE call for a reply
     assert [option["description"] for option in item["options"]] == [
+        "pi-warden runs one call for each approval and holds the next again, which comes back as its own question. "
         "Sends: Yes, approved: go ahead and run the held calls exactly as they were.",
         "Sends: No. Leave those calls unrun."]
+    assert [sent_by(option["description"]) for option in item["options"]] == [
+        "Yes, approved: go ahead and run the held calls exactly as they were.", "No. Leave those calls unrun."]
+
+
+def test_what_an_option_sends_is_read_back_from_what_it_says_and_from_nothing_else():
+    assert sent_by("Sends: " + APPROVE) == APPROVE and sent_by(ONE_EACH + " Sends: " + APPROVE) == APPROVE
+    for said in (None, "", "Sends: ", ONE_EACH, ONE_EACH + " Sends: ", "sends: yes", " Sends: yes",
+                 ONE_EACH + "Sends: yes", "Some other words. Sends: yes", 7):
+        assert sent_by(said) is None, said
+    # The words about what will happen are never typed, and would not pass for an approval's if they were alone
+    assert "Sends: " not in ONE_EACH and not ONE_EACH.lstrip().startswith(("/", "!"))
 
 
 def test_a_hold_with_no_question_of_the_agents_and_no_reasons_still_asks():

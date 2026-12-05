@@ -55,13 +55,12 @@ from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.wardenheld import SEND_OP, WardenHeld, reply_to
 from agent_inbox.shape.piask import native_id
-from agent_inbox.shape.wardenhold import SENDS, shape_warden_hold, text_of
+from agent_inbox.shape.wardenhold import sent_by, shape_warden_hold, text_of
 from agent_inbox.vocab import NATIVE_NOT_SENT
 
 COMMANDS = ("!", "/")  # what begins a line that Pi's composer takes for a command, and that is never typed
 _GONE_CODE = "gone"  # `before`'s code for a hold that stands no more
 _SETTLED = "settled"  # and for an answer that something else settled while it waited
-_SENDS = SENDS.format(text="")  # what an option's description says before the message that it sends
 
 
 def _shown(ctx: Context, item: dict, session: Session, asked: WardenHeld) -> bool:
@@ -77,13 +76,13 @@ def _shown(ctx: Context, item: dict, session: Session, asked: WardenHeld) -> boo
 
 def _message(item: dict, answer: dict) -> str | None:
     """The message that `answer` sends: his own words, where the answer carries them and they are no command of
-    Pi's composer; else what the option that he chose says it sends, under its label (`shape.wardenhold.SENDS`),
+    Pi's composer; else what the option that he chose says it sends, under its label (`shape.wardenhold.sent_by`),
     so that what is typed is what he read. None for neither."""
     words = answer.get("text")
     if words is not None:
         return None if not words.strip() or words.lstrip().startswith(COMMANDS) else words
-    said = next((one["description"] for one in item["options"] or () if one["key"] == answer.get("choice")), None)
-    return said[len(_SENDS):] if isinstance(said, str) and said.startswith(_SENDS) and said[len(_SENDS):] else None
+    return sent_by(next((one["description"] for one in item["options"] or ()
+                         if one["key"] == answer.get("choice")), None))
 
 
 def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Reading, answer: dict,

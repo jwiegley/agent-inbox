@@ -186,6 +186,18 @@ def test_approve_sends_its_one_fixed_message_and_the_record_confirms_it(tmp_path
     assert "approved" not in audit and "git clean" not in audit and "Shall I" not in audit
 
 
+def test_approve_of_several_held_calls_sends_its_fixed_message_and_no_word_of_what_the_option_says_besides(tmp_path):
+    both = [*HELD, typed("try again"), calls(call("c8"), call("c9", command="git clean -fdx")), held("c8"),
+            held("c9"), says()]
+    ctx, deck, _ = made(tmp_path, entries=both)
+    item = get_item(ctx.db, native_id(SID, HOLD_CALL + "c8"))
+    assert item["ask"] == "pi-warden held 2 calls"
+    assert item["options"][0]["description"].startswith("pi-warden runs one call for each approval")
+    status, _ = answer(ctx, item, "1")
+    assert status == 202 and deck.sent == ["Yes, approved: go ahead and run the held calls exactly as they were."]
+    assert receipt(ctx)["state"] == "recorded"
+
+
 def test_decline_sends_its_one_fixed_message(tmp_path):
     ctx, deck, item = made(tmp_path)
     answer(ctx, item, "2")

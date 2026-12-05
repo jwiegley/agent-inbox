@@ -26,7 +26,8 @@ and none of the second, and Decline's text holds a word of the second and none o
 `DECLINES`, which `tests.test_warden_item` holds the texts to). With a judge it asks a model whether the reply
 gives permission for the held action and points at it, so Approve's text names the held call plainly, by its tool
 where that is one that pi-warden guards by name. One approving reply releases one call: where a turn held several,
-the next one is held again, and is a later item.
+the next one is held again, and is a later item. Approve says so there, before the message that it sends
+(ONE_EACH; the coordinator's ruling of 2026-12-04): "the held calls" alone read as if one tap ran them all.
 
 The rule that the floor records is also how the item is known for a hold's wherever it is stored (`is_hold`).
 
@@ -52,6 +53,8 @@ CUT = "\u2026"
 TOOLS = ("bash", "write", "edit", "powershell", "ctx_execute", "ctx_batch_execute", "ctx_execute_file")
 ASK, ASK_SEVERAL = "pi-warden held {a} {tool} call", "pi-warden held {n} calls"  # the ask, by the record's own tool
 SENDS = "Sends: {text}"  # an option's description: the message that a tap on it sends
+# What Approve says before that where the turn held several calls: what will happen (the module's docstring)
+ONE_EACH = "pi-warden runs one call for each approval and holds the next again, which comes back as its own question."
 WHY = "Why pi-warden held it: {reasons}"
 ASKS = "**The agent asks:**"
 # pi-warden's reading of a reply with no judge (its `textApproves`, 2.6.1): a reply approves where it holds a
@@ -86,6 +89,24 @@ def decline_text(asked: WardenHeld) -> str:
 def text_of(asked: WardenHeld, choice: int) -> str | None:
     """The message that a tap on the option `choice` sends; None for no option of the item's."""
     return {APPROVE: approve_text, DECLINE: decline_text}[choice](asked) if choice in (APPROVE, DECLINE) else None
+
+
+def said_under(asked: WardenHeld, choice: int) -> str:
+    """What the option `choice`, Approve or Decline, says under its label: the message that it sends, and before
+    it, for the Approve of several held calls, what will happen (ONE_EACH)."""
+    sends = SENDS.format(text=text_of(asked, choice))
+    return f"{ONE_EACH} {sends}" if choice == APPROVE and len(asked.calls) != 1 else sends
+
+
+def sent_by(description: object) -> str | None:
+    """The message that an option says it sends, read back from what it says under its label (`said_under`): the
+    words after SENDS's own, which stand at its beginning, or after ONE_EACH and one space. None for anything
+    else, and for no message. ONE_EACH's own words are never part of it."""
+    if not isinstance(description, str):
+        return None
+    head = SENDS.format(text="")
+    rest = description.removeprefix(ONE_EACH + " ")
+    return rest[len(head):] or None if rest.startswith(head) else None
 
 
 def _what(call: HeldCall) -> tuple[str | None, bool]:
@@ -136,7 +157,7 @@ def shape_warden_hold(session: Session, asked: WardenHeld, *, positron_hosts: tu
     needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
     ask = ASK_SEVERAL.format(n=len(asked.calls)) if len(asked.calls) != 1 else ASK.format(
         a="an" if asked.calls[0].tool[:1].lower() in "aeiou" else "a", tool=asked.calls[0].tool)
-    titled = [(LABELS[0], SENDS.format(text=approve_text(asked))), (LABELS[1], SENDS.format(text=decline_text(asked)))]
+    titled = [(LABELS[0], said_under(asked, APPROVE)), (LABELS[1], said_under(asked, DECLINE))]
     item = shape_native(session, asked.call_id, asked.asked_at, ask, _context(asked), titled,
                         positron_hosts=positron_hosts, first_seen=first_seen, needs=needs, typed=True)
     what, clipped = _what(asked.calls[0]) if len(asked.calls) == 1 else (None, False)
