@@ -373,6 +373,12 @@ const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confi
 // (C3.1), so whatever hera made of the request is over well within it.
 const LOST_BOUND_MS = 60_000;
 
+// How long past that minute hera must have been heard on the stream, by the
+// device's clock, for the stream's silence about an answer to say she never
+// took it (`streamHeard`): the way of a frame from hera to the page, and
+// more.
+export const HEARD_MARGIN_MS = 5_000;
+
 // The line of an Undo that hera could not be asked, or whose answer waits
 // for a sync: C11.7's `Offline`, in its bare form, since the flow is told
 // whether hera is heard (`offline`) and not when it last was.
@@ -1856,8 +1862,10 @@ export class AnswerFlow {
   // the item names is taken as its own with no DELETE, and past its hold its
   // receipt settles it. Either is dropped by an item without that answer, but
   // only when `serverTime` is at least 60 s after its request began, the lost
-  // one with C11.1's `risky_outbox` line. An answer still waiting for the
-  // reply to its call keeps the hold its item's `answer` names for it.
+  // one with C11.1's `risky_outbox` line; and where no page comes, the stream
+  // staying live, by the stream's own silence (`streamHeard`). An answer
+  // still waiting for the reply to its call keeps the hold its item's
+  // `answer` names for it.
   //
   // A sheet draft whose message id an item's answer names was taken by hera
   // though its call came back with no answer: it goes, or, when the receipt
@@ -1895,6 +1903,46 @@ export class AnswerFlow {
         this.#learnDraft(item);
         this.#stewardSettled(item);
         this.#withholdQueuedTitle(item);
+      }
+    });
+  }
+
+  // What a live stream says of the answers whose calls got no reply, by
+  // bringing nothing. `items` is `itemsChanged`'s feed, and `heardMs` the
+  // moment hera was last heard on the stream, by the device's clock, every
+  // frame she sent before it applied.
+  //
+  // A sync's page that shows an item without its answer, served a minute
+  // after the request began, says hera never took it (`learn`). But a page
+  // comes only as the engine connects. On a stream that stays live an item
+  // that hera did not change brings no frame, so nothing let go of such an
+  // answer: its write was tracked and its item `sending`, out of the list,
+  // until the page was hidden and shown or loaded anew, while hera held
+  // nothing and its question stood in its pane (the browser run of
+  // 2026-12-05: a goal draft's Confirm whose call was reset, gone from the
+  // list for the 300 s measured; John's word of that day, "I selected
+  // 'Confirm goal', but this selection never actually happened in the
+  // session").
+  //
+  // The stream says as much as that page. hera sends an item's frame as she
+  // takes its answer, and the stream brings her frames in order: so one that
+  // was heard LOST_BOUND_MS after the request began, and HEARD_MARGIN_MS
+  // more for a frame's way, and has brought the item no answer of this id,
+  // says that she never took it; and she takes that request no more, its
+  // signature being past its minute by then (C4.3). Both times are the
+  // device's own, so no difference between the two clocks is in the minute.
+  // Such a write is let go as the page lets it go, with the same line and
+  // under the same conditions. One whose item carries its answer was
+  // `itemsChanged`'s to settle when the frame that brought it came, and is
+  // left to it.
+  streamHeard(items: readonly Item[], heardMs: number): void {
+    this.#changing(() => {
+      for (const item of items) {
+        for (const write of [...this.#writes]) {
+          if (!write.holdUnknown || !write.byReceipt || !write.marks.includes(item.id)) continue;
+          if (item.answer !== null && item.answer.answer_id === write.answerId) continue;
+          this.#learn(write, item, heardMs - HEARD_MARGIN_MS);
+        }
       }
     });
   }
@@ -2722,7 +2770,8 @@ export class AnswerFlow {
   // (`tick`), whichever comes first: the request's start is the device's
   // clock's either way, and the minute is the one `inWindow` counts. An
   // answer, a Reply and a held Chat are let go by what their item says
-  // alone (`itemsChanged`), never here.
+  // alone, on a sync's page (`itemsChanged`) or by a live stream that has
+  // brought it no answer (`streamHeard`), never here.
   #dropUnheld(atMs: number): void {
     for (const write of [...this.#writes]) {
       if (!write.holdUnknown || write.byReceipt) continue;

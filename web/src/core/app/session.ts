@@ -1387,7 +1387,8 @@ export class InboxSession {
   }
 
   // Once a second while the page is visible: the strip's time and the
-  // filter's idle time, what another tab wrote to the outbox, the passing
+  // filter's idle time, what a live stream's silence says of an answer whose
+  // call got no reply, what another tab wrote to the outbox, the passing
   // line's 2 s, the reads that waited out a 429, the fleet's clock, the
   // history's days and lines once for each minute of the clock, the purge
   // after ten idle minutes, and, while the page may hold Positron text and
@@ -1396,6 +1397,10 @@ export class InboxSession {
   tick(nowMs: number): void {
     if (this.#closed) return;
     this.flow.tick(nowMs);
+    // What the stream's silence says of an answer whose call got no reply (the flow's `streamHeard`): while the stream is
+    // live, hera's every frame applied up to the moment she was last heard, and only where a write holds an item.
+    const heardMs = this.#connection.lastHeardMs;
+    if (this.#state === "live" && heardMs !== null && this.flow.marks.get().sending.size > 0) this.flow.streamHeard(this.#watched(), heardMs);
     this.#reread();
     this.stream.expireFilter(nowMs);
     if (this.#lineUntilMs !== null && nowMs >= this.#lineUntilMs) this.line.set(null);

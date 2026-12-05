@@ -706,6 +706,39 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(sentTo(b.f, "GET", wholeOf("qna:e1e2e3e4e5e9"))).toHaveLength(1);
   });
 
+  // An answer that may not wait in the outbox, whose call got no reply, on an item that hera does not change: no frame comes for it, and a stream
+  // that stays live brings no sync's page, so its row stayed out of the list until the page was loaded anew (the browser run of 2026-12-05; John's
+  // "I selected 'Confirm goal', but this selection never actually happened in the session"). The tick asks the flow what the stream's silence says
+  // (`streamHeard`): once hera has been heard on a live stream a minute and the margin after the request, the row is back, the answer his to give.
+  it("aLiveStreamHeardAMinutePastALostAnswerPutsItsRowBack", async () => {
+    const b = await following();
+    const base = sample(POLL);
+    const risky = sample(POLL, { seq: base.seq + 1, rev: base.rev + 1, risk: { ...base.risk, level: "risky" } });
+    await b.session.changed(frame(risky));
+    await settle();
+    const began = b.clock.now();
+    b.f.on("POST", answerOf(POLL), { fail: true });
+    expect(await b.session.flow.answer(show(risky), "1", null, "screen")).toEqual({ type: "uncertain", line: "Uncertain: check the session" });
+    await settle();
+    expect([sending(b), b.session.stream.orderedIds.includes(POLL)], "out of the list while hera may hold it").toEqual([[POLL], false]);
+    // A minute and more by the page's clock, hera last heard before the request: nothing is known.
+    await b.clock.advance(70_000);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(sending(b), "hera not heard since").toEqual([POLL]);
+    // Heard a moment short of the minute and its margin; and heard past it by an engine that is live no longer.
+    b.session.connectionChanged("live", { ...CONNECTION, lastHeardMs: began + 64_999 });
+    b.session.tick(b.clock.now());
+    b.session.connectionChanged("backoff", { ...CONNECTION, lastHeardMs: began + 65_000 });
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(sending(b), "heard too soon, or not live").toEqual([POLL]);
+    b.session.connectionChanged("live", { ...CONNECTION, lastHeardMs: began + 65_000 });
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([sending(b), b.session.stream.orderedIds.includes(POLL), b.session.flow.strip.get()?.text]).toEqual([[], true, "Offline: answer it when hera is reachable."]);
+  });
+
   // The rows' Positron text is fetched only while hera is heard and the page is visible, and never kept across a purge.
   it("theRowsFetchTheirPositronTextOnlyWhileLiveAndVisible", async () => {
     const b = await following();

@@ -36,7 +36,7 @@ import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { answerBar } from "../../../src/core/item/answerBar";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
-import { AnswerFlow, stripTitle } from "../../../src/core/item/answerFlow";
+import { AnswerFlow, HEARD_MARGIN_MS, stripTitle } from "../../../src/core/item/answerFlow";
 import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
@@ -3098,6 +3098,50 @@ describe("a hold on a device whose clock is off hera's", () => {
     await before.flow.answer(show(sample(YESNO)), "1", null, "screen");
     before.flow.itemsChanged([sample(YESNO)], herasTime(10));
     expect(sending(before)).toEqual([]);
+  });
+
+  // A stream that stays live brings no sync's page, and an item that hera did not change brings no frame: a lost answer that may not wait in the
+  // outbox was tracked, its item `sending` and out of the list, until the page was loaded anew (the browser run of 2026-12-05). The stream's own
+  // silence lets it go (`streamHeard`): heard a minute after the request began and HEARD_MARGIN_MS more, by the device's clock alone, with the item
+  // as stored carrying no answer of that id. A device ahead of hera or behind her waits no shorter and no longer.
+  it("aLiveStreamsSilenceLetsALostAnswerGoAMinuteAndTheMarginAfterItsRequest", async () => {
+    expect(HEARD_MARGIN_MS).toBe(5_000);
+    for (const aheadMs of [0, 50_000, -50_000]) {
+      const w = await skewed(aheadMs);
+      const began = w.clock.now();
+      w.f.on("POST", answerOf(YESNO), { fail: true });
+      expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen"), String(aheadMs)).toEqual({ type: "uncertain", line: UNCERTAIN });
+      for (const seconds of [0, 30, 60, 64.999]) {
+        w.flow.streamHeard([sample(YESNO)], began + seconds * 1000);
+        expect(sending(w), aheadMs + ": a stream heard " + seconds + " s on keeps it").toEqual([YESNO]);
+      }
+      // Heard of another item alone: nothing is said of this one.
+      w.flow.streamHeard([sample(POLL)], began + 120_000);
+      expect(sending(w), aheadMs + ": a feed without the item keeps it").toEqual([YESNO]);
+      w.flow.streamHeard([sample(YESNO)], began + 65_000);
+      expect([sending(w), w.flow.strip.get()?.text, w.flow.strip.get()?.undoable], String(aheadMs)).toEqual([[], L.riskyOutbox, false]);
+      // And it is his to answer again: the next press is a write of its own.
+      w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+      expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen"), String(aheadMs)).toEqual({ type: "held", holdId: H });
+    }
+  });
+
+  // An item that carries the answer is the frame's to settle, which brought it (`itemsChanged`): the stream's silence says nothing of it, however
+  // long after. And an answer whose Undo waits is let go by that silence too, with nothing new said, as a sync's page lets it go.
+  it("aLiveStreamsSilenceLeavesAnAnswerItsItemCarriesAndLetsAWaitingUndoGoWithNothingSaid", async () => {
+    const w = await world();
+    const began = w.clock.now();
+    w.f.on("POST", answerOf(YESNO), { fail: true });
+    await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    const carried = withAnswer(sample(YESNO, { stream: null, state: "held" }), heldReceipt(POLL_LINE), firstAnswerId(w.f), { hold_id: H, due_at: formatWireTime(began + 3_000) });
+    w.flow.streamHeard([carried], began + 600_000);
+    expect(sending(w), "hera took it: its receipt settles it").toEqual([YESNO]);
+
+    const { w: u } = await lostAfterUndo();
+    u.flow.streamHeard([sample(POLL)], T0 + 64_999);
+    expect(sending(u), "64.999 s on keeps it").toEqual([POLL]);
+    u.flow.streamHeard([sample(POLL)], T0 + 65_000);
+    expect([sending(u), deletes(u.f), u.flow.strip.get()?.text], "65 s on drops it, and says nothing new").toEqual([[], [], OFFLINE]);
   });
 
   // And so for a write that is no answer, which a sync's time alone lets go (`holdsChanged`): a Mark read that was undone before its 202 and whose

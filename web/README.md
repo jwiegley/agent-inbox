@@ -5256,6 +5256,38 @@ to its outcome: taken, refused with hera's line, uncertain, or undone. On a
 risky or protected item a key arms an answer and Return confirms it; a tap
 on a labelled button answers.
 
+**An answer whose call got no reply, on a page that stays live** (John's
+word of 2026-12-05: "I selected 'Confirm goal', but this selection never
+actually happened in the session"). A call that is reset, or that a proxy
+answers for hera, tells the device nothing: hera may hold the answer or may
+never have had the request. An answer that may wait in the outbox goes
+there; a risky or protected one, and a Positron item's, is `uncertain`: the
+strip says `Uncertain: check the session`, and its item stays `sending`, out
+of the list, until its item says what became of it. hera can still take the
+request for a minute, while its signature is fresh (C4.3). After that
+minute a sync's page that shows the item without the answer says she never
+took it, and the write is let go (`learn` of `src/core/item/answerFlow.ts`).
+But a page comes only as the engine connects, and an item that hera did not
+change brings no frame: on a stream that stayed live nothing let go, and
+the question was out of his Inbox, with hera holding nothing and its dialog
+standing in its pane, until the page was hidden and shown or loaded anew
+(measured for 300 s on the fixture's goal draft). Now the stream's own
+silence says it (`streamHeard`, which the session's tick asks while the
+engine is live): hera sends an item's frame as she takes its answer, in
+order, so a stream heard a minute after the request began and
+`HEARD_MARGIN_MS`, 5 s, more, by the device's clock alone, that has brought
+the item no answer of that id says she never took it. The row is back,
+within the stream's keep-alive of 15 s after that, and the answer is his to
+give again; nothing is sent again by itself. Held by
+`aLiveStreamsSilenceLetsALostAnswerGoAMinuteAndTheMarginAfterItsRequest`
+and
+`aLiveStreamsSilenceLeavesAnAnswerItsItemCarriesAndLetsAWaitingUndoGoWithNothingSaid`
+of `test/core/item/answerFlow.test.ts`,
+`aLiveStreamHeardAMinutePastALostAnswerPutsItsRowBack` of
+`test/core/app/session.test.ts`, and in a browser by
+`aConfirmWhoseCallGotNoReplyIsHisToGiveAgainOnAPageThatStaysLive` of
+`e2e/goal-draft.spec.ts`.
+
 **The outbox** (`src/core/store/outbox.ts`; 7.5). A routine answer of a
 personal item, given out of hera's reach, waits on the device with the
 digest of the version shown. Nothing risky or protected, no Reply, no held
@@ -10615,7 +10647,9 @@ holds, which the runbook leaves out, as that bullet says.
   `test/core/item/flowText.test.ts`). An answer, a Reply and a held Chat are
   settled by what their item says alone, as before
   (`noTickDropsAnAnswerWhoseUndoWaitsForASync` of
-  `test/core/item/answerFlow.test.ts`).
+  `test/core/item/answerFlow.test.ts`); since 2026-12-05 a live stream that
+  has brought the item no such answer says so as a sync's page does ("An
+  answer whose call got no reply, on a page that stays live").
 - **A Return in the palette inside its settle time is dropped and says
   nothing** (Task 25; `JD.14`).
 - **What stays under 700** (Task 17): a failed pairing's line covers the first

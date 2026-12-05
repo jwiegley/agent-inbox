@@ -33,11 +33,12 @@
 // case that failed with its dialog still open, whose draft the test then
 // cancels at the terminal, Escape, as John would there (`ended`).
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { HEARD_MARGIN_MS } from "../src/core/item/answerFlow";
 import { expect, pairIn, test } from "./fixtures";
 import { openHistory, toTheStream } from "./support/appPage";
 import { endGoalDraft, goalDraft, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { open, openStream, option, RECORDED_WAIT_MS } from "./support/page";
+import { open, openStream, option, RECORDED_WAIT_MS, takeCutLines, watch } from "./support/page";
 
 const GOAL = "dev-goal";
 // The dialog's header, which is the item's question.
@@ -63,6 +64,11 @@ const GOAL_WAIT_MS = 60_000;
 const RECEIPT_WAIT_MS = 5_000 + GOAL_WAIT_MS + RECORDED_WAIT_MS;
 // A test of the session: the pairing, the draft read, the answer and Read.
 const GOAL_TEST_MS = 300_000;
+// What the strip says of an answer whose call got no reply, which hera may hold all the same (C11.2).
+const UNCERTAIN = "Uncertain: check the session";
+// How long a live page takes to let go of such an answer that hera never took: the minute in which she could still take the request, the margin
+// past it, her stream's keep-alive of 15 s (C2.4), by which she is heard after it, and the page's tick; and as much again for a loaded host.
+const LET_GO_MS = 2 * (60_000 + HEARD_MARGIN_MS + 15_000 + 1_000);
 
 // The rows of the list that are dev-goal's items.
 function goalRows(page: Page): Locator {
@@ -197,6 +203,40 @@ test("aDraftThatChangesTheRunningGoalSaysSoFirstAndContinueKeepsIt", async ({ fr
     for (const unsaid of ["Budget:", "Auto-continue:"]) await expect(context, "the tweak does not say: " + unsaid).not.toContainText(unsaid);
     await answeredBy(page, 2, KEPT, PANE_KEPT);
     await readRow(page, id, 2);
+  } finally {
+    await ended(page);
+  }
+});
+
+// John, 2026-12-05: "For `omlx-titan`, in agent-inbox I selected 'Confirm goal', but this selection never actually happened in the session." A
+// Confirm whose call gets no reply, the connection reset before hera has the request: she holds nothing, and the dialog stands in the pane. The
+// device cannot tell, so the strip says `Uncertain: check the session` and the draft's row is out of the list while she may still take the request.
+// She cannot once its minute is up; and on a page that stays live, never hidden and never loaded anew, the row is back then, the answer his to
+// give again, which makes the goal. Before, nothing let go of such an answer while the stream stayed live, since an item that hera does not change
+// brings no frame and a live stream no sync's page: the question had left his Inbox for as long as the page stood (measured for 300 s).
+test("aConfirmWhoseCallGotNoReplyIsHisToGiveAgainOnAPageThatStaysLive", async ({ fresh, guard }) => {
+  test.setTimeout(GOAL_TEST_MS + LET_GO_MS);
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const answers = (): number => seen.paths("POST").filter((path) => path.endsWith("/answer")).length;
+  try {
+    goalDraft();
+    await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    // The one call of his Confirm is cut on its way: nothing of it reaches hera.
+    await page.route((url) => url.pathname.endsWith("/answer"), (route) => route.abort("connectionreset"), { times: 1 });
+    await option(page, "1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText(UNCERTAIN);
+    await toTheStream(page);
+    await expect(goalRows(page), "out of the list while hera may hold the answer").toHaveCount(0);
+    expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "one call, and hera has nothing of it: the dialog stands").toEqual([1, true]);
+    // The page stays as it is. Its minute up, the row is back, with its three answers.
+    await expect(goalRows(page), "the draft is a row again once hera can take that request no more").toHaveCount(1, { timeout: LET_GO_MS });
+    expect([answers(), paneText(GOAL).includes(PANE_DIALOG)], "nothing was sent again by itself").toEqual([1, true]);
+    await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    await answeredBy(page, 1, CREATED, PANE_CREATED);
+    expect(answers(), "his second Confirm is the one answer hera has").toBe(2);
+    // Chromium writes its own line for the call that was cut; WebKit and Firefox write none.
+    expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
   } finally {
     await ended(page);
   }
