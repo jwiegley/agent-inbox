@@ -4936,8 +4936,9 @@ five widths; the one navigation is a bar at the foot at 390, a rail of 76 pixels
 sidebar, 220 wide, at 1,200, and is the same node throughout, the first child
 of the app's root; a click on an entry names it alone the current one and
 loads nothing, and the focus goes to the root's heading at 700 or wider and
-not under it; the title and the Inbox entry's badge carry the counts' `badge`,
-the badge is read with its unit, and one of three digits stays inside its
+not under it; the title and the Inbox entry's badge carry the number of rows
+the Inbox lists (J126; until then the counts' `badge`),
+the badge is read with its unit, `waiting`, and one of three digits stays inside its
 entry; every screen and the pairing screen meet the floors in both themes; a
 stored theme is on the root before the app is drawn, the two `theme-color`
 metas follow a fixed choice and come back on System, and another page of the
@@ -6079,8 +6080,14 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   one, until hera's counts are next heard (`including`): its row and the
   numbers come back in one drawing, where the numbers followed a frame
   later (the flicker probe of 2026-12-02, in Firefox and WebKit). Every
-  number is the gateway's still: nothing counts rows. The app's badge on
-  the device's own icon is hera's number as it was sent.
+  number was the gateway's then, and nothing counted rows. Since J126
+  (2026-12-03; "What the Inbox lists, and what it counts", below) each of
+  these numbers counts the rows the Inbox lists, and hera's counts say
+  only that she has been heard: no number is drawn before them. The
+  app's badge on the device's own icon is hera's number as it was sent,
+  C2.6's `badge`, which counts the open blocking and time-sensitive
+  items alone: it can be lower than the Inbox entry's number, which
+  counts every row, the chats and notices in the rest among them.
 - **A fresh open, and nothing else, sorts the list.** At a fresh open the
   list takes the model's rows as they stand: the sections that have a row,
   in the page's order, each newest `since` first (J94; below). A fresh open is
@@ -6617,8 +6624,9 @@ offers are this client's.
   lays out nothing now. A row keeps it as `data-run`, and the look draws a
   blocking row's bar at its start, in whichever section; its label says
   `blocking`. The filter's bar counts the rows
-  it hides and those of them that are blocking; the navigation's badge is
-  `counts.badge` as it was. The answers not sent, counted by run in the
+  it hides and those of them that are blocking; the navigation's badge
+  was `counts.badge` still when this was written, and counts the rows the
+  Inbox lists, of both runs, since J126. The answers not sent, counted by run in the
   outbox, head the questions as one row over both runs.
 - **A question is answered by a tap.** Its row shows its options as real
   buttons under its lines, each under the option's own words and named
@@ -9071,8 +9079,12 @@ worker, a push manager or notifications draws no block. What the worker does
 with a push and with a tap on its card is above ("The manifest and the icons":
 "A push", "A click on a card"); the page that is told a path by the worker
 checks it again, and opens only `/stream` or `/item/` with 16 hex digits. The
-app's badge is set through the Badging API where the browser has one, and is
-otherwise the count in the page's title.
+app's badge is set through the Badging API where the browser has one, to
+hera's own number, by the page at each of her counts and by the worker at a
+push (C2.6's `badge`: blocking and time-sensitive items alone, so it can be
+lower than the Inbox entry's number, which counts every row since J126);
+where the browser has none there is only the count in the page's title,
+which is the Inbox entry's number.
 
 The browser's side of it (`browserPush` of `src/ports.ts`) stands on the
 registration the page's start made and keeps, and never waits for ever on a

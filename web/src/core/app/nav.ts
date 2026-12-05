@@ -59,10 +59,14 @@ export function rootStep(shown: Route["name"], to: Root, entry: HistoryState): {
   return { entry: shown !== to || pushedOver(entry) };
 }
 
-// The count beside each entry; 0 draws no badge. The Inbox entry carries the
-// counts' `badge` (C2.6: open blocking and time-sensitive items on reachable
-// hosts), and 0 before hera has sent any counts; Health carries `alarms`, the
-// number of device alarms not yet acknowledged; the others carry none.
+// The count beside each entry; 0 draws no badge. Health carries `alarms`, the
+// number of device alarms not yet acknowledged; the others carry none. The
+// Inbox entry's is given here as the counts' `badge` (C2.6: open blocking and
+// time-sensitive items on reachable hosts), and 0 before hera has sent any
+// counts, and that is what it reads only where no pairing is in force: under
+// a pairing the root puts the number of rows the Inbox lists in its place,
+// of every run (J126; `StreamView.listed` of stream/model.ts, App.tsx), so
+// that an empty Inbox has no badge and the badge agrees with the list.
 export function badges(counts: Counts | null, alarms: number): Readonly<Record<Root, number>> {
   return { stream: counts === null ? 0 : counts.badge, history: 0, fleet: 0, health: alarms, settings: 0 };
 }
@@ -74,8 +78,10 @@ export function focusesHeading(layout: Layout, from: Root | null, to: Root): boo
   return layout !== "one" && from !== to;
 }
 
-// The count the page's title carries: the counts' `badge`, the same number as
-// the Inbox entry's, so that the two agree; null before hera has sent any counts.
+// The count the page's title carries where no pairing is in force: the
+// counts' `badge`, as `badges` gives the Inbox entry there, so that the two
+// agree; null before hera has sent any counts. Under a pairing the title
+// carries the number of rows the Inbox lists, as the entry does (J126).
 export function titleCount(counts: Counts | null): number | null {
   return counts === null ? null : counts.badge;
 }
