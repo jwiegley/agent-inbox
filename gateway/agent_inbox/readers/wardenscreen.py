@@ -10,10 +10,21 @@ question only where the record shows it with no result AND the screen shows pi-w
 
 **When the pane is looked at.** Most calls with no result are commands that run, and a look at a remote's pane
 is one more ssh command. So the pane is looked at only once the same calls have stood with no result at two
-readings in a row: the first reading of them says what the record says, `none`, and the next looks. A held call
-waits as long as it takes, so its item comes one round later than its dialog (10 s on hera, 30 s for a remote);
-a command that ends within a round costs no look at all. While the calls stand, each round looks again, by one
-command that sends no key (`executors.native.Terminal.look`).
+readings in a row: the first reading of them says what the record says, `none`, and the next looks. While the
+calls stand, each round looks again, by one command that sends no key (`executors.native.Terminal.look`).
+
+**The second reading comes soon, for a session of this host** (the coordinator's ruling of 2026-12-04: a held
+call blocks its session, and its row came a whole round after its dialog). The first reading of such calls
+starts a timer of that session's own, SOON_S; when it ends the session's record is read again
+(`PiNative.record_now`), and where it shows the same calls with no result still, the pane is looked at and the
+reading kept is what that look gives, as a round's is (`_again`). A command that ended meanwhile, other calls,
+a turn that is over: no look, and the next round reads the record as ever. A round that reads the session
+first takes the timer's place, and so does anything else that this reader makes of the session meanwhile: a
+timer writes only while it is still the session's own, asked again after everything that it awaited. A
+session that the catalog lists no more is neither read nor looked at. So the item of a held call comes SOON_S
+and a look after the round that first reads its call, and no longer a round after it. A session of another
+host waits for its next round, as before (30 s): its record is read by its host's one command a round, and a
+timer would be one more ssh command for every call that outlasts it.
 
 **What a look gives** (`screened`):
 
@@ -36,6 +47,7 @@ command that sends no key (`executors.native.Terminal.look`).
 The log has one line when a session's waiting calls are first not seen as a question for a cause,
 `pinative.warden_unseen`, with the session's id and the cause and no word of a call.
 """
+import asyncio
 from typing import TYPE_CHECKING
 
 from agent_inbox.ids import TMUX_NAME
@@ -48,6 +60,10 @@ if TYPE_CHECKING:  # the reader's own module imports this one inside a function
     from agent_inbox.readers.pinative import PiNative, Reading
 
 NO_DIALOG = "no-dialog"  # the cause of a look that read the pane and found no dialog in it at all
+# How long after the first reading of calls with no result a session of this host is read again, and its pane
+# looked at where they wait still. Long enough that most commands have ended, and cost no look; short beside a
+# round, since a call that pi-warden holds blocks its session until John answers.
+SOON_S = 3.0
 _UNREAD = ("no_terminal", "scrolled", "look-failed")  # the causes that are a look's, and say nothing of a dialog
 
 
@@ -65,24 +81,84 @@ async def screened(reader: "PiNative", session: Session, reading: "Reading") -> 
     """The reading to keep for `session`, a Pi session, in place of `reading`, its record's own, where that
     shows calls with no result (the module's docstring); None for any other reading, which the reader goes on
     with as before."""
-    from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
-    waiting = reading.waiting if reading.state == "none" else ()
-    ids = tuple(call_id for call_id, _, _ in waiting)
+    ids = _waiting(reading)
+    reader._warden_soon.pop(session.id, None)  # this reading takes the place of whatever a timer would read
     if not ids:
         reader._warden_waiting.pop(session.id, None)
         return None
     reader._scripted[session.id] = reading  # the file as it is: the pane is looked at again while the calls wait
-    key = CONFIRM_CALL + ",".join(ids)
     if reader._warden_waiting.get(session.id) != ids:  # first read so: most such calls are commands that run
         reader._warden_waiting[session.id] = ids
-        _seen(reader, session, key, None)
+        _seen(reader, session, CONFIRM_CALL + ",".join(ids), None)
+        if session.host == HERA:  # and this host's session is read again soon, not a round later
+            reader._warden_soon[session.id] = asyncio.get_running_loop().create_task(_again(reader, session, ids))
         return reading
+    found, cause = await _look(reader, session, reading)
+    return _kept(reader, session, reading, ids, found, cause)
+
+
+def _waiting(reading: "Reading") -> tuple[str, ...]:
+    """The ids of the calls that `reading`, a record's own, shows with no result, in their order."""
+    return tuple(call_id for call_id, _, _ in (reading.waiting if reading.state == "none" else ()))
+
+
+async def _again(reader: "PiNative", session: Session, ids: tuple[str, ...]) -> None:
+    """The timer of `session`, one of this host's, begun at the first reading of the calls `ids` with no result
+    (the module's docstring): after SOON_S its record is read again, and where the same calls wait still its
+    pane is looked at and the reading kept is that look's. It reads and writes only while it is the session's
+    own timer still, asked after each thing that it awaited: a round that read the session meanwhile, a session
+    that the reader forgot and the reader's end each take that from it. A session that the catalog lists no
+    more, or as another tool's, is left alone."""
+    me = asyncio.current_task()
+
+    def mine() -> bool:
+        return reader._warden_soon.get(session.id) is me
     try:
-        found, cause = await _on_screen(reader, session, reading)
+        await asyncio.sleep(SOON_S)
+        catalog = reader._ctx.catalog
+        listed = session if catalog is None else catalog.session(session.id)
+        if not mine() or listed is None or listed.tool != "pi" or listed.host != HERA:
+            return
+        reading, _ = await reader.record_now(listed)
+        if not mine() or _waiting(reading) != ids:  # a result, other calls, a turn that is over: the round's to read
+            return
+        found, cause = await _look(reader, listed, reading)
+        if not mine():
+            return
+        reader._scripted[session.id] = reading
+        reader._readings[session.id] = _kept(reader, listed, reading, ids, found, cause)
+        reader._at[session.id] = reader._ctx.clock.now()
+    except Exception as error:  # a timer that fails is the next round's to make good
+        log_event("pinative.soon_failed", session=session.id, error=type(error).__name__.lower())
+    finally:
+        if mine():
+            del reader._warden_soon[session.id]
+
+
+def stop(reader: "PiNative") -> None:
+    """End every timer of `reader`'s, at its own end."""
+    for timer in reader._warden_soon.values():
+        timer.cancel()
+    reader._warden_soon.clear()
+
+
+async def _look(reader: "PiNative", session: Session, reading: "Reading") -> tuple["Reading | None", str | None]:
+    """`_on_screen`, with a look that fails for any reason as one that could not be had."""
+    from agent_inbox.readers.pinative import unknown  # which imports this module inside a function
+    try:
+        return await _on_screen(reader, session, reading)
     except Exception as error:
         log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
-        found, cause = unknown("screen-unread"), "look-failed"
-    _seen(reader, session, key, cause)
+        return unknown("screen-unread"), "look-failed"
+
+
+def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[str, ...],
+          found: "Reading | None", cause: str | None) -> "Reading":
+    """The reading to keep for `session` once a look at its pane gave `found` for `cause` (`_on_screen`), in
+    place of `reading`, its record's own, which shows the calls `ids` with no result; and the note of it for the
+    log and for Health (`_seen`)."""
+    from agent_inbox.readers.pinative import Reading  # which imports this module inside a function
+    _seen(reader, session, CONFIRM_CALL + ",".join(ids), cause)
     if cause in _UNREAD:  # nothing was seen: a dialog's item that stands is not closed by it, and nothing else is said
         kept = reader._readings.get(session.id)
         stood = kept is not None and kept.state == "pending" and isinstance(kept.asked, WardenAsked) \

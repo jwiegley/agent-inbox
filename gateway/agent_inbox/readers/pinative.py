@@ -1084,6 +1084,8 @@ class PiNative:
         self._goal_unread: dict[str, tuple[str, float, str]] = {}
         # By Pi session id: the calls that its record last showed with no result (`readers.wardenscreen`)
         self._warden_waiting: dict[str, tuple[str, ...]] = {}
+        # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
+        self._warden_soon: dict[str, asyncio.Task] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -1148,7 +1150,7 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
-                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting):
+                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon):
             for gone in kept.keys() - named:
                 del kept[gone]
         if self._held is not None:
@@ -1687,6 +1689,8 @@ class PiNative:
         try:
             await stop.wait()
         finally:
+            from agent_inbox.readers import wardenscreen  # which imports this module
+            wardenscreen.stop(self)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
