@@ -59,7 +59,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { hiddenWhileIdle } from "../src/core/lines";
 import { IDLE_PURGE_MS } from "../src/core/positron/purge";
 import { checkPush } from "../src/core/pushPayload";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, withEnginesPushManager } from "./fixtures";
 import { answered, keepRecorded, openHealth, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { declare, scan, typedIn } from "./support/fleet";
@@ -148,6 +148,8 @@ const CARD_TEST_MS = 360_000;
 
 // The session's tick, which finds the idle purge due (src/main.tsx), a second apart.
 const TICK_MS = 1_000;
+// How long a test looks for a call that must not be made.
+const NOTHING_MORE_MS = 2_000;
 // How long an item opened by a card has to read itself whole and draw its context.
 const CONTEXT_WAIT_MS = 10_000;
 
@@ -358,6 +360,54 @@ async function clockAsTheMachines(page: Page): Promise<void> {
   await page.clock.setSystemTime(Date.now());
   await page.clock.resume();
 }
+
+// A browser whose push manager rejects the question of its subscription is one where web push cannot be had (the
+// coordinator's ruling of 2026-12-04, on J141; src/core/push.ts). Playwright's Firefox is such a browser: its
+// manager has no push service behind it, and answers `AbortError: Error retrieving push subscription.` The fixtures
+// take that manager from a Firefox profile's pages for every other case; this one gives the engine's own back, on a
+// device of its own, and stubs nothing. Settings then draws of web push what it draws where there is no manager at
+// all, nothing, and the page's console holds no line, which the guard reads at the test's end. Before the ruling
+// the block stood there with its switch off and disabled, under no line, and the page wrote `sync fault (internal):
+// AbortError` at the page's open and again at Settings' showing. In Firefox alone: no other engine of the suite
+// has a manager that answers so.
+test("aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault", async ({ fresh, browserName }) => {
+  test.skip(browserName !== "firefox", "Firefox: the one engine whose own manager rejects the question");
+  test.setTimeout(PUSH_TEST_MS);
+  await withEnginesPushManager(fresh);
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("push"));
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await untilControlled(page);
+  await live(page);
+  // The engine's manager is there, the page's worker is registered, and the question is rejected as the ruling names it.
+  expect(await page.evaluate(async () => {
+    const made = await navigator.serviceWorker.getRegistration();
+    if (made === undefined || !("PushManager" in window)) return "no manager";
+    try {
+      return "answered: " + String(await made.pushManager.getSubscription());
+    } catch (error) {
+      return error instanceof DOMException ? error.name + ": " + error.message : "threw";
+    }
+  }), "what the engine's manager answers").toBe("AbortError: Error retrieving push subscription.");
+  // The page asked hera for push's state at its open, and then the browser.
+  await answers(seen, "GET", STATE, 1);
+  await openSettings(page);
+  await expect(page.getByTestId("settings")).toBeVisible();
+  // No block of web push is drawn, at Settings' showing or after it.
+  await page.waitForTimeout(NOTHING_MORE_MS);
+  await expect(block(page), "no block of web push").toHaveCount(0);
+  await expect(page.getByTestId("push-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("push-line")).toHaveCount(0);
+  // And Settings, which asks at each showing where push is offered, asks nothing more of hera when it is shown again.
+  const asked = seen.responses("GET", STATE).length;
+  await openHealth(page);
+  await openSettings(page);
+  await expect(page.getByTestId("settings")).toBeVisible();
+  await page.waitForTimeout(NOTHING_MORE_MS);
+  await expect(block(page), "no block of web push, shown again").toHaveCount(0);
+  expect(seen.responses("GET", STATE).length, "hera was asked for push's state no more").toBe(asked);
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
+});
 
 test("turningItOnRegistersTheBrowsersSubscriptionWithHera", async ({ fresh, guard, browserName }) => {
   test.setTimeout(PUSH_TEST_MS);

@@ -1691,15 +1691,22 @@ fake are tested in WebKit too.
 `PushManager` with no push service behind it too, and answers the same
 question otherwise: it rejects with its own `AbortError`, `Error retrieving
 push subscription.`, at each open of a paired page whose worker is active
-and at each showing of Settings. The client tells a port's rejection once to
-its console, under the one word it has for every fault of its own (`sync
-fault (internal): AbortError`), and shows nothing of it: the stream stays
-live, and Settings draws the switch off and disabled, with no line. The
-guard failed the test for the console's line, in a spec whose file allows
-the worker (`e2e/look.spec.ts`; traced 2026-12-04: no abort of the page's
-own making, and nothing of the sync engine's). So the fixtures take
+and at each showing of Settings. Until 2026-12-04 the client told that
+rejection once to its console as a fault of its own (`sync fault (internal):
+AbortError`), and Settings drew the switch off and disabled, with no line;
+the guard failed the test for the console's line, in a spec whose file
+allows the worker (`e2e/look.spec.ts`; traced that day: no abort of the
+page's own making, and nothing of the sync engine's). So the fixtures take
 `PushManager` away from a Firefox profile's pages as from a WebKit one's,
-and `stubPush` stands in there as well.
+and `stubPush` stands in there as well. And the client reads a manager that
+rejects that question as a browser where web push cannot be had
+(`src/core/push.ts`; the coordinator's ruling of that day, on J141): the
+view is `unsupported`, Settings draws no block, nothing more is asked of the
+browser or of hera, and no fault is written. One case gives a Firefox
+profile the engine's own manager back to hold that
+(`withEnginesPushManager` of the fixtures;
+`aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault` of
+`e2e/push.spec.ts`, in Firefox alone).
 
 *The later screens* (`appPage.ts`). `secondProfile(fresh)` pairs a second
 browser in the test's own profile, `{ page, deviceId }`, left on Health; it
@@ -3489,6 +3496,7 @@ made of it and the click's path are the client's code, unchanged.
 
 | Test | What it holds | Projects |
 |---|---|---|
+| `aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault` | on a device of its own with the engine's own `PushManager` given back and nothing stubbed: the manager rejects the question of its subscription with `AbortError: Error retrieving push subscription.`; Settings draws no `push` block, at its showing and shown again, and asks hera for push's state no more; the freshness line reads live; and the console holds no line (the guard) | Firefox alone (`firefox-desktop` of the probes' config) |
 | `turningItOnRegistersTheBrowsersSubscriptionWithHera` | Settings' switch (`push-toggle`) on a browser that holds no subscription: one `PUT /v1/push/subscription`, whose body is the three flat values of the browser's subscription, an endpoint of the fake's with its two keys, and nothing else; hera answers with its row, `host` `127.0.0.1`, `endpoint_sha256` the SHA-256 of the address, `state` `ok`, `last_ok_at` null, and names neither the address nor a key; `push` has `data-view="on"`, `push-state` reads `127.0.0.1 \u00B7 ok`, and Health's row `push` reads `ok \u00B7 1 browser`. A reload keeps all of it: the page puts the same subscription again at its open (C7.10), and every answer names the row that was made first, by its `created_at` | all four |
 | `sendATestReachesThePushService` | `push-test`: within 30 s the fake holds one call answered 201 whose payload has exactly the nine keys, `kind` `test`, `title` `Agent inbox`, `body` `Notifications are on for this browser.`, `level` `active`, `path` `/stream`, a tag of 16 hex digits, and which the client's own `checkPush` takes whole. A second press at once: hera answers 429 `rate_limited`, `push-line` reads `Too many requests: wait <n> s.`, the block stays on, the fake holds no second test, and the browser's one line for the 429 is taken out of the guard | all four |
 | `turningItOffEndsItOnBothSides` | the switch off: `push` has `data-view="off"` with no state and no `Send a test`, the browser holds no subscription, and hera answered the one `DELETE /v1/push/subscription` 200 `{"subscription": null}`; Health's row reads `off \u00B7 0 browsers`; and after a reload `GET /v1/push` serves `subscription` null, the block reads off, and the page has put nothing and removed nothing more | all four |

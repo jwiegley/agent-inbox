@@ -395,10 +395,28 @@ async function settableVisibility(context: BrowserContext): Promise<void> {
 // 2026-12-04 from e2e/look.spec.ts, whose file allows the worker: no abort
 // of the page's own making, and nothing of the sync engine's). A spec of web
 // push gives the context a manager of its own (`stubPush`, support/push.ts).
+//
+// The engine's own manager is kept under a name of the fixtures' own, which
+// the client reads nowhere, for the one case that asks it what a Firefox
+// with no push service answers (`withEnginesPushManager`).
+const ENGINES_PUSH = "__inboxE2eEnginesPushManager";
 async function withoutPushManager(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
+  await context.addInitScript((kept) => {
+    Reflect.set(window, kept, Reflect.get(window, "PushManager"));
     Reflect.deleteProperty(window, "PushManager");
-  });
+  }, ENGINES_PUSH);
+}
+
+// Every page of `context` opened from now on has the engine's own
+// `PushManager` again, where the fixtures took it away: for a case whose
+// subject is what the client does with a manager that rejects, in Firefox.
+// Never for a WebKit profile, whose manager ends the page (above).
+export async function withEnginesPushManager(context: BrowserContext): Promise<void> {
+  if (context.browser()?.browserType().name() === "webkit") throw new Error("WebKit's own PushManager ends the page that asks it: no test gives it back");
+  await context.addInitScript((kept) => {
+    const own: unknown = Reflect.get(window, kept);
+    if (own !== undefined) Reflect.set(window, "PushManager", own);
+  }, ENGINES_PUSH);
 }
 
 interface Opened { context: BrowserContext; close(): Promise<void> }

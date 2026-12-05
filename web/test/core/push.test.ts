@@ -464,12 +464,51 @@ describe("what an open does (rule 2, and C7.10's put at each open)", () => {
     expect(asked().slice(1)).toEqual(["GET " + PUSH, "DELETE " + SUBSCRIPTION]);
   });
 
-  it("aBrowserThatCannotSayWhatItHoldsChangesNothing", async () => {
-    const broken = new Error("no registration");
-    port.fails.set("current", broken);
+  // The coordinator's ruling of 2026-12-04, on J141. Until then the view stayed `off`, which Settings drew as a switch,
+  // and the rejection was handed to `onFault`, which the page wrote to its console as a fault of its own.
+  it("aBrowserThatRejectsTheQuestionOfItsSubscriptionReadsUnsupportedAndTellsNoFault", async () => {
+    // As a Firefox with no push service behind its manager answers.
+    const rejects = new DOMException("Error retrieving push subscription.", "AbortError");
+    port.fails.set("current", rejects);
     b.f.on("GET", PUSH, { status: 200, json: hers("ok") });
+    const views: PushView[] = [];
+    model.view.subscribe((view) => { views.push(view); });
     await model.open();
-    expect([port.calls, asked(), shown(), faults]).toEqual([["current"], ["GET " + PUSH], { view: { name: "off" }, line: null, busy: false }, [broken]]);
+    // hera's row is left as it is: what the browser holds is not known. And no fault is told.
+    expect([port.calls, asked(), shown(), faults]).toEqual([["current"], ["GET " + PUSH], { view: { name: "unsupported" }, line: null, busy: false }, []]);
+    expect(views.at(-1)).toEqual({ name: "unsupported" });
+    // Nothing more is asked of the browser or of hera, by an open or by an act, though the browser would answer now.
+    port.fails.delete("current");
+    await model.open();
+    await model.turnOn();
+    await model.turnOff();
+    await model.sendTest();
+    expect([port.calls, asked(), shown(), faults]).toEqual([["current"], ["GET " + PUSH], { view: { name: "unsupported" }, line: null, busy: false }, []]);
+  });
+
+  it("aBrowserThatRejectsTheQuestionWhileItsPushIsOnReadsUnsupportedToo", async () => {
+    await on();
+    expect(shown().view).toEqual({ name: "on", host: "127.0.0.1", state: "ok" });
+    const before = asked().length;
+    port.fails.set("current", new Error("no registration"));
+    await model.open();
+    expect([asked().slice(before), shown(), faults]).toEqual([["GET " + PUSH], { view: { name: "unsupported" }, line: null, busy: false }, []]);
+  });
+
+  // What the ruling leaves as it was: any other call of the port that rejects is the page's to tell.
+  it("aBrowserThatRejectsAnyOtherCallStillTellsItsFault", async () => {
+    const broken = new Error("the push service refused");
+    port.granted();
+    port.fails.set("subscribe", broken);
+    b.f.on("GET", PUSH, { status: 200, json: NONE });
+    await model.turnOn();
+    expect([shown(), faults]).toEqual([{ view: { name: "off" }, line: null, busy: false }, [broken]]);
+    const stuck = new Error("the subscription would not end");
+    await on();
+    port.fails.set("unsubscribe", stuck);
+    await model.turnOff();
+    expect(faults).toEqual([broken, stuck]);
+    expect(shown().view.name).toBe("on");
   });
 });
 
@@ -748,13 +787,14 @@ describe("a listener that throws stops nothing", () => {
     b.f.on("GET", PUSH, NO_ANSWER);
     await model.open();
     expect([model.view.get(), model.busy.get()]).toEqual([{ name: "unknown", line: OFFLINE_LINE }, false]);
-    // And a browser that fails it: the act ends, and the next one runs.
-    quiet.fails.set("current", new Error("no registration"));
+    // And a browser that fails an act: the act ends, and the next one runs. (Until 2026-12-04 the call that failed here
+    // was the question of the browser's subscription, which is no fault now and ends the offer: the case above.)
+    quiet.fails.set("unsubscribe", new Error("the subscription would not end"));
+    await model.turnOff();
+    expect([quiet.calls, model.busy.get()]).toEqual([["unsubscribe"], false]);
+    quiet.fails.clear();
     b.f.on("GET", PUSH, { status: 200, json: NONE });
     await model.open();
-    expect([quiet.calls, model.busy.get()]).toEqual([["current"], false]);
-    quiet.fails.clear();
-    await model.open();
-    expect([quiet.calls, model.view.get(), model.busy.get()]).toEqual([["current", "current"], { name: "off" }, false]);
+    expect([quiet.calls, model.view.get(), model.busy.get()]).toEqual([["unsubscribe", "current"], { name: "off" }, false]);
   });
 });

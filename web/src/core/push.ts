@@ -15,6 +15,17 @@
 // worker, a push manager or notifications reads `unsupported`. In both,
 // nothing is ever asked of the browser or of hera.
 //
+// And a browser whose push manager rejects the question of its subscription
+// is one where web push cannot be had, whatever it names: a Firefox with no
+// push service behind its manager answers so, with its own `AbortError`,
+// `Error retrieving push subscription.` (seen 2026-12-04; the coordinator's
+// ruling of that day). The view is `unsupported` from that answer on, for as
+// long as the model stands, so that Settings draws no switch he cannot use
+// (J141: until then it stood there off and disabled, with no line); nothing
+// more is asked of the browser or of hera, and hera's row is left as it is,
+// since what the browser holds is not known. Nothing is handed to `onFault`
+// for it: nothing of the page's failed.
+//
 // What an open does, with `mine` the browser's subscription and `hers`
 // hera's row, once `GET /v1/push` has answered:
 // - mine none: hers, where there is a row, is removed. The view is `blocked`
@@ -63,7 +74,8 @@
 //
 // One act at a time: `busy` is true while an open or an act runs, and a
 // call made meanwhile does nothing. A call of the port that rejects ends the
-// act where it stands and is handed to `onFault`; no method of the model
+// act where it stands and is handed to `onFault`, but for the question of
+// the browser's subscription, above; no method of the model
 // rejects. Every cell is set guarded: what a listener throws is handed to
 // `onFault` too, and stops nothing.
 import type { AnswerFlow, CallResult } from "./item/answerFlow";
@@ -149,8 +161,9 @@ export class PushModel {
   readonly line: Cell<string | null> = new Cell<string | null>(null);
 
   readonly #deps: PushDeps;
-  // Whether push is offered in this browser at all: false under `needsInstall` and `unsupported`.
-  readonly #offered: boolean;
+  // Whether push is offered in this browser at all: false under `needsInstall` and `unsupported`, the browser's own
+  // word and what its manager's rejection of the question made it (`#mine`).
+  #offered: boolean;
   // The key hera last served; null before any.
   #key: string | null = null;
 
@@ -243,7 +256,8 @@ export class PushModel {
     const served = await this.#served();
     if (served === null) return;
     const { port } = this.#deps, key = served.vapid_public_key, hers = served.subscription;
-    const mine = await port.current();
+    const mine = await this.#mine();
+    if (mine === undefined) return;
     if (mine === null) return this.#withdraw(hers !== null);
     // Mine is of use while it was made under the served key and is not the subscription hera's push service called gone.
     const gone = hers !== null && hers.state === EXPIRED && hers.endpoint_sha256 === await endpointHash(mine.endpoint);
@@ -268,6 +282,20 @@ export class PushModel {
     return null;
   }
 
+  // The browser's subscription, null where it holds none. Undefined where
+  // the browser rejects the question: web push cannot be had there, as the
+  // head of this file has it, so push is offered no more, the view is
+  // `unsupported`, and nothing is told as a fault.
+  async #mine(): Promise<BrowserSubscription | null | undefined> {
+    try {
+      return await this.#deps.port.current();
+    } catch {
+      this.#offered = false;
+      this.#show(UNSUPPORTED);
+      return undefined;
+    }
+  }
+
   // Says what stands after a write hera took in a form that could not be
   // read: her state read again, with what the browser holds, and nothing
   // written. A browser's subscription of which hera holds no row reads
@@ -276,7 +304,8 @@ export class PushModel {
   async #look(): Promise<void> {
     const served = await this.#served();
     if (served === null) return;
-    const mine = await this.#deps.port.current(), hers = served.subscription;
+    const mine = await this.#mine(), hers = served.subscription;
+    if (mine === undefined) return;
     if (mine === null) this.#show(this.#idle());
     else if (hers === null) this.#show({ name: "unknown", line: this.#deps.offlineLine() });
     else this.#show({ name: "on", host: hers.host, state: hers.state });
