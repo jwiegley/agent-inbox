@@ -1,17 +1,63 @@
 import { describe, expect, it } from "vitest";
-import { glance, glanceColour, glanceHead } from "../../../src/core/stream/glance";
+import { glance, glanceColour, glanceHead, glanceWord } from "../../../src/core/stream/glance";
 import type { FleetRow } from "../../../src/core/side/rows";
 import { readText } from "../../support/node";
 
 const row = (id: string, title: string, status: string, roleMark: string | null = null): FleetRow =>
-  ({ id, title, status, word: status, host: "hera", grey: false, roleMark } as FleetRow);
+  ({ id, title, status, word: status, host: "hera", grey: false, roleMark, goal: null } as FleetRow);
+
+// What the rule reads of a row: its status, the Fleet's word for it, and its goal's state where hera serves one.
+const WORDS: Record<string, string> = { working: "Working", idle: "Idle", needs_you: "Needs you", error: "Error", paused: "Paused", limited: "Limited" };
+const of = (status: string, goal?: string | null): Pick<FleetRow, "status" | "goal" | "word"> =>
+  ({ status, word: WORDS[status] ?? null, goal: goal === undefined || goal === null ? null : { state: goal, since: "2026-12-04T19:27:00.000Z" } });
 
 describe("the fleet at a glance (J158)", () => {
   it("gives each of the nine statuses its colour, and grey to one it does not know", () => {
-    expect(glanceColour("working")).toBe("green");
-    for (const status of ["needs_you", "limited", "paused", "stale", "unreachable"]) expect(glanceColour(status)).toBe("yellow");
-    expect(glanceColour("error")).toBe("red");
-    for (const status of ["idle", "stopped", "something-new", ""]) expect(glanceColour(status)).toBe("grey");
+    // Each as before, the rule now reading the row: with no goal served, the status alone decides.
+    expect(glanceColour(of("working"))).toBe("green");
+    for (const status of ["needs_you", "limited", "paused", "stale", "unreachable"]) expect(glanceColour(of(status))).toBe("yellow");
+    expect(glanceColour(of("error"))).toBe("red");
+    for (const status of ["idle", "stopped", "something-new", ""]) expect(glanceColour(of(status))).toBe("grey");
+  });
+
+  // John, 2026-12-04: "I can see very clearly that tron-dsv41f is blocked (the pi-goal-x status reports it as such).
+  // Why is it showing up with a green icon and Working?"
+  it("aGoalThatReadsBlockedIsRedWhateverTheStatusSaysAndItsWordIsBlocked", () => {
+    for (const status of ["working", "idle", "needs_you", "stopped", "limited", "error", "something-new"]) {
+      expect(glanceColour(of(status, "blocked")), status).toBe("red");
+      expect(glanceWord(of(status, "blocked")), status).toBe("Blocked");
+    }
+  });
+
+  it("aGoalThatIsPausedOrOutOfItsBudgetIsYellowWithItsOwnWordUnlessTheStatusIsRed", () => {
+    for (const [goal, word] of [["paused", "Paused"], ["budget_limited", "Budget limited"]] as const) {
+      for (const status of ["working", "idle", "stopped", "needs_you", "something-new"]) {
+        expect(glanceColour(of(status, goal)), goal + " over " + status).toBe("yellow");
+        expect(glanceWord(of(status, goal)), goal + " over " + status).toBe(word);
+      }
+      // An error is the worse news: the line stays red, and says the status's word.
+      expect([glanceColour(of("error", goal)), glanceWord(of("error", goal))], goal + " over error").toEqual(["red", "Error"]);
+    }
+  });
+
+  it("anyOtherStateOfAGoalAndNoGoalAtAllLeaveTheStatusToDecide", () => {
+    for (const goal of ["active", "complete", "something-new", "", "BLOCKED", null]) {
+      expect([glanceColour(of("working", goal)), glanceWord(of("working", goal))], String(goal)).toEqual(["green", "Working"]);
+      expect([glanceColour(of("idle", goal)), glanceWord(of("idle", goal))], String(goal)).toEqual(["grey", "Idle"]);
+      expect([glanceColour(of("needs_you", goal)), glanceWord(of("needs_you", goal))], String(goal)).toEqual(["yellow", "Needs you"]);
+      expect([glanceColour(of("error", goal)), glanceWord(of("error", goal))], String(goal)).toEqual(["red", "Error"]);
+    }
+    // A status with no word of the Fleet's has none here either.
+    expect(glanceWord(of("something-new"))).toBeNull();
+  });
+
+  it("aLineStandsWhereItsGoalPutsItAndTheHeadCountsItThere", () => {
+    const blocked: FleetRow = { ...row("1", "tron", "working"), word: "Working", goal: { state: "blocked", since: null } };
+    const paused: FleetRow = { ...row("2", "apollo", "idle"), word: "Idle", goal: { state: "paused", since: null } };
+    const seen = glance([row("3", "zeus", "working"), paused, row("4", "hera", "error"), blocked, row("5", "ares", "idle")]);
+    expect(seen.lines.map((line) => [line.colour, line.title, line.word])).toEqual([
+      ["red", "hera", "error"], ["red", "tron", "Blocked"], ["yellow", "apollo", "Paused"], ["green", "zeus", "working"], ["grey", "ares", "idle"]]);
+    expect(glanceHead(seen.counts)).toBe("2 blocked \u00B7 1 waiting \u00B7 1 working \u00B7 1 at rest");
   });
 
   it("stands red first, then yellow, green and grey, each by title", () => {

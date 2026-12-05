@@ -15,7 +15,7 @@
 // nothing here is stored, and nothing here changes what it was given.
 import * as L from "../lines";
 import { ageShortSeconds, ageSpokenSeconds, ageWithin } from "../stream/ages";
-import type { Conductor, FleetHost, FleetSession, FleetSources, FleetTopic, SessionRead, StewardStatus } from "../wire/fleet";
+import type { Conductor, FleetHost, FleetSession, FleetSources, FleetTopic, SessionGoal, SessionRead, StewardStatus } from "../wire/fleet";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import { clockOld, heldIsGrey, hostIsDown, readIsGrey, readingWith, secondsSince, sessionReading, sourceReading } from "./clock";
 import type { FleetClock } from "./clock";
@@ -88,6 +88,9 @@ export interface FleetRow {
   id: string;
   // The served status, kept for the row's `data-status`. No rule reads it.
   status: string;
+  // The session's goal as served, null where hera knows none. No rule of the Fleet's own list reads it: the summary
+  // under an empty Inbox does (stream/glance.ts).
+  goal: SessionGoal | null;
   // The session's word; null for a status this build does not know, which shows its reason alone (C3.7).
   word: string | null;
   // The dot of the tag that holds the word; null with no word.
@@ -186,7 +189,7 @@ export function sessionRow(p: { session: FleetSession; host: FleetHost | null; r
   const ownAsOf = lastTime === null ? null : L.asOf(lastTime);
   const lastAsOf = ownAsOf === listing.asOf ? null : ownAsOf;
   return {
-    id: session.id, status: session.status, word, dot: statusDot(session.status), title, host: session.host,
+    id: session.id, status: session.status, goal: session.goal, word, dot: statusDot(session.status), title, host: session.host,
     reason: session.reason.text, roleMark, last: last.text, lastGrey: last.grey, lastAsOf, age: idle === null ? null : ageShortSeconds(idle),
     lastActivityAt: session.last_activity_at, asOf: listing.asOf, grey: listing.grey, positron: session.positron,
     accessibilityLabel: L.fleetRowSpoken(word, title, session.host, session.reason.text, roleMark, idle === null ? null : ageSpokenSeconds(idle),

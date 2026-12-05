@@ -99,6 +99,24 @@ export interface FleetSession {
   open_items: string[];
   // The chat hera's store holds for it. Information only: a chat opens by `POST /v1/chats` (C3.4).
   chat_id: string | null;
+  // Its goal as its own record states it, where hera knows one; null where
+  // nothing is known, as from a gateway that serves no `goal` and of a
+  // session that has none. One out of its form reads as none, and the
+  // session is kept.
+  goal: SessionGoal | null;
+}
+
+// A session's goal (John's word of 2026-12-04 on a session that read Working
+// while its goal was blocked). `state` is the record's own word in lower
+// case, kept as sent: pi-goal-x has `active`, `paused`, `blocked`,
+// `budget_limited` and `complete`, and a word this build does not know is
+// kept and decides nothing. `since` is the record's own time of its last
+// change, null where none is known or it is out of form. A pause or a
+// resume by John's own hand is not written to the record, so the state can
+// lag those.
+export interface SessionGoal {
+  state: string;
+  since: string | null;
 }
 
 // STATUS's one line (C8.5), as a steward's `status` serves it.
@@ -351,6 +369,11 @@ const decodeHost: Read<FleetHost> = (raw, at) => ({
   mail_paused: boolOrNull(raw, "mail_paused", at),
 });
 
+const decodeGoal: Read<SessionGoal> = (raw, at) => ({
+  state: str(raw, "state", at),
+  since: orNone(() => timeOrNull(raw, "since", at)),
+});
+
 const decodeSession: Read<FleetSession> = (raw, at) => ({
   id: formed(raw, "id", at, isSessionId),
   host: str(raw, "host", at),
@@ -366,6 +389,7 @@ const decodeSession: Read<FleetSession> = (raw, at) => ({
   last_activity_at: timeOrNull(raw, "last_activity_at", at),
   open_items: strArr(raw, "open_items", at),
   chat_id: strOrNull(raw, "chat_id", at),
+  goal: orNone(() => partOrNull(raw, "goal", at, decodeGoal)),
 });
 
 const decodeStewardStatus: Read<StewardStatus> = (raw, at) => ({
@@ -533,5 +557,6 @@ export function sameContent(a: FleetSession, b: FleetSession): boolean {
   return a.id === b.id && a.host === b.host && a.title === b.title && a.tool === b.tool && a.group === b.group && a.positron === b.positron
     && a.role === b.role && a.conductor === b.conductor && a.status === b.status && a.reason.code === b.reason.code
     && a.reason.text === b.reason.text && a.chat_id === b.chat_id && a.open_items.length === b.open_items.length
-    && a.open_items.every((id, index) => id === b.open_items[index]);
+    && a.open_items.every((id, index) => id === b.open_items[index])
+    && (a.goal?.state ?? null) === (b.goal?.state ?? null) && (a.goal?.since ?? null) === (b.goal?.since ?? null);
 }

@@ -1,31 +1,32 @@
-// The fleet at a glance, under an Inbox that lists nothing (John's ruling of
-// 2026-12-04, J158): one line a session, each with one of four colours.
+// The fleet at a glance, where an Inbox that lists nothing leaves him
+// (John's ruling of 2026-12-04, J158): one line a session, each with one of
+// four colours.
 //
 //   green   it is working now;
 //   yellow  it waits on something, is paused, or asks a question;
-//   red     it is blocked (an error of the session's; a goal that reads
-//           blocked, once hera serves a session's goal);
+//   red     it is blocked: its goal reads blocked, or the session is in
+//           error;
 //   grey    it is at rest: none of the three.
 //
-// The colour is read from the served status alone, the nine of C3.8, and a
-// status this build does not know is grey. Pure: the rows are the Fleet's
-// own (`FleetModel.fleetRow`), so a line says the word the Fleet says.
+// The colour is read from the session's goal first, where hera serves one,
+// and then from its served status, the nine of C3.8; a status this build
+// does not know is grey. Pure: the rows are the Fleet's own
+// (`FleetModel.fleetRow`), so a line says the word the Fleet says, but
+// where its goal decides its colour, which then says its own word.
+//
+// A conductor's session has no line, the director's and a steward's among
+// them (John's ruling of 2026-12-04, J160: "The conductors and stewards almost
+// never actually 'need' me. Don't show them in the status list."): the rows
+// that bear a role's mark are left out, and the head counts the rest. The
+// mark is the row's reading of the wire's `role`, which C3.7 reads as none
+// where it is outside the three: a role this build does not know has its
+// line, as it has its row in the Fleet.
 import type { FleetRow } from "../side/rows";
 
 export type GlanceColour = "green" | "yellow" | "red" | "grey";
 
-// The colour of a session whose served status is `status`.
-//
-// THE SEAM FOR A SESSION'S GOAL. John's red is "if the goal is showing as
-// blocked", and hera serves no goal's state with a session yet (the
-// gateway's job, under way on 2026-12-04). Until its field lands, red is an
-// error's alone, which is the lead's reading of the same day: a session in
-// error is blocked too. When the field lands this function takes it beside
-// the status, and two of its values decide before the status does: a goal
-// that reads blocked is red, and one that reads paused is yellow, his
-// "is paused", which until then is the status `paused` alone, a steward's.
-// Nothing else here need change: `glance` hands it a row.
-export function glanceColour(status: string): GlanceColour {
+// The colour of a served status alone.
+function statusColour(status: string): GlanceColour {
   switch (status) {
     case "working":
       return "green";
@@ -42,11 +43,50 @@ export function glanceColour(status: string): GlanceColour {
   }
 }
 
+// What a goal's state says over the status, where it says anything (John,
+// 2026-12-04: "I can see very clearly that tron-dsv41f is blocked (the
+// pi-goal-x status reports it as such). Why is it showing up with a green
+// icon and Working?"). The states are the record's own, in lower case:
+// `blocked`, `paused` and `budget_limited` decide; `active`, `complete` and
+// a state this build does not know decide nothing.
+const BLOCKED = "blocked";
+const GOAL_WAITS: readonly string[] = ["paused", "budget_limited"];
+// The word of a line whose goal decided its colour, in the Fleet's own case.
+const GOAL_WORD: Readonly<Record<string, string>> = { blocked: "Blocked", paused: "Paused", budget_limited: "Budget limited" };
+
+// The state of `row`'s goal where it decides the line, null where the status
+// does: a goal that reads blocked always; one that is paused or out of its
+// budget unless the status is red already, since an error is the worse news.
+function decidingGoal(row: Pick<FleetRow, "status" | "goal">): string | null {
+  const state = row.goal?.state ?? null;
+  if (state === BLOCKED) return state;
+  return state !== null && GOAL_WAITS.includes(state) && statusColour(row.status) !== "red" ? state : null;
+}
+
+// The colour of a session's line: red where its goal reads blocked,
+// whatever its status says; yellow where its goal is paused or out of its
+// budget, unless its status is red; and else its status's own. Red is an
+// error's too (the lead's reading of 2026-12-04: a session in error is as
+// blocked as a session gets).
+export function glanceColour(row: Pick<FleetRow, "status" | "goal">): GlanceColour {
+  const state = decidingGoal(row);
+  if (state === BLOCKED) return "red";
+  return state !== null ? "yellow" : statusColour(row.status);
+}
+
+// The word of a session's line: its goal's, where the goal decided the
+// colour, `Blocked`, `Paused` or `Budget limited`; else the Fleet's word
+// for its status, null for a status with none.
+export function glanceWord(row: Pick<FleetRow, "status" | "goal" | "word">): string | null {
+  const state = decidingGoal(row);
+  return state === null ? row.word : GOAL_WORD[state] ?? row.word;
+}
+
 export interface GlanceLine {
   id: string;
   colour: GlanceColour;
   title: string;
-  // The Fleet's word for the session; null for a status with no word.
+  // The session's word: its goal's where that decided the colour, else the Fleet's for its status; null for a status with no word.
   word: string | null;
   host: string;
   // The row is as of an old listing (the Fleet's own grey).
@@ -71,7 +111,7 @@ export interface Glance {
 // that bear a role's mark are left out, and the head counts the rest.
 export function glance(rows: readonly FleetRow[]): Glance {
   const lines = rows.filter((row) => row.roleMark === null).map((row): GlanceLine => ({
-    id: row.id, colour: glanceColour(row.status), title: row.title, word: row.word, host: row.host, old: row.grey,
+    id: row.id, colour: glanceColour(row), title: row.title, word: glanceWord(row), host: row.host, old: row.grey,
   }));
   lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   return { lines, counts: ORDER.map((colour) => ({ colour, n: lines.filter((line) => line.colour === colour).length })) };

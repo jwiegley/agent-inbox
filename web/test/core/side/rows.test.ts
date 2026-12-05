@@ -67,7 +67,7 @@ describe("FleetPresentationTests.swift", () => {
   it("aRowShowsItsWordReasonAgeAndLastLine", () => {
     const s = fleetFull();
     expect(sessionRow({ session: s.sessions[0]!, host: s.hosts[0]!, read: read(IDS.ares), readAt: AT, clock: now, timeZone: LA })).toEqual({
-      id: IDS.ares, status: "needs_you", word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
+      id: IDS.ares, status: "needs_you", goal: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
       lastGrey: false, lastAsOf: null, age: "11m", lastActivityAt: "2026-11-07T22:08:10.000Z", asOf: null, grey: false, positron: false,
       accessibilityLabel: "Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. " + SAID });
     const working = sessionRow({ session: s.sessions[4]!, host: s.hosts[1]!, read: read(IDS.andoria), readAt: AT, clock: now, timeZone: LA });

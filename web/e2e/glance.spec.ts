@@ -114,7 +114,7 @@ function drawn(page: Page): Promise<[string | null, string, string][]> {
 }
 
 // A session of a snapshot hera served a page, as far as the summary reads it, each value as hera sent it.
-interface Served { id: string; title: string | null; host: string; status: string; role: string | null }
+interface Served { id: string; title: string | null; host: string; status: string; role: string | null; goal: string | null }
 
 // The newest snapshot hera served each page that `noteFleet` was called for (GET /v1/fleet, her 200s alone); and
 // its sessions, once one came. As support/fleetPage.ts keeps them, with each session's `role` besides, which the
@@ -139,15 +139,26 @@ async function lastFleet(page: Page): Promise<{ sessions: Served[] }> {
   const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
   return { sessions: sessions.map((one: unknown): Served => {
     const session = objectOf(one);
-    return { id: String(session["id"]), title: text(session["title"]), host: String(session["host"]), status: String(session["status"]), role: text(session["role"]) };
+    const goal = session["goal"];
+    return { id: String(session["id"]), title: text(session["title"]), host: String(session["host"]), status: String(session["status"]), role: text(session["role"]),
+      goal: typeof goal === "object" && goal !== null ? text(objectOf(goal)["state"]) : null };
   }) };
+}
+
+// The colour of a served session, by the test's own reading of John's words: a goal that reads blocked is red
+// whatever the status says; one that is paused or out of its budget is yellow, unless the status is red; and else
+// the status's own colour.
+function colourOf(one: Pick<Served, "status" | "goal">): string {
+  const byStatus = COLOUR[one.status] ?? "grey";
+  if (one.goal === "blocked") return "red";
+  return (one.goal === "paused" || one.goal === "budget_limited") && byStatus !== "red" ? "yellow" : byStatus;
 }
 
 // The lines that `sessions`, a snapshot hera served, come to: one a session, by colour and then by title. But for
 // the director's, a steward's and any other conductor's, which have none (J160, John's word of 2026-12-04: "The
 // conductors and stewards almost never actually 'need' me. Don't show them in the status list.").
 function expected(sessions: readonly Served[]): [string, string, string][] {
-  const lines = sessions.filter((one) => one.role === null).map((one): [string, string, string, string] => [COLOUR[one.status] ?? "grey", one.title ?? one.id, one.host, one.id]);
+  const lines = sessions.filter((one) => one.role === null).map((one): [string, string, string, string] => [colourOf(one), one.title ?? one.id, one.host, one.id]);
   lines.sort((a, b) => ORDER.indexOf(a[0]) - ORDER.indexOf(b[0]) || a[1].localeCompare(b[1]) || a[3].localeCompare(b[3]));
   return lines.map(([colour, title, host]) => [colour, title, host]);
 }
@@ -399,4 +410,53 @@ test("tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack", asy
   await expect(glanceOf(page), "the summary, after his press").toBeVisible({ timeout: LIVE_WAIT_MS });
   await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
   expect(await stands(page)).toEqual(info.project.name.endsWith("-phone") ? [1, 0] : [0, 1]);
+});
+
+// A session's goal decides its line where it says so (John, 2026-12-04: "I can see very clearly that tron-dsv41f is
+// blocked (the pi-goal-x status reports it as such). Why is it showing up with a green icon and Working?"). The
+// fixture gateway serves no session's goal yet, so the field is stood in on the answer of the page's own read of
+// the fleet, in the form the wire fixes, `goal: { state, since }`, on sessions hera serves as they are: one that
+// works and whose goal reads blocked is red and says Blocked; one at rest whose goal is paused, and one that works
+// whose goal is out of its budget, are yellow and say Paused and Budget limited; one in error whose goal is paused
+// stays red and says Error; and a goal that is active, and one in a state this build does not know, leave the
+// line as its status has it. Every line stands in the summary's order by those colours, and the head counts them.
+test("aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  const goals: Record<string, string> = { "dev-running": "blocked", [IDLE]: "paused", "dev-workflow": "budget_limited", "dev-auth": "paused", "dev-hooklag": "active", "dev-doorbell": "something-new" };
+  const mine = "Keep the fixture glance of " + info.project.name + " by its goals at " + String(Date.now());
+  await ownList(fresh, mine);
+  const { page } = await pairIn(fresh, uniqueName("glance"));
+  noteFleet(page);
+  const endFleet = await alter(page, "**/v1/fleet*", (json) => {
+    const fleet = objectOf(json);
+    return { ...fleet, sessions: (Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : []).map((one) => {
+      const state = goals[String(objectOf(one)["title"])];
+      return state === undefined ? one : { ...objectOf(one), goal: { state, since: "2026-12-04T19:27:00.000Z" } };
+    }) };
+  });
+  try {
+    restoreFleet();
+    await openStream(page);
+    await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(glanceOf(page)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    // Each line's colour and the word it shows, by its session's title.
+    const said = (): Promise<Record<string, [string | null, string]>> => page.locator('[data-testid="fleet-glance-line"]').evaluateAll((lines) => Object.fromEntries(lines.map((line) => [
+      line.querySelector(".glance-title")?.textContent ?? "", [line.getAttribute("data-colour"), line.querySelector(".glance-word")?.lastChild?.textContent ?? ""]])));
+    const wanted = { "dev-running": ["red", "Blocked"], [IDLE]: ["yellow", "Paused"], "dev-workflow": ["yellow", "Budget limited"], "dev-auth": ["red", "Error"],
+      "dev-hooklag": ["green", "Working"], "dev-doorbell": ["grey", "Idle"] };
+    await expect.poll(async () => {
+      const lines = await said();
+      return Object.fromEntries(Object.keys(wanted).map((title) => [title, lines[title] ?? null]));
+    }, { message: "the lines of the sessions whose goals were served", timeout: LISTED_WAIT_MS }).toEqual(wanted);
+    // The page was served those goals, and every line stands by them, in the summary's order; the head counts the lines by colour.
+    const served = (await lastFleet(page)).sessions;
+    expect(served.filter((one) => one.goal !== null).map((one) => [one.title, one.goal]).sort(), "the goals hera's answer carried to the page").toEqual(Object.entries(goals).sort());
+    await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
+    const lines = await drawn(page), count = (colour: string): number => lines.filter(([own]) => own === colour).length;
+    await expect(page.getByTestId("fleet-glance-head")).toHaveText([[count("red"), "blocked"], [count("yellow"), "waiting"], [count("green"), "working"], [count("grey"), "at rest"]]
+      .filter(([n]) => n !== 0).map(([n, word]) => String(n) + " " + String(word)).join(" \u00B7 "));
+    expect(lines.slice(0, count("red")).map(([, title]) => title), "the blocked stand first, by title").toContain("dev-running");
+  } finally {
+    await endFleet();
+  }
 });

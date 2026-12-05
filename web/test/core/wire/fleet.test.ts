@@ -109,7 +109,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(s.sessions.map((x) => x.id)).toEqual([IDS.ares, IDS.positron, IDS.director, IDS.steward, IDS.andoria, IDS.clio]);
     expect(s.sessions[0]).toEqual({ id: IDS.ares, host: "hera", title: "ares-pipeline", tool: "claude", group: "my-sessions", positron: false,
       role: null, conductor: null, status: "needs_you", reason: { code: "waiting_on_you", text: "1 waiting on you" },
-      as_of: "2026-11-07T22:20:01.000Z", last_activity_at: "2026-11-07T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null });
+      as_of: "2026-11-07T22:20:01.000Z", last_activity_at: "2026-11-07T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null, goal: null });
     expect(s.conductors[1]!.steward!.status).toEqual({ at: "2026-11-07T22:11:00.000Z", tick: 15, open: 6, active: 2, waiting_john: 1,
       last_post_at: "2026-11-07T22:00:12.000Z", doorbell: "ok" });
     expect(s.topics.map((t) => [t.channel, t.posts_7d, t.subscribers.length, t.steward])).toEqual([["fleet", 3, 0, null], ["nix-config", 12, 3, "nix-steward"]]);
@@ -130,7 +130,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(s.sessions[3]).toEqual({ id: IDS.steward, host: "hera", title: "conductor-nix-steward", tool: "claude", group: "conductor",
       positron: false, role: "steward", conductor: "nix-steward", status: "needs_you", reason: { code: "waiting_on_you", text: "1 waiting on you" },
       as_of: "2026-11-07T22:20:01.000Z", last_activity_at: "2026-11-07T22:11:02.000Z", open_items: ["stq:nix-steward:nix-4"],
-      chat_id: "chat:" + IDS.steward });
+      chat_id: "chat:" + IDS.steward, goal: null });
     expect([s.sessions[5]!.reason.text, s.sessions[5]!.as_of]).toEqual(["clio unreachable since 12:14", "2026-11-07T20:13:02.000Z"]);
     expect(s.conductors).toEqual([
       { name: "director", role: "director", session_id: IDS.director, title: "conductor-director", host: "hera", topic: null, text_version: null,
@@ -246,7 +246,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(detail).toEqual({
       session: { id: IDS.ares, host: "hera", title: "ares-pipeline", tool: "claude", group: "my-sessions", positron: false, role: null,
         conductor: null, status: "needs_you", reason: { code: "waiting_on_you", text: "1 waiting on you" }, as_of: "2026-11-12T22:20:11.000Z",
-        last_activity_at: "2026-11-12T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null },
+        last_activity_at: "2026-11-12T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null, goal: null },
       said: "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.",
       said_at: "2026-11-12T22:08:09.000Z",
       doing: null,
@@ -393,6 +393,33 @@ describe("FleetWireContractTests.swift", () => {
   });
 
   // The details' rule: a row that differs only in `as_of` and `last_activity_at` has the same content.
+  // John's word of 2026-12-04 on a session whose goal was blocked while it read Working: a session's `goal`, where
+  // hera knows one. Absent on a gateway that serves none.
+  it("aSessionsGoalIsReadWhereItIsServedAndIsNoneWhereItIsAbsentNullOrOutOfForm", () => {
+    // C3.7's example fleet with its first session's `goal` as `goal` spells it, as the client reads that session.
+    const withGoal = (goal: string): FleetSession => {
+      const read = decodeFleetSnapshot(fleetBody("fleet-full", (raw) => {
+        const first = (raw["sessions"] as JsonObject[])[0]!;
+        first["goal"] = parseJson(goal);
+      })).sessions;
+      expect(read, goal).toHaveLength(6);
+      return read[0]!;
+    };
+    // Today's gateway: no key at all.
+    expect(fleetFull().sessions.map((one) => one.goal)).toEqual([null, null, null, null, null, null]);
+    expect(withGoal("null").goal).toBeNull();
+    // The state as sent, a word this build does not know among them; and the record's own time, null where none is sent or it is no time.
+    expect(withGoal('{"state":"blocked","since":"2026-12-04T19:27:00.000Z"}').goal).toEqual({ state: "blocked", since: "2026-12-04T19:27:00.000Z" });
+    expect(withGoal('{"state":"budget_limited","since":null}').goal).toEqual({ state: "budget_limited", since: null });
+    expect(withGoal('{"state":"something-new"}').goal).toEqual({ state: "something-new", since: null });
+    expect(withGoal('{"state":"paused","since":"yesterday"}').goal).toEqual({ state: "paused", since: null });
+    // Out of its form it reads as none, and the session is kept with everything else of it.
+    for (const bad of ['"blocked"', '{"since":null}', '{"state":7}', "[]"]) {
+      const kept = withGoal(bad);
+      expect([kept.id, kept.status, kept.goal], bad).toEqual([IDS.ares, "needs_you", null]);
+    }
+  });
+
   it("aSessionsContentIsEveryFieldButItsTwoAges", () => {
     const a = fleetFull().sessions[0]!;
     expect(sameContent(a, { ...a, as_of: AT, last_activity_at: null })).toBe(true);
@@ -412,9 +439,15 @@ describe("FleetWireContractTests.swift", () => {
     changes.forEach((change, n) => expect(sameContent({ ...s, ...change }, s), "change " + n).toBe(false));
     // Every key a session has but the two ages is content, so that a key added later is not passed over; and the open items in their order.
     for (const key of Object.keys(s)) {
-      const other = { ...s, [key]: key === "positron" ? true : key === "reason" ? { code: "x", text: "x" } : key === "open_items" ? ["x"] : "x" };
+      const other = { ...s, [key]: key === "positron" ? true : key === "reason" ? { code: "x", text: "x" } : key === "open_items" ? ["x"]
+        : key === "goal" ? { state: "x", since: null } : "x" };
       expect(sameContent(other, s), key).toBe(key === "as_of" || key === "last_activity_at");
     }
+    // A goal's state and its time are content too, its coming and its going among them.
+    const blocked: FleetSession = { ...s, goal: { state: "blocked", since: "2026-12-04T19:27:00.000Z" } };
+    expect([sameContent(blocked, { ...blocked, goal: { state: "blocked", since: "2026-12-04T19:27:00.000Z" } }), sameContent(blocked, s), sameContent(s, blocked),
+      sameContent(blocked, { ...blocked, goal: { state: "paused", since: "2026-12-04T19:27:00.000Z" } }), sameContent(blocked, { ...blocked, goal: { state: "blocked", since: null } })])
+      .toEqual([true, false, false, false, false]);
     const two = fleetWords().sessions.find((x) => x.open_items.length === 2)!;
     expect(sameContent(two, { ...two, open_items: [...two.open_items].reverse() })).toBe(false);
     expect(sameContent(two, { ...two, open_items: [...two.open_items] })).toBe(true);

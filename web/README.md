@@ -2495,6 +2495,7 @@ a table of colours that is the spec's own. Two cases set the fixture fleet
 | `aSessionThatBeginsToWorkTurnsItsLineAndMovesNoControl` | `dev-idle` set to run a turn with the summary standing and no Fleet open: its line turns from grey to green and stands higher; every line is what hera served; every control of the page stands where it stood, with a mouse at rest on the line that moved |
 | `at390PxNoLineScrollsSidewaysAndALongTitleIsCutBeforeItsWordAndHost` | every project at 390 px, a title of 116 characters: the title cut by the ellipsis, its word and host whole after it inside the window, nothing scrolling sideways, and the last line whole over the list's foot with the list at its end |
 | `aLineOfAHostOutOfReachIsYellowAndDimmedAsOfItsLastListing` | the fixture's remote out of reach: its two sessions yellow, marked old and drawn dimmed; no line of hera's own is |
+| `aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow` | with `goal` stood in on the page's own read of the fleet, in the wire's form, since the fixture gateway serves none yet: a working session whose goal reads blocked is red and says `Blocked`; one at rest and paused, and one working and out of its budget, are yellow and say `Paused` and `Budget limited`; one in error and paused stays red and says `Error`; `active` and an unknown state change nothing; every line in the summary's order by those colours, and the head counting them |
 | `tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack` | ten idle minutes on the test's clock: the list under its cover's one button, no summary anywhere; his press on the button brings back the list's line and the summary, read anew |
 
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
@@ -6854,17 +6855,30 @@ actually 'need' me. Don't show them in the status list."
   and its words are core's (`src/core/stream/glance.ts`); the rows are
   the Fleet's own (`FleetModel.fleetRow`), so a line says the word the
   Fleet says.
-- **The colours, and the two readings that stand until hera serves a
-  goal.** The colour is read from the served status, the nine of C3.8:
-  `working` is green; `needs_you`, `limited`, `paused`, `stale` and
-  `unreachable` are yellow; `idle`, `stopped` and a status this build
-  does not know are grey. *An error is red too:* John names a blocked
-  goal, and a session in `error` is as blocked as a session gets (the
-  lead's reading of 2026-12-04). *Red for a goal that reads blocked waits
-  on hera:* she serves no goal's state with a session yet. When that
-  field lands, a goal that reads blocked is red and one that reads paused
-  is yellow, before the status is asked: the seam is `glanceColour`,
-  which says so in its own comment.
+- **The colours.** A session's goal decides first, where hera serves one
+  (John, 2026-12-04: "I can see very clearly that tron-dsv41f is blocked
+  (the pi-goal-x status reports it as such). Why is it showing up with a
+  green icon and Working?"); then its served status, the nine of C3.8. A
+  fleet session carries `goal`, absent or null where nothing is known,
+  else `{ state, since }`, the state the record's own word in lower case:
+  `active`, `paused`, `blocked`, `budget_limited`, `complete`. A goal
+  that reads `blocked` is red whatever the status says, and its line
+  says `Blocked`; one that is `paused` or `budget_limited` is yellow and
+  says `Paused` or `Budget limited`, unless the status is red already,
+  an error being the worse news; `active`, `complete` and a state this
+  build does not know decide nothing. Of the status: `working` is green;
+  `needs_you`, `limited`, `paused`, `stale` and `unreachable` are
+  yellow; `error` is red; `idle`, `stopped` and a status this build does
+  not know are grey. *An error is red too:* John names a blocked goal,
+  and a session in `error` is as blocked as a session gets (the lead's
+  reading of 2026-12-04). The goal is decoded leniently
+  (`src/core/wire/fleet.ts`): one out of its form reads as none and the
+  session is kept, so a gateway that serves no goal, as the fixture's
+  does not yet, draws every line by its status. `since` is the record's
+  own time of its last change. *A pause or a resume by John's own hand
+  is not written to that record,* so the line can lag those; nothing on
+  the page mends it. The Fleet's own list does not read the goal: its
+  row keeps it (`FleetRow.goal`) and draws the status as before.
 - **Where it stands,** once: in one column under the line of an empty
   Inbox, in the list (`StreamScreen`); beside a detail, in two columns
   and in three, in the detail's pane, which the page clears once the
