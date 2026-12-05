@@ -380,13 +380,20 @@ async function settableVisibility(context: BrowserContext): Promise<void> {
 
 // Every page of `context`, now and later, has no `PushManager`: it reads as
 // a browser without web push, and the client asks nothing of one. It is for
-// WebKit, whose build for Playwright has a `PushManager` with no push
-// service behind it. A page that asked it for its subscription, as the
-// client does once a pairing is in force and its worker is active, was
-// loaded anew by the engine and then answered nothing more, a test's
-// `evaluate` among it (seen 2026-11-22 with Playwright 1.64.1's WebKit, on a
-// profile whose pages may register the worker: under `block` no worker
-// becomes ready, and the client never reaches the manager). A spec of web
+// the two engines whose build for Playwright has a `PushManager` with no
+// push service behind it. In WebKit a page that asked it for its
+// subscription, as the client does once a pairing is in force and its worker
+// is active, was loaded anew by the engine and then answered nothing more, a
+// test's `evaluate` among it (seen 2026-11-22 with Playwright 1.64.1's
+// WebKit, on a profile whose pages may register the worker: under `block` no
+// worker becomes ready, and the client never reaches the manager). In
+// Firefox the same question is rejected with the engine's own `AbortError`,
+// `Error retrieving push subscription.`, at each open of a paired page and
+// each showing of Settings: the client tells that once to its console, as
+// it tells every rejection of a port (`sync fault (internal): AbortError`),
+// shows nothing of it, and the guard fails the test for the line (traced
+// 2026-12-04 from e2e/look.spec.ts, whose file allows the worker: no abort
+// of the page's own making, and nothing of the sync engine's). A spec of web
 // push gives the context a manager of its own (`stubPush`, support/push.ts).
 async function withoutPushManager(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
@@ -428,7 +435,7 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
     try {
       await watch(context, env.origin, pageWorker === "allow", browser.name());
       await settableVisibility(context);
-      if (browser.name() === "webkit") await withoutPushManager(context);
+      if (browser.name() === "webkit" || browser.name() === "firefox") await withoutPushManager(context);
     } catch (error) {
       await context.close();
       throw error;

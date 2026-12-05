@@ -1687,6 +1687,20 @@ Settings draws no push block there; `stubPush` gives such a context a
 manager of its own, with which the subscription, hera's four calls and the
 fake are tested in WebKit too.
 
+*Nor has the Firefox of the probes' project.* Playwright's Firefox has a
+`PushManager` with no push service behind it too, and answers the same
+question otherwise: it rejects with its own `AbortError`, `Error retrieving
+push subscription.`, at each open of a paired page whose worker is active
+and at each showing of Settings. The client tells a port's rejection once to
+its console, under the one word it has for every fault of its own (`sync
+fault (internal): AbortError`), and shows nothing of it: the stream stays
+live, and Settings draws the switch off and disabled, with no line. The
+guard failed the test for the console's line, in a spec whose file allows
+the worker (`e2e/look.spec.ts`; traced 2026-12-04: no abort of the page's
+own making, and nothing of the sync engine's). So the fixtures take
+`PushManager` away from a Firefox profile's pages as from a WebKit one's,
+and `stubPush` stands in there as well.
+
 *The later screens* (`appPage.ts`). `secondProfile(fresh)` pairs a second
 browser in the test's own profile, `{ page, deviceId }`, left on Health; it
 raises the alarm of a pairing on the worker's profile, and is revoked with
