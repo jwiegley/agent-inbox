@@ -1,53 +1,39 @@
-// A Pi session that pi-warden stopped, for the browser cases of the hold's
-// item (e2e/warden-hold.spec.ts): dev-warden, one more session on the run's
-// fixture fleet, made here and not by `dev-fleet warden --steer`, the
-// gateway's own fixture of the same session (its devfleet/wardenfleet.py,
-// since 9b46713b), under whose name, id and pane's name this one stands: the
-// two are never there together, and `wardenHold` refuses while either is.
-// The gateway's holds one fixed command, and its row and its pane lack what
-// the direct route's approved copy knows a Pi conversation by (below), so
-// that in this suite, whose gateway has such a copy, an answer to it is
-// `not delivered yet: the session is not as it was listed`; its own tests
-// pause that route. Once `dev-fleet warden --steer` takes a case's commands
-// and gives the copy its three things, this file can go.
+// A Pi session that pi-warden stopped, for the browser cases of its two
+// items (e2e/warden-hold.spec.ts, e2e/warden-dialog.spec.ts) that the
+// gateway's own fixture of the session cannot stage: dev-warden, made here
+// under the fixture's own name, id and pane's name (the gateway's
+// devfleet/wardenfleet.py, `dev-fleet warden`; `wardenHeld` and
+// `wardenDialog` of support/fleet.ts). The two are never there together:
+// each maker here refuses while the session is there. The fixture holds one
+// fixed short command, and with no dialog one call; the cases of a long
+// command, of one of three lines, of one past pi-warden's limit and of two
+// calls held in one turn need a record and a pane of their own.
 //
-// pi-warden in its steer mode opens no dialog: it fails the risky call
-// with words of its own, the agent then asks in prose, the turn ends, and
-// the approval is the user's next typed message. The gateway reads that off
-// the session's own record (its readers/wardenheld.py), so the session is
-// its record and a pane that takes a typed line:
+// `wardenHold` is pi-warden's steer mode, which opens no dialog: it fails
+// the risky call with words of its own, the agent then asks in prose, the
+// turn ends, and the approval is the user's next typed message. The gateway
+// reads that off the session's own record (its readers/wardenheld.py), so
+// the session is its record and a pane that takes a typed line:
 //
 // - its record, a Pi session's file where the development gateway looks for
 //   one, `<state>/fleet/pi/agent-deck/<id>/`: the entries of a real capture,
 //   the gateway's own fixture `gateway/tests/fixtures/warden_steer_hold.json`
 //   (its run `held`), with the held call or calls, pi-warden's reasons and
 //   the agent's question of the case in the capture's place, at this moment;
-// - its row of fleet.json and its output, as `dev-fleet goal-draft` lists
-//   its Pi session, at its prompt (`waiting`): written whole beside the file
-//   and renamed over it, so that the fleet's loop reads the old file or the
-//   new one. The row names a transcript too, a file of this session's own
-//   that no reader of a Pi session reads: the fleet's stand-in for
-//   agent-deck writes its scripted reply there after a send, as it does for
-//   every session it types into;
+// - its row of fleet.json and its output, a Pi session's at its prompt
+//   (`waiting`): written whole beside the file and renamed over it, so that
+//   the fleet's loop reads the old file or the new one;
 // - its pane, on the fleet's own tmux server: support/wardenPane.mjs, which
 //   writes each line typed into it to the record as the user's message,
 //   with the agent's closing words after it. So an answer that the gateway
 //   types is recorded as a Pi session records it, and a line that a test
 //   types there (`paneKeys`) is John's own answer at the terminal.
 //
-// The gateway sends its one message by the direct route, whose approved
-// copy of the director's modules knows a Pi conversation by three things,
-// each given here as a Pi session of agent-deck's gives it: the row's
-// `pi_session_id` and `pi_session_path`, the conversation's id, which is
-// the record's header's, and the record's file; the pane's last line, Pi's
-// foot, which ends in that id; and a record whose every entry names the one
-// before it. Without them the copy refuses the session before anything is
-// typed, and the answer is `not delivered yet: the session is not as it
-// was listed`.
+// `capturedDialog` is its confirm mode, the dialog: see there.
 //
 // Nothing here calls a model, a network or a tool, and nothing of the
 // gateway's is changed: the gateway's reader, shaper and executor are the
-// run's own. The session is there from `wardenHold` until `endWardenHold`,
+// run's own. The session is there from its maker until `endWardenHold`,
 // which takes away all of it.
 import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -82,11 +68,6 @@ function captured(): Json[] {
 
 function directory(): string {
   return join(readEnv().fleetDir, "pi", "agent-deck", SESSION_ID);
-}
-
-// The session's transcript for the fleet's stand-in, beside the fleet's files and in no directory that a reader of Pi sessions reads.
-function transcript(): string {
-  return join(readEnv().fleetDir, "dev-warden-sent.jsonl");
 }
 
 function tmux(args: readonly string[]): { status: number | null; stdout: string; stderr: string } {
@@ -148,16 +129,13 @@ export function wardenHold(calls: readonly HeldCall[], said: string): string {
   }
   const record = join(directory(), "2026-12-04T00-00-00-000Z_" + randomUUID() + ".jsonl");
   writeFileSync(record, entries.map((entry) => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
-  writeFileSync(transcript(), "", { mode: 0o600 });
-  const conversation = header["id"];
-  if (typeof conversation !== "string") throw new Error("the capture's header names no conversation");
-  const began = tmux(["new-session", "-d", "-s", WARDEN_PANE, "-x", "120", "-y", "40", process.execPath, join(env.repoRoot, "web", "e2e", "support", "wardenPane.mjs"), record, conversation]);
+  const began = tmux(["new-session", "-d", "-s", WARDEN_PANE, "-x", "120", "-y", "40", process.execPath, join(env.repoRoot, "web", "e2e", "support", "wardenPane.mjs"), record]);
   if (began.status !== 0) throw new Error("tmux could not start " + WARDEN + ": " + began.stderr.trim());
   const listed = at.replace(/\.\d{3}Z$/, "Z");
   rewriteFleet((doc) => {
     const sessions = doc["sessions"] as Json[], outputs = doc["outputs"] as Json;
     doc["sessions"] = [...sessions.filter((row) => row["id"] !== SESSION_ID), { id: SESSION_ID, title: WARDEN, path: env.fleetDir, group: "dev-fleet", tool: "pi", status: "waiting",
-      tmux_session: WARDEN_PANE, last_activity_at: listed, viewers: [], profile: "default", transcript_path: transcript(), claude_session_id: randomUUID(), pi_session_id: conversation, pi_session_path: record }];
+      tmux_session: WARDEN_PANE, last_activity_at: listed, viewers: [], profile: "default" }];
     outputs[SESSION_ID] = { content: said, timestamp: listed };
   });
   return ids[0] ?? "";
@@ -245,7 +223,7 @@ export function wardenResults(): ("ran" | "declined")[] {
   });
 }
 
-// dev-warden taken away whole, whatever became of its hold or its dialog: its row and its output out of fleet.json, its pane, its record, its transcript, its dialog's script and its live state. Nothing where there is none.
+// dev-warden taken away whole, whatever became of its hold or its dialog: its row and its output out of fleet.json, its pane, its record, its dialog's script and its live state. Nothing where there is none.
 export function endWardenHold(): void {
   const env = readEnv();
   if (!env.fleet) return;
@@ -255,7 +233,6 @@ export function endWardenHold(): void {
   });
   if (tmux(["has-session", "-t", "=" + WARDEN_PANE]).status === 0) tmux(["kill-session", "-t", "=" + WARDEN_PANE]);
   rmSync(directory(), { recursive: true, force: true });
-  rmSync(transcript(), { force: true });
   rmSync(script(), { force: true });
   rmSync(join(env.fleetDir, "live", SESSION_ID + ".json"), { force: true });
 }

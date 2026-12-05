@@ -129,11 +129,27 @@ export function endLimitMenu(): void {
 // pane by an arrow at the most and Enter. The session is no part of the
 // fleet that `up` starts: it is there from this call until
 // `endWardenDialog`. The fleet refuses while a call of the session's still
-// waits, which is thrown. The fixture's other form, a call held with no
-// dialog (`--steer`), is not used: support/warden.ts says why.
+// waits, which is thrown.
 export function wardenDialog(options: { two?: boolean } = {}): void {
   const done = fleet(["warden", ...(options.two === true ? ["--two"] : [])]);
   if (done.status !== 0) throw new Error("dev-fleet warden failed; it printed:\n" + said(done));
+}
+
+// A fresh call of dev-warden's that pi-warden held with no dialog, its other
+// mode and hera's own, the same fixture's other form (`dev-fleet warden
+// --steer`): the record holds the made-up `git clean -fd`, pi-warden's
+// result that held it and the agent's own question, and the pane is a Pi
+// session at its prompt. The development gateway reads the hold off the
+// record, makes its item, and answers it by one message, which the fleet's
+// stand-in for agent-deck types into the pane. What is typed there and
+// entered is written to the record as the user's message, and the session
+// then does what pi-warden would let it: after a reply that approves by
+// pi-warden's own two word lists it runs the call and says so, and after
+// any other it says that it leaves the call. It is ended as the dialog is,
+// by `endWardenDialog`.
+export function wardenHeld(): void {
+  const done = fleet(["warden", "--steer"]);
+  if (done.status !== 0) throw new Error("dev-fleet warden --steer failed; it printed:\n" + said(done));
 }
 
 // dev-warden taken away whole, whatever stands in its pane, with its record; nothing where there is none.
