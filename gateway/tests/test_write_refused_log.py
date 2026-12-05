@@ -14,6 +14,7 @@ import pytest
 
 from agent_inbox.api import app as api
 from agent_inbox.api.app import build_app
+from agent_inbox.limits import AddressLimiter
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item
 from tests.helpers import b64url, client_for, enrol, make_ctx, point_of, run, signed
@@ -144,6 +145,21 @@ def test_each_refusal_of_the_door_names_the_device_that_its_key_claims_and_prove
     for line in lines[:3]:                                           # refused before its signature proved anything
         assert "device" not in line and line["claimed"] == device and line["item"] == ITEM
     assert "device" not in lines[3] and "claimed" not in lines[3] and lines[3]["item"] == ITEM   # no key id to claim by
+    assert WORDS not in caplog.text
+
+
+def test_a_write_that_the_addresss_rate_refuses_before_anything_is_read_of_it_leaves_its_line(tmp_path, caplog):
+    # The caps' own refusal, before the signature is so much as looked at: the one that a man answering fast on a
+    # page that also reads may meet, and that left no hold, no answer and no record
+    ctx, device = served(tmp_path)
+    ctx.addresses = AddressLimiter(per_minute=60, burst=2)
+    answer = (device, "POST", f"/v1/items/{ITEM}/answer", {"answer": WORDS}, {})
+    before = audited(ctx)
+    got = calls(ctx, answer, (device, "GET", f"/v1/items/{ITEM}", None, {}), answer, answer)
+    assert got[2:] == [(429, "rate_limited"), (429, "rate_limited")] and got[0][0] != 429
+    assert len(audited(ctx)) == len(before) + 1                      # the first, which its handler refused; no other
+    assert refused(caplog) == [{"event": "api.write_refused", "op": "post.items.answer", "status": 429,
+                                "code": "rate_limited", "claimed": device, "item": ITEM}]   # one line for the two
     assert WORDS not in caplog.text
 
 
