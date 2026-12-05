@@ -18,6 +18,7 @@ from agent_inbox.readers.pinative import (DRAFT_LINES, DRAFT_UNREAD, GOAL_BYTES,
                                           UNREAD_AFTER_S, GoalAsked, Reading, judge, read_local, read_record,
                                           remote_readings, remote_record)
 from tests import test_own_way_mid_call as mid_call
+from tests import test_warden_dialog as dialog
 from tests import test_warden_reading as warden
 from tests.helpers import run
 from tests.test_goal_earlier import BLOCKED, event, exactly, filler, record
@@ -341,3 +342,24 @@ def test_a_draft_that_is_found_is_a_question_as_before(tmp_path):
     ctx, session = mid_call.session_with(tmp_path / "kept", *entries)
     ctx.pinative.now = {SID: (found, float(mid_call.NOW))}           # the reader keeps the question: `menu`
     assert mid_call.given(ctx, session) == ("refused", "menu") and mid_call.untouched(ctx)
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_a_goal_drafts_call_starts_no_look_for_pi_wardens_dialog_whether_its_draft_is_found_or_not(tmp_path, found):
+    # `Reading.waiting` is what the reader goes by to look at a pane for pi-warden's dialog, for the state `none`
+    # alone (`readers.wardenscreen`): a pending question carries none, and the `unknown` reading that carries
+    # its calls for the guard is no reading of `none`. Neither starts those looks, their timer, or Health's
+    # `dialog_unread` of a selector that is not pi-warden's.
+    before = [drafted("tweak"), *filler(most=300 * 1024)] if found else filler()
+    reader = dialog.Reader(tmp_path)
+    reader.pane.entries = [header(), *before, user(), assistant(propose())]
+    reader.pane.save()
+    reader.pane.lines = dialog.composer()
+    own = read_local((tmp_path / "pi",), SID)[0]
+    assert (own.state, bool(own.waiting)) == (("pending", False) if found else ("unknown", True))
+    for _ in range(3):
+        reader.round()
+        assert reader.ctx.pinative._warden_waiting == {} and reader.ctx.pinative._warden_soon == {}
+    assert reader.ctx.pinative.readings()[SID][0].state == ("none" if found else "unknown")
+    said = [one["cause"] for one in reader.unread(later=3600)]
+    assert said == ([] if found else ["unreadable"])                 # the draft not found: Health's word, and its own
