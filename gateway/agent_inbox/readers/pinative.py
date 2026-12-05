@@ -38,7 +38,8 @@ where the harness says, and the directory of the session's id then holds none, o
 this host the reader therefore asks which file the session's own Pi process holds open, once a round, and reads
 that file where it is another than the directory's (`readers.piheld`, which says the whole of it): `read_local`,
 `read_record` and `file_identity` take the choice of the file as `find`, which is `newest_file` for a reader
-that was given no such look.
+that was given no such look. A session of another host is looked at by that host's own one command, which is
+given the session's tmux name and makes the same choice there (CC-141; REMOTE_SCRIPT, `HeldRecords.far`).
 
 **A goal draft's dialog** (C8.23). A Pi session's pending `propose_goal_draft` call, pi-goal-x's, is read from the
 same file by the same `judge`, with the kind of its draft by the record's own entry of it. But the record cannot
@@ -788,6 +789,26 @@ def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newes
 # 262144 bytes, each a JSON string, each list ended by an empty string. A tail that does not begin the file loses
 # its first line, which is cut. It reads and prints, and writes nothing.
 #
+# An argument `<session id>:<size>:=<tmux session>`, the size empty for a file not read before, asks for the look
+# besides (CC-141; `readers.piheld`, which says the rule): which record the session's own Pi process holds open
+# on that host. The script holds the name to its form whatever it is given, and looks once for all its arguments,
+# by tmux (the pid of the active pane of each session's current window) and `ps` (pids and program names, no
+# argument list), and then for each session by the names of the files that its one Pi process holds open under
+# a numbered descriptor: `/proc/<pid>/fd` where the host has one, Linux, and else `lsof`, macOS. The Pi is the
+# process named `pi` in the tree of the pane's process, that process among them, with none of that name above it:
+# exactly one, in a tree of 64 processes at the most that are not under it, which bounds a listing that loops
+# too. The session's part then says what
+# the look found, `"look"`: `none`, no reading by this way (no tmux, no one active pane, no one Pi, a command
+# that failed, or a name that is no file to be found again); `empty`, a Pi that holds no `.jsonl`; `dir`, it
+# holds its directory's newest file, among whatever else; and with each of these the part is the directory's,
+# as without the look. `held`: it holds one `.jsonl`, another than its directory's newest, and the part is OF
+# THAT FILE, `file` its whole name, read as the directory's would be; unless it is a symbolic link, no regular
+# file or not this user's, for which the part is `{"state": "held-link"}`, `held-not-regular` or
+# `held-not-owned`. `several`: more than one, none of them its directory's: `{"state": "held-several"}`. Beside
+# `look` stand `"pid"`, the Pi's, wherever one Pi was found, and for `held` and `several` `"beside"`, the name of
+# the directory's newest file where it has one. A directory that proves nothing is `missing` as before, with no
+# look at all. The look sends no key and reads no pane's text.
+#
 # An argument `<session id>:<size>:<path>`, the size empty for a file not read before, is a Claude session's (C8.14):
 # `<path>` is its transcript, or `@<Claude session id>` for a session whose listing gives no path of its own. For
 # an id, which must be one in its form (else `refused`), the script looks for `<id>.jsonl` directly inside each
@@ -813,12 +834,81 @@ window() {
     grep -a -E '"type"[[:space:]]*:[[:space:]]*"(assistant|user)"|"continuedInSessionId"'
 }
 h='[0-9a-f]'; h4="$h$h$h$h"; h8="$h4$h4"; h12="$h8$h4"
+tab=$(printf '\t')
+looked=''
+look() {
+  if [ -n "$looked" ]; then return; fi
+  looked=0
+  t=$(command -v tmux 2>/dev/null) || t=''
+  if [ -z "$t" ]; then
+    for c in /run/current-system/sw/bin/tmux "$HOME/.nix-profile/bin/tmux" /opt/homebrew/bin/tmux \
+        /usr/local/bin/tmux /usr/bin/tmux; do
+      if [ -x "$c" ]; then t=$c; break; fi
+    done
+  fi
+  if [ -z "$t" ]; then return; fi
+  panes=$("$t" -u list-panes -a -F "#{session_name}$tab#{window_active}#{pane_active}$tab#{pane_pid}" \
+    2>/dev/null) || return
+  procs=$(ps -A -o pid=,ppid=,comm= 2>/dev/null) || return
+  looked=1
+}
+pane_of() {
+  pane=''; pn=0
+  while IFS= read -r line; do
+    case "$line" in "$1$tab"11"$tab"*)
+      pane=${line#"$1$tab"11"$tab"}; pn=$((pn + 1)) ;;
+    esac
+  done <<AGENT_INBOX_PANES
+$panes
+AGENT_INBOX_PANES
+  if [ "$pn" != 1 ]; then pane=''; fi
+}
+pi_under() {
+  pi=''; found=0; todo=$1; steps=0
+  while [ -n "$todo" ]; do
+    steps=$((steps + 1))
+    if [ "$steps" -gt 64 ]; then found=0; break; fi
+    p=${todo%% *}
+    case "$todo" in *' '*) todo=${todo#* } ;; *) todo='' ;; esac
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    comm=$(printf '%s\n' "$procs" | sed -n "s/^ *$p  *[0-9][0-9]*  *//p" | sed -e 1q -e 's/ *$//')
+    if [ -z "$comm" ]; then continue; fi
+    if [ "${comm##*/}" = pi ]; then found=$((found + 1)); pi=$p; continue; fi
+    kids=$(printf '%s\n' "$procs" | sed -n "s/^ *\([0-9][0-9]*\)  *$p  *[^ ].*/\1/p" | tr '\n' ' ')
+    todo="$todo${todo:+ }$kids"
+  done
+  if [ "$found" != 1 ]; then pi=''; fi
+}
+fds_of() {
+  for f in /proc/"$1"/fd/*; do
+    case "${f##*/}" in ''|*[!0-9]*) continue ;; esac
+    n=$(readlink "$f" 2>/dev/null) || continue
+    printf '%s\n' "$n"
+  done
+}
+held_of() {
+  held=''; heldok=1
+  if [ -d "/proc/$1/fd" ]; then
+    held=$(fds_of "$1" | grep '\.jsonl$' | sort -u)
+  else
+    l=$(command -v lsof 2>/dev/null) || l=/usr/sbin/lsof
+    out=$("$l" -a -p "$1" -Ffn 2>/dev/null) || { heldok=0; return; }
+    held=$(printf '%s\n' "$out" | sed -n '/^f[0-9][0-9]*$/{n;s/^n//p;}' | grep '\.jsonl$' | sort -u)
+  fi
+}
 printf '{'
 sep=''
 for arg in "$@"; do
   sid=${arg%%:*}
   printf '%s"%s":' "$sep" "$sid"
   sep=','
+  name=''
+  case "$arg" in *:*:=*)
+    name=${arg##*:=}
+    arg=${arg%:=*}
+    case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) name='' ;; esac
+    if [ "${#name}" -gt 128 ]; then name=''; fi ;;
+  esac
   case "$arg" in *:*:*)
     rest=${arg#*:}
     known=${rest%%:*}
@@ -886,29 +976,76 @@ for arg in "$@"; do
     done
     if [ "$bad" = 1 ]; then break; fi
   done
-  if [ "$bad" = 1 ] || [ "$seen" = 0 ]; then printf '{"state":"missing"}'; continue; fi
-  if [ -z "$newest" ]; then printf '{"state":"empty"}'; continue; fi
+  if [ "$bad" = 1 ]; then printf '{"state":"missing"}'; continue; fi
+  more=''; lk=''; shown=${newest##*/}
+  if [ -n "$name" ]; then
+    look
+    lk=none; pi=''
+    if [ "$looked" = 1 ]; then
+      pane_of "$name"
+      if [ -n "$pane" ]; then pi_under "$pane"; fi
+      if [ -n "$pi" ]; then
+        held_of "$pi"
+        if [ "$heldok" = 1 ]; then
+          hn=0; same=0; gone=0; hfile=''
+          while IFS= read -r one; do
+            if [ -z "$one" ]; then continue; fi
+            hn=$((hn + 1)); hfile=$one
+            if [ ! -e "$one" ] && [ ! -L "$one" ]; then gone=1; fi
+            if [ -n "$newest" ] && [ "$one" -ef "$newest" ]; then same=1; fi
+          done <<AGENT_INBOX_HELD
+$held
+AGENT_INBOX_HELD
+          if [ "$gone" = 1 ]; then lk=none
+          elif [ "$hn" = 0 ]; then lk=empty
+          elif [ "$same" = 1 ]; then lk=dir
+          elif [ "$hn" = 1 ]; then lk=held
+          else lk=several; fi
+        fi
+      fi
+    fi
+    more=$(printf ',"look":"%s"' "$lk")
+    if [ -n "$pi" ]; then more=$(printf '%s,"pid":"%s"' "$more" "$pi"); fi
+  fi
+  if [ "$lk" = held ] || [ "$lk" = several ]; then
+    if [ -n "$newest" ]; then
+      more=$(printf '%s,"beside":[' "$more"; printf '%s\n' "${newest##*/}" | quote; printf '""]')
+    fi
+    if [ "$lk" = several ]; then printf '{"state":"held-several"%s}' "$more"; continue; fi
+    st=''
+    if [ -L "$hfile" ]; then st=held-link
+    elif [ ! -f "$hfile" ]; then st=held-not-regular
+    elif [ ! -O "$hfile" ]; then st=held-not-owned; fi
+    if [ -n "$st" ]; then printf '{"state":"%s"%s}' "$st" "$more"; continue; fi
+    newest=$hfile; shown=$hfile
+  else
+    if [ "$seen" = 0 ]; then printf '{"state":"missing"%s}' "$more"; continue; fi
+    if [ -z "$newest" ]; then printf '{"state":"empty"%s}' "$more"; continue; fi
+  fi
   size=$(wc -c < "$newest" | tr -d ' ')
   printf '{"file":['
-  printf '%s\n' "${newest##*/}" | quote
-  if [ "$size" = "$known" ]; then printf '""],"state":"unchanged","size":%s}' "$size"; continue; fi
+  printf '%s\n' "$shown" | quote
+  if [ "$size" = "$known" ]; then printf '""],"state":"unchanged","size":%s%s}' "$size" "$more"; continue; fi
   printf '""],"state":"read","size":%s,"head":[' "$size"
   head -c 65536 "$newest" | head -n 1 | quote
   printf '""],"tail":['
   if [ "$size" -gt 262144 ]; then tail -c 262144 "$newest" | sed 1d | quote; else quote < "$newest"; fi
-  printf '""]}'
+  printf '""]%s}' "$more"
 done
 printf '}\n'
 """
 
 
 def remote_argv(destination: str, wanted: dict[str, int | None],
-                claude: dict[str, tuple[int | None, str]] | None = None) -> list[str] | None:
+                claude: dict[str, tuple[int | None, str]] | None = None,
+                names: dict[str, object] | None = None) -> list[str] | None:
     """The command that reads, on the host that ssh reaches as `destination`, the Pi sessions `wanted`, each
     session id with the size of its file as last read, or None for one to read in full; and the Claude sessions
     `claude`, each with that size and what names its transcript, its path or `@` and its Claude session's id. None
     for a destination, a session id or a locator out of its form (`readers.claudenative.remote_locator_ok`), which
-    no command line is made of."""
+    no command line is made of. `names` gives the tmux session's name of each Pi session that the far side is
+    to look at besides (CC-141; REMOTE_SCRIPT, `readers.piheld`): a session with none, or with one out of the
+    form that tmux may be given (`ids.TMUX_NAME`), is asked about without the look."""
     from agent_inbox.readers.claudenative import remote_locator_ok  # which imports this module
     claude = claude or {}
     if not DESTINATION.fullmatch(destination) or not all(
@@ -916,7 +1053,10 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
         return None
     if not all(remote_locator_ok(locator) for _, locator in claude.values()):
         return None
-    words = [session_id if size is None else f"{session_id}:{size}" for session_id, size in wanted.items()]
+    names = {session_id: name for session_id, name in (names or {}).items()
+             if isinstance(name, str) and TMUX_NAME.fullmatch(name)}
+    words = [f"{session_id}:{'' if size is None else size}:={names[session_id]}" if session_id in names
+             else session_id if size is None else f"{session_id}:{size}" for session_id, size in wanted.items()]
     words += [f"{session_id}:{'' if size is None else size}:{path}" for session_id, (size, path) in claude.items()]
     return [SSH, *SSH_OPTIONS, destination, "sh", "-s", "--", *words]
 
@@ -978,10 +1118,17 @@ def _named(part: dict, kept: tuple[str, int, Reading] | None
     return name[0], size
 
 
+# What the far side's look could not take of the files that a session's Pi holds open there (CC-141; REMOTE_SCRIPT):
+# each is the reading's cause as it is the part's state.
+_HELD_STATES = (HELD + "several", HELD + "link", HELD + "not-regular", HELD + "not-owned")
+
+
 def _part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
     state = part.get("state")
     if state in ("missing", "empty"):
         return None, None, unknown("no-directory" if state == "missing" else "no-file")
+    if state in _HELD_STATES:
+        return None, None, unknown(state)
     named = _named(part, kept)
     if len(named) == 3:
         return named
@@ -1101,10 +1248,12 @@ class PiNative:
         """The look by which this reader finds a record outside Pi's directory; None where it has none."""
         return self._held
 
-    async def record_now(self, session: Session, seen: dict | None = None) -> tuple[Reading, list[bytes]]:
-        """This host's Pi session `session` read now, for the gateway's own answer (`executors.native.read_now`):
+    async def record_now(self, session: Session, seen: dict | None = None,
+                         destination: str | None = None) -> tuple[Reading, list]:
+        """The Pi session `session` read now, for the gateway's own answer (`executors.native.read_now`):
         `read_record` of the file that this reader would read, after a look of its own at the session's Pi
-        process where the reader has one (`readers.piheld`).
+        process where the reader has one (`readers.piheld`). A session of another host, which ssh reaches as
+        `destination`, is read by the reader's own command there, asked for the look (`_far_now`).
 
         `seen` is the memory of one answer, by session id, of which Pi process and which file its first read was
         of where that was the file held open (`HeldRecords.source`), and None where it was the directory's. A
@@ -1112,6 +1261,8 @@ class PiNative:
         its record moved between the reading and a key, is `unknown`, `record-moved`, with no lines: no key
         follows it. A session whose record is its directory's at both reads is read as ever, and a read that
         finds no file at all is `unknown` by its own cause, and is no read to remember."""
+        if destination is not None:
+            return await self._far_now(session, seen, destination)
         if self._held is None:
             return await asyncio.to_thread(read_record, self._roots, session.id)
         if not SESSION_ID.fullmatch(session.id):
@@ -1124,6 +1275,29 @@ class PiNative:
         if seen is not None and seen.setdefault(session.id, source) != source:
             return unknown("record-moved"), []
         return await asyncio.to_thread(read_record, self._roots, session.id, lambda roots, session_id: found)
+
+    async def _far_now(self, session: Session, seen: dict | None, destination: str) -> tuple[Reading, list[str]]:
+        """`record_now` for a session of another host: its record read in full by the reader's one command
+        there, which is asked for the look where the reader has one, and judged as a round judges it, a
+        contradicted copy never read (`HeldRecords.far`). What `seen` remembers of it is the Pi process's pid
+        and the file's whole name there (`HeldRecords.far_source`)."""
+        looked = () if self._held is None else ({session.id: session.tmux_session},)
+        argv = remote_argv(destination, {session.id: None}, None, *looked)
+        if argv is None:
+            return unknown("no-destination"), []
+        result = await self._ctx.run(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
+                                     max_stdout=REMOTE_OUTPUT_MOST)
+        reading, tail = await asyncio.to_thread(remote_record, result, session.id)
+        if self._held is None or not isinstance(result.data, dict):
+            return reading, tail
+        part = result.data.get(session.id)
+        reading = self._held.far(session.id, part, (None, None, reading))[2]
+        if reading.state == "unknown":
+            return reading, []
+        source = self._held.far_source(session.id, part)
+        if seen is not None and seen.setdefault(session.id, source) != source:
+            return unknown("record-moved"), []
+        return reading, tail
 
     @property
     def claude_roots(self) -> tuple[Path, ...]:
@@ -1418,7 +1592,9 @@ class PiNative:
         claude = {session.id: (known[session.id], locators[session.id]) for session in chosen
                   if session.tool == "claude"}
         destination = self._ctx.catalog.destination(host)
-        argv = None if destination is None else remote_argv(destination, wanted, claude)
+        # Which record each Pi session's own process holds open there (CC-141): asked of the same one command
+        looked = () if self._held is None else ({session.id: session.tmux_session for session in chosen},)
+        argv = None if destination is None else remote_argv(destination, wanted, claude, *looked)
         try:
             if argv is None:
                 found = {session_id: (None, None, unknown("no-destination")) for session_id in known}
@@ -1430,6 +1606,9 @@ class PiNative:
                 # Megabytes of tails: split, parsed and judged in a thread, as a local file is read in one
                 found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far), claude)
                 got = result.code == 0 and not result.timed_out and isinstance(result.data, dict)
+                if got and self._held is not None:
+                    found.update({session_id: self._held.far(session_id, result.data.get(session_id),
+                                                             found[session_id]) for session_id in wanted})
                 failure = None if got else {"code": result.code, "timed_out": result.timed_out, "error": None}
         except Exception as error:
             failure = {"code": None, "timed_out": False, "error": type(error).__name__.lower()}

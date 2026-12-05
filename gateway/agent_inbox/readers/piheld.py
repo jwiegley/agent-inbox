@@ -63,7 +63,15 @@ The gateway's own answer reads the same file by the same choice, after a look of
 (`readers.pinative.PiNative.record_now`), and is told which Pi process and which file it was (`source`), so that
 a Pi that was restarted between two reads of one answer is seen and no key follows.
 
-A session of another host is not read this way: its record is its directory's, by the remote command.
+**A session of another host** (CC-141) is looked at by the host's own one command, the reader's
+(`readers.pinative.REMOTE_SCRIPT`), which is asked for the look with the session's tmux name and does there what
+`look` and `find` do here: tmux and `ps` once for all its sessions, then the names of the files that each
+session's one Pi holds open, by `/proc/<pid>/fd` where the host has one and by `lsof` where it has not; and it
+sends the chosen file's tail, the directory's or the one held open, with what the look found (`look`), the Pi's
+pid and, beside a file held open, the name of the directory's newest. The header is judged here, as a round
+judges it. What is kept here of such a session is the copy that was contradicted, by its name (`HeldRecords.far`),
+so that a later round whose look says nothing does not read it again; the causes, Health's word and the log's
+lines are those of a session of this host.
 """
 import os
 import stat
@@ -281,6 +289,9 @@ class HeldRecords:
         self._dead: dict[str, tuple[int, int]] = {}
         # By session id: the code of what `find` last chose for it, which the log has a line of at each change
         self._said: dict[str, str] = {}
+        # By the id of a session of another host: the name of the file of its directory that its Pi was seen not
+        # to hold there while it held another (`far`)
+        self._far_dead: dict[str, str] = {}
         self._failed: str | None = None  # which command of the last look that ran one failed; None for none
 
     async def look(self, ctx: "Context", sessions: Sequence[Session]) -> None:
@@ -341,8 +352,50 @@ class HeldRecords:
             return None
         return self._looked.get(session_id, ("",))[0], found[1].st_dev, found[1].st_ino
 
+    def far(self, session_id: str, part: object, found: tuple) -> tuple:
+        """`found`, what the reader makes of the `part` that another host's command printed of the session
+        (`readers.pinative.remote_readings`: the file's name, its size and its reading), as the look that the
+        part tells of has it (the module's docstring, REMOTE_SCRIPT):
+
+        - `held`, the part is of the file that the session's Pi holds open: `found`, a header that is none
+          its cause `held-no-header`; and the directory's newest file beside it, where it has one, is from
+          then on no record of the session's;
+        - `several`: `found`, which is `unknown`, `held-several`, and the file beside it likewise;
+        - `dir`, the Pi holds its directory's own file: `found`, and nothing is held against that file any more;
+        - `none`, `empty`, or a part that tells of no look: `found`, unless it is of the file that was
+          contradicted, by its name: then `unknown`, `held-unseen`, with no file.
+
+        The log has its line at each change, as for a session of this host."""
+        look = part.get("look") if isinstance(part, dict) else None
+        reading = found[2]
+        if look in ("held", "several"):
+            beside = pinative._strings(part.get("beside"))
+            if beside is not None and len(beside) == 1:
+                self._far_dead[session_id] = beside[0]
+            if reading.state == "unknown":
+                cause = HELD + "no-header" if reading.cause == "no-header" else reading.cause
+                return self._say(session_id, cause, (None, None, unknown(cause)))
+            return self._say(session_id, ELSEWHERE, found)
+        if look == "dir":
+            self._far_dead.pop(session_id, None)
+        elif session_id in self._far_dead and isinstance(part, dict) \
+                and pinative._strings(part.get("file")) == [self._far_dead[session_id]]:
+            return self._say(session_id, HELD + "unseen", (None, None, unknown(HELD + "unseen")))
+        return self._say(session_id, STANDARD, found)
+
+    def far_source(self, session_id: str, part: object) -> tuple | None:
+        """Which process and which file a remote's `part` of the session is of, where the look says that it is
+        the file that the session's Pi holds open there: the process's pid and the file's whole name. None for
+        the directory's file, and for a part out of that form."""
+        if not isinstance(part, dict) or part.get("look") != "held":
+            return None
+        pid, name = part.get("pid"), pinative._strings(part.get("file"))
+        if not isinstance(pid, str) or not pid.isascii() or not pid.isdigit() or name is None or len(name) != 1:
+            return None
+        return pid, name[0]
+
     def forget(self, named: set[str]) -> None:
         """Drop what is kept of every session that is not among `named`."""
-        for kept in (self._looked, self._dead, self._said):
+        for kept in (self._looked, self._dead, self._said, self._far_dead):
             for gone in kept.keys() - named:
                 del kept[gone]
