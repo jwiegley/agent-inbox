@@ -3,11 +3,17 @@
 // for it and its host. Lines only: nothing here takes a press, so a line
 // that changes its colour or its place changes no control under a pointer.
 // The colours and their order are core's (stream/glance.ts); the rows are
-// the Fleet's own, read from the snapshot the page already keeps.
+// the Fleet's own. The fleet's model reads its snapshot only while a view of
+// the Fleet is shown (C2.4), so the summary stands as one for as long as it
+// is drawn: the snapshot is read at its coming and every 30 s after.
 import type { VNode } from "preact";
+import { useEffect } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
+import type { FleetShown } from "../../core/side/shown";
 import { glance, glanceHead, glanceSpoken, GLANCE_LABEL, GLANCE_WORD } from "../../core/stream/glance";
 import { signalOf } from "../cells";
+
+const THE_FLEET: FleetShown = { type: "fleet" };
 
 export interface FleetGlanceProps {
   session: InboxSession;
@@ -17,6 +23,10 @@ export interface FleetGlanceProps {
 
 export function FleetGlance({ session, nowMs, timeZone }: FleetGlanceProps): VNode | null {
   const fleet = session.fleet;
+  useEffect(() => {
+    void fleet.show(THE_FLEET);
+    return () => fleet.hide(THE_FLEET);
+  }, [fleet]);
   const snapshot = signalOf(fleet.state).value.snapshot;
   if (snapshot === null) return null;
   const seen = glance(snapshot.sessions.flatMap((one) => fleet.fleetRow(one, nowMs, timeZone) ?? []));
