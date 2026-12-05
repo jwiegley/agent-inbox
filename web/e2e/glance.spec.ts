@@ -27,6 +27,9 @@ const GLANCE_TEST_MS = 240_000;
 const LISTED_WAIT_MS = 90_000;
 // The session the fixture fleet keeps at its prompt for a test to change, and the remote whose reach a test sets.
 const IDLE = "dev-idle", REMOTE = "dev-remote";
+// The longest the line of an empty Inbox may stand alone before the summary's first line, on the fixture fleet: a
+// read of the fleet on the same machine takes some tens of milliseconds, and a second is a load's worth more.
+const ALONE_MS = 1_000;
 // A second of the page's tick.
 const TICK_MS = 1_000;
 // How long the page may take to clear the pane of an item that an empty Inbox no longer lists (INBOX_ZERO_CLEAR_MS, and a write's own time).
@@ -100,6 +103,26 @@ async function ownList(context: BrowserContext, mine: string): Promise<void> {
 
 const glanceOf = (page: Page): Locator => page.getByTestId("fleet-glance");
 
+// For every page of `context` loaded from now on: when the line of an empty Inbox was first in the document, and
+// when the summary's first line was, each by the page's own clock, for the case that says how long the one stood
+// without the other.
+async function timed(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const seen: { clear: number | null; line: number | null } = { clear: null, line: null };
+    Reflect.set(window, "__glanceTimes", seen);
+    const look = (): void => {
+      if (seen.clear === null && document.querySelector('[data-testid="stream-clear"]') !== null) seen.clear = performance.now();
+      if (seen.line === null && document.querySelector('[data-testid="fleet-glance-line"]') !== null) seen.line = performance.now();
+    };
+    const watch = (): void => {
+      new MutationObserver(look).observe(document.documentElement, { subtree: true, childList: true });
+      look();
+    };
+    if (document.documentElement === null) document.addEventListener("DOMContentLoaded", watch);
+    else watch();
+  });
+}
+
 // Where the summary stands, drawn once: in one column in the list, under the line of an empty Inbox; beside a
 // detail, in two columns and in three, in the detail's pane, which is the blank he is left at there, and not in
 // the list's column. `[in the list, in the detail]`.
@@ -168,6 +191,7 @@ test("theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough", async ({ fresh }, inf
   const phone = info.project.name.endsWith("-phone");
   const mine = "Keep the fixture glance of " + info.project.name + " at " + String(Date.now());
   await ownList(fresh, mine);
+  await timed(fresh);
   const { page } = await pairIn(fresh, uniqueName("glance"));
   noteFleet(page);
   await openStream(page);
@@ -176,6 +200,13 @@ test("theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough", async ({ fresh }, inf
 
   // On a fresh open of an Inbox that lists nothing, with no Fleet opened before it.
   await expect(glanceOf(page), "the summary under an empty Inbox").toBeVisible({ timeout: LIVE_WAIT_MS });
+  // How long the line of an empty Inbox stood alone before the summary's first line came: one read of the fleet, begun as the line is drawn.
+  const alone = await page.evaluate(() => {
+    const seen = Reflect.get(window, "__glanceTimes") as { clear: number | null; line: number | null };
+    return seen.clear === null || seen.line === null ? null : Math.round(seen.line - seen.clear);
+  });
+  info.annotations.push({ type: "measured", description: "ms from the line of an empty Inbox to the summary's first line: " + String(alone) });
+  expect(alone !== null && alone < ALONE_MS, "the line of an empty Inbox stood alone for " + String(alone) + " ms").toBe(true);
   expect(await stands(page), "drawn once: in the list in one column, in the detail's pane beside one").toEqual(phone ? [1, 0] : [0, 1]);
   if (phone) {
     const line = await clear.boundingBox(), summary = await glanceOf(page).boundingBox();
@@ -413,9 +444,10 @@ test("tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack", asy
 });
 
 // A session's goal decides its line where it says so (John, 2026-12-04: "I can see very clearly that tron-dsv41f is
-// blocked (the pi-goal-x status reports it as such). Why is it showing up with a green icon and Working?"). The
-// fixture gateway serves no session's goal yet, so the field is stood in on the answer of the page's own read of
-// the fleet, in the form the wire fixes, `goal: { state, since }`, on sessions hera serves as they are: one that
+// blocked (the pi-goal-x status reports it as such). Why is it showing up with a green icon and Working?"). No
+// session of the fixture fleet has a goal, and hera serves `goal: null` for each, so the field is stood in on the
+// answer of the page's own read of the fleet, in the wire's form, `goal: { state, since }` (C3.7), on sessions hera
+// serves as they are: one that
 // works and whose goal reads blocked is red and says Blocked; one at rest whose goal is paused, and one that works
 // whose goal is out of its budget, are yellow and say Paused and Budget limited; one in error whose goal is paused
 // stays red and says Error; and a goal that is active, and one in a state this build does not know, leave the
@@ -459,4 +491,54 @@ test("aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow", asy
   } finally {
     await endFleet();
   }
+});
+
+// Drawn once in every layout, and moved without a second copy when the window turns from one layout to another:
+// three columns, two, one, two again and three. In each the summary stands where that layout has it, the detail's
+// pane beside a list and the list in one column, with the lines hera served; and a watch of the page, set before
+// the first turn, never saw two summaries in the document at once, between two turns or at one.
+test("turningTheWindowBetweenLayoutsMovesTheSummaryAndNeverDrawsItTwice", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  const page = await atTheSummary(fresh, "Keep the fixture glance of " + info.project.name + " once at " + String(Date.now()));
+  await page.evaluate(() => {
+    const seen = { most: document.querySelectorAll('[data-testid="fleet-glance"]').length };
+    Reflect.set(window, "__glancesSeen", seen);
+    new MutationObserver(() => {
+      seen.most = Math.max(seen.most, document.querySelectorAll('[data-testid="fleet-glance"]').length);
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  for (const [width, layout] of [[1440, "three"], [900, "two"], [390, "one"], [760, "two"], [1440, "three"], [390, "one"]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.getByTestId("app"), String(width)).toHaveAttribute("data-layout", layout);
+    await expect.poll(() => stands(page), { message: "where the summary stands at " + String(width) + " px, " + layout + " columns" }).toEqual(layout === "one" ? [1, 0] : [0, 1]);
+    await expect(glanceOf(page)).toHaveCount(1);
+    await expect.poll(async () => drawn(page), "its lines at " + String(width) + " px").toEqual(expected((await lastFleet(page)).sessions));
+  }
+  expect(await page.evaluate(() => (Reflect.get(window, "__glancesSeen") as { most: number }).most), "the most summaries the document ever held at once").toBe(1);
+});
+
+// What the summary asks of hera while it stands, with no Fleet open: her snapshot of the fleet when it comes and
+// then at the model's own pace, every 30 s and at a frame that names another revision, and never a row's lines,
+// which are the Fleet's own list's (`GET /v1/sessions?ids=`). Over 65 s of a summary that stands: the read at its
+// coming and the two that fall due, and no more than a quiet fleet's frames add. And each coming reads once more:
+// the Fleet opened and left again is one read for the Fleet and one for the summary's return.
+test("theSummaryReadsTheSnapshotAtItsComingAndEvery30sAndAsksForNoRowsLines", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  const asked: string[] = [];
+  fresh.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && (path === "/v1/fleet" || path.startsWith("/v1/sessions"))) asked.push(path);
+  });
+  const page = await atTheSummary(fresh, "Keep the fixture glance of " + info.project.name + " paced at " + String(Date.now()));
+  const reads = (): number => asked.filter((path) => path === "/v1/fleet").length;
+  await expect.poll(reads, "the read at its coming").toBeGreaterThanOrEqual(1);
+  const first = reads();
+  info.annotations.push({ type: "measured", description: "reads of the snapshot at the summary's coming: " + String(first) });
+  expect(first, "reads at its coming: its own, and one more where a frame named a revision before the first was held").toBeLessThanOrEqual(2);
+  await page.waitForTimeout(65_000);
+  const stood = reads() - first;
+  info.annotations.push({ type: "measured", description: "reads of the snapshot in 65 s of a summary that stands, after the one at its coming: " + String(stood) });
+  expect(stood >= 2 && stood <= 6, "reads of the snapshot in 65 s of a summary that stands: " + String(stood)).toBe(true);
+  expect(asked.filter((path) => path.startsWith("/v1/sessions")), "no row's lines and no session's detail are asked for").toEqual([]);
+  await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
 });

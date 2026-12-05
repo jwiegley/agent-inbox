@@ -2495,7 +2495,9 @@ a table of colours that is the spec's own. Two cases set the fixture fleet
 | `aSessionThatBeginsToWorkTurnsItsLineAndMovesNoControl` | `dev-idle` set to run a turn with the summary standing and no Fleet open: its line turns from grey to green and stands higher; every line is what hera served; every control of the page stands where it stood, with a mouse at rest on the line that moved |
 | `at390PxNoLineScrollsSidewaysAndALongTitleIsCutBeforeItsWordAndHost` | every project at 390 px, a title of 116 characters: the title cut by the ellipsis, its word and host whole after it inside the window, nothing scrolling sideways, and the last line whole over the list's foot with the list at its end |
 | `aLineOfAHostOutOfReachIsYellowAndDimmedAsOfItsLastListing` | the fixture's remote out of reach: its two sessions yellow, marked old and drawn dimmed; no line of hera's own is |
-| `aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow` | with `goal` stood in on the page's own read of the fleet, in the wire's form, since the fixture gateway serves none yet: a working session whose goal reads blocked is red and says `Blocked`; one at rest and paused, and one working and out of its budget, are yellow and say `Paused` and `Budget limited`; one in error and paused stays red and says `Error`; `active` and an unknown state change nothing; every line in the summary's order by those colours, and the head counting them |
+| `aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow` | with `goal` stood in on the page's own read of the fleet, in the wire's form, since no session of the fixture fleet has a goal and hera serves null for each: a working session whose goal reads blocked is red and says `Blocked`; one at rest and paused, and one working and out of its budget, are yellow and say `Paused` and `Budget limited`; one in error and paused stays red and says `Error`; `active` and an unknown state change nothing; every line in the summary's order by those colours, and the head counting them |
+| `turningTheWindowBetweenLayoutsMovesTheSummaryAndNeverDrawsItTwice` | the window turned through three columns, two, one, two, three and one: in each the summary stands where that layout has it, once, with the lines hera served, and a watch of the document never saw two at once |
+| `theSummaryReadsTheSnapshotAtItsComingAndEvery30sAndAsksForNoRowsLines` | 65 s of a summary that stands with no Fleet open: the snapshot read at its coming (twice at the most), twice more as it falls due, and no call for a row's lines or a session's detail |
 | `tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack` | ten idle minutes on the test's clock: the list under its cover's one button, no summary anywhere; his press on the button brings back the list's line and the summary, read anew |
 
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
@@ -6873,8 +6875,9 @@ actually 'need' me. Don't show them in the status list."
   and a session in `error` is as blocked as a session gets (the lead's
   reading of 2026-12-04). The goal is decoded leniently
   (`src/core/wire/fleet.ts`): one out of its form reads as none and the
-  session is kept, so a gateway that serves no goal, as the fixture's
-  does not yet, draws every line by its status. `since` is the record's
+  session is kept, so a gateway that serves no goal, and a session that
+  has none, as every one of the fixture fleet's, has its line by its
+  status (hera serves the field since 6af0cb84; C3.7, C8.26, CC-142). `since` is the record's
   own time of its last change. *A pause or a resume by John's own hand
   is not written to that record,* so the line can lag those; nothing on
   the page mends it. The Fleet's own list does not read the goal: its
@@ -6896,7 +6899,16 @@ actually 'need' me. Don't show them in the status list."
   frame of another revision, every 30 s, on a return to the front and
   after a reconnection. It asks for no row's lines. The first form was no
   view, and drew nothing on a page that had shown no Fleet since its
-  load.
+  load. What it costs, measured on the fixture fleet: two reads of the
+  snapshot at its coming (its own, and one more where the stream's
+  `fleet` frame names a revision before the first is held, as for any
+  view of the fleet), then one every 30 s, and nothing else. Beside
+  another view of the fleet, an inspector's detail or a pane's, the
+  model counts two views and keeps the one pace. And the line of an
+  empty Inbox stands alone for 11 to 34 ms before the first line comes
+  there, the one read on the same machine; over a network it is that
+  round trip. No room is held for it: it comes under the list's line, or
+  in a pane that holds nothing, and moves no control.
 - **What it does not pretend.** A line as of an old listing is dimmed
   (`data-old`: a listing more than three of its host's periods old, a
   host out of reach, a snapshot read more than 90 s ago) and keeps its
