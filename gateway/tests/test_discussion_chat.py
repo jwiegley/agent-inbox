@@ -370,13 +370,14 @@ def test_a_chat_with_no_discussion_to_bind_takes_no_text_in_this_build(tmp_path,
             return await refusal(await message(c, d))
     assert run(go()) == (422, "needs_pane")
 
-def test_a_refused_message_spends_no_typed_token_and_the_sixth_in_a_burst_is_device_rate(tmp_path):
+def test_a_refused_message_spends_no_typed_token_and_one_past_the_burst_is_device_rate(tmp_path):
+    from agent_inbox.limits import TYPED_BURST                       # the device's burst (§13.9; CC-146)
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for _ in range(5):
                 assert await refusal(await message(c, d, " ", mid=ids.new_uuid())) == (422, "empty_text")
-            for _ in range(5):
+            for _ in range(TYPED_BURST):
                 assert (await message(c, d, mid=ids.new_uuid())).status == 202
             assert await refusal(await message(c, d, mid=ids.new_uuid())) == (429, "device_rate")
     run(go())

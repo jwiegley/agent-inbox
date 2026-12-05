@@ -82,11 +82,11 @@ VAPID_KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agen
 VAPID_FILE = "vapid-key"  # the development gateway's, one line in its state directory, mode 0600
 # The key's text (C7.10): 43 characters of base64url, the 32 bytes of a P-256 private key's scalar.
 _VAPID_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
-# The limit by address (C3.1's Caps): the requests a minute that one source address has before authentication, 300 in
+# The limit by address (C3.1's Caps): the requests a minute that one source address has before authentication, 1200 in
 # production and wherever gateway.toml names none. `address_per_minute` is the development gateway's key alone (C4.6),
 # a whole number in ADDRESS_PER_MINUTE_RANGE, for a run of tests whose every request comes from one address; the burst
 # is a fifth of the rate (`limits.AddressLimiter.of`).
-ADDRESS_PER_MINUTE = 300
+ADDRESS_PER_MINUTE = 1200
 ADDRESS_PER_MINUTE_RANGE = (60, 6000)
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
@@ -232,7 +232,7 @@ class Config(StatePaths):
     web_root: Path | None  # the directory that holds the web client's bundle; None in `addresses` mode
     forwarders: tuple[str, ...]  # the proxies before hera's nginx whose word on a client is taken; () with none
     push_contact: str | None  # the VAPID `sub` (C7.10); None while web push is off
-    address_per_minute: int  # an address's requests a minute (C3.1): 300, or development's own `address_per_minute`
+    address_per_minute: int  # an address's requests a minute (C3.1): 1200, or development's own `address_per_minute`
     # Whether a model reads a chat's newest agent turn (C1.8's rule 11): one of ASKS_MODELS, `off` unless
     # gateway.toml says otherwise, and always `off` in development, whatever its file says
     asks_model: str = "off"

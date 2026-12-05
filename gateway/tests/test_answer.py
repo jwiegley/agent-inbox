@@ -737,7 +737,7 @@ def test_an_answer_sent_nothing_puts_back_an_item_that_came_back_once_with_its_m
 def test_the_devices_rate_is_taken_last_and_a_protected_answer_spends_no_risky_token(tmp_path):
     ctx, d, _ = setup(tmp_path)
     protected = {"level": "protected", "rule": "vocab:push", "context_word": None}
-    digests = [card(ctx, n, risk=protected) for n in (1, 2, 3)] + [card(ctx, n) for n in (4, 5, 6)]
+    digests = [card(ctx, n, risk=protected) for n in range(1, 17)] + [card(ctx, n) for n in range(17, 32)]
     async def go():
         async with client_for(build_app(ctx)) as c:
             for _ in range(5):  # refused before the rate: no token spent
@@ -747,8 +747,9 @@ def test_the_devices_rate_is_taken_last_and_a_protected_answer_spends_no_risky_t
                 r = await post_to(c, d, f"qna:{n:012x}", answer_id=f"{n:08x}-0000-4000-8000-000000000000",
                                   display_digest=digest)
                 statuses.append(r.status if r.status == 202 else await refusal(r))
-            # three protected answers in a row pass the 2 risky a minute: they count only in the first limit (§13.9)
-            assert statuses == [202] * 5 + [(429, "device_rate")]
+            # sixteen protected answers in a row pass the risky burst of 15: they count only in the first limit
+            # (§13.9), whose thirty the thirty-first answer finds spent (CC-146's numbers)
+            assert statuses == [202] * 30 + [(429, "device_rate")]
     run(go())
 
 
@@ -869,7 +870,7 @@ def test_an_answer_whose_executor_fails_once_it_is_sending_is_uncertain(tmp_path
 def test_a_risky_answer_spends_a_risky_token(tmp_path):
     ctx, d, _ = setup(tmp_path)
     risky = {"level": "risky", "rule": "vocab:delete", "context_word": None}
-    digests = [card(ctx, n, risk=risky) for n in (1, 2, 3)]
+    digests = [card(ctx, n, risk=risky) for n in range(1, 17)]
     async def go():
         async with client_for(build_app(ctx)) as c:
             statuses = []
@@ -878,7 +879,7 @@ def test_a_risky_answer_spends_a_risky_token(tmp_path):
                                   display_digest=digest)
                 statuses.append(r.status if r.status == 202 else await refusal(r))
             return statuses
-    assert run(go()) == [202, 202, (429, "device_rate")]  # 2 risky answers a minute (§13.9)
+    assert run(go()) == [202] * 15 + [(429, "device_rate")]  # a burst of 15 risky answers (§13.9; CC-146)
 
 def test_an_item_being_sent_refuses_a_second_answer_naming_the_first(tmp_path):
     ctx, d, ipad = setup(tmp_path)

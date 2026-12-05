@@ -11,6 +11,7 @@ from unittest.mock import ANY
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox.limits import TYPED_BURST  # the device's burst of typed operations (CC-146)
 from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
@@ -202,7 +203,7 @@ def test_a_reply_whose_rows_mark_cannot_be_read_is_refused_before_the_hold(tmp_p
 def test_the_rows_mark_is_checked_after_the_text_and_before_the_rate(tmp_path):
     ctx, d = menu_ctx(tmp_path)
     ctx.read_row = unread
-    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+    for _ in range(TYPED_BURST):  # the device's burst of typed operations, spent (§13.9; CC-146)
         ctx.switches.take_typed(d, False, CTX_NOW)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -228,7 +229,7 @@ def test_reply_refuses_every_line_break_and_control_character(tmp_path, text):  
 
 def test_the_device_rate_comes_last_and_a_refused_reply_spends_no_token(tmp_path):
     ctx, d = menu_ctx(tmp_path)
-    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+    for _ in range(TYPED_BURST):  # the device's burst of typed operations, spent (§13.9; CC-146)
         ctx.switches.take_typed(d, False, CTX_NOW)
     async def go():
         async with client_for(build_app(ctx)) as c:

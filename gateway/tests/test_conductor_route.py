@@ -131,6 +131,7 @@ import sys
 import textwrap
 
 from agent_inbox import ids
+from agent_inbox.limits import TYPED_BURST  # the device's burst of typed operations (§13.9; CC-146)
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor
@@ -996,11 +997,11 @@ def test_steward_calls_meet_the_conductor_paths_switches_and_spend_typed_tokens(
             r = await post(c, d, path, payload)
             paused = (r.status, (await r.json())["error"]["code"])
             ctx.cfg.kill_switch_path.unlink()
-            statuses = [await held(c) for _ in range(6)]
+            statuses = [await held(c) for _ in range(TYPED_BURST + 1)]
             r = await post(c, d, path, payload)
             return paused, statuses, (await r.json())["error"]["code"]
     paused, statuses, last = run(go())
-    assert paused == (503, "writes_disabled") and statuses == [202] * 5 + [429] and last == "device_rate"
+    assert paused == (503, "writes_disabled") and statuses == [202] * TYPED_BURST + [429] and last == "device_rate"
 
 
 def test_undo_needs_a_steward_a_decision_of_its_own_and_a_confirmation(tmp_path):

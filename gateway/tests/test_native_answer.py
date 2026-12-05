@@ -22,7 +22,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import Reading, judge
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.shape.piask import native_id
-from agent_inbox import redelivery
+from agent_inbox import limits, redelivery
 from agent_inbox.lifecycle import reopen
 from agent_inbox.store import get_item, meta_set, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT
@@ -822,7 +822,7 @@ def test_a_breaker_that_trips_while_the_answer_is_held_drops_it_untyped(tmp_path
 def test_the_device_rate_bounds_it_as_every_typed_answer(tmp_path):
     ctx, pane, item = made(tmp_path)
     codes = []
-    for _ in range(8):
+    for _ in range(limits.TYPED_BURST + 3):                          # the device's burst and three more (CC-146)
         status, body = answer(ctx, get_item(ctx.db, ID), "2", hold_ms=5000, settle=False)
         codes.append(body["error"]["code"] if status != 202 else "held")
         if status == 202:
