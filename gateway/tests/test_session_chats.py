@@ -342,9 +342,10 @@ def resend_path(chat_id, mid=ORIGINAL):
 
 
 def spend_typed(ctx, d, left=0):
-    """The device's burst of five typed operations spent but for `left` (§13.9), the original message having taken
-    one of them."""
-    for _ in range(4 - left):
+    """The device's burst of typed operations spent but for `left` (§13.9; CC-146), the original message having
+    taken one of them."""
+    from agent_inbox.limits import TYPED_BURST
+    for _ in range(TYPED_BURST - 1 - left):
         ctx.switches.take_typed(d, False, float(NOW))
 
 
@@ -555,7 +556,8 @@ def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, pay
     if "no_r2" in after:
         set_capabilities(ctx, Capabilities(True, False, False, False))
     if "rate" in after:
-        for _ in range(5):                                         # the device's whole burst of typed operations
+        from agent_inbox.limits import TYPED_BURST                 # the device's whole burst of typed operations
+        for _ in range(TYPED_BURST):                               # (§13.9; CC-146)
             ctx.switches.take_typed(d, False, float(NOW))
     placed = holds(ctx)
     ((got_status, body),) = calls(ctx, d, (resend_path(chat), payload))

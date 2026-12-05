@@ -12,7 +12,8 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from agent_inbox import cli, limits, server
+from agent_inbox import cli, config, limits, server, sigs
+from agent_inbox.api import app as api
 from agent_inbox.audit import append_audit, verify_chain
 from agent_inbox.clock import ts
 from agent_inbox.limits import BUCKETS_MOST, AddressLimiter, ReadPacer, make_kill_switch
@@ -38,19 +39,33 @@ def test_bucket_15_a_minute_bursts_of_5():
     b = TokenBucket(15, 5)
     assert all(b.take(T0) for _ in range(5)) and not b.take(T0) and b.take(T0 + 4)
 
+def test_the_numbers_are_those_of_john_answering_fast():
+    # CC-146 (John's J168, J81): a man who walks his list at an answer a second, a list of pi-warden's approvals
+    # and permission prompts among them, on a page that reads beside him, sometimes from two devices behind one
+    # address. The breaker's hour stands above twenty minutes of its minute, or it would undo the raise.
+    assert (limits.TYPED_PER_MINUTE, limits.TYPED_BURST) == (60, 30)
+    assert (limits.RISKY_PER_MINUTE, limits.RISKY_BURST) == (30, 15)
+    assert (limits.BREAKER_MINUTE_MAX, limits.BREAKER_HOUR_MAX) == (120, 1200)
+    assert limits.BREAKER_HOUR_MAX >= 10 * limits.BREAKER_MINUTE_MAX
+    assert (config.ADDRESS_PER_MINUTE, config.ADDRESS_PER_MINUTE // limits.ADDRESS_BURST_PART) == (1200, 240)
+    assert (limits.DEVICE_PER_MINUTE, limits.DEVICE_BURST, limits.READS_PER_MINUTE) == (600, 120, 30)   # as they were
+    assert api.PRE_AUTH_IN_FLIGHT == 4 and sigs.CREATED_WINDOW_S == 60
+
+
 def test_device_and_risky_limits(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for _ in range(5):
+    for _ in range(30):
         s.take_typed("7c1e2b9a40d3", False, T0)
     assert refused(s.take_typed, "7c1e2b9a40d3", False, T0) == "device_rate"
-    s.take_typed("aaaaaaaaaaaa", True, T0); s.take_typed("aaaaaaaaaaaa", True, T0)
+    for _ in range(15):
+        s.take_typed("aaaaaaaaaaaa", True, T0)
     assert refused(s.take_typed, "aaaaaaaaaaaa", True, T0 + 1) == "device_rate"
 
-def test_breaker_over_30_a_minute_and_reset(tmp_path, store):
+def test_breaker_over_120_a_minute_and_reset(tmp_path, store):
     tripped = []
     s, _ = make(tmp_path, store)
     s.on_trip = lambda cause, now: tripped.append(cause)
-    for i in range(31):
+    for i in range(121):
         s.take_typed(f"{i:012x}", False, T0)
     assert s.breaker()["tripped"] is True and tripped == ["rate-minute"]
     assert refused(s.check_writes, T0) == "breaker_tripped"
@@ -129,22 +144,22 @@ def test_a_clock_that_steps_back_neither_earns_nor_costs():
     assert b.take(T0 - 3596)      # and nothing owed: a token 4 s on
 
 
-def test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60():
+def test_addresses_have_a_bucket_each_of_1200_a_minute_bursts_of_240():
     a = AddressLimiter()
-    assert all(a.take("192.168.1.30", T0) for _ in range(60)) and not a.take("192.168.1.30", T0)
+    assert all(a.take("192.168.1.30", T0) for _ in range(240)) and not a.take("192.168.1.30", T0)
     assert a.take("10.6.0.2", T0)
-    assert not a.take("192.168.1.30", T0 + 0.199) and a.take("192.168.1.30", T0 + 0.2)
+    assert not a.take("192.168.1.30", T0 + 0.049) and a.take("192.168.1.30", T0 + 0.05)
 
 
 def test_the_address_limit_is_the_number_it_is_given(tmp_path):
-    # Task 6 of the parity plan (C3.1's Caps): the limit by address is the configuration's `address_per_minute`, 300
+    # Task 6 of the parity plan (C3.1's Caps): the limit by address is the configuration's `address_per_minute`, 1200
     # in production and by default, with bursts of a fifth of it; a development gateway's gateway.toml may give
     # another, as the end-to-end run's does, and the gateway's one context is made with it.
     def cfg_of(text):
         (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{tmp_path / "c"}"\n' + text)
         return load_config("dev", state_dir=tmp_path)
     usual = AddressLimiter.of(cfg_of(""))
-    assert (usual.per_minute, usual.burst) == (300, 60)
+    assert (usual.per_minute, usual.burst) == (1200, 240)
     given = AddressLimiter.of(cfg_of("address_per_minute = 3000\n"))
     assert (given.per_minute, given.burst) == (3000, 600)
     assert all(given.take("127.0.0.1", T0) for _ in range(600)) and not given.take("127.0.0.1", T0)
@@ -165,7 +180,7 @@ def test_the_address_buckets_stay_bounded_by_dropping_those_that_are_full_again(
     assert len(limiter._buckets) == BUCKETS_MOST + 1
     assert limiter.take("192.168.1.78", 1061.0)             # a minute on, every earlier bucket is full again
     assert list(limiter._buckets) == ["192.168.1.78"]
-    assert all(limiter.take("10.0.0.0", 1061.0) for _ in range(60)) and not limiter.take("10.0.0.0", 1061.0)
+    assert all(limiter.take("10.0.0.0", 1061.0) for _ in range(240)) and not limiter.take("10.0.0.0", 1061.0)
 
 
 # The paced reads (C3.2; the dashboard's Task 10): the on-screen read's budget, the fourth, and the details', the fifth
@@ -211,51 +226,72 @@ def test_the_onscreen_read_the_details_and_the_item_reads_spend_nothing_of_one_a
 
 def test_a_risky_answer_refused_spends_no_typed_token(tmp_path, store):
     s, _ = make(tmp_path, store)
-    s.take_typed("7c1e2b9a40d3", True, T0); s.take_typed("7c1e2b9a40d3", True, T0)  # 2 of the 5, and both risky
+    for _ in range(15):
+        s.take_typed("7c1e2b9a40d3", True, T0)  # 15 of the 30, and all the risky ones
     assert refused(s.take_typed, "7c1e2b9a40d3", True, T0) == "device_rate"
-    for _ in range(3):
-        s.take_typed("7c1e2b9a40d3", False, T0)  # the other 3 typed tokens, all still there
+    for _ in range(15):
+        s.take_typed("7c1e2b9a40d3", False, T0)  # the other 15 typed tokens, all still there
     assert refused(s.take_typed, "7c1e2b9a40d3", False, T0) == "device_rate"
 
 
 def test_a_typed_refusal_spends_no_risky_token(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for _ in range(5):
+    for _ in range(30):
         s.take_typed("7c1e2b9a40d3", False, T0)
     assert refused(s.take_typed, "7c1e2b9a40d3", True, T0) == "device_rate"
-    s.take_typed("7c1e2b9a40d3", True, T0 + 4)  # a typed token earned, and a risky one of the two
-    s.take_typed("7c1e2b9a40d3", True, T0 + 8)  # and the other, which the refusal left
-    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0 + 12) == "device_rate"
+    assert "7c1e2b9a40d3" not in s._risky or s._risky["7c1e2b9a40d3"].full(T0)   # no risky token went with the refusal
+    s.take_typed("7c1e2b9a40d3", True, T0 + 1)  # a typed token earned, and a risky one of the fifteen
+    assert s._risky["7c1e2b9a40d3"]._level == (limits.RISKY_BURST - 1) * limits.MS_PER_MINUTE
+    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0 + 1) == "device_rate"  # the typed one is spent again
 
 
-def test_a_device_earns_a_typed_token_every_4_s_and_a_risky_one_every_30_s(tmp_path, store):
+def test_a_device_earns_a_typed_token_every_second_and_a_risky_one_every_2_s(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for _ in range(5):
+    for _ in range(30):
         s.take_typed("7c1e2b9a40d3", False, T0)
-    assert refused(s.take_typed, "7c1e2b9a40d3", False, T0 + 3.999) == "device_rate"
-    s.take_typed("7c1e2b9a40d3", False, T0 + 4)
-    s.take_typed("aaaaaaaaaaaa", True, T0); s.take_typed("aaaaaaaaaaaa", True, T0)
-    assert refused(s.take_typed, "aaaaaaaaaaaa", True, T0 + 29.999) == "device_rate"
-    s.take_typed("aaaaaaaaaaaa", True, T0 + 30)
+    assert refused(s.take_typed, "7c1e2b9a40d3", False, T0 + 0.999) == "device_rate"
+    s.take_typed("7c1e2b9a40d3", False, T0 + 1)
+    for _ in range(15):
+        s.take_typed("aaaaaaaaaaaa", True, T0)
+    assert refused(s.take_typed, "aaaaaaaaaaaa", True, T0 + 1.999) == "device_rate"
+    s.take_typed("aaaaaaaaaaaa", True, T0 + 2)
+
+
+def test_a_list_walked_at_an_answer_a_second(tmp_path, store):
+    # John's pace (J168). Plain answers at one a second are never refused: the bucket earns as fast as he spends.
+    # Risky ones, pi-warden's approvals and permission prompts, earn one every 2 s on fifteen: twenty-nine in a row
+    # at a second each are taken and the thirtieth is not; from then on one every 2 s.
+    s, _ = make(tmp_path, store)
+    for second in range(29):
+        s.take_typed("aaaaaaaaaaaa", False, T0 + second)             # another device beside him, at the same pace
+        s.take_typed("7c1e2b9a40d3", True, T0 + second)
+    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0 + 29) == "device_rate"
+    s.take_typed("7c1e2b9a40d3", False, T0 + 29)                     # a plain answer is taken all the same
+    s.take_typed("7c1e2b9a40d3", True, T0 + 30)
+    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0 + 31) == "device_rate"
+    s.take_typed("7c1e2b9a40d3", True, T0 + 32)
+    for second in range(33, 633):
+        s.take_typed("aaaaaaaaaaaa", False, T0 + second)             # ten minutes of plain answers, one a second
+    assert s.breaker()["tripped"] is False
 
 
 def test_a_refused_operation_does_not_count_toward_the_breaker(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for _ in range(40):  # 5 taken, 35 refused
+    for _ in range(40):  # 30 taken, 10 refused
         try:
             s.take_typed("7c1e2b9a40d3", False, T0)
         except GatewayError:
             pass
-    for i in range(25):
+    for i in range(90):
         s.take_typed(f"{i:012x}", False, T0)
     assert s.breaker()["tripped"] is False
-    s.take_typed("ffffffffffff", False, T0)  # the 31st taken
+    s.take_typed("ffffffffffff", False, T0)  # the 121st taken
     assert s.breaker()["cause"] == "rate-minute"
 
 
 def test_a_risky_answer_counts_once_toward_the_breaker(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for i in range(30):
+    for i in range(120):
         s.take_typed(f"{i:012x}", True, T0)
     assert s.breaker()["tripped"] is False
 
@@ -265,32 +301,32 @@ def test_a_risky_answer_counts_once_toward_the_breaker(tmp_path, store):
 @pytest.mark.parametrize("later, tripped", [(59.999, True), (60, False)])
 def test_the_minute_is_any_60_s(tmp_path, store, later, tripped):
     s, _ = make(tmp_path, store)
-    for i in range(30):
+    for i in range(120):
         s.take_typed(f"{i:012x}", False, T0)
     assert s.breaker()["tripped"] is False
     s.take_typed("ffffffffffff", False, T0 + later)
     assert s.breaker()["tripped"] is tripped
 
 
-def test_more_than_300_in_an_hour_trip_the_breaker(tmp_path, store):
+def test_more_than_1200_in_an_hour_trip_the_breaker(tmp_path, store):
     told = []
     s, _ = make(tmp_path, store)
     s.on_trip = lambda cause, now: told.append((cause, now))
-    for i in range(300):  # one every 10 s: never more than 6 in a minute
-        s.take_typed(f"{i:012x}", False, T0 + 10 * i)
+    for i in range(1200):  # one every 3 s: never more than 20 in a minute
+        s.take_typed(f"{i:012x}", False, T0 + 3 * i)
     assert s.breaker()["tripped"] is False
-    s.take_typed("ffffffffffff", False, T0 + 3000)
-    assert s.breaker() == {"tripped": True, "since": ts(T0 + 3000), "cause": "rate-hour"}
-    assert told == [("rate-hour", T0 + 3000)]
+    s.take_typed("ffffffffffff", False, T0 + 3598)
+    assert s.breaker() == {"tripped": True, "since": ts(T0 + 3598), "cause": "rate-hour"}
+    assert told == [("rate-hour", T0 + 3598)]
 
 
 def test_the_hour_is_any_3600_s(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for i in range(300):
-        s.take_typed(f"{i:012x}", False, T0 + 10 * i)
-    s.take_typed("ffffffffffff", False, T0 + 3600)  # the first has left the hour: 300 within it
+    for i in range(1200):
+        s.take_typed(f"{i:012x}", False, T0 + 3 * i)
+    s.take_typed("ffffffffffff", False, T0 + 3600)  # the first has left the hour: 1200 within it
     assert s.breaker()["tripped"] is False
-    s.take_typed("fffffffffffe", False, T0 + 3600)  # the second has not: 301
+    s.take_typed("fffffffffffe", False, T0 + 3600)  # the second has not: 1201
     assert s.breaker()["cause"] == "rate-hour"
 
 
@@ -421,17 +457,17 @@ def test_the_breaker_holds_across_a_restart(tmp_path, store):
 
 def test_a_reset_starts_the_counts_again(tmp_path, store):
     s, _ = make(tmp_path, store)
-    for i in range(31):
+    for i in range(121):
         s.take_typed(f"{i:012x}", False, T0)
     for t in (T0, T0 + 1):
         s.note_roster_failure(t); s.note_digest_mismatch(t)
     s.reset_breaker(T0 + 2, by=BY)
-    s.take_typed("ffffffffffff", False, T0 + 3)  # the 32nd within the minute, but the first since the reset
+    s.take_typed("ffffffffffff", False, T0 + 3)  # the 122nd within the minute, but the first since the reset
     s.note_roster_failure(T0 + 3); s.note_digest_mismatch(T0 + 3)  # and the third of each, the first since it
-    for i in range(29):
-        s.take_typed(f"{i + 100:012x}", False, T0 + 4)
+    for i in range(119):
+        s.take_typed(f"{i + 1000:012x}", False, T0 + 4)
     assert s.breaker()["tripped"] is False
-    s.take_typed("fffffffffffe", False, T0 + 4)  # the 31st since the reset
+    s.take_typed("fffffffffffe", False, T0 + 4)  # the 121st since the reset
     assert s.breaker()["cause"] == "rate-minute"
 
 
@@ -482,7 +518,7 @@ def test_breaker_reset_at_the_terminal_takes_the_factor_and_is_recorded_as_the_t
 def test_a_reset_made_by_another_process_starts_the_gateways_counts_again(tmp_path, store):
     cfg = native_cfg(tmp_path)
     gateway = Switches(store, cfg)
-    for i in range(31):                                                   # 31 devices, one typed operation each
+    for i in range(121):                                                  # 121 devices, one typed operation each
         gateway.take_typed(f"{i:012x}", False, T0)
     assert gateway.breaker()["tripped"]
     with closing(open_store(cfg.store_path)) as terminal:                 # the terminal's own connection and switches
@@ -506,8 +542,8 @@ def test_the_gateway_follows_the_terminals_reset_though_it_never_read_the_breake
     # nothing between its own trip and the terminal's reset never saw the breaker tripped.
     cfg = native_cfg(tmp_path)
     gateway = Switches(store, cfg)
-    for i in range(31):
-        gateway.take_typed(f"{i:012x}", False, T0)                        # the 31st trips it; nothing reads it after
+    for i in range(121):
+        gateway.take_typed(f"{i:012x}", False, T0)                        # the 121st trips it; nothing reads it after
     terminal_reset(cfg, T0 + 1)
     gateway.check_writes(T0 + 2)                                          # a write's check, then its operation
     gateway.take_typed("7c1e2b9a40d3", False, T0 + 2)
@@ -536,23 +572,23 @@ def test_a_strike_after_the_terminals_reset_does_not_trip_the_breaker_at_once(tm
 def test_the_gateway_follows_two_resets_in_a_row(tmp_path, store):
     cfg = native_cfg(tmp_path)
     gateway = Switches(store, cfg)
-    for at in (T0, T0 + 10):                                              # each trip by 31 operations, read by no one
-        for i in range(31):
+    for at in (T0, T0 + 10):                                              # each trip by 121 operations, read by no one
+        for i in range(121):
             gateway.take_typed(f"{i:012x}", False, at)
         terminal_reset(cfg, at + 1)
     assert refused(terminal_reset, cfg, T0 + 12) == "breaker_not_tripped"
     gateway.take_typed("7c1e2b9a40d3", False, T0 + 13)
-    for i in range(29):
-        gateway.take_typed(f"{i + 100:012x}", False, T0 + 14)
-    assert not gateway.breaker()["tripped"]                               # 30 since the second reset
+    for i in range(119):
+        gateway.take_typed(f"{i + 1000:012x}", False, T0 + 14)
+    assert not gateway.breaker()["tripped"]                               # 120 since the second reset
     gateway.take_typed("fffffffffffe", False, T0 + 14)
-    assert gateway.breaker()["cause"] == "rate-minute"                    # and the 31st since it
+    assert gateway.breaker()["cause"] == "rate-minute"                    # and the 121st since it
 
 
 def test_a_reset_when_nothing_was_tripped_changes_nothing_the_next_operation_sees(tmp_path, store):
     cfg = native_cfg(tmp_path)
     gateway = Switches(store, cfg)
-    for i in range(30):
+    for i in range(120):
         gateway.take_typed(f"{i:012x}", False, T0)
     gateway.note_ha_refusal(T0); gateway.note_ha_refusal(T0)
     before = [tuple(row) for row in store.execute("SELECT key, value FROM meta ORDER BY key")]
@@ -571,10 +607,10 @@ def test_a_gateway_started_after_a_reset_follows_none(tmp_path, store):
     terminal_reset(cfg, T0 + 3)
     with closing(open_store(cfg.store_path)) as db:
         started = Switches(db, cfg)                                       # it reads the resets made before its start
-        for i in range(30):
+        for i in range(120):
             started.take_typed(f"{i:012x}", False, T0 + 4)
         assert not started.breaker()["tripped"]
-        started.take_typed("7c1e2b9a40d3", False, T0 + 4)                 # its 31st: no earlier reset forgets its 30
+        started.take_typed("7c1e2b9a40d3", False, T0 + 4)                 # its 121st: no earlier reset forgets its 120
         assert started.breaker()["cause"] == "rate-minute"
 
 
@@ -605,7 +641,7 @@ def test_each_refusal_takes_its_line(tmp_path, store):
         lines.append((status, body["error"]["code"], body["error"]["reason"], body["error"]["args"]))
 
     line_of(s.reset_breaker, T0, by=BY)
-    for _ in range(5):
+    for _ in range(30):
         s.take_typed("7c1e2b9a40d3", False, T0)
     line_of(s.take_typed, "7c1e2b9a40d3", False, T0)
     s.pause_path("discussion", "router_drift", T0)

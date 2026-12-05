@@ -27,17 +27,19 @@ from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import GatewayError
 
 BUCKETS_MOST = 1024  # the addresses' buckets kept before those that are full again are dropped (`AddressLimiter`)
-ADDRESS_BURST_PART = 5  # C3.1: an address's burst is this part of its requests a minute, 60 of production's 300
+ADDRESS_BURST_PART = 5  # C3.1: an address's burst is this part of its requests a minute, 240 of production's 1200
 DEVICE_PER_MINUTE, DEVICE_BURST = 600, 120  # C3.1: a device's signed requests in `loopback` mode (`DeviceRequests`)
-TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
-RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
+# §13.9, as CC-146 raised them (John's J168, J81): he walks his list at an answer a second, a list of pi-warden's
+# approvals and permission prompts among them, which are risky answers each
+TYPED_PER_MINUTE, TYPED_BURST = 60, 30  # a device's typed operations
+RISKY_PER_MINUTE, RISKY_BURST = 30, 15  # a device's risky answers
 # §13.9, C3.2: a device's item reads, its pane reads, its on-screen reads and its detail reads, each (`ReadPacer`)
 READS_PER_MINUTE, READS_BURST = 30, 30
 HISTORY_PER_MINUTE, HISTORY_BURST = 10, 10  # a device's history pages (the coordinator's ruling on Task 28)
 PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket that holds one
 IN_FLIGHT_RETRY_S = 1  # the `retry_after_s` of a pane read refused while the device's capture is in flight
-BREAKER_MINUTE_MAX = 30  # typed operations across devices within 60 s; one more trips the breaker
-BREAKER_HOUR_MAX = 300  # and within 3,600 s
+BREAKER_MINUTE_MAX = 120  # typed operations across devices within 60 s; one more trips the breaker
+BREAKER_HOUR_MAX = 1200  # and within 3,600 s: above twenty minutes of a device's own rate, or it would undo that rate
 # Roster failures, digest mismatches, or answers from a notification refused for the secret or the source, that trip it
 STRIKES, STRIKES_WITHIN_S = 3, 600
 REFUSALS, REFUSALS_WITHIN_S = 3, 600  # the router's refusals for one session that pause answers to it
@@ -96,14 +98,14 @@ class AddressLimiter:
     that has no bucket arrives while there are BUCKETS_MOST or more, every bucket that is full again is dropped. A
     full bucket and no bucket limit alike, since a bucket is made full, so no address gains by the drop."""
 
-    def __init__(self, per_minute: int = 300, burst: int = 60) -> None:
+    def __init__(self, per_minute: int = 1200, burst: int = 240) -> None:
         self.per_minute, self.burst = per_minute, burst
         self._buckets: dict[str, TokenBucket] = {}
 
     @classmethod
     def of(cls, cfg: Config) -> "AddressLimiter":
         """The limiter of the gateway that runs under `cfg` (C3.1's Caps): the configuration's `address_per_minute`
-        a minute, which is 300 in production and wherever gateway.toml names none, and development's own number
+        a minute, which is 1200 in production and wherever gateway.toml names none, and development's own number
         where its file gives one (C4.6), with bursts of a fifth of it, in whole requests."""
         return cls(cfg.address_per_minute, cfg.address_per_minute // ADDRESS_BURST_PART)
 
@@ -249,11 +251,11 @@ class Switches:
 
     def take_typed(self, device_id: str, risky: bool, now: float) -> None:
         """Count one typed operation of a device (§13.9): an answer, a reply, a chat message or a steward send. It
-        spends a token of the device's 15 a minute, with bursts of 5, and when `risky`, for a risky answer, one of
-        its 2 a minute as well; a protected answer counts only in the first limit (§13.9), so it comes with `risky`
-        false. Without the tokens it is `device_rate`, and spends neither. A spent operation counts toward the
-        breaker, which trips at more than 30 typed operations across devices within 60 s or more than 300 within
-        3,600 s. The operation that trips it is taken all the same: the next write meets the breaker. A reset
+        spends a token of the device's 60 a minute, with bursts of 30, and when `risky`, for a risky answer, one of
+        its 30 a minute, with bursts of 15, as well; a protected answer counts only in the first limit (§13.9), so
+        it comes with `risky` false. Without the tokens it is `device_rate`, and spends neither. A spent operation
+        counts toward the breaker, which trips at more than 120 typed operations across devices within 60 s or more
+        than 1200 within 3,600 s. The operation that trips it is taken all the same: the next write meets the breaker. A reset
         made since the switches last looked is followed first (`_follow_resets`)."""
         self._follow_resets()
         buckets = [_bucket(self._typed, device_id, TYPED_PER_MINUTE, TYPED_BURST)]

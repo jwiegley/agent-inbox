@@ -103,7 +103,7 @@ OUT_OF_RANGE = "gateway.toml: address_per_minute must be a whole number from 60 
 
 
 def test_production_refuses_address_per_minute(tmp_path):
-    assert cfg_of(tmp_path, PROD).address_per_minute == 300 and cfg_of(tmp_path, NATIVE).address_per_minute == 300
+    assert cfg_of(tmp_path, PROD).address_per_minute == 1200 and cfg_of(tmp_path, NATIVE).address_per_minute == 1200
     for text in (PROD, NATIVE):
         for value in ("3000", "300", "59", '"many"'):       # the key is refused, in its form or out of it
             with pytest.raises(ValueError) as refused:
@@ -114,7 +114,7 @@ def test_production_refuses_address_per_minute(tmp_path):
 def test_development_reads_address_per_minute(tmp_path):
     assert "address_per_minute" in KEYS
     for text in ('listen = "loopback"\n', NATIVE):          # in either listener mode
-        assert cfg_of(tmp_path, text, "dev").address_per_minute == 300
+        assert cfg_of(tmp_path, text, "dev").address_per_minute == 1200   # production's number, the default (CC-146)
         for number in (60, 300, 3000, 6000):
             assert cfg_of(tmp_path, text + f"address_per_minute = {number}\n", "dev").address_per_minute == number
 

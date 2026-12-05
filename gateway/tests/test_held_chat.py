@@ -18,6 +18,7 @@ from unittest.mock import ANY
 import pytest
 
 from agent_inbox.api import dialog
+from agent_inbox.limits import TYPED_BURST  # the device's burst of typed operations (CC-146)
 from agent_inbox.api.app import build_app
 from agent_inbox.api.writes import _sending
 from agent_inbox.clock import ts
@@ -302,7 +303,7 @@ def test_held_chat_checks(tmp_path, item, change, status, code):
 
 def test_the_device_rate_comes_last_and_a_refused_chat_spends_no_token(tmp_path):
     ctx, d = setup(tmp_path)
-    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+    for _ in range(TYPED_BURST):  # the device's burst of typed operations, spent (§13.9; CC-146)
         ctx.switches.take_typed(d, False, CTX_NOW)
     # two Chats, of two items, each under an id of its own (C3.1; the fix wave's Task 50)
     refused, rated = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text="a\nb"), chat_of(ctx, MENU_ID, message_id=OTHER_MID))
@@ -417,7 +418,7 @@ def test_a_worker_sessions_dialog_takes_a_controls_word_as_text(tmp_path):
 def test_the_rows_mark_is_checked_after_the_body_and_the_text_and_before_the_rate(tmp_path):
     ctx, d = setup(tmp_path)
     ctx.read_row = unread
-    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+    for _ in range(TYPED_BURST):  # the device's burst of typed operations, spent (§13.9; CC-146)
         ctx.switches.take_typed(d, False, CTX_NOW)
     # four Chats, each under an id of its own (C3.1; the fix wave's Task 50)
     fourth = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"

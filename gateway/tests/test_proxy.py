@@ -95,7 +95,7 @@ def test_the_unsigned_limit_is_by_the_clients_address_and_a_forged_list_moves_no
     ctx = as_loopback(make_ctx(tmp_path), forwarders=forwarders)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            for i in range(60):
+            for i in range(ctx.addresses.burst):                               # the address's burst (C3.1; CC-146)
                 r = await c.get("/v1/sync", headers={FORWARDED: f"10.0.0.{i}, {V}, 192.168.1.77"})
                 assert await refused(r) == (401, "signature_missing")
             r = await c.get("/v1/sync", headers={FORWARDED: f"10.0.0.99, {V}, 192.168.1.77"})
@@ -129,17 +129,17 @@ def test_an_ipv6_client_is_limited_by_its_64_whatever_address_of_it_each_request
     app.middlewares.insert(1, watch)
     async def go():
         async with client_for(app) as c:
-            for i in range(60):
+            for i in range(ctx.addresses.burst):                               # the address's burst (C3.1; CC-146)
                 r = await c.get("/v1/sync", headers=forwarded(f"2001:db8:1:2::{i + 1:x}"))
                 assert await refused(r) == (401, "signature_missing")
             r = await c.get("/v1/sync", headers=forwarded("2001:db8:1:2:ffff:ffff:ffff:ffff"))
-            assert await refused(r) == (429, "rate_limited")               # the 61st of the /64, a fresh address
+            assert await refused(r) == (429, "rate_limited")               # one past the /64's burst, a fresh address
             r = await c.get("/v1/sync", headers=forwarded("2001:db8:1:3::1"))   # another /64
             assert await refused(r) == (401, "signature_missing")
             r = await c.get("/v1/sync", headers=forwarded("192.168.1.50"))      # and an IPv4 client, as ever
             assert await refused(r) == (401, "signature_missing")
     run(go())
-    assert seen[0] == "2001:db8:1:2::1" and seen[60] == "2001:db8:1:2:ffff:ffff:ffff:ffff"   # the address stays whole
+    assert seen[0] == "2001:db8:1:2::1" and seen[ctx.addresses.burst] == "2001:db8:1:2:ffff:ffff:ffff:ffff"   # the address stays whole
     assert set(ctx.addresses._buckets) == {"2001:db8:1:2::/64", "2001:db8:1:3::/64", "192.168.1.50"}
 
 
