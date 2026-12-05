@@ -56,6 +56,15 @@ def record(*entries):
     return b"".join(line + b"\n" for line in lines(*entries))
 
 
+def exactly(total, each=50_000):
+    """Messages of the user's that are `total` bytes together, their line feeds counted."""
+    one = len(record(user("")))
+    base = record(*[user("x" * each)] * ((total - 1000) // (each + one)))
+    made = base + record(user("x" * (total - len(base) - one)))
+    assert len(made) == total
+    return made
+
+
 def sized(total):
     """GOAL_LINES continuation events that are `total` bytes together, their line feeds counted."""
     bare = len(json.dumps(event(1, note="")))
@@ -225,6 +234,92 @@ def test_what_was_witnessed_stands_through_the_reads_that_tell_nothing_of_a_goal
     assert goals(reader) == {}                                       # and a record that says that there is none
 
 
+NEWER = "2026-12-01T02-00-00-000Z_0a0a0a0a-0000-4000-8000-000000000001.jsonl"
+
+
+def test_what_stood_ends_when_the_sessions_record_becomes_another_file(tmp_path):
+    # Pi's /new, a restart into a fresh session, a resume of another: a new record says nothing of a goal by
+    # itself, and the old file's word is none of the new one's
+    path = write(tmp_path, entries=[header(), user(), BLOCKED])
+    ctx, reader = reader_of([pi()], tmp_path)
+    run(reader.refresh_local())
+    with path.open("ab") as file:
+        file.write(record(user("And then?")))
+    run(reader.refresh_local())
+    assert goals(reader) == {SID: SAID}                              # the same file read again: it stands
+    newer = write(tmp_path, name=NEWER, entries=[header(), user()], mtime=path.stat().st_mtime + 60)
+    run(reader.refresh_local())
+    assert goals(reader) == {} and reader.readings()[SID][0] == pinative.NONE
+    with newer.open("ab") as file:
+        file.write(record(event(40)))
+    run(reader.refresh_local())
+    assert goals(reader) == {SID: ("active", None)}                  # until that file says something
+    # Unread between the two files: the old one's word stands while nothing is read, and ends with the new file
+    for one in (path, newer):
+        one.unlink()
+    path = write(tmp_path, entries=[header(), user(), BLOCKED])
+    run(reader.refresh_local())
+    path.rename(tmp_path / "set-aside")                              # out of the directory, its inode still its own
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0].state == "unknown" and goals(reader) == {SID: SAID}
+    write(tmp_path, name=NEWER, entries=[header(), user()])
+    run(reader.refresh_local())
+    assert goals(reader) == {}
+
+
+def test_a_record_that_grew_by_more_than_a_tail_between_two_reads_is_looked_through_further_back_again(tmp_path,
+                                                                                                    monkeypatch):
+    path = write(tmp_path, entries=[header(), user(), BLOCKED])
+    ctx, reader = reader_of([pi()], tmp_path)
+    asked, real = [], pinative.read_local
+
+    def reading(*args, **more):
+        asked.append(more)
+        return real(*args, **more)
+    monkeypatch.setattr(pinative, "read_local", reading)
+    run(reader.refresh_local())
+    assert goals(reader) == {SID: SAID}
+    grown = record(*filler(most=TAIL_BYTES - 70_000), user())        # less than a tail more: the tail holds it all
+    assert TAIL_BYTES - 70_000 < len(grown) <= TAIL_BYTES
+    with path.open("ab") as file:
+        file.write(grown)
+    run(reader.refresh_local())
+    assert asked[1:] == [{}] and goals(reader) == {SID: SAID}
+    # More than a tail written since: a resume and an unfocus lie where no tail read them
+    with path.open("ab") as file:
+        file.write(record(event(40), focus(None, "unfocused"), *filler(), user()))
+    run(reader.refresh_local())
+    assert asked[2:] == [{"earlier": True}] and goals(reader) == {}
+    with path.open("ab") as file:                                    # a tail's length exactly: its tail holds it all
+        file.write(exactly(TAIL_BYTES))
+    run(reader.refresh_local())
+    assert asked[3:] == [{}] and reader.readings()[SID][0] == pinative.NONE
+    with path.open("ab") as file:                                    # and a byte more than that
+        file.write(exactly(TAIL_BYTES + 1))
+    run(reader.refresh_local())
+    assert asked[4:] == [{"earlier": True}] and reader.readings()[SID][0] == pinative.NONE
+    path.write_bytes(record(header(), *filler(), user()))            # a record that is shorter than it was: as a first
+    run(reader.refresh_local())
+    assert asked[5:] == [{"earlier": True}] and reader.readings()[SID][0] == pinative.NONE
+
+
+def test_a_record_that_could_not_be_opened_is_looked_through_from_further_back_once_it_can(tmp_path, monkeypatch):
+    path = write(tmp_path, raw=record(header(), BLOCKED, *filler(), user()))
+    path.chmod(0)
+    ctx, reader = reader_of([pi()], tmp_path)
+    asked, real = [], pinative.read_local
+
+    def reading(*args, **more):
+        asked.append(more)
+        return real(*args, **more)
+    monkeypatch.setattr(pinative, "read_local", reading)
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0] == pinative.Reading("unknown", None, "file-unreadable") and goals(reader) == {}
+    path.chmod(0o600)                                                # the same file, as long as it was: read at last
+    run(reader.refresh_local())
+    assert asked == [{"earlier": True}, {"earlier": True}] and goals(reader) == {SID: SAID}
+
+
 def test_the_reader_looks_further_back_at_the_first_read_of_a_record_and_not_at_each(tmp_path, monkeypatch):
     path = write(tmp_path, raw=record(header(), BLOCKED, *filler(), user()))
     ctx, reader = reader_of([pi()], tmp_path)
@@ -241,22 +336,20 @@ def test_the_reader_looks_further_back_at_the_first_read_of_a_record_and_not_at_
     run(reader.refresh_local())
     assert asked == [{"earlier": True}, {}] and goals(reader) == {SID: SAID}
     # Another file is the session's record now: looked through from further back as the first was
-    newer = write(tmp_path, name="2026-12-01T02-00-00-000Z_0a0a0a0a-0000-4000-8000-000000000001.jsonl",
-                  raw=record(header(), result(status="paused", updatedAt=at(30)), *filler(), user()),
-                  mtime=path.stat().st_mtime + 60)
+    # (a little longer than the first, so that it is by the file alone that this is known)
+    newer = write(tmp_path, name=NEWER, mtime=path.stat().st_mtime + 60,
+                  raw=record(header(), result(status="paused", updatedAt=at(30)), *filler(), user("x" * 2000), user()))
+    assert 0 < newer.stat().st_size - path.stat().st_size < TAIL_BYTES
     run(reader.refresh_local())
     assert asked[2:] == [{"earlier": True}] and goals(reader) == {SID: ("paused", secs(30))}
-    # And after a read that proved nothing of the file, which keeps no reading of it
-    newer.write_bytes(b"junk\n")
-    run(reader.refresh_local())
-    newer.write_bytes(record(header(), *filler(), user()))
-    run(reader.refresh_local())
-    assert asked[3:] == [{}, {"earlier": True}]
     # A record that is gone is read as it was before, and says so by its own cause
     for one in (path, newer):
         one.unlink()
     run(reader.refresh_local())
-    assert asked[5:] == [{}] and reader.readings()[SID][0] == pinative.Reading("unknown", None, "no-file")
+    assert asked[3:] == [{}] and reader.readings()[SID][0] == pinative.Reading("unknown", None, "no-file")
+    ctx.catalog.listed = {}                                          # and a session listed no more is forgotten whole
+    run(reader.refresh_local())
+    assert reader.goals() == {} and reader._goal_file == {}
 
 
 # Another host's record: the one command prints the lines, and the gateway judges them as hera's own.
@@ -285,6 +378,68 @@ def test_a_remote_parts_goal_lines_are_noted_before_its_tail_and_a_round_that_fa
     replies[CLIO] = {SID: part(user(), event(40), size=TAIL_BYTES + 99)}
     run(reader.refresh_remotes())
     assert goals(reader) == {SID: ("active", None)}
+
+
+def test_what_stood_of_a_remote_session_ends_when_its_record_becomes_another_file(tmp_path):
+    replies = {CLIO: {SID: part(user(), BLOCKED)}}
+    ctx, reader, calls = remote_reader(tmp_path, replies, sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    replies[CLIO] = {SID: part(user(), size=150)}                    # the same file, silent now: it stands
+    run(reader.refresh_remotes())
+    assert goals(reader) == {SID: SAID}
+    replies[CLIO] = {SID: part(user(), size=20, name="g.jsonl")}     # another file is its record: the old word is not its
+    run(reader.refresh_remotes())
+    assert goals(reader) == {} and reader.readings()[SID][0] == pinative.NONE
+    replies[CLIO] = {SID: part(user(), event(40), size=90, name="g.jsonl")}
+    run(reader.refresh_remotes())
+    assert goals(reader) == {SID: ("active", None)}
+    # A round that failed between the two files: what stood stands while nothing is read, and ends with the new file
+    replies[CLIO] = answered(None, code=255)
+    run(reader.refresh_remotes())
+    assert goals(reader) == {SID: ("active", None)}
+    replies[CLIO] = {SID: part(user(), size=30, name="h.jsonl")}
+    run(reader.refresh_remotes())
+    assert goals(reader) == {}
+
+
+def test_a_remote_record_that_grew_by_more_than_a_tail_or_became_another_file_is_read_as_a_first_at_the_next_round(
+        tmp_path):
+    replies = {CLIO: {SID: part(user(), BLOCKED, size=1000)}}
+    ctx, reader, calls = remote_reader(tmp_path, replies, sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    replies[CLIO] = {SID: part(user(), size=1000 + TAIL_BYTES)}      # a tail's length more: its tail held it all
+    run(reader.refresh_remotes())
+    assert calls[1][0][10:] == [f"{SID}:1000"] and goals(reader) == {SID: SAID}
+    grown = 1000 + 2 * TAIL_BYTES + 1                                # a byte more than a tail since: a gap no tail read
+    replies[CLIO] = {SID: part(user(), size=grown)}
+    run(reader.refresh_remotes())
+    assert calls[2][0][10:] == [f"{SID}:{1000 + TAIL_BYTES}"] and goals(reader) == {SID: SAID}   # not known yet
+    # So the next round names no size, and the far side looks further back as at a first read
+    replies[CLIO] = {SID: {**part(user(), size=grown), "goal": [json.dumps(focus(None, "unfocused")), ""]}}
+    run(reader.refresh_remotes())
+    assert calls[3][0][10:] == [SID] and goals(reader) == {}
+    run(reader.refresh_remotes())
+    assert calls[4][0][10:] == [f"{SID}:{grown}"]                    # read as a first once: its size is named again
+    replies[CLIO] = {SID: part(user(), size=grown - 1)}              # shorter than it was: as a first, at the next
+    run(reader.refresh_remotes())
+    run(reader.refresh_remotes())
+    assert calls[6][0][10:] == [SID]
+    run(reader.refresh_remotes())
+    replies[CLIO] = {SID: part(user(), size=grown, name="g.jsonl")}  # another file: as a first, at the next
+    run(reader.refresh_remotes())
+    run(reader.refresh_remotes())
+    assert calls[8][0][10:] == [f"{SID}:{grown - 1}"] and calls[9][0][10:] == [SID]
+
+
+def test_a_claude_sessions_transcript_that_grew_by_more_than_a_tail_is_named_by_its_size_as_before(tmp_path):
+    from tests import test_claudenative as far
+    replies = {CLIO: {SID: far.part(far.prompt(), size=1000)}}
+    ctx, reader, calls = far.remote_reader(tmp_path, replies, [far.claude(far.FAR, host="clio")])
+    run(reader.refresh_remotes())
+    replies[CLIO] = {SID: far.part(far.prompt(), size=1000 + 3 * TAIL_BYTES)}
+    run(reader.refresh_remotes())
+    run(reader.refresh_remotes())
+    assert [word.split(":")[1] for call in calls for word in call[0][10:]] == ["", "1000", str(1000 + 3 * TAIL_BYTES)]
 
 
 def test_a_first_read_counts_its_lines_from_further_back_against_the_commands_output_room(tmp_path, monkeypatch):

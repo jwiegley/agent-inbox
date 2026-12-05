@@ -25,7 +25,8 @@ word is ever a state.
   Nothing of that text but its head is read.
 - **a focus entry**, `custom` `pi-goal-focus`: with no goal, the session has none now, unless the reason is
   `completed`, which follows the completing tool's own result and leaves `complete`; with another goal than the
-  one last spoken of, nothing is known of the new one until it is spoken of.
+  one last spoken of, that goal is as the entries of this read last said it, a goal that was blocked, unfocused
+  and chosen again among them, and nothing is known of one that they never spoke of until it is.
 
 A line of the record that cannot be read, and that names one of these as its own member (`may_tell`), may be
 the goal's newest word, so after one nothing is known until the next. One that names none is none of them.
@@ -147,6 +148,7 @@ class Tracker:
         self._goal: Goal | None = None
         self._said = False  # whether anything of a goal was said before, so that a change is a beginning
         self._focus: str | None = None  # the goal last focused on with nothing known of its state (`Told.focus`)
+        self._seen: dict[str, Goal] = {}  # by goal: what was last said of it, for a goal that is focused on again
 
     def goal(self) -> Goal | None:
         return self._goal
@@ -160,6 +162,7 @@ class Tracker:
         a word of the goal's (`may_tell`)."""
         if not isinstance(entry, dict):
             self._goal, self._said, self._focus = None, True, None  # it may have been the goal's newest word
+            self._seen.clear()  # and of whichever goal
             return
         kind = entry.get("type")
         if kind == "message":
@@ -199,6 +202,7 @@ class Tracker:
         if not (isinstance(goal_id, str) and GOAL_ID.fullmatch(goal_id) and isinstance(state, str)
                 and STATE.fullmatch(state)):
             self._goal, self._said, self._focus = None, True, None  # a word of a goal that cannot be read as one
+            self._seen.clear()
             return
         kept = self._goal
         if kept is None or (kept.goal_id, kept.state) != (goal_id, state):
@@ -206,11 +210,13 @@ class Tracker:
         elif kept.since is None and its_own:
             self._goal = Goal(state, at, goal_id)
         self._said = True
+        self._seen[goal_id] = self._goal
 
     def _focused(self, data: object, at: float | None) -> None:
         """A focus entry: which goal the session attends to now, and why."""
         if not isinstance(data, dict):
             self._goal, self._said, self._focus = None, True, None
+            self._seen.clear()
             return
         goal_id = data.get("focusedGoalId")
         if goal_id is None:
@@ -220,7 +226,9 @@ class Tracker:
             elif self._goal is None or self._goal.state != "complete":  # the completing result is not in the tail
                 self._goal = Goal("complete", at if self._said else None)
         elif self._goal is None or self._goal.goal_id != goal_id:
-            # Another goal than the one spoken of, or none spoken of: nothing is known of it until it is
-            self._goal = None
-            self._focus = goal_id if isinstance(goal_id, str) and GOAL_ID.fullmatch(goal_id) else None
+            # Another goal than the one spoken of, or none spoken of: it is as these entries last said it, a goal
+            # blocked, unfocused and chosen again among them, and nothing is known of one that they never spoke of
+            named = isinstance(goal_id, str) and GOAL_ID.fullmatch(goal_id) is not None
+            self._goal = self._seen.get(goal_id) if named else None
+            self._focus = goal_id if named else None
         self._said = True

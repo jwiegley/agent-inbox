@@ -1310,6 +1310,9 @@ class PiNative:
         self._warden_soon: dict[str, asyncio.Task] = {}
         # By Pi session id: the state of its goal as its record last said it (`readers.goalstate`; C3.7)
         self._goals: dict[str, goalstate.Goal] = {}
+        # By Pi session id: which file that state was read of, on hera its device and inode and on another host
+        # its name, so that what stood ends when another file becomes the session's record
+        self._goal_file: dict[str, object] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -1321,9 +1324,16 @@ class PiNative:
         says that it has none, or of which nothing was witnessed since this process began."""
         return dict(self._goals)
 
-    def _note_goal(self, session_id: str, reading: Reading) -> None:
+    def _note_goal(self, session_id: str, reading: Reading, file: object | None) -> None:
         """Keep what stands of the goal of the session `session_id` after `reading`, a read of its record
-        (`readers.goalstate.kept`): what stood where its lines told nothing, and nothing where they say none."""
+        (`readers.goalstate.kept`): what stood where its lines told nothing, and nothing where they say none.
+        `file` names the file that was read, None where none was. What stood was another file's word where that
+        is not the file read before, Pi's `/new` or a resume of another session, and ends there: a new record
+        says nothing of a goal by itself."""
+        if file is not None:
+            if self._goal_file.get(session_id, file) != file:
+                self._goals.pop(session_id, None)
+            self._goal_file[session_id] = file
         stands = goalstate.kept(self._goals.get(session_id), reading.told)
         if stands is None:
             self._goals.pop(session_id, None)
@@ -1418,7 +1428,7 @@ class PiNative:
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
-                     self._goals):
+                     self._goals, self._goal_file):
             for gone in kept.keys() - named:
                 del kept[gone]
         if self._held is not None:
@@ -1457,16 +1467,19 @@ class PiNative:
                     if session.id in self._scripted:  # the file as it was: the screen is looked at again
                         self._readings[session.id] = await self._screened(session, before)
                     continue
-                # A Pi record that no read has given a reading of yet, this file's: its goal from further back too
+                # A Pi record that no read has given a reading of yet, this file's, or that is more than a tail
+                # longer than it was read, or shorter, so that words of it lie where no tail read them: its goal
+                # from further back too
+                last = self._local.get(session.id, ())
                 first = session.tool != "claude" and identity is not None and (
-                    before is None or before.state == "unknown"
-                    or self._local.get(session.id, ())[:2] != identity[:2])
+                    before is None or before.state == "unknown" or last[:2] != identity[:2]
+                    or not 0 <= identity[2] - last[2] <= TAIL_BYTES)
                 reading, identity = await asyncio.to_thread(*read, **({"earlier": True} if first else {}))
                 identity = None if identity is None else identity + listed_as
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
-            self._note_goal(session.id, reading)
+            self._note_goal(session.id, reading, None if identity is None else identity[:2])
             self._readings[session.id], self._at[session.id] = await self._screened(session, reading), at
             if identity is None:
                 self._local.pop(session.id, None)
@@ -1717,10 +1730,15 @@ class PiNative:
         self._note_round(host, at, failure)
         listed = {session.id: session for session in sessions}
         for session_id, (name, size, reading) in found.items():
-            self._note_goal(session_id, reading)
+            self._note_goal(session_id, reading, name)
             shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
             self._readings[session_id], self._at[session_id] = shown, at
-            if name is None or size is None or reading.state == "unknown":
+            # A Pi record that is another file than was read, or more than a tail longer, or shorter: words of
+            # it lie where no tail read them, so no size is kept of it and the next round reads it as a first,
+            # with the far side's look further back (REMOTE_SCRIPT)
+            last = self._far.get(session_id) if session_id in wanted else None
+            apart = last is not None and (name != last[0] or not 0 <= size - last[1] <= TAIL_BYTES)
+            if name is None or size is None or reading.state == "unknown" or apart:
                 self._far.pop(session_id, None)
             else:
                 self._far[session_id] = (name, size, reading)

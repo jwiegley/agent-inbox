@@ -49,8 +49,26 @@ def test_a_focus_on_a_goal_whose_state_the_lines_do_not_say_names_that_goal():
     none["message"]["details"]["goal"] = None
     for after in (focus(None, "unfocused"), None, result(status="Blocked"), focus(None, "completed"), none):
         assert told(focus(GOAL, "selected"), after).focus is None, after
-    for odd in (7, "a b", "", "x" * 129):                                         # no id of a goal's form: none named
+    for odd in (7, "a b", "", "x" * 129, ["x"], {"a": 1}):                        # no id of a goal's form: none named
         assert told(focus(odd, "selected")) == Told(None), odd
+
+
+def test_a_goal_focused_on_again_within_one_read_is_in_the_state_last_said_of_it():
+    # Blocked, /goal-unfocus, and the same goal chosen again: the record's last word of it was the block
+    again = told(result(), focus(None, "unfocused"), focus(GOAL, "selected"))
+    assert (again.goal.state, again.goal.goal_id, again.focus) == ("blocked", GOAL, None)
+    assert again.goal.since == told(result()).goal.since
+    between = told(result(), focus(OTHER, "selected"), result(id=OTHER, status="paused"), focus(GOAL, "selected"))
+    assert (between.goal.state, between.goal.goal_id) == ("blocked", GOAL)   # whatever another goal did meanwhile
+    back = told(result(), result(id=OTHER, status="paused"), focus(GOAL, "selected"), focus(OTHER, "selected"))
+    assert (back.goal.state, back.goal.goal_id) == ("paused", OTHER)
+    newer = told(result(), result(status="paused"), focus(None, "unfocused"), focus(GOAL, "selected"))
+    assert newer.goal.state == "paused"                               # the last word of it, not the first
+    # After a line that could not be read, or a word that is none, nothing said before it is known of any goal
+    assert told(result(), None, focus(GOAL, "selected")) == Told(None, GOAL)
+    assert told(result(), result(status="Blocked"), focus(GOAL, "selected")) == Told(None, GOAL)
+    assert told(result(), {**focus(GOAL, "selected"), "data": "x"}, focus(GOAL, "selected")) == Told(None, GOAL)
+    assert told(result(), focus(None, "unfocused"), focus(OTHER, "selected")) == Told(None, OTHER)   # one never spoken of
 
 
 # What stands after a read.
