@@ -225,6 +225,28 @@ describe("the stream's screen", () => {
       .toEqual(["clio unreachable since 13:02 \u00B7 1 item", null, [["was", taken + " No longer waiting"], ["item", both.rows[1]!.type === "item" ? both.rows[1]!.itemId : ""]]]);
   });
 
+  // A row of what was says what is true of its item (the lead's word of 2026-12-04). hera's own switch marks every open question as one that is
+  // answered at its terminal alone; such an item is no row of the Inbox (J123), but it is in the stream still and waits: its row of what was says
+  // where it is answered, in the page's words for such an item, and `No longer waiting` only once hera has taken the item out of the stream.
+  it("aRowOfWhatWasWhoseItemWaitsStillAtItsTerminalSaysSoAndNotThatItWaitsNoLonger", () => {
+    const poll = item("c17-poll"), notice = item("notice-stall");
+    const { model, list } = listOf([poll, notice]);
+    const off: Item = { ...poll, marks: { ...poll.marks, needs_pane: "Answers are switched off on hera. Answer at the terminal: ares-pipeline on hera" } };
+    let stored: Item = off;
+    const p = { ...PLAIN, list, stored: (id: string): Item | null => (id === POLL ? stored : null) };
+    const first = streamScreen({ ...p, view: model.view.get() }), drawn = first.sections[0]?.rows[0];
+    model.update([off, notice], counts, null, NO_MARKS);
+    const lineOf = (): unknown => {
+      const was = streamScreen({ ...p, view: model.view.get() }).sections[0]?.rows[0];
+      return was?.type === "was" && drawn?.type === "item" ? [was.itemId, was.stale, was.line, was.row === drawn.row, was.actions === drawn.actions] : null;
+    };
+    expect(lineOf()).toEqual([POLL, "gone", "Answer at the terminal", true, true]);
+    // Answered there, hera takes it out of the stream: the same row says so.
+    stored = { ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered at the terminal: 2", at: formatWireTime(T0) } };
+    model.update([notice], counts, null, NO_MARKS);
+    expect(lineOf()).toEqual([POLL, "gone", "No longer waiting", true, true]);
+  });
+
   // John's word of 2026-12-03 (what he sees does not change under him): a row whose item hera took stands on as a row of what was,
   // drawn as it was with a line that says so, and is no item's, while a row he can still press stands after it. The rows of what
   // was at the list's end, and all of them once every row is one, leave by themselves (98875a4d: nothing would come up under his

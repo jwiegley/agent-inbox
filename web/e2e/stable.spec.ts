@@ -350,6 +350,9 @@ test("aQuestionAnsweredAtTheTerminalIsGoneAtOnce", async ({ fresh }) => {
 // answered one that is a row no more stands as a row of what was in its
 // place, or has left with his pointer off the list; and every row above
 // that is one still, and the list's own controls, stand where they stood.
+// And a row of what was under the switch reads `Answer at the terminal`,
+// its question waiting still: in this file's order there is one, above his
+// pointer or under it; alone, in chromium-desktop, it has left.
 // Until 2026-12-04 the case held that no row above moved, which was true
 // only of the list that the cases before it in this file leave: dev-menu
 // asked anew a minute after the fleet's start, so newer than
@@ -378,7 +381,7 @@ test("anAnswerHeraCouldNotDeliverLeavesNoRowAndLandsByHerasOwnTry", async ({ fre
   expect(inbox(["disable"]).status, "agent-inbox disable, inside the answer's hold").toBe(0);
   // The rows above the answered one that are rows still, each where it stood, with the list's own controls; and each that is a row no more, hera's
   // switch having made its question one for its terminal, a row of what was where it stood, or gone with his pointer off the list.
-  const held = async (when: string): Promise<Record<string, Box>> => {
+  const held = async (when: string, switched: boolean): Promise<Record<string, Box>> => {
     const now = await boxes(page), was = await page.evaluate(wasBoxesInPage);
     // Under his pointer: what stood there. A row there whose question is now one for its terminal is that row still, as it was drawn, a row of what
     // was in the same box.
@@ -395,6 +398,9 @@ test("anAnswerHeraCouldNotDeliverLeavesNoRowAndLandsByHerasOwnTry", async ({ fre
     }
     const kept = standing(stays, now);
     expect(moved(kept, now), "the rows above it that are rows still, and the list's controls, " + when).toEqual([]);
+    // Under the switch a row of what was is of a question that waits still, at its terminal: it says so, and never that it waits no longer.
+    if (switched) expect(await page.locator('[data-testid="row"][data-was] [data-testid="row-stale"]').allTextContents(), "what each row of what was says " + when)
+      .toEqual(Object.keys(was).map(() => L.answerInThePaneHeading));
     return kept;
   };
   let kept = stays;
@@ -405,7 +411,7 @@ test("anAnswerHeraCouldNotDeliverLeavesNoRowAndLandsByHerasOwnTry", async ({ fre
       { message: "the strip reads the receipt of an answer hera keeps", timeout: KEPT_WAIT_MS }).toBe(true);
     expect(paneText("dev-menu"), "nothing was typed while answers were paused").not.toContain(STRICT_TAKEN);
     await gone(page, id, ACT_WAIT_MS);
-    kept = await held("while hera tries again");
+    kept = await held("while hera tries again", true);
   } finally {
     expect(inbox(["enable"]).status, "agent-inbox enable").toBe(0);
   }

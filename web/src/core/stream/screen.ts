@@ -13,7 +13,7 @@
 // and the stream's screen makes a row's answer on that item and on no other
 // (7.6 item 4), whatever the session holds by the press.
 import type { Layout } from "../app/layout";
-import { changedInThePane, hm, hms, inbox, newRows, notSentReview, rowChanged, rowGone, rowState, streamClear, unreachableSince } from "../lines";
+import { answerInThePaneHeading, changedInThePane, hm, hms, inbox, newRows, notSentReview, rowChanged, rowGone, rowState, streamClear, unreachableSince } from "../lines";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -224,7 +224,14 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
   });
   const itemRow = (slot: ItemSlot): ItemRow => ({ type: "item", key: slot.key, itemId: slot.id, row: slot.row, state: rowState(slot.row.dimmed, slot.row.unopened),
     positron: slot.item.positron, item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held });
-  const wasRow = (slot: ItemSlot, stale: Stale): WasRow => ({ type: "was", key: slot.key, itemId: slot.id, stale, line: stale === "gone" ? rowGone : stale === "changed" ? rowChanged : changedInThePane,
+  // What became of a row of what was whose item hera took (`gone`), as the store has the item now. An item that is in the stream still, and that hera
+  // marks as answered at its terminal alone (C1.2's `marks.needs_pane`; her own switch sets it on every question), is no row of the Inbox (J123) and
+  // has not stopped waiting: its row says where it is answered, in the page's words for such an item, and never `No longer waiting`.
+  const tookIt = (id: string): string => {
+    const now = p.stored?.(id) ?? null;
+    return now !== null && now.stream !== null && now.marks.needs_pane !== null ? answerInThePaneHeading : rowGone;
+  };
+  const wasRow = (slot: ItemSlot, stale: Stale): WasRow => ({ type: "was", key: slot.key, itemId: slot.id, stale, line: stale === "gone" ? tookIt(slot.id) : stale === "changed" ? rowChanged : changedInThePane,
     row: slot.row, item: slot.item, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held });
   const screenRow = (slot: Slot): ScreenRow => {
     switch (slot.type) {

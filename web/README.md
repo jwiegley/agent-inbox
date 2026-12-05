@@ -6278,7 +6278,11 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   last drawn, part for part in the same boxes, every control disabled
   where it stood with the words it had, and one line laid over the place
   its age stands in, which takes no room: `No longer waiting`, or
-  `Changed: see the end`. The item's new form is at the list's end, under
+  `Changed: see the end`; and `Answer at the terminal` where hera took
+  the item from the Inbox and not from the stream, as her own switch does
+  with every question, each then one for its terminal alone (J123): it
+  waits still, and the row does not say otherwise (`tookIt` of
+  `src/core/stream/screen.ts`; the lead's word of 2026-12-04). The item's new form is at the list's end, under
   `NEW`, as an arrival is. A row whose question hera reads again (the
   item's mark) is drawn as it was meanwhile, with hera's line in that
   place, and is the row it was once hera has read, where it then asks the

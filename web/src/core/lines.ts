@@ -1403,7 +1403,9 @@ export const listMoved = "The list moved. Press again.";
 
 // What became of the item of a row that stands as it was (stream/stable.ts; John's word of 2026-12-03: what he sees
 // does not change under him): hera took it, answered elsewhere, superseded or withdrawn; or it asks otherwise now,
-// and its new row is at the list's end. Each is short enough for the place a row's age stands in.
+// and its new row is at the list's end. Each is short enough for the place a row's age stands in. A row whose item
+// is in the stream still and is answered at its terminal alone, as every question is under hera's switch, has not
+// stopped waiting, and reads `answerInThePaneHeading` there (stream/screen.ts).
 export const rowGone = "No longer waiting";
 export const rowChanged = "Changed: see the end";
 
