@@ -405,9 +405,13 @@ describe("FleetWireContractTests.swift", () => {
       expect(read, goal).toHaveLength(6);
       return read[0]!;
     };
-    // Today's gateway: no key at all.
+    // C3.7's example serves null for each; and a gateway older than the field sends no key at all.
     expect(fleetFull().sessions.map((one) => one.goal)).toEqual([null, null, null, null, null, null]);
     expect(withGoal("null").goal).toBeNull();
+    const older = decodeFleetSnapshot(fleetBody("fleet-full", (raw) => {
+      for (const one of raw["sessions"] as JsonObject[]) delete one["goal"];
+    })).sessions;
+    expect(older.map((one) => [one.id === "" ? null : "kept", one.goal])).toEqual(Array.from({ length: 6 }, () => ["kept", null]));
     // The state as sent, a word this build does not know among them; and the record's own time, null where none is sent or it is no time.
     expect(withGoal('{"state":"blocked","since":"2026-12-04T19:27:00.000Z"}').goal).toEqual({ state: "blocked", since: "2026-12-04T19:27:00.000Z" });
     expect(withGoal('{"state":"budget_limited","since":null}').goal).toEqual({ state: "budget_limited", since: null });
