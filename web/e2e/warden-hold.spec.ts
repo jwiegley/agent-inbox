@@ -59,13 +59,13 @@
 // closes its hold at the terminal first where it stands: a session ended
 // over an open hold leaves its item for hera to let go in her own time, a
 // row that the cases after it would meet.
-import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, pairIn, test } from "./fixtures";
-import { openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import { openHistory, takeSettingsReports, toTheStream } from "./support/appPage";
 import { paneKeys } from "./support/fleet";
-import { uniqueName } from "./support/gateway";
-import { itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, RECORDED_WAIT_MS, waitedOut, watch } from "./support/page";
+import { itemWrites, LIST_SETTLE_MS, member, open, option, waitedOut, watch } from "./support/page";
 import { endWardenHold, WARDEN, wardenHold, wardenReplies, wardenWaits } from "./support/warden";
+import { atTheStream, commandWhole, HOLD_WAIT_MS, inReach, leftOff, press, RECEIPT_WAIT_MS, recorded, tickAutoApprove, wardenRow, wardenRows } from "./support/wardenPage";
 import type { HeldCall } from "./support/warden";
 
 // The item's question, for one held call and for two (the gateway's shape/wardenhold.py, ASK and ASK_SEVERAL).
@@ -97,51 +97,19 @@ const NOTICE = "Your answer (text) to dev-warden was not delivered: answer at th
 const SLASH = "/compact first", OWN = "Yes, but only inside the scratch directory.";
 // What John types at the terminal to refuse.
 const TYPED = "no, leave it";
-// How long hera is given to read a hold off the session's record, and to let go of a row.
-const HOLD_WAIT_MS = 60_000;
-// How long she is given to send the message and to see it in the record, after the device's hold of 5 s, and to say what came of it.
-const RECEIPT_WAIT_MS = 5_000 + 30_000 + RECORDED_WAIT_MS;
 // How long a row that must not come is looked for, and how long a hold stands under Auto-approve before it is taken for left alone.
 const NO_ROW_MS = 8_000, STAYS_MS = 20_000;
 // A test of the session: the pairing, the hold read, the answer, and Read; the test of the commands makes four holds.
 const TEST_MS = 300_000, COMMANDS_TEST_MS = 420_000;
 
-// The rows of the list that are dev-warden's items, of any kind.
-function wardenRows(page: Page): Locator {
-  return page.locator('[data-testid="row"][data-item]').filter({ has: page.getByTestId("row-title").and(page.getByText(WARDEN, { exact: true })) });
+// The hold's row, once hera has read it: the session's one row, protected, whose line is `line`, with Approve and Decline (`wardenRow`).
+function heldRow(page: Page, line: string): Promise<Locator> {
+  return wardenRow(page, line, [APPROVE, DECLINE]);
 }
 
-// A device of the test's own, paired in `fresh`, at the stream, live, whose list holds no row of dev-warden's.
-async function atTheStream(fresh: BrowserContext): Promise<Page> {
-  const { page } = await pairIn(fresh, uniqueName("warden"));
-  await openStream(page);
-  await expect(wardenRows(page), "no hold of dev-warden's stands from before").toHaveCount(0, { timeout: HOLD_WAIT_MS });
-  return page;
-}
-
-// The hold's row, once hera has read it: the one row of the session's, a protected poll's under its `!`, whose line is `line`; its buttons
-// Approve and Decline, each an answer of its key in the danger's outline, inside the row; and the page no wider than its window.
-async function heldRow(page: Page, line: string): Promise<Locator> {
-  const row = wardenRows(page);
-  await expect(row, "hera reads the hold, and its item is one row: no chat row and no page beside it").toHaveCount(1, { timeout: HOLD_WAIT_MS });
-  await expect(row).toHaveAttribute("data-kind", "poll");
-  await expect(row.getByTestId("row-bang")).toHaveCount(1);
-  await expect(row.getByTestId("row-open")).toHaveAccessibleName(/^Poll, blocking, protected, dev-warden, /);
-  expect(await row.getByTestId("row-line").textContent(), "the row's line").toBe(line);
-  const buttons = row.getByTestId("row-options").getByRole("button");
-  await expect(buttons).toHaveText([APPROVE, DECLINE]);
-  expect(await buttons.evaluateAll((all) => all.map((one) => [one.className, one.getAttribute("data-action")])), "the row's answers, each of the danger's outline")
-    .toEqual([["btn btn--danger", "answer:1"], ["btn btn--danger", "answer:2"]]);
-  const fits = await row.evaluate((own) => {
-    const box = own.getBoundingClientRect();
-    const inside = [...own.querySelectorAll('[data-testid="row-options"] button')].every((button) => {
-      const at = button.getBoundingClientRect();
-      return at.width > 0 && at.left >= box.left && at.right <= box.right + 0.5;
-    });
-    return [inside, document.documentElement.scrollWidth <= document.documentElement.clientWidth];
-  });
-  expect(fits, "the answers inside their row, and no scroll sideways").toEqual([true, true]);
-  return row;
+// Each answer of the hold's screen, and its Reply.
+function controls(page: Page): Locator[] {
+  return [option(page, "1"), option(page, "2"), page.getByTestId("escape-reply")];
 }
 
 // The hold's screen, opened from its row: `ask` as its question, under the protected mark; its two answers in the danger's outline, none
@@ -166,44 +134,6 @@ async function heldScreen(page: Page, row: Locator, ask: string, sends: readonly
     .evaluateAll((all) => all.map((one) => one.getAttribute("data-testid")).filter((name) => name !== "item-prev" && name !== "item-next")),
   "the controls of the item's screen that cannot be pressed").toEqual([]);
   return id;
-}
-
-// A press: a finger's tap in the phone projects, a mouse's click in the others; with `force`, on a control that takes none.
-async function press(control: Locator, phone: boolean, force: boolean = false): Promise<void> {
-  if (phone) await control.tap({ force });
-  else await control.click({ force });
-}
-
-// hera's receipt of an answer that went: `\u2713 Recorded`, in the tone of a success.
-async function recorded(page: Page): Promise<void> {
-  await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECEIPT_WAIT_MS });
-  await expect(page.getByTestId("strip")).toHaveAttribute("data-tone", "success");
-}
-
-// The page no wider than its window; and each answer and the Reply, brought into the window, stands whole inside it, with nothing over its middle.
-async function inReach(page: Page): Promise<void> {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), "the page scrolls nowhere sideways").toBe(true);
-  for (const control of [option(page, "1"), option(page, "2"), page.getByTestId("escape-reply")]) {
-    await control.scrollIntoViewIfNeeded();
-    const stands = await control.evaluate((own) => {
-      const box = own.getBoundingClientRect(), over = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      return [box.left >= 0 && box.right <= window.innerWidth, box.top >= 0 && box.bottom <= window.innerHeight, over !== null && own.contains(over)];
-    });
-    expect(stands, "a control of the screen inside the window's width, inside its height, and under no other part").toEqual([true, true, true]);
-  }
-}
-
-// The command's block holds `command` to the character, wrapped inside itself: no wider than its own box, which stands inside the window, on at least `lines` lines.
-async function commandWhole(page: Page, command: string, lines: number): Promise<void> {
-  const block = page.getByTestId("panel-command");
-  expect(await block.textContent(), "the command, whole").toBe(command);
-  const drawn = await block.evaluate((own) => {
-    const box = own.getBoundingClientRect(), range = document.createRange();
-    range.selectNodeContents(own);
-    return { wraps: own.scrollWidth <= own.clientWidth, inside: box.left >= 0 && box.right <= window.innerWidth, lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size };
-  });
-  expect([drawn.wraps, drawn.inside], "the block as wide as its words wrapped, inside the window").toEqual([true, true]);
-  expect(drawn.lines, "the lines that the command is drawn on").toBeGreaterThanOrEqual(lines);
 }
 
 // The session ended, whatever became of the test. Where its hold stands still, it is refused at the terminal first, as John would there, and its
@@ -359,20 +289,20 @@ test("aLongCommandAThreeLineOneAndACutOneAreWholeInTheirBlockWithTheAnswersInRea
     await heldScreen(page, await heldRow(page, LONG), ASK, [YES, NO]);
     await commandWhole(page, LONG, 2);
     await expect(page.getByTestId("panel-clipped")).toHaveCount(0);
-    await inReach(page);
+    await inReach(page, controls(page));
     await ended(page);
     // Three lines, each kept.
     wardenHold([{ command: THREE, reasons: "destructive: rm -rf; destructive: force push" }], "This clears the cache and overwrites the branch. Shall I?");
     await heldScreen(page, await heldRow(page, THREE), ASK, [YES, NO]);
     await commandWhole(page, THREE, 3);
-    await inReach(page);
+    await inReach(page, controls(page));
     await ended(page);
     // Past pi-warden's limit: its first 500 characters and the mark of the cut, and the page says that it was cut.
     wardenHold([{ command: PAST, reasons: "destructive: rm -f" }], "Shall I?");
     await heldScreen(page, await heldRow(page, LONG + "\u2026"), ASK, [YES, NO]);
     await commandWhole(page, LONG + "\u2026", 2);
     await expect(page.getByTestId("panel-clipped")).toHaveText(CLIPPED);
-    await inReach(page);
+    await inReach(page, controls(page));
     await ended(page);
     // Two calls, one of them long: each command in the context, whole, in a block that stands inside the window.
     wardenHold([{ command: LONG, reasons: "destructive: rm -f" }, { command: PUSH, reasons: "destructive: force push" }], "Shall I run both?");
@@ -380,7 +310,7 @@ test("aLongCommandAThreeLineOneAndACutOneAreWholeInTheirBlockWithTheAnswersInRea
     const blocks = page.getByTestId("item-context").locator("pre");
     expect(await blocks.evaluateAll((all) => all.map((one) => one.textContent)), "the commands of the two calls").toEqual([LONG, PUSH]);
     expect(await blocks.evaluateAll((all) => all.every((one) => { const box = one.getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth; })), "each command's block inside the window").toBe(true);
-    await inReach(page);
+    await inReach(page, controls(page));
   } finally {
     await ended(page);
   }
@@ -406,7 +336,7 @@ test("twoHeldCallsAreOneRowWhoseContextListsBothUnderTheAnswersAndApproveSendsTh
       return top("escape-reply") < top("item-context");
     });
     expect(order, "the context under the answers and the Reply").toBe(true);
-    await inReach(page);
+    await inReach(page, controls(page));
     await press(option(page, "1"), phone);
     await expect(page.getByTestId("strip-line")).toHaveText("Answered " + APPROVE + " \u00B7 " + WARDEN);
     await recorded(page);
@@ -415,29 +345,6 @@ test("twoHeldCallsAreOneRowWhoseContextListsBothUnderTheAnswersAndApproveSendsTh
     await ended(page);
   }
 });
-
-// hera's Auto-approve in Settings: its box.
-const box = (page: Page): Locator => page.getByTestId("auto-approve-toggle");
-
-// The setting ticked in Settings, as hera then has it; and the stream again.
-async function tickAutoApprove(page: Page): Promise<void> {
-  await openSettings(page);
-  await live(page);
-  await expect(box(page)).toBeEnabled();
-  await expect(box(page), "the run's gateway has Auto-approve off between tests").not.toBeChecked();
-  await box(page).click();
-  await expect(box(page)).toBeChecked();
-  await expect(box(page)).toBeEnabled();
-  await toTheStream(page);
-}
-
-// The setting put back off, where it reads on, so that the next test finds it as this one did.
-async function leftOff(page: Page): Promise<void> {
-  await openSettings(page);
-  if (await box(page).count() === 0 || !(await box(page).isChecked()) || !(await box(page).isEnabled())) return;
-  await box(page).click();
-  await expect(box(page)).not.toBeChecked();
-}
 
 test("withAutoApproveOnAHoldIsARowAsBeforeAndIsNeverApproved", async ({ fresh, guard, browserName }) => {
   test.setTimeout(TEST_MS);

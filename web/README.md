@@ -2450,6 +2450,34 @@ not as it was listed`.
 | `twoHeldCallsAreOneRowWhoseContextListsBothUnderTheAnswersAndApproveSendsTheOneMessage` | two calls held in one turn: one row whose line is `pi-warden held 2 calls`, no command's block, the answers saying the messages for both; the context under the answers and the Reply: `1. bash`, its command, its reasons, `2. bash`, its command, its reasons, `The agent asks:` and the agent's words; Approve is `\u2713 Recorded` and the record gains the one message for both |
 | `withAutoApproveOnAHoldIsARowAsBeforeAndIsNeverApproved` | hera's Auto-approve ticked in Settings: the hold is a row with its two answers, stands twenty seconds, and nothing is typed into the session; the setting is left off |
 
+**pi-warden's approval dialog, in the browser** (`e2e/warden-dialog.spec.ts`;
+the same word of John's). In its confirm mode, the Positron hosts',
+pi-warden stops a risky call in a dialog of two rows in the session's pane.
+The gateway makes an item of the pending call and the dialog where the
+record and the screen agree, and answers it in the pane by an arrow at the
+most and Enter (agent-inbox 04a6a619); the page draws it with what it had,
+but for one entry: a Yes whose dialog hera saw close before the call's
+result was recorded ends `sent` under `dialog_closed`, which the page takes
+for final as it takes a limit menu's `menu_closed` (`isSentForGood` of
+`src/core/item/answerFlow.ts`). The session is `dev-warden`: the gateway's
+own fixture for the plain dialog and for two calls (`wardenDialog` and
+`endWardenDialog` of `e2e/support/fleet.ts`; `dev-fleet warden`), and for a
+long and a wide command the suite's stand-in under the same name
+(`capturedDialog` of `e2e/support/warden.ts`), which draws the screen of
+the gateway's own captures of a real dialog line for line and takes its
+keys (`e2e/support/wardenDialogPane.mjs`). What the two specs share is
+`e2e/support/wardenPage.ts`. Run in `chromium-desktop`, `webkit-phone` and
+Firefox; nothing of it is a project's own.
+
+| Test | Holds |
+|---|---|
+| `aDialogIsOneProtectedRowAndAScreenWithItsCommandAndItsReasonsAndYesIsRecorded` | the dialog is the session's one row, a poll under the protected `!`, its line the command, its buttons `Yes` and `No` in the danger's outline, inside the row, the page no wider than its window; its screen: `warden: allow this bash call?` as the question, the command whole in the command's block, the two answers, neither recommended, no Reply, Chat, More, More options or confirm step, the context `Why: destructive: git clean (removes untracked files)` under them, and no control of the item's own disabled; one press of Yes goes under its hold, `Answered Yes \u00B7 dev-warden` with Undo, the receipt is `\u2713 Recorded` in the success tone, the pane shows no dialog and the session's closing words, the record holds the tool's own result, one answer was written, the row is gone and no row of the session's comes in eight seconds, and Read says `Answered: Yes \u00B7 N s` |
+| `noOnTheRowsOwnButtonGoesInOnePressAndIsRecordedAndTheRowLeavesAtOnce` | No pressed on the row, a tap in the phone projects: `Answered No \u00B7 dev-warden`, the row leaves at once, `\u2713 Recorded`, the pane shows no dialog, the record holds pi-warden's own words of a declined call, and no row of the session's comes after |
+| `twoHeldCallsAreTwoDialogsOneRowAtATimeAndTheFirstYesIsSentAndFinalNotRecorded` | two calls of one message: the first dialog is the session's one row; Yes ends `Sent: the dialog closed` in the strip's neutral tone, with no Undo, the record still holding no result and the pane the second call's dialog; that call is then a row of its own, another item, whose No is `\u2713 Recorded`; the record then holds both results, the first run and the second declined |
+| `aDialogAnsweredAtTheTerminalClosesTheOpenItemAndItsRowWithNothingSent` | with the dialog's screen open, Down and Enter in the session's pane: the bar is `resolved` and says `Answered at the terminal`, the two answers stand there disabled and a press on one writes nothing, the record holds the declined call, the row goes, and no answer was written |
+| `aCommandThatTheDialogCutAndAWideOneAreWholeInTheirBlockWithBothAnswersInReach` | two captures in turn, drawn by the stand-in: a command of 13 lines and 925 characters, of which the item has the dialog's first 500 and `\u2026` on its seven lines with `command clipped` under it, and Yes from the page is `\u2713 Recorded`, the record holding the tool's result; and one line of 353 characters, which the pane wraps onto three and the item has as one, whole, wrapped inside its block, and No from the page is `\u2713 Recorded`, the record holding the declined call; for each the page scrolls nowhere sideways and both answers, brought into the window, stand whole inside it under no other part |
+| `withAutoApproveOnADialogIsARowAsBeforeAndIsNeverAnswered` | hera's Auto-approve ticked in Settings: the dialog is a row with its two answers, stands twenty seconds, its dialog in the pane still and no result in the record; the setting is left off |
+
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
 `gateway/README.md`, "Phase 2C's notifier run" and "In the web mode"; the
 design's 5.6, 10.1 and D14). The gateway's sixteen rows were run by hand

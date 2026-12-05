@@ -163,7 +163,89 @@ export function wardenHold(calls: readonly HeldCall[], said: string): string {
   return ids[0] ?? "";
 }
 
-// dev-warden taken away whole, whatever became of its hold: its row and its output out of fleet.json, its pane, its record, its transcript and its live state. Nothing where there is none.
+// The script of the dialog's pane (support/wardenDialogPane.mjs), beside the fleet's files.
+function script(): string {
+  return join(readEnv().fleetDir, "dev-warden-dialog.json");
+}
+
+// The runs of the gateway's captures of pi-warden's approval dialog that `capturedDialog` draws
+// (`gateway/tests/fixtures/warden_confirm.json`): a command of 13 lines and 925 characters, which the dialog
+// cuts at 500; and one line of 353 characters, which the pane wraps.
+export type DialogRun = "long-command" | "wide-command";
+
+// dev-warden stopped in pi-warden's approval dialog as the capture's run `run` has it, for a dialog that the
+// gateway's own fixture (`dev-fleet warden`, which holds one short command) does not draw: the session made,
+// its record the capture's while its dialog stood, at this moment and with a call id of its own, so that the
+// item is a new one each time; its row, a Pi session's at work; and its pane the capture's screen, line for
+// line, with the dialog's own keys (support/wardenDialogPane.mjs). The held command, whole, as the record has
+// it. Thrown while the session is there already.
+export function capturedDialog(run: DialogRun): string {
+  const env = readEnv();
+  if (!env.fleet) throw new Error("the run has no fixture fleet");
+  if (existsSync(directory()) || tmux(["has-session", "-t", "=" + WARDEN_PANE]).status === 0) throw new Error(WARDEN + " is there already: end it first");
+  const read: unknown = JSON.parse(readFileSync(join(env.repoRoot, "gateway", "tests", "fixtures", "warden_confirm.json"), "utf8"));
+  const captured: unknown = isObject(read) && isObject(read["runs"]) ? read["runs"][run] : null;
+  if (!isObject(captured)) throw new Error("the gateway's captures hold no run " + run);
+  const stood: unknown = captured["record_while_the_dialog_stands"], after: unknown = captured["record_after"], steps: unknown = captured["steps"];
+  const first: unknown = Array.isArray(steps) && isObject(steps[0]) ? steps[0]["screen"] : null;
+  if (!Array.isArray(stood) || !stood.every(isObject) || !Array.isArray(after) || !after.every(isObject) || !Array.isArray(first) || !first.every((line) => typeof line === "string"))
+    throw new Error("the capture's run " + run + " is not a record and a screen");
+  // A look's first line is tmux's flags of the pane; the rest is the screen, the pointer on Yes.
+  const screen = first.slice(1) as string[];
+  if (screen.filter((line) => line === " \u2192 Yes").length !== 1 || screen.filter((line) => line === "   No").length !== 1) throw new Error("the capture's screen is not a dialog with its pointer on Yes");
+  const messageOf = (entry: Json): Json => (isObject(entry["message"]) ? entry["message"] : {});
+  const calling = stood[stood.length - 1];
+  const blocks: unknown = calling === undefined ? null : messageOf(calling)["content"];
+  const block: unknown = Array.isArray(blocks) && blocks.length === 1 ? blocks[0] : null;
+  const args: unknown = isObject(block) ? block["arguments"] : null;
+  const command: unknown = isObject(args) ? args["command"] : null;
+  if (!isObject(block) || typeof block["name"] !== "string" || typeof command !== "string") throw new Error("the capture's record does not end in one held call of a command");
+  // pi-warden's own text of a call that the user declined, the capture's.
+  const declined = after.slice(stood.length).map((entry) => messageOf(entry)).find((message) => message["role"] === "toolResult");
+  const refusal: unknown = declined !== undefined && Array.isArray(declined["content"]) && isObject(declined["content"][0]) ? declined["content"][0]["text"] : null;
+  if (typeof refusal !== "string" || !refusal.startsWith("pi-warden: the user declined this ")) throw new Error("the capture's run " + run + " does not end in a declined call");
+  const now = Date.now(), at = new Date(now).toISOString(), id = "tool:" + String(now) + ":" + randomBytes(6).toString("hex").slice(0, 10);
+  const entries = stood.map((entry, place) => {
+    const made: Json = { ...entry, timestamp: at };
+    if (isObject(entry["message"])) made["message"] = { ...entry["message"], timestamp: now, ...(place === stood.length - 1 ? { content: [{ ...block, id }] } : {}) };
+    return made;
+  });
+  for (const made of [join(env.fleetDir, "pi"), join(env.fleetDir, "pi", "agent-deck"), directory()]) {
+    mkdirSync(made, { recursive: true, mode: 0o700 });
+    chmodSync(made, 0o700);
+  }
+  const record = join(directory(), "2026-12-04T00-00-00-000Z_" + randomUUID() + ".jsonl");
+  writeFileSync(record, entries.map((entry) => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
+  const live = join(env.fleetDir, "live", SESSION_ID + ".json");
+  writeFileSync(script(), JSON.stringify({ record, screen, call: { id, name: block["name"] }, declined: refusal, live }), { mode: 0o600 });
+  const began = tmux(["new-session", "-d", "-s", WARDEN_PANE, "-x", "120", "-y", "40", process.execPath, join(env.repoRoot, "web", "e2e", "support", "wardenDialogPane.mjs"), script()]);
+  if (began.status !== 0) throw new Error("tmux could not start " + WARDEN + ": " + began.stderr.trim());
+  const listed = at.replace(/\.\d{3}Z$/, "Z");
+  rewriteFleet((doc) => {
+    const sessions = doc["sessions"] as Json[], outputs = doc["outputs"] as Json;
+    doc["sessions"] = [...sessions.filter((row) => row["id"] !== SESSION_ID), { id: SESSION_ID, title: WARDEN, path: env.fleetDir, group: "dev-fleet", tool: "pi", status: "running",
+      tmux_session: WARDEN_PANE, last_activity_at: listed, viewers: [], profile: "default" }];
+    outputs[SESSION_ID] = { content: "The scripted step is finished.", timestamp: listed };
+  });
+  return command;
+}
+
+// What dev-warden's record holds of its calls' results, in their order: for each, whether pi-warden's own text
+// of a declined call is its result; else the tool ran. None where the session is not there.
+export function wardenResults(): ("ran" | "declined")[] {
+  if (!existsSync(directory())) return [];
+  const file = spawnSync("ls", [directory()], { encoding: "utf8" }).stdout.split("\n").find((name) => name.endsWith(".jsonl"));
+  if (file === undefined) return [];
+  return readFileSync(join(directory(), file), "utf8").split("\n").filter((line) => line !== "").map((line): unknown => JSON.parse(line)).flatMap((entry) => {
+    const message = isObject(entry) && isObject(entry["message"]) ? entry["message"] : null;
+    if (message === null || message["role"] !== "toolResult") return [];
+    const content: unknown = message["content"];
+    const text: unknown = Array.isArray(content) && isObject(content[0]) ? content[0]["text"] : null;
+    return [typeof text === "string" && text.startsWith("pi-warden: the user declined this ") ? "declined" as const : "ran" as const];
+  });
+}
+
+// dev-warden taken away whole, whatever became of its hold or its dialog: its row and its output out of fleet.json, its pane, its record, its transcript, its dialog's script and its live state. Nothing where there is none.
 export function endWardenHold(): void {
   const env = readEnv();
   if (!env.fleet) return;
@@ -174,6 +256,7 @@ export function endWardenHold(): void {
   if (tmux(["has-session", "-t", "=" + WARDEN_PANE]).status === 0) tmux(["kill-session", "-t", "=" + WARDEN_PANE]);
   rmSync(directory(), { recursive: true, force: true });
   rmSync(transcript(), { force: true });
+  rmSync(script(), { force: true });
   rmSync(join(env.fleetDir, "live", SESSION_ID + ".json"), { force: true });
 }
 

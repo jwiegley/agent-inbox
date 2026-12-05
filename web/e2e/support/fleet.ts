@@ -35,7 +35,7 @@ const SESSIONS: Readonly<Record<string, string>> = {
   "dev-goal": "agentdeck_dev-goal_de0e0007",
   // The limit-menu session, which is there only between `limitMenu` and `endLimitMenu`.
   "dev-limit": "agentdeck_dev-limit_de0e0008",
-  // The session that pi-warden stopped, which is the suite's own and there only between `wardenHold` and `endWardenHold` (support/warden.ts).
+  // The session that pi-warden stopped: the fleet's between `wardenDialog` and `endWardenDialog`, and the suite's own stand-in under the same name (support/warden.ts).
   "dev-warden": "agentdeck_dev-warden_de0e0009",
 };
 
@@ -116,6 +116,30 @@ export function limitMenu(): void {
 export function endLimitMenu(): void {
   const done = fleet(["limit-menu", "--end"]);
   if (done.status !== 0) throw new Error("dev-fleet limit-menu --end failed; it printed:\n" + said(done));
+}
+
+// A fresh call of dev-warden's that pi-warden holds in its approval dialog,
+// the gateway's own fixture of it (gateway/README.md, "In development";
+// `dev-fleet warden`): a Pi session whose record ends in the held call, a
+// made-up `git clean -fd`, with no result, and whose pane draws the dialog
+// as a real one was captured; with `two`, two held calls of one message,
+// each in its own dialog, the second a `git clean -fdx`, and nothing
+// written to the record until the last is answered. The development
+// gateway reads the dialog itself, makes its item, and answers it in the
+// pane by an arrow at the most and Enter. The session is no part of the
+// fleet that `up` starts: it is there from this call until
+// `endWardenDialog`. The fleet refuses while a call of the session's still
+// waits, which is thrown. The fixture's other form, a call held with no
+// dialog (`--steer`), is not used: support/warden.ts says why.
+export function wardenDialog(options: { two?: boolean } = {}): void {
+  const done = fleet(["warden", ...(options.two === true ? ["--two"] : [])]);
+  if (done.status !== 0) throw new Error("dev-fleet warden failed; it printed:\n" + said(done));
+}
+
+// dev-warden taken away whole, whatever stands in its pane, with its record; nothing where there is none.
+export function endWardenDialog(): void {
+  const done = fleet(["warden", "--end"]);
+  if (done.status !== 0) throw new Error("dev-fleet warden --end failed; it printed:\n" + said(done));
 }
 
 // The lines of the pane of the session `title`, set to `lines`, and back to
