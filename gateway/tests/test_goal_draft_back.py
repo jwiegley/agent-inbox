@@ -11,10 +11,14 @@ import json
 
 import pytest
 
+from agent_inbox.executors import conductor, native
 from agent_inbox.readers import pinative
+from agent_inbox.readers.wardenheld import SEND_OP
 from agent_inbox.readers.pinative import (DRAFT_LINES, DRAFT_UNREAD, GOAL_BYTES, GOAL_LINES, LINE_MOST, TAIL_BYTES,
                                           UNREAD_AFTER_S, GoalAsked, Reading, judge, read_local, read_record,
                                           remote_readings, remote_record)
+from tests import test_own_way_mid_call as mid_call
+from tests import test_warden_reading as warden
 from tests.helpers import run
 from tests.test_goal_earlier import BLOCKED, event, exactly, filler, record
 from tests.test_goal_reading import CALL, drafted, propose, said
@@ -272,3 +276,68 @@ def test_the_scripts_look_for_a_drafts_entries_has_the_looks_bounds(tmp_path, sh
     got = script(shell, tmp_path, SID)
     assert got.data[SID]["goal"] == [""] and remote_readings(got, {SID: None}, {})[SID][2] == UNREAD
     assert read_local((root,), SID)[0] == UNREAD
+
+
+# Nothing of John's is typed into the dialog that such a call may have open (the review of CC-144: a reading that
+# is `unknown` by its draft carried no call, and the own way's guard, which refuses a send into a call with no
+# result, let a chat message through: its Enter would take the row that the dialog points at, Confirm).
+
+def test_a_reading_that_is_unknown_by_its_draft_carries_its_calls_with_no_result():
+    unread = judge(lines(user(), assistant(propose())), whole=False)
+    assert unread == UNREAD and [(call_id, tool) for call_id, tool, _ in unread.waiting] == [(CALL, "propose_goal_draft")]
+    assert unread.waiting[0][2] == propose()["arguments"] and unread.waiting_at is not None
+    two = judge(lines(assistant(propose(), propose("call_b")), said(CALL, "anything")), whole=False)
+    assert two == UNREAD and [call_id for call_id, _, _ in two.waiting] == ["call_b"]
+    assert unread == Reading("unknown", None, DRAFT_UNREAD)          # no part of what a reading is compared by
+    # A question that is read carries none, as before: its call is its own, and its state says it
+    draft = judge(lines(drafted("tweak"), assistant(propose())), whole=False)
+    assert draft.state == "pending" and draft.waiting == ()
+    # And none where nothing waits: a call with its result, a message of the user's since
+    assert judge(lines(assistant(propose()), said(CALL, "anything")), whole=False).waiting == ()
+    assert judge(lines(assistant(propose()), user("Go on.")), whole=False).waiting == ()
+    held = judge(lines(header(), warden.calls(warden.call("c1")), warden.held("c1"), warden.says()), whole=True)
+    assert held.state == "pending" and held.waiting == ()            # a call that pi-warden held has its result
+    # The answer's own read of another host's record: no lines with an unknown reading, and the calls all the same
+    far = remote_record(answered({SID: part(user(), assistant(propose()), size=TAIL_BYTES + 5000)}), SID)
+    assert far[0] == UNREAD and far[1] == [] and [call_id for call_id, _, _ in far[0].waiting] == [CALL]
+
+
+def test_the_guard_refuses_on_a_call_with_no_result_whatever_the_reading_and_with_no_line_of_the_record():
+    waiting = judge(lines(user(), assistant(propose())), whole=False)
+    assert conductor._mid_call((waiting, [])) and conductor._mid_call((waiting, lines(user())))
+    assert not conductor._mid_call(None) and not conductor._mid_call((pinative.unknown("bad-line"), lines(user())))
+    assert not conductor._mid_call((pinative.NONE, lines(user())))
+
+
+@pytest.mark.parametrize("op", ["message", SEND_OP])
+def test_a_message_is_not_typed_into_a_session_whose_draft_call_waits_and_whose_draft_is_not_found(tmp_path, op):
+    # The call in the tail and no entry of any draft within the look: `unknown`, and a dialog may stand all the same
+    ctx, session = mid_call.session_with(tmp_path, *filler(), mid_call.ASKED, assistant(propose()))
+    assert read_local((tmp_path / "pi",), SID)[0] == UNREAD
+    assert mid_call.given(ctx, session, op) == ("refused", "working") and mid_call.untouched(ctx)
+
+
+def test_a_message_is_not_typed_into_another_hosts_session_whose_draft_is_not_found(tmp_path, monkeypatch):
+    ctx, session = mid_call.session_with(tmp_path, mid_call.ASKED)
+    unread = remote_record(answered({SID: part(user(), assistant(propose()), size=TAIL_BYTES + 5000)}), SID)
+
+    async def read(ctx_, session_, destination):                     # as the far side's one command would be read
+        return unread
+    monkeypatch.setattr(native, "read_now", read)
+    assert unread[1] == [] and mid_call.given(ctx, session) == ("refused", "working") and mid_call.untouched(ctx)
+
+    async def unreached(ctx_, session_, destination):                # and a record not read at all, as before: no call
+        return pinative.unknown("remote-failed"), []
+    monkeypatch.setattr(native, "read_now", unreached)
+    assert run(conductor._record_read(ctx, session)) is None
+
+
+def test_a_draft_that_is_found_is_a_question_as_before(tmp_path):
+    entries = [drafted("tweak"), *filler(most=300 * 1024), mid_call.ASKED, assistant(propose())]
+    ctx, session = mid_call.session_with(tmp_path, *entries)
+    found = read_local((tmp_path / "pi",), SID)[0]
+    assert found.state == "pending" and found.asked.mode == "tweak"
+    assert mid_call.given(ctx, session) == ("refused", "working") and mid_call.untouched(ctx)   # not kept yet: by the record
+    ctx, session = mid_call.session_with(tmp_path / "kept", *entries)
+    ctx.pinative.now = {SID: (found, float(mid_call.NOW))}           # the reader keeps the question: `menu`
+    assert mid_call.given(ctx, session) == ("refused", "menu") and mid_call.untouched(ctx)

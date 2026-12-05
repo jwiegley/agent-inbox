@@ -180,11 +180,14 @@ class Reading:
     # A Claude transcript's alone: the notice of the usage limit that is the newest record of its conversation
     # (`readers.claudenative.Limit`; C8.24), whatever the state, which is of the transcript's own calls.
     limit: object | None = None
-    # A Pi record's alone, with the state `none`: the calls of its newest assistant's message that have no result
-    # yet, each its id, its tool and its arguments, and the time of that message (`readers.wardenheld.Turn.waiting`).
-    # A command that runs is one, and so is a call that pi-warden holds in its dialog, which only the screen tells
-    # apart (`readers.wardenscreen`). They are no part of what a reading is compared by: a record with a call at
-    # work reads `none` as it always did.
+    # A Pi record's alone, with the state `none` and with `unknown` by DRAFT_UNREAD: the calls of its newest
+    # assistant's message that have no result yet, each its id, its tool and its arguments, and the time of that
+    # message (`readers.wardenheld.Turn.waiting`). A command that runs is one, and so is a call that pi-warden
+    # holds in its dialog, which only the screen tells apart (`readers.wardenscreen`, for the state `none`); and
+    # so is a goal draft's call whose draft was not read, behind which a dialog may stand. Nothing of John's is
+    # typed into a session that shows any (`executors.conductor._mid_call`). A pending question carries none:
+    # its call is its own, and the state says it. They are no part of what a reading is compared by: a record
+    # with a call at work reads `none` as it always did.
     waiting: tuple = dataclasses.field(default=(), compare=False)
     waiting_at: float | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone, whatever the state: the state of the session's goal as its record's entries last say
@@ -422,12 +425,12 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
     pending = {call_id: asked for call_id, asked in pending.items() if drafts.get(call_id, draft) == draft}
     if pending:
         return Reading("pending", next(iter(pending.values())))
-    if undrafted:
-        return unknown(DRAFT_UNREAD)
+    waiting = turn.waiting()
+    if undrafted:  # with its calls: no question is read, and a dialog may stand all the same
+        return Reading("unknown", None, DRAFT_UNREAD, waiting=waiting, waiting_at=turn.called_at())
     held = turn.held()
     if held is not None:
         return Reading("pending", held)
-    waiting = turn.waiting()
     return Reading("none", waiting=waiting, waiting_at=turn.called_at()) if waiting else NONE
 
 
