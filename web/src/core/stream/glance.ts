@@ -53,8 +53,13 @@ export interface Glance {
 
 // The glance of the Fleet's rows: by colour in ORDER, then by title and id,
 // so that a line moves only when its session's colour changes.
+//
+// A conductor's session has no line, the director's and a steward's among
+// them (John's ruling of 2026-12-04, J160: "The conductors and stewards almost
+// never actually 'need' me. Don't show them in the status list."): the rows
+// that bear a role's mark are left out, and the head counts the rest.
 export function glance(rows: readonly FleetRow[]): Glance {
-  const lines = rows.map((row): GlanceLine => ({
+  const lines = rows.filter((row) => row.roleMark === null).map((row): GlanceLine => ({
     id: row.id, colour: glanceColour(row.status), title: row.title, word: row.word, host: row.host, old: row.grey,
   }));
   lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));

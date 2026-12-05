@@ -3,7 +3,8 @@ import { glance, glanceColour, glanceHead } from "../../../src/core/stream/glanc
 import type { FleetRow } from "../../../src/core/side/rows";
 import { readText } from "../../support/node";
 
-const row = (id: string, title: string, status: string): FleetRow => ({ id, title, status, word: status, host: "hera", grey: false } as FleetRow);
+const row = (id: string, title: string, status: string, roleMark: string | null = null): FleetRow =>
+  ({ id, title, status, word: status, host: "hera", grey: false, roleMark } as FleetRow);
 
 describe("the fleet at a glance (J158)", () => {
   it("gives each of the nine statuses its colour, and grey to one it does not know", () => {
@@ -31,6 +32,13 @@ describe("the fleet at a glance (J158)", () => {
     expect(screen.indexOf("fleet.show(THE_FLEET)")).toBeLessThan(screen.indexOf("if (snapshot === null) return null;"));
     // And it asks for no row's lines: those are the Fleet's own list's.
     expect(screen).not.toContain("rowsShown");
+  });
+
+  it("gives no line to a conductor's session, the director's and a steward's among them, and counts none (J160)", () => {
+    const seen = glance([row("1", "worker", "working"), row("2", "conductor-director", "needs_you", "director"),
+      row("3", "conductor-nix-steward", "working", "steward"), row("4", "conductor-other", "idle", "conductor")]);
+    expect(seen.lines.map((line) => line.title)).toEqual(["worker"]);
+    expect(glanceHead(seen.counts)).toBe("1 working");
   });
 
   it("says in its head how many bear each colour, a colour with none left out", () => {
