@@ -464,7 +464,7 @@ def test_the_script_prints_the_lines_that_may_tell_of_a_goal_at_a_first_read_of_
              event(20), focus(GOAL, "resumed"), live(f"[PI GOAL ACTIVE goalId={GOAL}]\nObjective: ...")]
     silent = [user(json.dumps(BLOCKED)), {"type": "custom", "name": goalstate.EVENT, "toolCall": "update_goal"},
               entry({"role": "assistant", "content": [{"type": "toolCall", "name": "update_goal"}]}),
-              result(tool="bash"), {"type": "custom", "customType": "pi-goal-draft"}]
+              result(tool="bash"), {"type": "custom", "customType": "pi-goal-drafts"}]
     assert len(kinds) == len(goalstate.TOOLS) + 3 == 10
     # Each kind of line that may tell, half of them written as Pi writes them, with no space; and none of the others
     for telling in (kinds[:GOAL_LINES], kinds[-GOAL_LINES:]):

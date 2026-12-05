@@ -90,6 +90,10 @@ ASK_TOOL = "ask_user"  # pi-ask-user's tool
 GOAL_TOOL = "propose_goal_draft"  # pi-goal-x's tool, whose dialog confirms a goal draft (C8.23)
 GOAL_ENTRY = "pi-goal-draft"  # the `customType` of the entry that pi-goal-x writes of a draft, begun and ended
 GOAL_ENTRY_VERSION = 1  # the entry's own `version` as it was captured: another is another form, and is not read
+# The cause of an `unknown` reading whose lines hold a pending call of that tool and no entry of any draft, a
+# tail's: the draft began further back than was read, so whether its dialog stands is not known (CC-144)
+DRAFT_UNREAD = "draft-unread"
+_DRAFTS = re.compile(rb'"customType"\s*:\s*"pi-goal-draft"', re.ASCII)  # a line that names that entry as its own member
 GOAL_MODES = ("goal", "tweak", "sisyphus")  # a draft's `mode` there: a new goal, a change to one, a sisyphus goal
 GOAL_TASKS_MOST = 99  # the tasks of a draft that are kept
 TAIL_BYTES = 256 * 1024  # the most of a file's end that is read
@@ -101,6 +105,7 @@ HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
 GOAL_BYTES = 8 * 1024 * 1024
 GOAL_LINES = 8
 GOAL_MOST = 512 * 1024
+DRAFT_LINES = 4  # and the most lines of that look that name a goal draft's entry, taken where LINE_MOST holds them
 FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
 # C8.13: a remote whose command has failed for this long is unread: Health raises its notice (`pi-unread-<host>`), and
@@ -294,22 +299,40 @@ def tail_lines(data: bytes, *, whole: bool) -> list[bytes]:
 
 
 def goal_lines(lines: Iterable[bytes]) -> list[bytes]:
-    """The lines of `lines`, a record's in its order, that are taken for the session's goal from further back
-    than its tail: the last GOAL_LINES that may tell of one (`readers.goalstate.may_tell`), and none of them where
-    they are more than GOAL_MOST together, since the older ones in their place would say what is no longer so."""
-    taken = deque((line for line in lines if goalstate.may_tell(line)), GOAL_LINES)
-    return list(taken) if sum(len(line) + 1 for line in taken) <= GOAL_MOST else []
+    """The lines of `lines`, a record's in its order, that are taken from further back than its tail. For the
+    session's goal: the last GOAL_LINES that may tell of one (`readers.goalstate.may_tell`), and none of them
+    where they are more than GOAL_MOST together, since the older ones in their place would say what is no longer
+    so. And after them, for a pending `propose_goal_draft` call (C8.23): the last DRAFT_LINES lines that name a
+    draft's entry as their own member, `pi-goal-draft`, of which the newest that lies before the tail says
+    whether a draft was open when the call was made, and of which kind (`judge`); none of them where they are
+    more than LINE_MOST together, their line feeds counted, for the same reason."""
+    taken, drafts = deque(maxlen=GOAL_LINES), deque(maxlen=DRAFT_LINES)
+    for line in lines:
+        if goalstate.may_tell(line):
+            taken.append(line)
+        elif _DRAFTS.search(line):
+            drafts.append(line)
+    found = list(taken) if sum(len(line) + 1 for line in taken) <= GOAL_MOST else []
+    return [*found, *drafts] if sum(len(line) + 1 for line in drafts) <= LINE_MOST else found
 
 
 def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[bytes] | Sequence[str] = ()) -> Reading:
     """`_judged`'s reading of a session file's lines, with what they say of the session's goal
     (`readers.goalstate`; `Reading.goal`, `Reading.told`), which is read of every line, whatever the reading.
-    `earlier` are lines of the record from further back than `lines` (`goal_lines`), of which the goal alone is
-    taken, before the lines' own; the tail's own lines among them say again what they say there."""
+    `earlier` are lines of the record from further back than `lines` (`goal_lines`), of which two things alone
+    are taken, before the lines' own: the goal, and the newest entry of a goal draft that is none of `lines`,
+    which says whether a `propose_goal_draft` call of `lines` was made with a draft open (`_judged`). Of the
+    goal, the tail's own lines among them say again what they say there; of a draft they are left to their
+    place in the tail, since an entry written after a call is not the one the call was made under."""
     goal = goalstate.Tracker()
+    draft, drafted, within = None, False, set(lines) if earlier else ()
     for line in earlier:
-        _tell(goal, line, _entry(line))
-    reading = _judged(lines, whole, goal)
+        entry = _entry(line)
+        _tell(goal, line, entry)
+        if entry is not None and entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY \
+                and line not in within:
+            draft, drafted = _draft(entry.get("data")), True
+    reading = _judged(lines, whole, goal, draft, drafted)
     told = goal.told()
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
@@ -322,9 +345,11 @@ def _tell(goal: "goalstate.Tracker", line: bytes | str, entry: dict | None) -> N
         goal.note(entry)
 
 
-def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracker") -> Reading:
+def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracker", draft: tuple | None = None,
+            drafted: bool = False) -> Reading:
     """The reading of a session file's lines, oldest first; `whole` says that they are all of the file's entries,
-    and not only its tail's. `goal` is told each line's object.
+    and not only its tail's. `goal` is told each line's object. `draft` is the newest entry of a goal draft
+    from before the lines, as `_draft` reads it, and `drafted` whether there was one.
 
     Only `message` entries decide. An assistant's message replaces what is pending with the `ask_user` calls of its
     content, where its `stopReason` is `toolUse`, and with nothing otherwise, since a call of a turn that stopped,
@@ -339,6 +364,13 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
     beginning, and not cleared. A call with no open draft before it, a draft's entry out of its form, and a call
     whose arguments the tool itself would refuse open no dialog, and are no call here at all.
 
+    But a draft may begin long before its call, a tweak's interview between them, and a tail holds only a
+    record's last bytes (CC-144). So where the lines are not the whole file and hold no entry of any draft
+    before the call, nor did `draft` come with them, a pending call of the tool is the call of a draft that was
+    not read: whether its dialog stands is not known, and the reading is `unknown` by DRAFT_UNREAD, never
+    `none`; unless an entry after the call says that the draft is over. The record is then looked through
+    further back for that entry (`read_file`; on another host at the next round).
+
     The state is known once an assistant's or a user's message has been read, or from the start where the lines are
     the whole file. A line longer than LINE_MOST, one that is no JSON object, and a `message` entry with no message
     hold something unknown, which may have been a question or its answer: after such a line the state is unknown
@@ -352,8 +384,8 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
     pending: dict[str, Asked | GoalAsked] = {}
     turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
-    draft = None  # the newest entry of a goal draft, as `_draft` reads it
     drafts: dict[str, tuple] = {}  # by the id of a pending goal call: the draft that was open when it was made
+    undrafted: set[str] = set()  # the ids of the pending goal calls that were made with no entry of a draft read
     for line in lines:
         entry = _entry(line)
         _tell(goal, line, entry)
@@ -362,7 +394,9 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
             turn.reset()
             continue
         if entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
-            draft = _draft(entry.get("data"))
+            draft, drafted = _draft(entry.get("data")), True
+            if draft is None:
+                undrafted.clear()  # the draft is over, whichever it was; an open one may be the call's own, again
         if entry.get("type") != "message":
             continue
         message = entry.get("message")
@@ -376,19 +410,28 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
             known = True
             pending = _asked(entry, message, draft) if role == "assistant" else {}
             drafts = {call_id: draft for call_id, asked in pending.items() if isinstance(asked, GoalAsked)}
+            # The calls that a draft would make pending, were one open: a user's message has none, and those of
+            # `ask_user` among them are pending already, which is looked at first
+            undrafted = set() if drafted or whole else set(_asked(entry, message, _ANY_DRAFT))
         elif role == "toolResult":
             pending.pop(message.get("toolCallId"), None)
+            undrafted.discard(message.get("toolCallId"))
     if not known:
         return unknown(cause)
     # A goal call stands only while its own draft is the newest and open still
     pending = {call_id: asked for call_id, asked in pending.items() if drafts.get(call_id, draft) == draft}
     if pending:
         return Reading("pending", next(iter(pending.values())))
+    if undrafted:
+        return unknown(DRAFT_UNREAD)
     held = turn.held()
     if held is not None:
         return Reading("pending", held)
     waiting = turn.waiting()
     return Reading("none", waiting=waiting, waiting_at=turn.called_at()) if waiting else NONE
+
+
+_ANY_DRAFT = ("goal", "", None)  # a draft that stands for one not read, to ask which calls would open a dialog
 
 
 def _draft(data: object) -> tuple | None:
@@ -732,9 +775,22 @@ def read_file(path: Path, listed: os.stat_result, *, earlier: bool = False) -> R
     """The reading of the session file at `path`, which `listed` is the status of (`_tail`): its last TAIL_BYTES,
     judged. `earlier` asks for the goal to be looked for further back as well, which a first read of a record
     does (`goal_lines`)."""
-    back: list[bytes] | None = [] if earlier else None
-    found = _tail(path, listed, back)
-    return found if isinstance(found, Reading) else judge(found[0], whole=found[1], earlier=back or ())
+    return _read(path, listed, earlier)[0]
+
+
+def _read(path: Path, listed: os.stat_result, earlier: bool = False) -> tuple[Reading, list[bytes]]:
+    """`read_file`'s reading, and the lines of the tail that it was made of, none where the file was not read.
+    A tail that holds a pending `propose_goal_draft` call and no entry of its draft (DRAFT_UNREAD) is read once
+    more with the look further back, whoever asked: a question may stand there."""
+    reading, lines = unknown(DRAFT_UNREAD), []
+    for back in ([],) if earlier else (None, []):
+        if reading.cause != DRAFT_UNREAD:
+            break
+        found = _tail(path, listed, back)
+        if isinstance(found, Reading):
+            return found, []
+        reading, lines = judge(found[0], whole=found[1], earlier=back or ()), found[0]
+    return reading, lines
 
 
 def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None) -> tuple[list[bytes], bool] | Reading:
@@ -818,8 +874,7 @@ def read_record(roots: Sequence[Path], session_id: str, find: Callable = newest_
     found = find(roots, session_id)
     if isinstance(found, Reading):
         return found, []
-    tail = _tail(*found)
-    return (tail, []) if isinstance(tail, Reading) else (judge(tail[0], whole=tail[1]), tail[0])
+    return _read(*found)
 
 
 def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple | None:
@@ -850,7 +905,10 @@ def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newes
 # besides (C8.26, CC-143; `goal_lines`): of the file's last 8388608 bytes, its first line there dropped as cut, the
 # last 8 lines that name one of pi-goal-x's tools as their `toolName` or one of its three entries as their
 # `customType` (`readers.goalstate.may_tell`, by the same pattern), and none where they are more than 524288
-# bytes together. The tail's own lines may be among them.
+# bytes together. The tail's own lines may be among them. And after them the last 4 lines that name a goal
+# draft's entry as their `customType`, `pi-goal-draft` (C8.23, CC-144), where they are no more than 131072 bytes
+# together: the newest of them before the tail says whether a pending `propose_goal_draft` call of the tail was
+# made with a draft open, and of which kind.
 #
 # An argument `<session id>:<size>:=<tmux session>`, the size empty for a file not read before, asks for the look
 # besides (CC-141; `readers.piheld`, which says the rule): which record the session's own Pi process holds open
@@ -899,6 +957,9 @@ window() {
 tools='create_goal|get_goal|goal_questionnaire|propose_goal_draft|set_goal_tasks|update_goal|update_goal_task'
 tells="\"toolName\"[[:space:]]*:[[:space:]]*\"($tools)\"|\"customType\"[[:space:]]*:[[:space:]]*\"pi-goal-(event|focus|live-tails)\""
 goal() { tail -c 8388608 "$newest" | sed 1d | grep -a -E "$tells" | tail -n 8; }
+draft() {
+  tail -c 8388608 "$newest" | sed 1d | grep -a -E '"customType"[[:space:]]*:[[:space:]]*"pi-goal-draft"' | tail -n 4
+}
 h='[0-9a-f]'; h4="$h$h$h$h"; h8="$h4$h4"; h12="$h8$h4"
 tab=$(printf '\t')
 looked=''
@@ -1100,6 +1161,7 @@ AGENT_INBOX_HELD
   if [ -z "$known" ] && [ "$size" -gt 262144 ]; then
     printf ',"goal":['
     if [ "$(goal | wc -c | tr -d ' ')" -le 524288 ]; then goal | quote; fi
+    if [ "$(draft | wc -c | tr -d ' ')" -le 131072 ]; then draft | quote; fi
     printf '""]'
   fi
   printf '%s}' "$more"
@@ -1248,7 +1310,7 @@ TOOLS = ("pi", "claude")  # the tools whose sessions keep a record of their own 
 # strings (each byte at most two), and the rest of its part.
 REMOTE_PI_BYTES = 2 * (TAIL_BYTES + HEADER_MOST) + 64 * 1024
 # And what its lines from further back may add besides, at a first read alone (`goal_lines`): as JSON strings too.
-REMOTE_GOAL_BYTES = 2 * GOAL_MOST + 1024
+REMOTE_GOAL_BYTES = 2 * (GOAL_MOST + LINE_MOST) + 1024
 
 
 class PiNative:

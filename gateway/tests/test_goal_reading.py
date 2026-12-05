@@ -137,8 +137,10 @@ def test_the_same_draft_written_again_while_the_call_is_pending_changes_nothing(
     assert judged(header(), drafted(), user(), assistant(propose()), again).asked.call_id == CALL
 
 
-def test_a_tail_that_does_not_reach_the_drafts_entry_shows_no_draft():
-    assert judged(user(), assistant(propose()), whole=False) == NONE
+def test_a_tail_that_does_not_reach_the_drafts_entry_is_unknown_and_never_none():
+    # CC-144 (John's report of 2026-12-05): the draft began before the tail, and the call may be a question
+    # that stands; the record is then looked through further back (`tests.test_goal_draft_back`)
+    assert judged(user(), assistant(propose()), whole=False) == Reading("unknown", None, pinative.DRAFT_UNREAD)
     assert judged(drafted(), user(), assistant(propose()), whole=False).state == "pending"
 
 
