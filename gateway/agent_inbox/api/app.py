@@ -5,7 +5,8 @@ the LAN and on WireGuard; in `loopback` mode one, plain HTTP on 127.0.0.1, behin
 Every request passes three middlewares, outermost first, and the first refusal ends it:
 - errors: a refusal (`GatewayError`) becomes C0.6's body; a request that no route takes is `not_found`; any other
   exception is logged by its class name alone and answered 500 `internal`, so nothing of the fault reaches the client
-  or the log;
+  or the log; and a write that ends in any of these leaves one line of ids and codes, `api.write_refused`
+  (`_note_refused`), which is the only trace of a write that was refused before it was recorded;
 - caps, before authentication (§12.7 checks 0 and H0, C3.1): first of all, in `loopback` mode, a request whose `Host` or
   whose absolute target names anything but the listener's own authority, `not_found` whatever it asks for, before
   anything of it is sized, counted or read (`_own_host`; C0.7, CC-76); the request line and headers at most 8 KiB, the
@@ -51,6 +52,7 @@ import collections
 import errno
 import json
 import math
+import re
 import socket
 import sqlite3
 import ssl
@@ -61,7 +63,7 @@ from typing import TypeVar
 
 from aiohttp import web
 
-from agent_inbox import pairing
+from agent_inbox import ids, pairing
 from agent_inbox.api import static
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.config import LOOPBACK, Config
@@ -103,6 +105,13 @@ PENDING_CALL = ("GET", "/v1/sync")
 
 CTX = web.AppKey("ctx", Context)
 IN_FLIGHT: web.AppKey[collections.Counter] = web.AppKey("in_flight")  # by source address, the bodies being read
+# The refused writes of the last while, by their kind: when its line was written, and how many came since with none
+REFUSED: web.AppKey[dict] = web.AppKey("refused")
+REFUSED_LOG_EVERY_S = 60.0  # one line a kind in this long: a client that loops on a refusal writes one a minute
+REFUSED_KINDS_MOST = 1024  # the kinds kept at once; past it those older than that are dropped, and then all of them
+_WRITES = ("POST", "PUT", "DELETE", "PATCH")
+_NAMED = (("item", "item_id"), ("chat", "chat_id"), ("hold", "hold_id"))  # what a call's path names, by the line's word
+_DEVICE_KEY = re.compile(rf"({ids.DEVICE_ID.pattern})\.(?:sig|roster)")
 CLIENT = web.RequestKey("client", str)  # the client's address, as the caps read it (`client_of`)
 BODY = web.RequestKey("body", bytes)  # the body's bytes, read whole by the caps
 KEYID = web.RequestKey("keyid", str)
@@ -156,6 +165,7 @@ def build_app(ctx: Context) -> web.Application:
                           handler_args={"keepalive_timeout": PRE_AUTH_READ_S})
     app[CTX] = ctx
     app[IN_FLIGHT] = collections.Counter()
+    app[REFUSED] = {}
     app.add_routes(roster.routes(ctx))
     app.add_routes(router.routes(ctx))
     app.add_routes(builds.routes(ctx))
@@ -414,13 +424,68 @@ def _errors(ctx: Context):
         try:
             return await handler(request)
         except GatewayError as err:
-            return _refusal(ctx, err)
+            refused = err
         except (web.HTTPNotFound, web.HTTPMethodNotAllowed):  # aiohttp's own, when no route takes the request
-            return _refusal(ctx, GatewayError("not_found"))
+            refused = GatewayError("not_found")
         except Exception as fault:
             log_event("api.internal", error=type(fault).__name__.lower())
-            return _refusal(ctx, GatewayError("internal"))
+            refused = GatewayError("internal")
+        response = _refusal(ctx, refused)
+        if request.method in _WRITES:
+            _note_refused(ctx, request, refused.code, response.status)
+        return response
     return errors
+
+
+def _op(request: web.Request) -> str:
+    """The call that a request makes, as a code: its method and the words of its route's path that are no
+    parameter, `post.items.answer` for `POST /v1/items/{item_id}/answer`; `<method>.unknown` where no route takes
+    it, and never a word of the path that the client wrote."""
+    resource = request.match_info.route.resource
+    words = ["unknown"] if resource is None else [word for word in resource.canonical.split("/")[2:]
+                                                  if word and not word.startswith("{")]
+    return ".".join([request.method.lower(), *words])
+
+
+def _note_refused(ctx: Context, request: web.Request, code: str, status: int) -> None:
+    """Write the line of a write that was refused with `code` and `status`: `api.write_refused` with the call
+    (`_op`), the status, the code, and ids alone. `device` is the device whose signature the request passed under;
+    where it was refused before that, `claimed` is the device that its key id names, a claim and no more, and
+    nothing where the key id is no device's. `item`, `chat` and `hold` are what the call's path names, each
+    written as it stands only where it is an id in its form (`logrule`), else by its length and hash. Never the
+    body, a label or a word of an item: the body is not looked at here.
+
+    A client that loops on a refusal writes one line a kind in REFUSED_LOG_EVERY_S, the kind being who asked,
+    the call, the code and what it names; the next line of the kind says how many came between, `repeats`. Who
+    asked is the device, or for a request that proved none the address that it came from, which is kept for this
+    alone and never written. An accepted write leaves no line: the audit has it."""
+    device = request.get(DEVICE)
+    said: dict = {"op": _op(request), "status": status, "code": code}
+    if device is not None:
+        said["device"] = who = device["device_id"]
+    else:
+        who = ("", request.get(CLIENT))
+        try:
+            claimed = _DEVICE_KEY.fullmatch(parse_sig_headers(request.headers).keyid)
+        except GatewayError:
+            claimed = None
+        if claimed is not None:
+            said["claimed"] = claimed[1]
+            who = (claimed[1], request.get(CLIENT))
+    said.update({word: request.match_info[name] for word, name in _NAMED if name in request.match_info})
+    kinds, now = request.app[REFUSED], ctx.clock.now()
+    kind = (who, said["op"], code, *(said.get(word) for word, _ in _NAMED))
+    at, between = kinds.get(kind, (None, 0))
+    if at is not None and 0 <= now - at < REFUSED_LOG_EVERY_S:
+        kinds[kind] = (at, between + 1)
+        return
+    if len(kinds) >= REFUSED_KINDS_MOST:
+        for old in [one for one, (then, _) in kinds.items() if not 0 <= now - then < REFUSED_LOG_EVERY_S]:
+            del kinds[old]
+        if len(kinds) >= REFUSED_KINDS_MOST:
+            kinds.clear()
+    kinds[kind] = (now, 0)
+    log_event("api.write_refused", **said, **({"repeats": between} if between else {}))
 
 
 def _caps(ctx: Context):
