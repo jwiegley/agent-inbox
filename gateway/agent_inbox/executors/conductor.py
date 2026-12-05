@@ -800,9 +800,12 @@ async def _record_lines(ctx: Context, session: Session) -> list | None:
 def _mid_call(read: "tuple[Reading, list] | None") -> bool:
     """Whether a Pi session's record, as `_record_read` gave it, shows the session in the middle of a call: the
     newest assistant message has a call with no result (`Reading.waiting`, `readers.wardenheld.Turn.waiting`),
-    or one of the session's own questions is pending by the record, which is a call with no result too. A call
-    that pi-warden held and the agent then asked about is none: it has its result, and the session is at its
-    prompt. A record that could not be read, and one whose state is not known, shows no call."""
+    where its reading is `none`, and where it is `unknown` because a goal draft's own entry was not read
+    (`readers.pinative.DRAFT_UNREAD`: its dialog may stand, and an Enter after typed text would take the row
+    it points at); or one of the session's own questions is pending by the record, which is a call with no
+    result too. A call that pi-warden held and the agent then asked about is none: it has its result, and the
+    session is at its prompt. A record that could not be read at all, and one whose newest lines could not be
+    judged, show no call."""
     if read is None:
         return False
     reading = read[0]
@@ -813,7 +816,7 @@ async def _record_read(ctx: Context, session: Session) -> "tuple[Reading, list] 
     """The session's own record read afresh, as the gateway's answer to a session's question reads it
     (`executors.native.read_now`): its reading and the lines of its end, of a Pi session's file or a Claude
     session's transcript; None for a session of a tool that keeps none that the gateway reads, and where no line
-    of it could be read."""
+    of it could be read and its reading shows no call with no result either."""
     from agent_inbox.executors.native import read_now  # the executor of a session's own question
     if session.tool not in _RECORDED:
         return None
@@ -823,7 +826,7 @@ async def _record_read(ctx: Context, session: Session) -> "tuple[Reading, list] 
         if destination is None:
             return None
     reading, lines = await read_now(ctx, session, destination)
-    if not lines and reading.state == "unknown":
+    if not lines and reading.state == "unknown" and not reading.waiting:  # (another host's unknown has no lines)
         return None
     return reading, lines
 
