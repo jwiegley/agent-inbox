@@ -1281,7 +1281,7 @@ set. `provokeFault` sets the flag and has the page sync anew (`syncNow`:
 the page is told that it is hidden and then that it is shown, with all
 that a hidden page does). The device's check of that sync's audit page
 writes the store `audit`, the write is refused, and the check ends there
-(`src/core/security/watch.ts`): the page writes `sync fault (internal):
+(`src/core/security/watch.ts`): the page writes `page fault (internal):
 QuotaExceededError` to its console, as an error, which the test takes out
 of the guard's `console`, nothing being thrown in the page; and the
 freshness line reads `This page stopped on an error. Reload it.` while its

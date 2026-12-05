@@ -277,7 +277,7 @@ export async function armFaults(context: BrowserContext): Promise<void> {
 // that it is hidden and then that it is shown, with all that a hidden page
 // does). The device's check of that sync's audit page writes to the store
 // `audit`, the write is refused, and the check ends there: the page reports
-// the fault, `sync fault (internal): QuotaExceededError`, to its console as
+// the fault, `page fault (internal): QuotaExceededError`, to its console as
 // an error, which the guard holds until the test takes it out, and its
 // freshness line reads `This page stopped on an error. Reload it.` while
 // its engine goes on, live, until the page is loaded again. It throws

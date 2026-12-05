@@ -122,15 +122,28 @@ export type SyncState = { name: "hidden" } | { name: "syncing" } | { name: "resy
 // - internal: an error of the engine's own, or of a listener it told.
 export type FaultKind = "store" | "decode" | "internal";
 
-// What the page's console is given for a fault: its kind and the error's
-// name. The message is added only for the two errors of this client whose
-// message holds a call or a place and never a value, a place naming no key
-// of a dictionary either (wire/decode.ts); any other error's may hold what
-// hera sent, a Positron item's text among it, which no log may hold (C1.6).
-export function faultReport(kind: FaultKind, error: unknown): string {
+// Whose fault a report is of: the sync engine's, or the page's own outside
+// the engine, which the app tells by the same hook: what its session
+// rejected a change with, what a listener of its cells threw, what a port
+// of the browser's rejected with, the store's refusal of the watch's own
+// work, a database opened at a newer version (app/inboxApp.ts).
+export type FaultSource = "sync" | "page";
+
+// What the page's console is given for a fault: whose it is, its kind and
+// the error's name. The message is added only for the two errors of this
+// client whose message holds a call or a place and never a value, a place
+// naming no key of a dictionary either (wire/decode.ts); any other error's
+// may hold what hera sent, a Positron item's text among it, which no log
+// may hold (C1.6).
+//
+// The report names the engine, `sync fault`, only where the engine is the
+// source. Until 2026-12-04 it named it for every fault: a push manager's
+// rejection read `sync fault (internal): AbortError`, and was looked for in
+// the engine's own aborts first.
+export function faultReport(kind: FaultKind, error: unknown, source: FaultSource = "sync"): string {
   const what = error instanceof Error ? error.name : typeof error;
   const safe = error instanceof GatewayError || error instanceof DecodeError;
-  return "sync fault (" + kind + "): " + what + (safe ? ": " + error.message : "");
+  return source + " fault (" + kind + "): " + what + (safe ? ": " + error.message : "");
 }
 
 // What the freshness line needs beside the state.

@@ -736,7 +736,7 @@ test("focusSurvivesTheFreshnessLinesTick", async ({ page }) => {
 
 // The line of a page that stopped on an error (C11.7), the page's own report of the fault that the test raises, and how `Live` begins.
 const STOPPED = "This page stopped on an error. Reload it.";
-const FAULT_REPORT = "sync fault (internal): QuotaExceededError";
+const FAULT_REPORT = "page fault (internal): QuotaExceededError";
 const LIVE_LINE = /^Live \u00B7 /;
 
 // Case 45 of the reviews' list (C11.7; the design, 7.4; `connectionSegment` of src/core/stream/freshness.ts). A

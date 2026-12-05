@@ -55,7 +55,7 @@ const ROWS = 30;
 const LONG_ROW_IDS = "page:0000000000000000";
 // The line of a page that stopped on an error (C11.7), and the page's own report of the fault that the test raised.
 const STOPPED = "This page stopped on an error. Reload it.";
-const FAULT_REPORT = "sync fault (internal): QuotaExceededError";
+const FAULT_REPORT = "page fault (internal): QuotaExceededError";
 // What provokeFault says of a page that was loaded before armFaults.
 const NOT_ARMED = "armFaults was not called before this page loaded";
 // The two controls that the last test plants, by their test ids.

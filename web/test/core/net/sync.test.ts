@@ -2179,6 +2179,13 @@ describe("faults (7.4)", () => {
     expect(faultReport("internal", new TypeError("Positron text that no log may hold"))).toBe("sync fault (internal): TypeError");
     expect(faultReport("internal", "Positron text that no log may hold")).toBe("sync fault (internal): string");
     expect(faultReport("store", null)).toBe("sync fault (store): object");
+    // Whose fault it is: the engine's unless the caller says the page's own, of which the same holds. A push manager's
+    // rejection read `sync fault (internal): AbortError` until 2026-12-04, and was looked for in the engine first.
+    const rejected = new DOMException("Error retrieving push subscription.", "AbortError");
+    expect([faultReport("internal", rejected), faultReport("internal", rejected, "sync"), faultReport("internal", rejected, "page")])
+      .toEqual(["sync fault (internal): AbortError", "sync fault (internal): AbortError", "page fault (internal): AbortError"]);
+    expect(faultReport("store", new DecodeError("dataCorrupted", "cursor"), "page")).toBe("page fault (store): DecodeError: dataCorrupted at cursor");
+    expect(faultReport("internal", "Positron text that no log may hold", "page")).toBe("page fault (internal): string");
     // SR4 of the residual round: a place holds no key of a dictionary, which is data too, as a host's name
     // is. A page whose counts cannot be read for one host's rows names the dictionary, and not the host.
     f.on("GET", "/v1/sync", page({ next: 5, head: 5, counts: { ...COUNTS, unreachable: { "a-host-name": "3" } } }));

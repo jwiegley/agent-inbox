@@ -156,8 +156,8 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     channel: browserChannel(),
     // C5.1's check runs against the development gateway only, and an end-to-end test that sees this line fails.
     onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
-    // A fault of the engine is written once, as an error: its kind and the error's name, and nothing hera sent.
-    onFault: (kind, error) => console.error(faultReport(kind, error)),
+    // A fault of the engine, or of the page's own outside it, is written once, as an error: whose it is, its kind and the error's name, and nothing hera sent.
+    onFault: (kind, error, source) => console.error(faultReport(kind, error, source)),
     // The browser's side of updates, of web push and of the app badge
     // (9.3, 10.2; ports.ts), each null where the browser has none: the
     // page's service worker over its registration, whose one wait is on the

@@ -85,7 +85,7 @@ import { GatewayClient } from "../net/client";
 import type { Identity } from "../net/client";
 import { HerasClock } from "../net/herasClock";
 import { SyncEngine } from "../net/sync";
-import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
+import type { Connection, FaultKind, FaultSource, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
 import { PushModel } from "../push";
@@ -140,9 +140,10 @@ export interface AppEnv {
   // Told the id of each item whose served digest is not the one the page computes, while that check is on (7.6 item 5).
   onDigestMismatch: (itemId: string) => void;
   // Told each fault of the engine once, when it is set, with the error that
-  // set it (net/sync.ts): the page writes faultReport's line of it to its
-  // console as an error.
-  onFault: (kind: FaultKind, error: unknown) => void;
+  // set it (net/sync.ts), and each fault of the page's own outside the
+  // engine, with whose it is: the page writes faultReport's line of it to
+  // its console as an error.
+  onFault: (kind: FaultKind, error: unknown, source: FaultSource) => void;
   // The page's side of its service worker (app/update.ts); null where the page has none.
   worker: WorkerPort | null;
   // The browser's side of web push (push.ts); null in a page that is handed none.
@@ -242,7 +243,7 @@ function detached(env: AppEnv): Functions {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (id) => clearTimeout(id),
     onDigestMismatch: (itemId) => onDigestMismatch(itemId),
-    onFault: (kind, error) => onFault(kind, error),
+    onFault: (kind, error, source) => onFault(kind, error, source),
     reload: () => reload(),
     screen: () => screen(),
   };
@@ -851,7 +852,7 @@ export class InboxApp {
       onMoved: () => this.#follow(),
       checkDigests,
       onDigestMismatch: this.#fn.onDigestMismatch,
-      onFault: this.#fn.onFault,
+      onFault: (kind, error) => this.#fn.onFault(kind, error, "sync"),
     });
     const mirrors = [
       engine.state.subscribe((state) => {
@@ -953,7 +954,7 @@ export class InboxApp {
   // so that the changes after it are still taken, and the write goes on.
   #sessionFault(error: unknown, show: () => void): void {
     try {
-      this.#fn.onFault("internal", error);
+      this.#fn.onFault("internal", error, "page");
     } catch {
       // What the page's own report throws has nowhere further to go.
     }
@@ -1144,7 +1145,7 @@ export class InboxApp {
     if (this.#closed) return;
     this.#closed = true;
     try {
-      this.#fn.onFault("internal", new DOMException("The database was opened at a newer version.", "VersionError"));
+      this.#fn.onFault("internal", new DOMException("The database was opened at a newer version.", "VersionError"), "page");
     } catch {
       // The fault is set all the same.
     }

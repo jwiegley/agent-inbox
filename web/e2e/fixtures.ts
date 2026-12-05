@@ -389,12 +389,14 @@ async function settableVisibility(context: BrowserContext): Promise<void> {
 // worker becomes ready, and the client never reaches the manager). In
 // Firefox the same question is rejected with the engine's own `AbortError`,
 // `Error retrieving push subscription.`, at each open of a paired page and
-// each showing of Settings: the client tells that once to its console, as
-// it tells every rejection of a port (`sync fault (internal): AbortError`),
-// shows nothing of it, and the guard fails the test for the line (traced
-// 2026-12-04 from e2e/look.spec.ts, whose file allows the worker: no abort
-// of the page's own making, and nothing of the sync engine's). A spec of web
-// push gives the context a manager of its own (`stubPush`, support/push.ts).
+// each showing of Settings. Until 2026-12-04 the client told that to its
+// console as a fault of its own (`sync fault (internal): AbortError`), and
+// the guard failed the test for the line (traced that day from
+// e2e/look.spec.ts, whose file allows the worker: no abort of the page's own
+// making, and nothing of the sync engine's); since then it reads such a
+// manager as no web push at all (src/core/push.ts), which one case holds
+// with the engine's own manager given back. A spec of web push gives the
+// context a manager of its own (`stubPush`, support/push.ts).
 //
 // The engine's own manager is kept under a name of the fixtures' own, which
 // the client reads nowhere, for the one case that asks it what a Firefox

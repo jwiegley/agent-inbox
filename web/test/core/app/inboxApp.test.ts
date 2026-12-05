@@ -33,7 +33,7 @@ import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/s
 import { updateIsReady } from "../../../src/core/health/controls";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
-import { AUDIT_PAGE_GAP_MS } from "../../../src/core/net/sync";
+import { AUDIT_PAGE_GAP_MS, faultReport } from "../../../src/core/net/sync";
 import type { SyncChange } from "../../../src/core/net/sync";
 import type { PushPort } from "../../../src/core/push";
 import { autoApproveDrawn } from "../../../src/core/settings/autoApprove";
@@ -1198,7 +1198,9 @@ describe("a fault of the engine (7.4)", () => {
       asked += 1;
       return asked <= 2 ? { status: 200, json: { events: [] } } : ONE_ITEM();
     });
-    const app = makeApp();
+    // What the page writes of it: the engine is the source, and the report names it.
+    const written: string[] = [];
+    const app = makeApp({ onFault: (kind, error, source) => { faults.push(kind); written.push(source + "|" + faultReport(kind, error, source)); } });
     await app.start(true);
     await settle();
     expect([app.phase.get(), app.syncState.get().name, app.connection.get().fault]).toEqual(["paired", "backoff", "decode"]);
@@ -1206,6 +1208,7 @@ describe("a fault of the engine (7.4)", () => {
     expect([app.connection.get().fault, faults]).toEqual(["decode", ["decode"]]);
     await clock.advance(2_000);
     expect([app.syncState.get().name, app.connection.get().fault, faults]).toEqual(["live", null, ["decode"]]);
+    expect(written).toEqual(["sync|sync fault (decode): GatewayError: GET /v1/sync: keyNotFound at next"]);
   });
 });
 
@@ -1231,7 +1234,8 @@ describe("a cache that cannot be read, and a database a later build has taken (7
   });
 
   it("aDatabaseTakenByALaterBuildClosesThePageAndTellsItToReload", async () => {
-    const app = await liveAsEarlier();
+    const written: string[] = [];
+    const app = await liveAsEarlier({ onFault: (kind, error, source) => { faults.push(kind); written.push(faultReport(kind, error, source)); } });
     const before = f.requests.length;
     // Another tab opens with a later build, whose database is version 2: this page's connection closes for it (db.ts).
     const later = factory.open("inbox", 2);
@@ -1246,6 +1250,8 @@ describe("a cache that cannot be read, and a database a later build has taken (7
     expect(app.session.get()).toBeNull();
     expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "UTC")).toBe("This page stopped on an error. Reload it.");
     expect(faults).toEqual(["internal"]);
+    // The page's own fault, and no word of the engine's in its report.
+    expect(written).toEqual(["page fault (internal): VersionError"]);
     expect(openStreams(EARLIER)).toEqual([]);
     // It stays so: the page shown again, or the network back, asks nothing and opens nothing on the closed database.
     app.setVisible(false);
@@ -1767,11 +1773,13 @@ describe("the watch of the pairing in force (5.5)", () => {
     f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }, auditPage(records)));
     const refused = new Error("the store refused the write");
     vi.spyOn(SecurityState.prototype, "commit").mockRejectedValueOnce(refused);
-    const told: unknown[] = [];
-    const app = makeApp({ onFault: (kind, error) => { faults.push(kind); told.push(error); } });
+    const told: unknown[] = [], written: string[] = [];
+    const app = makeApp({ onFault: (kind, error, source) => { faults.push(kind); told.push(error); written.push(faultReport(kind, error, source)); } });
     await app.start(true);
     await settle();
     expect([faults, told, app.connection.get().fault, alarmsOf(app)]).toEqual([["internal"], [refused], "internal", []]);
+    // The watch's own work is no part of the engine: the report says the page's.
+    expect(written).toEqual(["page fault (internal): Error"]);
     expect(await new SecurityState(db).standing()).toEqual([]);
     app.setVisible(false);
     await settle();
@@ -1941,8 +1949,8 @@ describe("the watch of the pairing in force (5.5)", () => {
   it("aListenerOfTheAlarmsThatThrowsIsToldAndShownAsTheInternalFaultAndTheChecksGoOn", async () => {
     await pairedAs(DEVICE, await testKey());
     f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE)] }));
-    const told: unknown[] = [];
-    const app = makeApp({ onFault: (kind, error) => { faults.push(kind); told.push(error); } });
+    const told: unknown[] = [], whose: string[] = [];
+    const app = makeApp({ onFault: (kind, error, source) => { faults.push(kind); told.push(error); whose.push(source); } });
     await app.start(true);
     await settle();
     const thrown = new Error("a listener threw");
@@ -1955,6 +1963,8 @@ describe("the watch of the pairing in force (5.5)", () => {
     streams[0]!.push(rosterFrame(1003, dev("eeeeeeeeeeee")));
     await settle();
     expect([faults, alarmsOf(app).map(([id]) => id)]).toEqual([["internal", "internal"], ["device:dddddddddddd", "device:eeeeeeeeeeee"]]);
+    // A listener of the app's own cells: the page's fault, each time, and none of the engine's.
+    expect(whose).toEqual(["page", "page"]);
     await clock.advance(5_000);
     streams[0]!.push(sseOf(itemEvent(1004, "prose-yesno")));
     await settle();
