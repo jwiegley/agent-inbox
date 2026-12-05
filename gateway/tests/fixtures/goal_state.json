@@ -1,0 +1,3266 @@
+{
+ "about": [
+  "What a real pi-goal-x writes to a Pi session's own record as a goal is set, blocked, resumed, paused and",
+  "completed: pi-goal-x 0.35.6 in Pi 1.8.0 on hera, 2026-12-04, in a scratch session under a scripted provider",
+  "(no model, no network), in a scratch project, every word made up. Two sessions: `runs` (the completion",
+  "auditor on, so the scripted completion is rejected) and `runs_auditor_off`. Each run holds the record's",
+  "entries written since the run before it, whole, in their order, but for a `pi-goal-live-tails` entry's",
+  "text, which is cut after its first line (the rest is pi-goal-x's own prompt and the goal's words); and the",
+  "screen then. The scratch directory is a made-up path of its length."
+ ],
+ "runs": [
+  {
+   "name": "fresh",
+   "about": "a Pi with pi-goal-x and no goal",
+   "entries": [],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "0.0%/200k (auto)                                                                                                  faux-1"
+   ]
+  },
+  {
+   "name": "active-working",
+   "about": "the goal just set, the agent's first command at work",
+   "entries": [
+    {
+     "type": "session",
+     "version": 3,
+     "id": "01a24443-e542-70c8-ad84-e4fc7106f5b9",
+     "timestamp": "2026-12-05T03:33:50.018Z",
+     "cwd": "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat/proj"
+    },
+    {
+     "type": "model_change",
+     "id": "79b959af",
+     "parentId": null,
+     "timestamp": "2026-12-05T03:33:50.964Z",
+     "provider": "faux",
+     "modelId": "faux-1"
+    },
+    {
+     "type": "thinking_level_change",
+     "id": "459ecf16",
+     "parentId": "79b959af",
+     "timestamp": "2026-12-05T03:33:50.964Z",
+     "thinkingLevel": "off"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-focus",
+     "data": {
+      "version": 1,
+      "focusedGoalId": "mx9uyt00-cip4dy",
+      "reason": "created"
+     },
+     "id": "8063f76b",
+     "parentId": "459ecf16",
+     "timestamp": "2026-12-05T03:33:55.174Z"
+    },
+    {
+     "type": "message",
+     "id": "4f9ede98",
+     "parentId": "8063f76b",
+     "timestamp": "2026-12-05T03:33:55.238Z",
+     "message": {
+      "role": "system",
+      "content": "",
+      "sections": {
+       "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+       "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- get_goal: Inspect goal state or retrieve omitted requirements.\n- create_goal: Create a goal only when explicitly requested.\n- update_goal: Complete, block, pause, or optionally save a scheduling decision.\n- set_goal_tasks: Set the goal task tree with confirmation.\n- update_goal_task: Start, complete, skip, or reopen tasks; batch related progress.\n\nAdditional tools may be available.\n</tools>",
+       "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Never infer persistent goals, Sisyphus mode, or token budgets from an ordinary task. The objective must faithfully preserve all user requirements and ordered steps.\n- Use tasks only for useful milestones. Restructure an existing tree only when the user asks or requirements structurally change. Input is a flat parent-linked tree, at most 50 tasks, within configured depth. lightweight_subtasks is valid only on parents.\n- start requires pending and sets current task. complete requires evidence for contracted tasks and completed/skipped non-lightweight children. skipped requires a reason and explicit user direction or a hard contradiction; never skip to avoid work. pending reopens skipped tasks only; completed tasks are immutable. Completing/skipping the current task clears focus.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+       "cwd": "<cwd>\n/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat/proj\n</cwd>"
+      },
+      "timestamp": 1796441635237,
+      "toolsAdded": [
+       {
+        "name": "read",
+        "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "path"
+         ],
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Path to the file to read (relative or absolute)"
+          },
+          "offset": {
+           "type": "number",
+           "description": "Line number to start reading from (1-indexed)"
+          },
+          "limit": {
+           "type": "number",
+           "description": "Maximum number of lines to read"
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "bash",
+        "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "command"
+         ],
+         "properties": {
+          "command": {
+           "type": "string",
+           "description": "Shell command to execute"
+          },
+          "timeout": {
+           "type": "number",
+           "description": "Timeout in seconds (optional, no default timeout)"
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "edit",
+        "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "path",
+          "edits"
+         ],
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Path to the file to edit (relative or absolute)"
+          },
+          "edits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "oldText",
+             "newText"
+            ],
+            "properties": {
+             "oldText": {
+              "type": "string",
+              "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+             },
+             "newText": {
+              "type": "string",
+              "description": "Replacement text for this targeted edit."
+             }
+            }
+           },
+           "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "write",
+        "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "path",
+          "content"
+         ],
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Path to the file to write (relative or absolute)"
+          },
+          "content": {
+           "type": "string",
+           "description": "Content to write to the file"
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "get_goal",
+        "description": "Read focused goal state. Default: compact summary. Retrieve full objective/contracts, tasks, or history in 4000-character pages with section and cursor. verbose preserves full legacy output.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "section": {
+           "type": "string",
+           "enum": [
+            "summary",
+            "objective",
+            "tasks",
+            "history"
+           ]
+          },
+          "task_id": {
+           "type": "string",
+           "description": "With section=tasks, retrieve one task."
+          },
+          "cursor": {
+           "type": "string",
+           "maxLength": 256,
+           "description": "Next page; repeat section/task."
+          },
+          "verbose": {
+           "type": "boolean",
+           "description": "Full detail mode."
+          },
+          "include_history": {
+           "type": "boolean"
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "create_goal",
+        "description": "Create and focus a persistent goal only on explicit user request; other open goals remain unchanged.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "objective"
+         ],
+         "properties": {
+          "objective": {
+           "type": "string",
+           "description": "Full objective; preserve ordered steps and done criteria."
+          },
+          "mode": {
+           "type": "string",
+           "enum": [
+            "regular",
+            "sisyphus"
+           ],
+           "description": "Default regular; sisyphus only if requested."
+          },
+          "token_budget": {
+           "type": "integer",
+           "minimum": 1,
+           "description": "Whole-token budget, only if supplied by the user."
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "update_goal",
+        "description": "Update lifecycle status or optionally save continuation. New waits require strictExecutionContract opt-in. Wait: future ISO deadline; reuse wait_id/deadline without polling on recheck. Completion is audited.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string",
+           "enum": [
+            "complete",
+            "blocked",
+            "paused"
+           ],
+           "description": "Exclusive with continuation."
+          },
+          "continuation": {
+           "anyOf": [
+            {
+             "type": "object",
+             "required": [
+              "kind"
+             ],
+             "properties": {
+              "kind": {
+               "type": "string",
+               "const": "ready"
+              }
+             },
+             "additionalProperties": false
+            },
+            {
+             "type": "object",
+             "required": [
+              "kind",
+              "reason",
+              "deadline"
+             ],
+             "properties": {
+              "kind": {
+               "type": "string",
+               "const": "wait"
+              },
+              "reason": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 2000
+              },
+              "deadline": {
+               "type": "string"
+              },
+              "wait_id": {
+               "type": "string"
+              },
+              "polling": {
+               "type": "object",
+               "required": [
+                "interval_seconds",
+                "max_checks"
+               ],
+               "properties": {
+                "interval_seconds": {
+                 "type": "integer",
+                 "minimum": 1
+                },
+                "max_checks": {
+                 "type": "integer",
+                 "minimum": 1
+                }
+               },
+               "additionalProperties": false
+              }
+             },
+             "additionalProperties": false
+            }
+           ]
+          },
+          "reason": {
+           "type": "string",
+           "description": "Required when status is paused or blocked: describe the concrete blocker."
+          },
+          "attempted_actions": {
+           "type": "array",
+           "items": {
+            "type": "string",
+            "maxLength": 240
+           },
+           "maxItems": 8,
+           "description": "Actions attempted against the blocker."
+          },
+          "suggested_action": {
+           "type": "string",
+           "description": "Optional suggested next step when status is paused."
+          },
+          "completion_summary": {
+           "type": "string",
+           "description": "Untrusted completion claim; never evidence."
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "set_goal_tasks",
+        "description": "Set or restructure the task tree with user confirmation. Matching IDs retain progress; removed IDs are deleted. Confirmation stops the turn; continuation follows.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "tasks"
+         ],
+         "properties": {
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "id",
+             "title"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "description": "Short slug, e.g. task-1."
+             },
+             "title": {
+              "type": "string"
+             },
+             "parent_id": {
+              "type": "string",
+              "description": "Leave out for top-level tasks."
+             },
+             "verification_contract": {
+              "type": "string",
+              "description": "Evidence needed to complete it."
+             },
+             "lightweight_subtasks": {
+              "type": "boolean",
+              "description": "Its subtasks do not block it."
+             }
+            }
+           }
+          },
+          "block_completion": {
+           "type": "boolean",
+           "description": "The goal cannot complete until every task is done."
+          },
+          "change_summary": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "update_goal_task",
+        "description": "Update task progress without stopping the turn. Use ordered updates for an atomic batch, or task_id/status for one task. An invalid update rejects the whole batch.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "task_id": {
+           "type": "string",
+           "description": "Single-task form; with updates, any non-empty root fields must repeat one batch entry."
+          },
+          "status": {
+           "type": "string",
+           "enum": [
+            "start",
+            "complete",
+            "skipped",
+            "pending"
+           ],
+           "description": "Single-task status. Leave it out when using updates."
+          },
+          "updates": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "task_id",
+             "status"
+            ],
+            "properties": {
+             "task_id": {
+              "type": "string"
+             },
+             "status": {
+              "type": "string",
+              "enum": [
+               "start",
+               "complete",
+               "skipped",
+               "pending"
+              ]
+             },
+             "evidence": {
+              "type": "string"
+             },
+             "reason": {
+              "type": "string"
+             }
+            },
+            "additionalProperties": false
+           },
+           "maxItems": 100,
+           "description": "Ordered atomic batch. An empty array is allowed only with valid single-task fields."
+          },
+          "evidence": {
+           "type": "string",
+           "description": "Completion evidence; max 200 chars."
+          },
+          "reason": {
+           "type": "string",
+           "description": "Required for skipped."
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "goal_questionnaire",
+        "description": "During a goal draft, ask the user one or more questions in a dialog.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "questions"
+         ],
+         "properties": {
+          "questions": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "question"
+            ],
+            "properties": {
+             "question": {
+              "type": "string"
+             },
+             "options": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "recommended": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Index of the suggested option."
+             },
+             "allow_custom": {
+              "type": "boolean",
+              "description": "Default true."
+             },
+             "context": {
+              "type": "string"
+             }
+            }
+           },
+           "minItems": 1
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "propose_goal_draft",
+        "description": "Show the drafted goal, and tasks if any, for the user to confirm.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "objective"
+         ],
+         "properties": {
+          "objective": {
+           "type": "string",
+           "description": "The whole goal block, headings included."
+          },
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "id",
+             "title"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "description": "Short slug, e.g. task-1."
+             },
+             "title": {
+              "type": "string"
+             },
+             "parent_id": {
+              "type": "string",
+              "description": "Leave out for top-level tasks."
+             },
+             "verification_contract": {
+              "type": "string",
+              "description": "Evidence needed to complete it."
+             },
+             "lightweight_subtasks": {
+              "type": "boolean",
+              "description": "Its subtasks do not block it."
+             }
+            }
+           }
+          },
+          "block_completion": {
+           "type": "boolean",
+           "description": "The goal cannot complete until every task is done."
+          },
+          "token_budget": {
+           "anyOf": [
+            {
+             "type": "integer",
+             "minimum": 1
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "description": "Only if the user asked for a budget. null removes it."
+          },
+          "auto_continue": {
+           "type": "boolean",
+           "description": "Default true."
+          }
+         },
+         "additionalProperties": false
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-event",
+     "content": "<pi_goal_continuation goal_id=\"mx9uyt00-cip4dy\" kind=\"checkpoint\" v=\"2\"/>",
+     "display": false,
+     "details": {
+      "version": 3,
+      "generation": "77d7c6b9-3ba3-4063-bb6e-7fc3483ffac8",
+      "dispatchId": "e43bafc3-6402-4517-b3fb-c2cf8a6e1101",
+      "kind": "checkpoint",
+      "goalId": "mx9uyt00-cip4dy",
+      "status": "active",
+      "revision": 1,
+      "checkpointSeq": 1,
+      "timestamp": 1796441635228
+     },
+     "id": "cc00f898",
+     "parentId": "4f9ede98",
+     "timestamp": "2026-12-05T03:33:55.257Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "reset"
+     },
+     "id": "e48b6437",
+     "parentId": "cc00f898",
+     "timestamp": "2026-12-05T03:33:55.280Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "zbLU7ANDcETGeRCxITg4dUOd/L+JhKaAb4IGgmHSL98=",
+      "anchorIndex": 2,
+      "kind": "goal-state",
+      "text": "[PI GOAL ACTIVE goalId=mx9uyt00-cip4dy]\n(cut)"
+     },
+     "id": "28e57b61",
+     "parentId": "e48b6437",
+     "timestamp": "2026-12-05T03:33:55.280Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "25dtoTG7/QFPqGP7",
+      "scope": "mx9uyt00-cip4dy:ef9d5660b03e",
+      "interim": false
+     },
+     "id": "f4e28dc5",
+     "parentId": "28e57b61",
+     "timestamp": "2026-12-05T03:33:55.280Z"
+    },
+    {
+     "type": "message",
+     "id": "4ac1a582",
+     "parentId": "f4e28dc5",
+     "timestamp": "2026-12-05T03:33:55.284Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441635282:gvrfvxmxefe",
+        "name": "bash",
+        "arguments": {
+         "command": "echo working on the fixture notes; sleep 6"
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 16,
+       "cacheRead": 0,
+       "cacheWrite": 3339,
+       "totalTokens": 3355,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441635282,
+      "durationMs": 1,
+      "thinkingLevel": "off"
+     }
+    }
+   ],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo working on the fixture notes; sleep 6",
+    "",
+    " working on the fixture notes",
+    "",
+    " Elapsed 1.0s",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: running [1s]                                                                                                   \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500 \u2819 Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219316 W3.3k CH0.0% 1.7%/200k (auto)                                                                                 faux-1"
+   ]
+  },
+  {
+   "name": "blocked",
+   "about": "the agent reported the goal blocked: update_goal({status: blocked})",
+   "entries": [
+    {
+     "type": "message",
+     "id": "578e8a45",
+     "parentId": "4ac1a582",
+     "timestamp": "2026-12-05T03:34:01.340Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441635282:gvrfvxmxefe",
+      "toolName": "bash",
+      "content": [
+       {
+        "type": "text",
+        "text": "working on the fixture notes\n"
+       }
+      ],
+      "isError": false,
+      "durationMs": 6018,
+      "timestamp": 1796441641340
+     }
+    },
+    {
+     "type": "message",
+     "id": "a10f3aa7",
+     "parentId": "578e8a45",
+     "timestamp": "2026-12-05T03:34:01.377Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441641377:mswvsp669w",
+        "name": "update_goal",
+        "arguments": {
+         "status": "blocked",
+         "reason": "The fixture notes need a decision that only the user can make.",
+         "attempted_actions": [
+          "read the notes",
+          "looked for a default"
+         ]
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 42,
+       "cacheRead": 3339,
+       "cacheWrite": 30,
+       "totalTokens": 3411,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441641377,
+      "durationMs": 1,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "5badb6a6",
+     "parentId": "a10f3aa7",
+     "timestamp": "2026-12-05T03:34:01.418Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441641377:mswvsp669w",
+      "toolName": "update_goal",
+      "content": [
+       {
+        "type": "text",
+        "text": "Goal blocked. Continuation stopped; the goal is waiting for the user to resume, revise, or clear it. Stop now; do not start another tool call."
+       }
+      ],
+      "details": {
+       "version": 3,
+       "goal": {
+        "id": "mx9uyt00-cip4dy",
+        "objective": "Tidy the fixture notes into one page",
+        "status": "blocked",
+        "autoContinue": true,
+        "usage": {
+         "tokensUsed": 16,
+         "activeSeconds": 6
+        },
+        "sisyphus": false,
+        "createdAt": "2026-12-05T03:33:55.152Z",
+        "updatedAt": "2026-12-05T03:34:01.399Z",
+        "activePath": ".pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md",
+        "stopReason": "agent",
+        "pauseReason": "The fixture notes need a decision that only the user can make.",
+        "revision": 6,
+        "scheduler": {
+         "version": 1,
+         "owner": "01a24443-e542-70c8-ad84-e4fc7106f5b9",
+         "generation": "77d7c6b9-3ba3-4063-bb6e-7fc3483ffac8",
+         "used": 1,
+         "phase": "running",
+         "repairUsed": false,
+         "decision": {
+          "kind": "ready",
+          "purpose": "kickoff"
+         },
+         "dispatch": {
+          "id": "e43bafc3-6402-4517-b3fb-c2cf8a6e1101",
+          "kind": "kickoff",
+          "claimedAt": 1796441635215
+         }
+        }
+       }
+      },
+      "isError": false,
+      "durationMs": 23,
+      "timestamp": 1796441641418
+     }
+    }
+   ],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo working on the fixture notes; sleep 6",
+    "",
+    " working on the fixture notes",
+    "",
+    " Took 6.0s",
+    "",
+    "",
+    "",
+    " update_goal blocked",
+    " Goal blocked [16] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: blocked [6s 58]                                                                                                \u2502",
+    "\u2502 Blocker  The fixture notes need a decision that only the user can make.                                              \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219358 R3.3k W3.4k CH99.1% 1.7%/200k (auto)                                                                          faux-1"
+   ]
+  },
+  {
+   "name": "blocked-then-a-message",
+   "about": "a plain message of the user's while the goal is blocked, and the answer to it",
+   "entries": [
+    {
+     "type": "message",
+     "id": "887d0042",
+     "parentId": "5badb6a6",
+     "timestamp": "2026-12-05T03:34:03.703Z",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "What do you need from me?"
+       }
+      ],
+      "timestamp": 1796441643686
+     }
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "YSTq2SXj3leJuwcMSjvWevNhcpDbbuUhVh3UHIS+7U4=",
+      "anchorIndex": 7,
+      "kind": "goal-state",
+      "text": "[PI GOAL BLOCKED goalId=mx9uyt00-cip4dy]\n(cut)",
+      "noted": true
+     },
+     "id": "03d8932a",
+     "parentId": "887d0042",
+     "timestamp": "2026-12-05T03:34:03.713Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "rg6xwIAU8lUp3ZXN",
+      "scope": "mx9uyt00-cip4dy:ef9d5660b03e",
+      "interim": false
+     },
+     "id": "61bf714d",
+     "parentId": "03d8932a",
+     "timestamp": "2026-12-05T03:34:03.723Z"
+    },
+    {
+     "type": "message",
+     "id": "86c57896",
+     "parentId": "61bf714d",
+     "timestamp": "2026-12-05T03:34:03.733Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Understood; I still need that decision."
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 10,
+       "cacheRead": 3369,
+       "cacheWrite": 247,
+       "totalTokens": 3626,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "stop",
+      "timestamp": 1796441643732,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    }
+   ],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo working on the fixture notes; sleep 6",
+    "",
+    " working on the fixture notes",
+    "",
+    " Took 6.0s",
+    "",
+    "",
+    "",
+    " update_goal blocked",
+    " Goal blocked [16] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "",
+    " What do you need from me?",
+    "",
+    "",
+    " Understood; I still need that decision.",
+    "",
+    "",
+    "",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: blocked [6s 58]                                                                                                \u2502",
+    "\u2502 Blocker  The fixture notes need a decision that only the user can make.                                              \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219368 R6.7k W3.6k CH93.2% 1.8%/200k (auto)                                                                          faux-1"
+   ]
+  },
+  {
+   "name": "resumed-working",
+   "about": "/goal-resume by the user: the agent at work again",
+   "entries": [
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-event",
+     "content": "<pi_goal_continuation goal_id=\"mx9uyt00-cip4dy\" kind=\"checkpoint\" v=\"2\"/>",
+     "display": false,
+     "details": {
+      "version": 3,
+      "generation": "3c2b888c-6a8c-425c-939f-8ed29a678cfb",
+      "dispatchId": "c388810b-1aaa-4f00-9db0-7c6180ae9f8d",
+      "kind": "checkpoint",
+      "goalId": "mx9uyt00-cip4dy",
+      "status": "active",
+      "revision": 9,
+      "checkpointSeq": 2,
+      "timestamp": 1796441646185
+     },
+     "id": "b052e866",
+     "parentId": "86c57896",
+     "timestamp": "2026-12-05T03:34:06.205Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "2YFFgdSeGf+dbmh1hLLIz27TjgcsJr6Ruc7SEOsjyUk=",
+      "anchorIndex": 9,
+      "kind": "goal-pointer",
+      "text": "[PI GOAL RESTORED] Goal policy block #1 above, the one that begins \"[PI GOAL ACTIVE goalId=mx9uyt00-cip4dy]\", is in force again, unchanged. Follow it; the goal policy blocks after it no longer apply.\n(cut)"
+     },
+     "id": "0d00605d",
+     "parentId": "b052e866",
+     "timestamp": "2026-12-05T03:34:06.222Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "25dtoTG7/QFPqGP7",
+      "scope": "mx9uyt00-cip4dy:ef9d5660b03e",
+      "interim": false
+     },
+     "id": "1e90e45c",
+     "parentId": "0d00605d",
+     "timestamp": "2026-12-05T03:34:06.230Z"
+    },
+    {
+     "type": "message",
+     "id": "4c250bdc",
+     "parentId": "1e90e45c",
+     "timestamp": "2026-12-05T03:34:06.239Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441646239:3rrism7k8ll",
+        "name": "bash",
+        "arguments": {
+         "command": "echo back at work; sleep 6"
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 12,
+       "cacheRead": 3578,
+       "cacheWrite": 122,
+       "totalTokens": 3712,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441646239,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    }
+   ],
+   "screen": [
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo working on the fixture notes; sleep 6",
+    "",
+    " working on the fixture notes",
+    "",
+    " Took 6.0s",
+    "",
+    "",
+    "",
+    " update_goal blocked",
+    " Goal blocked [16] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "",
+    " What do you need from me?",
+    "",
+    "",
+    " Understood; I still need that decision.",
+    "",
+    " Goal resumed; autonomous allowance renewed.",
+    "",
+    "",
+    " $ echo back at work; sleep 6",
+    "",
+    " back at work",
+    "",
+    " Elapsed 1.0s",
+    "",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: running [7s 58]                                                                                                \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500 \u2819 Working \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219380 R10k W3.7k CH96.7% 1.9%/200k (auto)                                                                           faux-1"
+   ]
+  },
+  {
+   "name": "paused-by-agent",
+   "about": "the agent paused the goal: update_goal({status: paused})",
+   "entries": [
+    {
+     "type": "message",
+     "id": "c0507c7a",
+     "parentId": "4c250bdc",
+     "timestamp": "2026-12-05T03:34:12.284Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441646239:3rrism7k8ll",
+      "toolName": "bash",
+      "content": [
+       {
+        "type": "text",
+        "text": "back at work\n"
+       }
+      ],
+      "isError": false,
+      "durationMs": 6012,
+      "timestamp": 1796441652284
+     }
+    },
+    {
+     "type": "message",
+     "id": "74573484",
+     "parentId": "c0507c7a",
+     "timestamp": "2026-12-05T03:34:12.322Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441652322:zlg5ewxm4o",
+        "name": "update_goal",
+        "arguments": {
+         "status": "paused",
+         "reason": "Waiting for the nightly fixture build.",
+         "suggested_action": "Resume after the build."
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 32,
+       "cacheRead": 3663,
+       "cacheWrite": 59,
+       "totalTokens": 3754,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441652322,
+      "durationMs": 1,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "267cda48",
+     "parentId": "74573484",
+     "timestamp": "2026-12-05T03:34:12.358Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441652322:zlg5ewxm4o",
+      "toolName": "update_goal",
+      "content": [
+       {
+        "type": "text",
+        "text": "Goal paused by the agent: Waiting for the nightly fixture build.. Suggested next step: Resume after the build. Stop now; the user can resume with /goal-resume or revise with /goal-tweak."
+       }
+      ],
+      "details": {
+       "version": 3,
+       "goal": {
+        "id": "mx9uyt00-cip4dy",
+        "objective": "Tidy the fixture notes into one page",
+        "status": "paused",
+        "autoContinue": false,
+        "usage": {
+         "tokensUsed": 70,
+         "activeSeconds": 12
+        },
+        "sisyphus": false,
+        "createdAt": "2026-12-05T03:33:55.152Z",
+        "updatedAt": "2026-12-05T03:34:12.337Z",
+        "activePath": ".pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md",
+        "stopReason": "agent",
+        "pauseReason": "Waiting for the nightly fixture build.",
+        "pauseSuggestedAction": "Resume after the build.",
+        "revision": 14,
+        "scheduler": {
+         "version": 1,
+         "owner": "01a24443-e542-70c8-ad84-e4fc7106f5b9",
+         "generation": "3c2b888c-6a8c-425c-939f-8ed29a678cfb",
+         "used": 1,
+         "phase": "running",
+         "repairUsed": false,
+         "decision": {
+          "kind": "ready",
+          "purpose": "kickoff"
+         },
+         "dispatch": {
+          "id": "c388810b-1aaa-4f00-9db0-7c6180ae9f8d",
+          "kind": "kickoff",
+          "claimedAt": 1796441646168
+         }
+        }
+       },
+       "resultDetail": "Pause reason: Waiting for the nightly fixture build.\nSuggested action: Resume after the build."
+      },
+      "isError": false,
+      "durationMs": 21,
+      "timestamp": 1796441652358
+     }
+    }
+   ],
+   "screen": [
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo working on the fixture notes; sleep 6",
+    "",
+    " working on the fixture notes",
+    "",
+    " Took 6.0s",
+    "",
+    "",
+    "",
+    " update_goal blocked",
+    " Goal blocked [16] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "",
+    " What do you need from me?",
+    "",
+    "",
+    " Understood; I still need that decision.",
+    "",
+    " Goal resumed; autonomous allowance renewed.",
+    "",
+    "",
+    " $ echo back at work; sleep 6",
+    "",
+    " back at work",
+    "",
+    " Took 6.0s",
+    "",
+    "",
+    "",
+    " update_goal paused",
+    " Goal paused (agent) [70] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: paused (agent) [12s 102]                                                                                       \u2502",
+    "\u2502 Reason   Waiting for the nightly fixture build.                                                                      \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u2193112 R14k W3.8k CH98.4% 1.9%/200k (auto)                                                                          faux-1"
+   ]
+  },
+  {
+   "name": "paused-by-hand",
+   "about": "/goal-pause typed by the user while a command of thirty seconds ran",
+   "entries": [
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-event",
+     "content": "<pi_goal_continuation goal_id=\"mx9uyt00-cip4dy\" kind=\"checkpoint\" v=\"2\"/>",
+     "display": false,
+     "details": {
+      "version": 3,
+      "generation": "e0dace0a-f37e-4496-bd05-19abbe83be7c",
+      "dispatchId": "9b0d6cbc-43bc-435e-a137-244f20325a8c",
+      "kind": "checkpoint",
+      "goalId": "mx9uyt00-cip4dy",
+      "status": "active",
+      "revision": 16,
+      "checkpointSeq": 3,
+      "timestamp": 1796441654698
+     },
+     "id": "2e5954f8",
+     "parentId": "267cda48",
+     "timestamp": "2026-12-05T03:34:14.724Z"
+    },
+    {
+     "type": "message",
+     "id": "4cf566d7",
+     "parentId": "2e5954f8",
+     "timestamp": "2026-12-05T03:34:14.739Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441654738:sr558hz2mpn",
+        "name": "bash",
+        "arguments": {
+         "command": "echo a long step; sleep 30"
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 12,
+       "cacheRead": 3685,
+       "cacheWrite": 144,
+       "totalTokens": 3841,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441654738,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "978b9644",
+     "parentId": "4cf566d7",
+     "timestamp": "2026-12-05T03:34:16.630Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441654738:sr558hz2mpn",
+      "toolName": "bash",
+      "content": [
+       {
+        "type": "text",
+        "text": "a long step\n\n\nCommand aborted"
+       }
+      ],
+      "details": {},
+      "isError": true,
+      "durationMs": 1877,
+      "timestamp": 1796441656630
+     }
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "i76zPaBWJxNRBKTuafmkYbwwGU7cKUGA166w8FzXHGA=",
+      "anchorIndex": 16,
+      "kind": "goal-state",
+      "text": "[PI GOAL PAUSED goalId=mx9uyt00-cip4dy]\n(cut)",
+      "noted": true
+     },
+     "id": "37019c2d",
+     "parentId": "978b9644",
+     "timestamp": "2026-12-05T03:34:16.657Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "OBx08P2EPKFAtIgu",
+      "scope": "mx9uyt00-cip4dy:ef9d5660b03e",
+      "interim": false
+     },
+     "id": "08ce9ff0",
+     "parentId": "37019c2d",
+     "timestamp": "2026-12-05T03:34:16.666Z"
+    },
+    {
+     "type": "message",
+     "id": "a94a3d1d",
+     "parentId": "08ce9ff0",
+     "timestamp": "2026-12-05T03:34:16.673Z",
+     "message": {
+      "role": "assistant",
+      "content": [],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 0,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "aborted",
+      "errorMessage": "Operation aborted",
+      "timestamp": 1796441656673,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    }
+   ],
+   "screen": [
+    " Goal blocked [16] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "",
+    " What do you need from me?",
+    "",
+    "",
+    " Understood; I still need that decision.",
+    "",
+    " Goal resumed; autonomous allowance renewed.",
+    "",
+    "",
+    " $ echo back at work; sleep 6",
+    "",
+    " back at work",
+    "",
+    " Took 6.0s",
+    "",
+    "",
+    "",
+    " update_goal paused",
+    " Goal paused (agent) [70] - Tidy the fixture notes into one page",
+    "",
+    "",
+    " Goal resumed; autonomous allowance renewed.",
+    "",
+    "",
+    " $ echo a long step; sleep 30",
+    "",
+    " a long step",
+    "",
+    "",
+    " Command aborted",
+    "",
+    " Took 1.9s",
+    "",
+    "",
+    " Goal paused.",
+    "",
+    " Operation aborted",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: paused [12s 114]                                                                                               \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u2193124 R18k W3.9k 1.9%/200k (auto)                                                                                  faux-1"
+   ]
+  },
+  {
+   "name": "complete",
+   "about": "/goal-resume, then update_goal({status: complete})",
+   "entries": [
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-event",
+     "content": "<pi_goal_continuation goal_id=\"mx9uyt00-cip4dy\" kind=\"checkpoint\" v=\"2\"/>",
+     "display": false,
+     "details": {
+      "version": 3,
+      "generation": "19cca5e8-06af-433f-96de-4eb03592d239",
+      "dispatchId": "5ced2796-ebb1-4d2e-8575-7333e2f95093",
+      "kind": "checkpoint",
+      "goalId": "mx9uyt00-cip4dy",
+      "status": "active",
+      "revision": 21,
+      "checkpointSeq": 4,
+      "timestamp": 1796441664780
+     },
+     "id": "d09a4f67",
+     "parentId": "a94a3d1d",
+     "timestamp": "2026-12-05T03:34:24.802Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "P2ILn+3YcaZygIgrQJ+XihVbdmz+7WcN1xeem/j6bQY=",
+      "anchorIndex": 18,
+      "kind": "goal-pointer",
+      "text": "[PI GOAL RESTORED] Goal policy block #1 above, the one that begins \"[PI GOAL ACTIVE goalId=mx9uyt00-cip4dy]\", is in force again, unchanged. Follow it; the goal policy blocks after it no longer apply.\n(cut)"
+     },
+     "id": "8da44d7f",
+     "parentId": "d09a4f67",
+     "timestamp": "2026-12-05T03:34:24.818Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "25dtoTG7/QFPqGP7",
+      "scope": "mx9uyt00-cip4dy:ef9d5660b03e",
+      "interim": false
+     },
+     "id": "55bbcca8",
+     "parentId": "8da44d7f",
+     "timestamp": "2026-12-05T03:34:24.827Z"
+    },
+    {
+     "type": "message",
+     "id": "4657c20b",
+     "parentId": "55bbcca8",
+     "timestamp": "2026-12-05T03:34:24.838Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441664837:lza5i6j9za",
+        "name": "update_goal",
+        "arguments": {
+         "status": "complete",
+         "completion_summary": "The fixture notes are one page."
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 22,
+       "cacheRead": 3792,
+       "cacheWrite": 310,
+       "totalTokens": 4124,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441664837,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "fdf94799",
+     "parentId": "4657c20b",
+     "timestamp": "2026-12-05T03:34:25.002Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441664837:lza5i6j9za",
+      "toolName": "update_goal",
+      "content": [
+       {
+        "type": "text",
+        "text": "Goal audit rejected.\n\nGoal completion rejected by independent auditor.\nAuditor model: faux/faux-1:off\nAuditor error: Auditor context could not be verified unchanged.\n\nAuditor produced no approval marker."
+       }
+      ],
+      "details": {
+       "version": 3,
+       "goal": {
+        "id": "mx9uyt00-cip4dy",
+        "objective": "Tidy the fixture notes into one page",
+        "status": "active",
+        "autoContinue": true,
+        "usage": {
+         "tokensUsed": 132,
+         "activeSeconds": 12
+        },
+        "sisyphus": false,
+        "createdAt": "2026-12-05T03:33:55.152Z",
+        "updatedAt": "2026-12-05T03:34:24.979Z",
+        "activePath": ".pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md",
+        "revision": 24,
+        "scheduler": {
+         "version": 1,
+         "owner": "01a24443-e542-70c8-ad84-e4fc7106f5b9",
+         "generation": "19cca5e8-06af-433f-96de-4eb03592d239",
+         "used": 1,
+         "phase": "running",
+         "repairUsed": false,
+         "decision": {
+          "kind": "ready",
+          "purpose": "kickoff"
+         },
+         "dispatch": {
+          "id": "5ced2796-ebb1-4d2e-8575-7333e2f95093",
+          "kind": "kickoff",
+          "claimedAt": 1796441664765
+         }
+        }
+       }
+      },
+      "isError": false,
+      "durationMs": 149,
+      "timestamp": 1796441665002
+     }
+    },
+    {
+     "type": "message",
+     "id": "c0de9e7e",
+     "parentId": "fdf94799",
+     "timestamp": "2026-12-05T03:34:25.036Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441665036:6ka6975h4d8",
+        "name": "update_goal",
+        "arguments": {
+         "status": "paused",
+         "reason": "The script is out of steps."
+        }
+       }
+      ],
+      "api": "faux:1796441630956:nbbnfwnfrn",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 18,
+       "cacheRead": 4064,
+       "cacheWrite": 120,
+       "totalTokens": 4202,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441665036,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "62e9ca27",
+     "parentId": "c0de9e7e",
+     "timestamp": "2026-12-05T03:34:25.076Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441665036:6ka6975h4d8",
+      "toolName": "update_goal",
+      "content": [
+       {
+        "type": "text",
+        "text": "Goal paused by the agent: The script is out of steps.. Stop now; the user can resume with /goal-resume or revise with /goal-tweak."
+       }
+      ],
+      "details": {
+       "version": 3,
+       "goal": {
+        "id": "mx9uyt00-cip4dy",
+        "objective": "Tidy the fixture notes into one page",
+        "status": "paused",
+        "autoContinue": false,
+        "usage": {
+         "tokensUsed": 154,
+         "activeSeconds": 12
+        },
+        "sisyphus": false,
+        "createdAt": "2026-12-05T03:33:55.152Z",
+        "updatedAt": "2026-12-05T03:34:25.052Z",
+        "activePath": ".pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md",
+        "stopReason": "agent",
+        "pauseReason": "The script is out of steps.",
+        "revision": 26,
+        "scheduler": {
+         "version": 1,
+         "owner": "01a24443-e542-70c8-ad84-e4fc7106f5b9",
+         "generation": "19cca5e8-06af-433f-96de-4eb03592d239",
+         "used": 1,
+         "phase": "running",
+         "repairUsed": false,
+         "decision": {
+          "kind": "ready",
+          "purpose": "kickoff"
+         },
+         "dispatch": {
+          "id": "5ced2796-ebb1-4d2e-8575-7333e2f95093",
+          "kind": "kickoff",
+          "claimedAt": 1796441664765
+         }
+        }
+       },
+       "resultDetail": "Pause reason: The script is out of steps."
+      },
+      "isError": false,
+      "durationMs": 23,
+      "timestamp": 1796441665076
+     }
+    },
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-audit-event",
+     "content": "Auditor: I am starting the independent completion audit.\nGoal id: mx9uyt00-cip4dy\nAuditor model: faux/faux-1",
+     "display": true,
+     "details": {
+      "phase": "started",
+      "goalId": "mx9uyt00-cip4dy",
+      "auditor": "faux/faux-1"
+     },
+     "id": "96d21850",
+     "parentId": "62e9ca27",
+     "timestamp": "2026-12-05T03:34:25.104Z"
+    },
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-audit-event",
+     "content": "Goal audit rejected.\n\nGoal completion rejected by independent auditor.\nAuditor model: faux/faux-1:off\nAuditor error: Auditor context could not be verified unchanged.\n\nAuditor produced no approval marker.",
+     "display": true,
+     "details": {
+      "phase": "rejected",
+      "goalId": "mx9uyt00-cip4dy",
+      "auditor": "faux/faux-1"
+     },
+     "id": "121b47e0",
+     "parentId": "96d21850",
+     "timestamp": "2026-12-05T03:34:25.112Z"
+    }
+   ],
+   "screen": [
+    "",
+    " Took 1.9s",
+    "",
+    "",
+    " Goal paused.",
+    "",
+    " Operation aborted",
+    "",
+    " Goal resumed; autonomous allowance renewed.",
+    "",
+    "",
+    " update_goal complete",
+    " Goal audit rejected.",
+    "",
+    " Goal completion rejected by independent auditor.",
+    " Auditor model: faux/faux-1:off",
+    " Auditor error: Auditor context could not be verified unchanged.",
+    "",
+    " Auditor produced no approval marker.",
+    "",
+    "",
+    "",
+    " update_goal paused",
+    " Goal paused (agent) [154] - Tidy the fixture notes into one page",
+    "",
+    "",
+    "Goal audit started",
+    "Auditor: I am starting the independent completion audit.",
+    "Goal id: mx9uyt00-cip4dy",
+    "Auditor model: faux/faux-1",
+    "",
+    "Goal audit rejected",
+    "Goal audit rejected.",
+    "",
+    "Goal completion rejected by independent auditor.",
+    "Auditor model: faux/faux-1:off",
+    "Auditor error: Auditor context could not be verified unchanged.",
+    "",
+    "Auditor produced no approval marker.",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: paused (agent) [12s 172]                                                                                       \u2502",
+    "\u2502 Reason   The script is out of steps.                                                                                 \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419335515_mx9uyt00-cip4dy.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u2193164 R25k W4.4k CH97.1% 2.2%/200k (auto)                                                                          faux-1"
+   ]
+  }
+ ],
+ "runs_auditor_off": [
+  {
+   "name": "fresh",
+   "about": "a Pi with pi-goal-x and no goal",
+   "entries": [],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "0.0%/200k (auto)                                                                                                  faux-1"
+   ]
+  },
+  {
+   "name": "complete",
+   "about": "a goal set and completed by the agent, the completion auditor off",
+   "entries": [
+    {
+     "type": "session",
+     "version": 3,
+     "id": "01a24446-4fce-7512-90fd-3283deb98b4e",
+     "timestamp": "2026-12-05T03:36:28.367Z",
+     "cwd": "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat/proj"
+    },
+    {
+     "type": "model_change",
+     "id": "6d519018",
+     "parentId": null,
+     "timestamp": "2026-12-05T03:36:29.286Z",
+     "provider": "faux",
+     "modelId": "faux-1"
+    },
+    {
+     "type": "thinking_level_change",
+     "id": "2f2eec84",
+     "parentId": "6d519018",
+     "timestamp": "2026-12-05T03:36:29.286Z",
+     "thinkingLevel": "off"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-focus",
+     "data": {
+      "version": 1,
+      "focusedGoalId": "mx9v2773-n6rvco",
+      "reason": "created"
+     },
+     "id": "4b2d572b",
+     "parentId": "2f2eec84",
+     "timestamp": "2026-12-05T03:36:33.551Z"
+    },
+    {
+     "type": "message",
+     "id": "1bfe0368",
+     "parentId": "4b2d572b",
+     "timestamp": "2026-12-05T03:36:33.619Z",
+     "message": {
+      "role": "system",
+      "content": "",
+      "sections": {
+       "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+       "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- get_goal: Inspect goal state or retrieve omitted requirements.\n- create_goal: Create a goal only when explicitly requested.\n- update_goal: Complete, block, pause, or optionally save a scheduling decision.\n- set_goal_tasks: Set the goal task tree with confirmation.\n- update_goal_task: Start, complete, skip, or reopen tasks; batch related progress.\n\nAdditional tools may be available.\n</tools>",
+       "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Never infer persistent goals, Sisyphus mode, or token budgets from an ordinary task. The objective must faithfully preserve all user requirements and ordered steps.\n- Use tasks only for useful milestones. Restructure an existing tree only when the user asks or requirements structurally change. Input is a flat parent-linked tree, at most 50 tasks, within configured depth. lightweight_subtasks is valid only on parents.\n- start requires pending and sets current task. complete requires evidence for contracted tasks and completed/skipped non-lightweight children. skipped requires a reason and explicit user direction or a hard contradiction; never skip to avoid work. pending reopens skipped tasks only; completed tasks are immutable. Completing/skipping the current task clears focus.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+       "cwd": "<cwd>\n/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat/proj\n</cwd>"
+      },
+      "timestamp": 1796441793618,
+      "toolsAdded": [
+       {
+        "name": "read",
+        "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "path"
+         ],
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Path to the file to read (relative or absolute)"
+          },
+          "offset": {
+           "type": "number",
+           "description": "Line number to start reading from (1-indexed)"
+          },
+          "limit": {
+           "type": "number",
+           "description": "Maximum number of lines to read"
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "bash",
+        "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "command"
+         ],
+         "properties": {
+          "command": {
+           "type": "string",
+           "description": "Shell command to execute"
+          },
+          "timeout": {
+           "type": "number",
+           "description": "Timeout in seconds (optional, no default timeout)"
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "edit",
+        "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "path",
+          "edits"
+         ],
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Path to the file to edit (relative or absolute)"
+          },
+          "edits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "oldText",
+             "newText"
+            ],
+            "properties": {
+             "oldText": {
+              "type": "string",
+              "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+             },
+             "newText": {
+              "type": "string",
+              "description": "Replacement text for this targeted edit."
+             }
+            }
+           },
+           "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "write",
+        "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "path",
+          "content"
+         ],
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Path to the file to write (relative or absolute)"
+          },
+          "content": {
+           "type": "string",
+           "description": "Content to write to the file"
+          }
+         }
+        },
+        "constrainedSampling": {
+         "type": "json_schema",
+         "strict": "prefer"
+        }
+       },
+       {
+        "name": "get_goal",
+        "description": "Read focused goal state. Default: compact summary. Retrieve full objective/contracts, tasks, or history in 4000-character pages with section and cursor. verbose preserves full legacy output.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "section": {
+           "type": "string",
+           "enum": [
+            "summary",
+            "objective",
+            "tasks",
+            "history"
+           ]
+          },
+          "task_id": {
+           "type": "string",
+           "description": "With section=tasks, retrieve one task."
+          },
+          "cursor": {
+           "type": "string",
+           "maxLength": 256,
+           "description": "Next page; repeat section/task."
+          },
+          "verbose": {
+           "type": "boolean",
+           "description": "Full detail mode."
+          },
+          "include_history": {
+           "type": "boolean"
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "create_goal",
+        "description": "Create and focus a persistent goal only on explicit user request; other open goals remain unchanged.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "objective"
+         ],
+         "properties": {
+          "objective": {
+           "type": "string",
+           "description": "Full objective; preserve ordered steps and done criteria."
+          },
+          "mode": {
+           "type": "string",
+           "enum": [
+            "regular",
+            "sisyphus"
+           ],
+           "description": "Default regular; sisyphus only if requested."
+          },
+          "token_budget": {
+           "type": "integer",
+           "minimum": 1,
+           "description": "Whole-token budget, only if supplied by the user."
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "update_goal",
+        "description": "Update lifecycle status or optionally save continuation. New waits require strictExecutionContract opt-in. Wait: future ISO deadline; reuse wait_id/deadline without polling on recheck. Completion is audited.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string",
+           "enum": [
+            "complete",
+            "blocked",
+            "paused"
+           ],
+           "description": "Exclusive with continuation."
+          },
+          "continuation": {
+           "anyOf": [
+            {
+             "type": "object",
+             "required": [
+              "kind"
+             ],
+             "properties": {
+              "kind": {
+               "type": "string",
+               "const": "ready"
+              }
+             },
+             "additionalProperties": false
+            },
+            {
+             "type": "object",
+             "required": [
+              "kind",
+              "reason",
+              "deadline"
+             ],
+             "properties": {
+              "kind": {
+               "type": "string",
+               "const": "wait"
+              },
+              "reason": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 2000
+              },
+              "deadline": {
+               "type": "string"
+              },
+              "wait_id": {
+               "type": "string"
+              },
+              "polling": {
+               "type": "object",
+               "required": [
+                "interval_seconds",
+                "max_checks"
+               ],
+               "properties": {
+                "interval_seconds": {
+                 "type": "integer",
+                 "minimum": 1
+                },
+                "max_checks": {
+                 "type": "integer",
+                 "minimum": 1
+                }
+               },
+               "additionalProperties": false
+              }
+             },
+             "additionalProperties": false
+            }
+           ]
+          },
+          "reason": {
+           "type": "string",
+           "description": "Required when status is paused or blocked: describe the concrete blocker."
+          },
+          "attempted_actions": {
+           "type": "array",
+           "items": {
+            "type": "string",
+            "maxLength": 240
+           },
+           "maxItems": 8,
+           "description": "Actions attempted against the blocker."
+          },
+          "suggested_action": {
+           "type": "string",
+           "description": "Optional suggested next step when status is paused."
+          },
+          "completion_summary": {
+           "type": "string",
+           "description": "Untrusted completion claim; never evidence."
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "set_goal_tasks",
+        "description": "Set or restructure the task tree with user confirmation. Matching IDs retain progress; removed IDs are deleted. Confirmation stops the turn; continuation follows.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "tasks"
+         ],
+         "properties": {
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "id",
+             "title"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "description": "Short slug, e.g. task-1."
+             },
+             "title": {
+              "type": "string"
+             },
+             "parent_id": {
+              "type": "string",
+              "description": "Leave out for top-level tasks."
+             },
+             "verification_contract": {
+              "type": "string",
+              "description": "Evidence needed to complete it."
+             },
+             "lightweight_subtasks": {
+              "type": "boolean",
+              "description": "Its subtasks do not block it."
+             }
+            }
+           }
+          },
+          "block_completion": {
+           "type": "boolean",
+           "description": "The goal cannot complete until every task is done."
+          },
+          "change_summary": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "update_goal_task",
+        "description": "Update task progress without stopping the turn. Use ordered updates for an atomic batch, or task_id/status for one task. An invalid update rejects the whole batch.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "task_id": {
+           "type": "string",
+           "description": "Single-task form; with updates, any non-empty root fields must repeat one batch entry."
+          },
+          "status": {
+           "type": "string",
+           "enum": [
+            "start",
+            "complete",
+            "skipped",
+            "pending"
+           ],
+           "description": "Single-task status. Leave it out when using updates."
+          },
+          "updates": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "task_id",
+             "status"
+            ],
+            "properties": {
+             "task_id": {
+              "type": "string"
+             },
+             "status": {
+              "type": "string",
+              "enum": [
+               "start",
+               "complete",
+               "skipped",
+               "pending"
+              ]
+             },
+             "evidence": {
+              "type": "string"
+             },
+             "reason": {
+              "type": "string"
+             }
+            },
+            "additionalProperties": false
+           },
+           "maxItems": 100,
+           "description": "Ordered atomic batch. An empty array is allowed only with valid single-task fields."
+          },
+          "evidence": {
+           "type": "string",
+           "description": "Completion evidence; max 200 chars."
+          },
+          "reason": {
+           "type": "string",
+           "description": "Required for skipped."
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "goal_questionnaire",
+        "description": "During a goal draft, ask the user one or more questions in a dialog.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "questions"
+         ],
+         "properties": {
+          "questions": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "question"
+            ],
+            "properties": {
+             "question": {
+              "type": "string"
+             },
+             "options": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "recommended": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Index of the suggested option."
+             },
+             "allow_custom": {
+              "type": "boolean",
+              "description": "Default true."
+             },
+             "context": {
+              "type": "string"
+             }
+            }
+           },
+           "minItems": 1
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       {
+        "name": "propose_goal_draft",
+        "description": "Show the drafted goal, and tasks if any, for the user to confirm.",
+        "parameters": {
+         "type": "object",
+         "required": [
+          "objective"
+         ],
+         "properties": {
+          "objective": {
+           "type": "string",
+           "description": "The whole goal block, headings included."
+          },
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "id",
+             "title"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "description": "Short slug, e.g. task-1."
+             },
+             "title": {
+              "type": "string"
+             },
+             "parent_id": {
+              "type": "string",
+              "description": "Leave out for top-level tasks."
+             },
+             "verification_contract": {
+              "type": "string",
+              "description": "Evidence needed to complete it."
+             },
+             "lightweight_subtasks": {
+              "type": "boolean",
+              "description": "Its subtasks do not block it."
+             }
+            }
+           }
+          },
+          "block_completion": {
+           "type": "boolean",
+           "description": "The goal cannot complete until every task is done."
+          },
+          "token_budget": {
+           "anyOf": [
+            {
+             "type": "integer",
+             "minimum": 1
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "description": "Only if the user asked for a budget. null removes it."
+          },
+          "auto_continue": {
+           "type": "boolean",
+           "description": "Default true."
+          }
+         },
+         "additionalProperties": false
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-event",
+     "content": "<pi_goal_continuation goal_id=\"mx9v2773-n6rvco\" kind=\"checkpoint\" v=\"2\"/>",
+     "display": false,
+     "details": {
+      "version": 3,
+      "generation": "04c8613b-7b71-48a9-8019-12c08993081d",
+      "dispatchId": "2cd8e23f-67c2-4221-b8d5-428fa41824a6",
+      "kind": "checkpoint",
+      "goalId": "mx9v2773-n6rvco",
+      "status": "active",
+      "revision": 1,
+      "checkpointSeq": 1,
+      "timestamp": 1796441793610
+     },
+     "id": "95de6251",
+     "parentId": "1bfe0368",
+     "timestamp": "2026-12-05T03:36:33.634Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "reset"
+     },
+     "id": "95691fec",
+     "parentId": "95de6251",
+     "timestamp": "2026-12-05T03:36:33.656Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "NOwyhu3pZwKKANtQW9bmZMrGKIYZpWwB7n7uX73U/ms=",
+      "anchorIndex": 2,
+      "kind": "goal-state",
+      "text": "[PI GOAL ACTIVE goalId=mx9v2773-n6rvco]\n(cut)"
+     },
+     "id": "0d01ab8d",
+     "parentId": "95691fec",
+     "timestamp": "2026-12-05T03:36:33.656Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "benDtWTaanhbb8nt",
+      "scope": "mx9v2773-n6rvco:ef9d5660b03e",
+      "interim": false
+     },
+     "id": "c6f59895",
+     "parentId": "0d01ab8d",
+     "timestamp": "2026-12-05T03:36:33.656Z"
+    },
+    {
+     "type": "message",
+     "id": "7914d737",
+     "parentId": "c6f59895",
+     "timestamp": "2026-12-05T03:36:33.659Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441793657:5qsxnaj256b",
+        "name": "bash",
+        "arguments": {
+         "command": "echo writing the page; sleep 4"
+        }
+       }
+      ],
+      "api": "faux:1796441789279:aoeknu3f4ru",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 13,
+       "cacheRead": 0,
+       "cacheWrite": 3339,
+       "totalTokens": 3352,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441793657,
+      "durationMs": 1,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "c191c0f2",
+     "parentId": "7914d737",
+     "timestamp": "2026-12-05T03:36:37.724Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441793657:5qsxnaj256b",
+      "toolName": "bash",
+      "content": [
+       {
+        "type": "text",
+        "text": "writing the page\n"
+       }
+      ],
+      "isError": false,
+      "durationMs": 4017,
+      "timestamp": 1796441797724
+     }
+    },
+    {
+     "type": "message",
+     "id": "c67582c7",
+     "parentId": "c191c0f2",
+     "timestamp": "2026-12-05T03:36:37.766Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441797765:oxupenc798",
+        "name": "update_goal",
+        "arguments": {
+         "status": "complete",
+         "completion_summary": "The fixture notes are one page."
+        }
+       }
+      ],
+      "api": "faux:1796441789279:aoeknu3f4ru",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 22,
+       "cacheRead": 3339,
+       "cacheWrite": 24,
+       "totalTokens": 3385,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441797765,
+      "durationMs": 1,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "deda33e3",
+     "parentId": "c67582c7",
+     "timestamp": "2026-12-05T03:36:37.866Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441797765:oxupenc798",
+      "toolName": "update_goal",
+      "content": [
+       {
+        "type": "text",
+        "text": "Goal audit skipped.\n\nReason: auditor disabled in settings\n\nGoal complete.\n\nGoal: Tidy the fixture notes into one page\nStatus: complete\nAuto-continue: on\nTime spent: 4s\nTokens used: 13 tokens\nFile: .pi/goals/active_goal_2026120419363351_mx9v2773-n6rvco.md\nStop reason: agent"
+       }
+      ],
+      "details": {
+       "version": 3,
+       "goal": {
+        "id": "mx9v2773-n6rvco",
+        "objective": "Tidy the fixture notes into one page",
+        "status": "complete",
+        "autoContinue": true,
+        "usage": {
+         "tokensUsed": 13,
+         "activeSeconds": 4
+        },
+        "sisyphus": false,
+        "createdAt": "2026-12-05T03:36:33.519Z",
+        "updatedAt": "2026-12-05T03:36:37.853Z",
+        "activePath": ".pi/goals/active_goal_2026120419363351_mx9v2773-n6rvco.md",
+        "stopReason": "agent",
+        "revision": 6,
+        "scheduler": {
+         "version": 1,
+         "owner": "01a24446-4fce-7512-90fd-3283deb98b4e",
+         "generation": "04c8613b-7b71-48a9-8019-12c08993081d",
+         "used": 1,
+         "phase": "running",
+         "repairUsed": false,
+         "decision": {
+          "kind": "ready",
+          "purpose": "kickoff"
+         },
+         "dispatch": {
+          "id": "2cd8e23f-67c2-4221-b8d5-428fa41824a6",
+          "kind": "kickoff",
+          "claimedAt": 1796441793598
+         }
+        }
+       }
+      },
+      "isError": false,
+      "durationMs": 92,
+      "timestamp": 1796441797866
+     }
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-focus",
+     "data": {
+      "version": 1,
+      "focusedGoalId": null,
+      "reason": "completed"
+     },
+     "id": "df3b5189",
+     "parentId": "deda33e3",
+     "timestamp": "2026-12-05T03:36:37.910Z"
+    },
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-audit-event",
+     "content": "Audit skipped \u2014 auditor disabled in settings.",
+     "display": true,
+     "details": {
+      "phase": "skipped",
+      "goalId": "mx9v2773-n6rvco",
+      "auditor": "default"
+     },
+     "id": "69ce63e4",
+     "parentId": "df3b5189",
+     "timestamp": "2026-12-05T03:36:37.920Z"
+    }
+   ],
+   "screen": [
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, goal.ts",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo writing the page; sleep 4",
+    "",
+    " writing the page",
+    "",
+    " Took 4.0s",
+    "",
+    "",
+    "",
+    " update_goal complete",
+    " Goal audit skipped.",
+    "",
+    " Reason: auditor disabled in settings",
+    "",
+    " Goal complete.",
+    "",
+    " Goal: Tidy the fixture notes into one page",
+    " Status: complete",
+    " Auto-continue: on",
+    " Time spent: 4s",
+    " Tokens used: 13 tokens",
+    " File: .pi/goals/active_goal_2026120419363351_mx9v2773-n6rvco.md",
+    " Stop reason: agent",
+    "",
+    "",
+    " Goal archived.",
+    " File: .pi/goals/archived/goal_2026120419363787_mx9v2773-n6rvco.md",
+    "",
+    "Goal audit skipped",
+    "Audit skipped \u2014 auditor disabled in settings.",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219335 R3.3k W3.4k CH99.3% 1.7%/200k (auto)                                                                          faux-1"
+   ]
+  },
+  {
+   "name": "second-paused",
+   "about": "a second goal set in the same session, paused by the agent",
+   "entries": [
+    {
+     "type": "custom",
+     "customType": "pi-goal-focus",
+     "data": {
+      "version": 1,
+      "focusedGoalId": "mx9v2h0t-vjtma6",
+      "reason": "created"
+     },
+     "id": "3c898f91",
+     "parentId": "69ce63e4",
+     "timestamp": "2026-12-05T03:36:46.270Z"
+    },
+    {
+     "type": "custom_message",
+     "customType": "pi-goal-event",
+     "content": "<pi_goal_continuation goal_id=\"mx9v2h0t-vjtma6\" kind=\"checkpoint\" v=\"2\"/>",
+     "display": false,
+     "details": {
+      "version": 3,
+      "generation": "be46ccfa-4c62-4540-863a-d96d09888b0f",
+      "dispatchId": "c77f57eb-7278-47eb-94bf-a783442a3947",
+      "kind": "checkpoint",
+      "goalId": "mx9v2h0t-vjtma6",
+      "status": "active",
+      "revision": 1,
+      "checkpointSeq": 2,
+      "timestamp": 1796441806334
+     },
+     "id": "f60f588d",
+     "parentId": "3c898f91",
+     "timestamp": "2026-12-05T03:36:46.359Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "tail",
+      "prefixHash": "S/OJcKZYzOFWDrfVpQbwuLRycY62RWSgp/sEALofit8=",
+      "anchorIndex": 7,
+      "kind": "goal-state",
+      "text": "[PI GOAL ACTIVE goalId=mx9v2h0t-vjtma6]\n(cut)",
+      "noted": true
+     },
+     "id": "df00cf30",
+     "parentId": "f60f588d",
+     "timestamp": "2026-12-05T03:36:46.377Z"
+    },
+    {
+     "type": "custom",
+     "customType": "pi-goal-live-tails",
+     "data": {
+      "v": 1,
+      "model": "faux/faux-1",
+      "op": "fresh",
+      "state": "3R8/jG7tFYkb1sOT",
+      "scope": "mx9v2h0t-vjtma6:d2b71c44ddd3",
+      "interim": false
+     },
+     "id": "55c15c5e",
+     "parentId": "df00cf30",
+     "timestamp": "2026-12-05T03:36:46.388Z"
+    },
+    {
+     "type": "message",
+     "id": "bc42230c",
+     "parentId": "55c15c5e",
+     "timestamp": "2026-12-05T03:36:46.395Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441806395:6tksh3n7258",
+        "name": "bash",
+        "arguments": {
+         "command": "echo second goal; sleep 4"
+        }
+       }
+      ],
+      "api": "faux:1796441789279:aoeknu3f4ru",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 11,
+       "cacheRead": 3363,
+       "cacheWrite": 576,
+       "totalTokens": 3950,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441806395,
+      "durationMs": 0,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "b33fdb93",
+     "parentId": "bc42230c",
+     "timestamp": "2026-12-05T03:36:50.452Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441806395:6tksh3n7258",
+      "toolName": "bash",
+      "content": [
+       {
+        "type": "text",
+        "text": "second goal\n"
+       }
+      ],
+      "isError": false,
+      "durationMs": 4013,
+      "timestamp": 1796441810452
+     }
+    },
+    {
+     "type": "message",
+     "id": "0e97d88f",
+     "parentId": "b33fdb93",
+     "timestamp": "2026-12-05T03:36:50.497Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796441810496:95zkedy0a4d",
+        "name": "update_goal",
+        "arguments": {
+         "status": "paused",
+         "reason": "Waiting for the reviewer."
+        }
+       }
+      ],
+      "api": "faux:1796441789279:aoeknu3f4ru",
+      "provider": "faux",
+      "model": "faux-1",
+      "usage": {
+       "input": 0,
+       "output": 17,
+       "cacheRead": 3902,
+       "cacheWrite": 59,
+       "totalTokens": 3978,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "stopReason": "toolUse",
+      "timestamp": 1796441810496,
+      "durationMs": 1,
+      "thinkingLevel": "off"
+     }
+    },
+    {
+     "type": "message",
+     "id": "0956218a",
+     "parentId": "0e97d88f",
+     "timestamp": "2026-12-05T03:36:50.541Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796441810496:95zkedy0a4d",
+      "toolName": "update_goal",
+      "content": [
+       {
+        "type": "text",
+        "text": "Goal paused by the agent: Waiting for the reviewer.. Stop now; the user can resume with /goal-resume or revise with /goal-tweak."
+       }
+      ],
+      "details": {
+       "version": 3,
+       "goal": {
+        "id": "mx9v2h0t-vjtma6",
+        "objective": "Sort the fixture index",
+        "status": "paused",
+        "autoContinue": false,
+        "usage": {
+         "tokensUsed": 11,
+         "activeSeconds": 4
+        },
+        "sisyphus": false,
+        "createdAt": "2026-12-05T03:36:46.253Z",
+        "updatedAt": "2026-12-05T03:36:50.514Z",
+        "activePath": ".pi/goals/active_goal_2026120419364625_mx9v2h0t-vjtma6.md",
+        "stopReason": "agent",
+        "pauseReason": "Waiting for the reviewer.",
+        "revision": 6,
+        "scheduler": {
+         "version": 1,
+         "owner": "01a24446-4fce-7512-90fd-3283deb98b4e",
+         "generation": "be46ccfa-4c62-4540-863a-d96d09888b0f",
+         "used": 1,
+         "phase": "running",
+         "repairUsed": false,
+         "decision": {
+          "kind": "ready",
+          "purpose": "kickoff"
+         },
+         "dispatch": {
+          "id": "c77f57eb-7278-47eb-94bf-a783442a3947",
+          "kind": "kickoff",
+          "claimedAt": 1796441806322
+         }
+        }
+       },
+       "resultDetail": "Pause reason: Waiting for the reviewer."
+      },
+      "isError": false,
+      "durationMs": 26,
+      "timestamp": 1796441810540
+     }
+    }
+   ],
+   "screen": [
+    " update_goal complete",
+    " Goal audit skipped.",
+    "",
+    " Reason: auditor disabled in settings",
+    "",
+    " Goal complete.",
+    "",
+    " Goal: Tidy the fixture notes into one page",
+    " Status: complete",
+    " Auto-continue: on",
+    " Time spent: 4s",
+    " Tokens used: 13 tokens",
+    " File: .pi/goals/active_goal_2026120419363351_mx9v2773-n6rvco.md",
+    " Stop reason: agent",
+    "",
+    "",
+    " Goal archived.",
+    " File: .pi/goals/archived/goal_2026120419363787_mx9v2773-n6rvco.md",
+    "",
+    "Goal audit skipped",
+    "Audit skipped \u2014 auditor disabled in settings.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Sort the fixture index",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo second goal; sleep 4",
+    "",
+    " second goal",
+    "",
+    " Took 4.0s",
+    "",
+    "",
+    "",
+    " update_goal paused",
+    " Goal paused (agent) [11] - Sort the fixture index",
+    "",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Sort the fixture index\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 goal: paused (agent) [4s 28]                                                                                         \u2502",
+    "\u2502 Reason   Waiting for the reviewer.                                                                                   \u2502",
+    "\u2502 File     .pi/goals/active_goal_2026120419364625_mx9v2h0t-vjtma6.md                                                   \u2502",
+    "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219363 R11k W4.0k CH98.5% 2.0%/200k (auto)                                                                           faux-1"
+   ]
+  },
+  {
+   "name": "unfocused",
+   "about": "/goal-unfocus by the user",
+   "entries": [
+    {
+     "type": "custom",
+     "customType": "pi-goal-focus",
+     "data": {
+      "version": 1,
+      "focusedGoalId": null,
+      "reason": "unfocused"
+     },
+     "id": "d83ba8be",
+     "parentId": "0956218a",
+     "timestamp": "2026-12-05T03:36:52.725Z"
+    }
+   ],
+   "screen": [
+    "",
+    " Reason: auditor disabled in settings",
+    "",
+    " Goal complete.",
+    "",
+    " Goal: Tidy the fixture notes into one page",
+    " Status: complete",
+    " Auto-continue: on",
+    " Time spent: 4s",
+    " Tokens used: 13 tokens",
+    " File: .pi/goals/active_goal_2026120419363351_mx9v2773-n6rvco.md",
+    " Stop reason: agent",
+    "",
+    "",
+    " Goal archived.",
+    " File: .pi/goals/archived/goal_2026120419363787_mx9v2773-n6rvco.md",
+    "",
+    "Goal audit skipped",
+    "Audit skipped \u2014 auditor disabled in settings.",
+    "",
+    " \u25cf Goal running",
+    " \u251c\u2500 \u27e1 Sort the fixture index",
+    " \u2514\u2500 auto-continue on",
+    " Budget: none",
+    "",
+    "",
+    " $ echo second goal; sleep 4",
+    "",
+    " second goal",
+    "",
+    " Took 4.0s",
+    "",
+    "",
+    "",
+    " update_goal paused",
+    " Goal paused (agent) [11] - Sort the fixture index",
+    "",
+    "",
+    " Goal unfocused for this session. It remains open in .pi/goals: mx9v2h0t-vjtma6",
+    "",
+    "\u256d\u2500 pi-goal-x \u2500 Goal focus required\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 1 open goal is available.                                                                                            \u2502",
+    "\u2502 Run /goal-focus to choose the goal for this session.                                                                 \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/home/dev/scratch/goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-state-run-goal-stat...",
+    "\u219363 R11k W4.0k CH98.5% 2.0%/200k (auto)                                                                           faux-1",
+    "goal: unfocused [1 open] - /goal-focus"
+   ]
+  }
+ ]
+}

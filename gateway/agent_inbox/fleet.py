@@ -367,13 +367,15 @@ class FleetCollector:
             progress_at=None if self._state is None or where is None else carried(self._state.progress.get(where)))
         word, code, text = word_of(session, around, self._ctx.cfg.tz)
         chat = f"chat:{session.id}"
+        reader = self._ctx.pinative
+        goal = None if reader is None or not hasattr(reader, "goals") else reader.goals().get(session.id)
         return {"id": session.id, "host": session.host, "title": _text(session.title), "tool": _text(session.tool),
                 "group": _text(session.group),
                 "positron": is_positron(session, session.host, self._ctx.cfg.positron_hosts), "role": role,
                 "conductor": named, "status": word,
                 "reason": {"code": code, "text": text}, "as_of": _time(host.listed_at),
                 "last_activity_at": _time(session.last_activity_at), "open_items": [item["id"] for item in items],
-                "chat_id": chat if chat in chats else None}
+                "chat_id": chat if chat in chats else None, "goal": None if goal is None else goal.served(_time)}
 
     def _conductor(self, name: str, session: Session | None, opened: list[dict], now: float) -> dict:
         """CC-22's Conductor for the director or a steward that `conductor status` names, with C3.7's `steward`.

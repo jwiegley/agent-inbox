@@ -70,7 +70,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import wardenheld
+from agent_inbox.readers import goalstate, wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -175,6 +175,9 @@ class Reading:
     # work reads `none` as it always did.
     waiting: tuple = dataclasses.field(default=(), compare=False)
     waiting_at: float | None = dataclasses.field(default=None, compare=False)
+    # A Pi record's alone, whatever the state: the state of the session's goal as its record's entries last say
+    # it (`readers.goalstate`), None where they say none. No part of what a reading is compared by.
+    goal: "goalstate.Goal | None" = dataclasses.field(default=None, compare=False)
 
 
 UNKNOWN = Reading("unknown")
@@ -280,8 +283,17 @@ def tail_lines(data: bytes, *, whole: bool) -> list[bytes]:
 
 
 def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
+    """`_judged`'s reading of a session file's lines, with what they say of the session's goal
+    (`readers.goalstate`; `Reading.goal`), which is read of every line, whatever the reading."""
+    goal = goalstate.Tracker()
+    reading = _judged(lines, whole, goal)
+    found = goal.goal()
+    return reading if found is None else dataclasses.replace(reading, goal=found)
+
+
+def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracker") -> Reading:
     """The reading of a session file's lines, oldest first; `whole` says that they are all of the file's entries,
-    and not only its tail's.
+    and not only its tail's. `goal` is told each line's object.
 
     Only `message` entries decide. An assistant's message replaces what is pending with the `ask_user` calls of its
     content, where its `stopReason` is `toolUse`, and with nothing otherwise, since a call of a turn that stopped,
@@ -313,6 +325,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     drafts: dict[str, tuple] = {}  # by the id of a pending goal call: the draft that was open when it was made
     for line in lines:
         entry = _entry(line)
+        goal.note(entry)
         if entry is None:
             known, cause = False, "bad-line"
             turn.reset()
@@ -1233,9 +1246,24 @@ class PiNative:
         self._warden_waiting: dict[str, tuple[str, ...]] = {}
         # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
         self._warden_soon: dict[str, asyncio.Task] = {}
+        # By Pi session id: the state of its goal as its record last said it (`readers.goalstate`; C3.7)
+        self._goals: dict[str, goalstate.Goal] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
+
+    def goals(self) -> dict[str, "goalstate.Goal"]:
+        """The state of each Pi session's goal, by session id, as the newest read of its record said it; no
+        entry for a session whose record says none, or could not be read."""
+        return dict(self._goals)
+
+    def _note_goal(self, session_id: str, reading: Reading) -> None:
+        """Keep what `reading`, a record's own, says of the goal of the session `session_id`: nothing where it
+        says none, as an unread record's does."""
+        if reading.goal is None:
+            self._goals.pop(session_id, None)
+        else:
+            self._goals[session_id] = reading.goal
 
     @property
     def roots(self) -> tuple[Path, ...]:
@@ -1324,7 +1352,8 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
-                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon):
+                     self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
+                     self._goals):
             for gone in kept.keys() - named:
                 del kept[gone]
         if self._held is not None:
@@ -1368,6 +1397,7 @@ class PiNative:
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
+            self._note_goal(session.id, reading)
             self._readings[session.id], self._at[session.id] = await self._screened(session, reading), at
             if identity is None:
                 self._local.pop(session.id, None)
@@ -1616,6 +1646,7 @@ class PiNative:
         self._note_round(host, at, failure)
         listed = {session.id: session for session in sessions}
         for session_id, (name, size, reading) in found.items():
+            self._note_goal(session_id, reading)
             shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
             self._readings[session_id], self._at[session_id] = shown, at
             if name is None or size is None or reading.state == "unknown":

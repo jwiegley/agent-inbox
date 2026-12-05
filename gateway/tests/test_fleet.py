@@ -61,7 +61,9 @@ APP_VECTOR = Path(__file__).resolve().parents[2] / "app/AgentInboxCore/Sources/A
 # SHA-256 of its JSON, keys sorted, no white space, ASCII (`canonical_sha256`). It stands for the file while the app's
 # dashboard is not in this tree, so that the test below can fail here (M30 of the dashboard's whole-branch review): a
 # change to C3.7's first example fails it until the app's vector has moved with it, and this digest after the vector.
-APP_VECTOR_SHA256 = "341355cb377eea93bca7cc4006375dbcd23c9cd678ed7a853454d0b2bb264b17"
+# Since CC-142 (2026-12-04) a session's row has `goal`, null in the example's every row: the vector's file in this
+# tree gained it with the example, and the digest is theirs (until then it was 341355cb...b264b17).
+APP_VECTOR_SHA256 = "2c96ea74542248119963043197b2987cbd525b2993884a4a3432735faac5f6f7"
 
 def canonical_sha256(doc):
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
