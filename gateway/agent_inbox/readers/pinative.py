@@ -62,6 +62,7 @@ import stat
 import sys
 import sqlite3
 import dataclasses
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,6 +95,12 @@ GOAL_TASKS_MOST = 99  # the tasks of a draft that are kept
 TAIL_BYTES = 256 * 1024  # the most of a file's end that is read
 LINE_MOST = 128 * 1024  # a line longer than this is not parsed: what it holds is not known
 HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
+# A record's goal is looked for further back than its tail, at a first read (`goal_lines`; C3.7): through the
+# file's last GOAL_BYTES, for the last GOAL_LINES lines that may tell of one, which are taken where they are no
+# more than GOAL_MOST bytes together, their line feeds counted. REMOTE_SCRIPT holds the same three numbers.
+GOAL_BYTES = 8 * 1024 * 1024
+GOAL_LINES = 8
+GOAL_MOST = 512 * 1024
 FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
 # C8.13: a remote whose command has failed for this long is unread: Health raises its notice (`pi-unread-<host>`), and
@@ -283,7 +290,15 @@ def tail_lines(data: bytes, *, whole: bool) -> list[bytes]:
     return [line for line in lines if line.strip()]
 
 
-def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
+def goal_lines(lines: Iterable[bytes]) -> list[bytes]:
+    """The lines of `lines`, a record's in its order, that are taken for the session's goal from further back
+    than its tail: the last GOAL_LINES that may tell of one (`readers.pigoal.may_tell`), and none of them where
+    they are more than GOAL_MOST together, since the older ones in their place would say what is no longer so."""
+    taken = deque((line for line in lines if pigoal.may_tell(line)), GOAL_LINES)
+    return list(taken) if sum(len(line) + 1 for line in taken) <= GOAL_MOST else []
+
+
+def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[bytes] | Sequence[str] = ()) -> Reading:
     """The reading of a session file's lines, oldest first; `whole` says that they are all of the file's entries,
     and not only its tail's.
 
@@ -312,8 +327,15 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     that have no result yet (`Reading.waiting`), for the reader that looks at the pane for pi-warden's dialog.
 
     Every reading, `unknown` too, carries what the lines last said of the session's goal (`Reading.goal`;
-    `readers.pigoal`), which is the fleet's to show (C3.7) and decides nothing here."""
+    `readers.pigoal`), which is the fleet's to show (C3.7) and decides nothing here. `earlier` are lines of the
+    record from further back than `lines` (`goal_lines`), of which the goal alone is taken, before the lines'
+    own: one that `lines` holds too is noted in its place there, and what is no entry says nothing."""
     goal = pigoal.Witness()
+    within = set(lines) if earlier else ()
+    for line in earlier:
+        entry = None if line in within else _entry(line)
+        if entry is not None:
+            goal.note(entry)
     reading = _judge(lines, whole, goal)
     found = goal.found()
     return reading if found is None else dataclasses.replace(reading, goal=found)
@@ -700,18 +722,25 @@ def newest_file(roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_r
     return best
 
 
-def read_file(path: Path, listed: os.stat_result) -> Reading:
+def read_file(path: Path, listed: os.stat_result, *, earlier: bool = False) -> Reading:
     """The reading of the session file at `path`, which `listed` is the status of (`_tail`): its last TAIL_BYTES,
-    judged."""
-    found = _tail(path, listed)
-    return found if isinstance(found, Reading) else judge(found[0], whole=found[1])
+    judged. `earlier` asks for the goal to be looked for further back as well, which a first read of a record
+    does (`goal_lines`)."""
+    back: list[bytes] | None = [] if earlier else None
+    found = _tail(path, listed, back)
+    return found if isinstance(found, Reading) else judge(found[0], whole=found[1], earlier=back or ())
 
 
-def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Reading:
+def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None) -> tuple[list[bytes], bool] | Reading:
     """The complete lines of the last TAIL_BYTES of the session file at `path`, which `listed` is the status of,
     and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
     opened without following a link and without blocking, and read only where the file opened is the one listed, a
-    regular file of this user's. Its first line must be Pi's header, an object whose `type` is `session`."""
+    regular file of this user's. Its first line must be Pi's header, an object whose `type` is `session`.
+
+    A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
+    for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
+    further than the size it had when it was opened. The first line there is dropped, as the far side's command
+    drops it: the header, or a line cut at an unknown place."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -739,6 +768,10 @@ def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Read
             start = max(0, opened.st_size - TAIL_BYTES)
             file.seek(start)
             data = file.read(TAIL_BYTES)
+            if back is not None:
+                begin = max(0, opened.st_size - GOAL_BYTES)
+                file.seek(begin)
+                back.extend(goal_lines(tail_lines(file.read(opened.st_size - begin), whole=False)))
     except OSError:
         return unknown("file-unreadable")
     return tail_lines(data, whole=start == 0), start == 0
@@ -752,19 +785,21 @@ def _is_header(line: bytes | str) -> bool:
     return entry is not None and entry.get("type") == "session"
 
 
-def read_local(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple[Reading, tuple | None]:
+def read_local(roots: Sequence[Path], session_id: str, find: Callable = newest_file, *,
+               earlier: bool = False) -> tuple[Reading, tuple | None]:
     """The reading of the session `session_id` of this host, whose directory is under one of `roots` or under
     several, and the identity of the file that was read, its device, its inode, its size and its modification
     time, None where none was. `find` chooses the file, as `newest_file` does: the newest of the session's
     directory, or, for a reader that looks at the session's own Pi process, the file that it holds open
-    (`readers.piheld.HeldRecords.find`)."""
+    (`readers.piheld.HeldRecords.find`). `earlier` is `read_file`'s: the goal looked for further back too."""
     if not SESSION_ID.fullmatch(session_id):
         return unknown("not-a-session-id"), None
     found = find(roots, session_id)
     if isinstance(found, Reading):
         return found, None
     path, listed = found
-    return read_file(path, listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
+    return (read_file(path, listed, earlier=earlier),
+            (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns))
 
 
 def read_record(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple[Reading, list[bytes]]:
@@ -804,6 +839,12 @@ def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newes
 # `{"state": "read", "size", "file", "head", "tail"}`, the file's name, its first line and the lines of its last
 # 262144 bytes, each a JSON string, each list ended by an empty string. A tail that does not begin the file loses
 # its first line, which is cut. It reads and prints, and writes nothing.
+#
+# Where no size is given, a file not read before, and the file is longer than its tail, the part has `"goal"`
+# besides (C3.7, CC-142; `goal_lines`): of the file's last 8388608 bytes, its first line there dropped as cut, the
+# last 8 lines that name a goal tool as their `toolName` or a checkpoint's or a focus's entry as their
+# `customType` (`readers.pigoal.may_tell`, by the same pattern), and none where they are more than 524288
+# bytes together. The tail's own lines may be among them; the gateway notes each line once.
 #
 # An argument `<session id>:<size>:=<tmux session>`, the size empty for a file not read before, asks for the look
 # besides (CC-141; `readers.piheld`, which says the rule): which record the session's own Pi process holds open
@@ -849,6 +890,9 @@ window() {
   tail -c +"$from" "$path" | head -c "$((size - from + 1))" | if [ "$from" -gt 1 ]; then sed 1d; else cat; fi |
     grep -a -E '"type"[[:space:]]*:[[:space:]]*"(assistant|user)"|"continuedInSessionId"'
 }
+tools='create_goal|get_goal|update_goal|set_goal_tasks|update_goal_task|propose_goal_draft'
+tells="\"toolName\"[[:space:]]*:[[:space:]]*\"($tools)\"|\"customType\"[[:space:]]*:[[:space:]]*\"pi-goal-(event|focus)\""
+goal() { tail -c 8388608 "$newest" | sed 1d | grep -a -E "$tells" | tail -n 8; }
 h='[0-9a-f]'; h4="$h$h$h$h"; h8="$h4$h4"; h12="$h8$h4"
 tab=$(printf '\t')
 looked=''
@@ -1046,7 +1090,13 @@ AGENT_INBOX_HELD
   head -c 65536 "$newest" | head -n 1 | quote
   printf '""],"tail":['
   if [ "$size" -gt 262144 ]; then tail -c 262144 "$newest" | sed 1d | quote; else quote < "$newest"; fi
-  printf '""]%s}' "$more"
+  printf '""]'
+  if [ -z "$known" ] && [ "$size" -gt 262144 ]; then
+    printf ',"goal":['
+    if [ "$(goal | wc -c | tr -d ' ')" -le 524288 ]; then goal | quote; fi
+    printf '""]'
+  fi
+  printf '%s}' "$more"
 done
 printf '}\n'
 """
@@ -1154,7 +1204,8 @@ def _part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None
         return None, None, unknown("remote-form")
     if len(head) != 1 or not _is_header(head[0] + "\n"):
         return name, size, unknown("no-header")
-    return name, size, judge(tail, whole=size <= TAIL_BYTES)
+    # With the far side's look further back for the goal, at a first read (REMOTE_SCRIPT)
+    return name, size, judge(tail, whole=size <= TAIL_BYTES, earlier=_strings(part.get("goal")) or ())
 
 
 def _claude_part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
@@ -1190,6 +1241,8 @@ TOOLS = ("pi", "claude")  # the tools whose sessions keep a record of their own 
 # What one Pi session may add to a remote command's output at the most: its file's first line and its tail, as JSON
 # strings (each byte at most two), and the rest of its part.
 REMOTE_PI_BYTES = 2 * (TAIL_BYTES + HEADER_MOST) + 64 * 1024
+# And what its lines from further back may add besides, at a first read alone (`goal_lines`): as JSON strings too.
+REMOTE_GOAL_BYTES = 2 * GOAL_MOST + 1024
 
 
 class PiNative:
@@ -1390,7 +1443,11 @@ class PiNative:
                     if session.id in self._scripted:  # the file as it was: the screen is looked at again
                         self._readings[session.id] = await self._screened(session, before)
                     continue
-                reading, identity = await asyncio.to_thread(*read)
+                # A Pi record that no read has given a reading of yet, this file's: its goal from further back too
+                first = session.tool != "claude" and identity is not None and (
+                    before is None or before.state == "unknown"
+                    or self._local.get(session.id, ())[:2] != identity[:2])
+                reading, identity = await asyncio.to_thread(*read, **({"earlier": True} if first else {}))
                 identity = None if identity is None else identity + listed_as
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
@@ -1589,11 +1646,13 @@ class PiNative:
         """The sessions of `sessions` that one command reads: the longest unread first, one never read before
         any, so that a host of more than a command has room for has each read in its turn; REMOTE_SESSIONS_MOST Pi
         sessions at most; and no more of both tools than the command's output bound has room for, by what each may
-        add to it at the most."""
+        add to it at the most, a Pi session's first read more than its later ones."""
         from agent_inbox.readers.claudenative import REMOTE_SESSION_BYTES  # which imports this module
         chosen, room, pi = [], REMOTE_OUTPUT_MOST, 0
         for session in sorted(sessions, key=lambda session: (self._at.get(session.id, float("-inf")), session.id)):
-            cost = REMOTE_SESSION_BYTES if session.tool == "claude" else REMOTE_PI_BYTES
+            # A Pi session whose size the command will not name is read as a first: with its look further back
+            cost = REMOTE_SESSION_BYTES if session.tool == "claude" else (
+                REMOTE_PI_BYTES + (0 if session.id in self._far else REMOTE_GOAL_BYTES))
             if cost > room or (session.tool != "claude" and pi == REMOTE_SESSIONS_MOST):
                 break
             chosen.append(session)

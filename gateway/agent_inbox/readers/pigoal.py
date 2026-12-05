@@ -26,9 +26,12 @@ being said in the same state, in one read and from one read to the next (`kept`)
 **What the record does not say.** John's own pause, by its key or `/goal-pause`, writes no entry: the record goes
 on saying `active` until a goal tool next runs. Nor does `budget_limited`, which the runtime sets, until then.
 And a tail holds only a record's last bytes: a goal whose newest witness lies before them is not witnessed by
-that read, which is why the reader keeps the last witness of each session (`readers.pinative.PiNative.goals`).
-No pane is read for any of this: what the foot's `goal: blocked` shows, the record says.
+that read. So the reader keeps the last witness of each session (`readers.pinative.PiNative.goals`), and its
+first read of a record looks further back, for the lines that may tell of a goal alone (`may_tell`;
+`readers.pinative.goal_lines`). No pane is read for any of this: what the foot's `goal: blocked` shows, the
+record says.
 """
+import re
 from dataclasses import dataclass
 
 from agent_inbox.clock import zoned_seconds
@@ -39,6 +42,11 @@ GOAL_TOOLS = ("create_goal", "get_goal", "update_goal", "set_goal_tasks", "updat
 EVENT_ENTRY, FOCUS_ENTRY = "pi-goal-event", "pi-goal-focus"
 FOCUS_VERSION = 1  # the focus entry's own `version` as it was read: another is another form
 _RUNS = ("created", "resumed")  # the reasons of a focus that say its goal runs
+# A line that names a goal tool as a result's `toolName`, or a checkpoint's or a focus's entry as its
+# `customType`: as a member of the line's own JSON, since inside a string of it every quote is escaped
+_TELLS = (r'"toolName"\s*:\s*"(?:%s)"|"customType"\s*:\s*"(?:%s)"'
+          % ("|".join(GOAL_TOOLS), "|".join((EVENT_ENTRY, FOCUS_ENTRY))))
+_TELLS_TEXT, _TELLS_BYTES = re.compile(_TELLS, re.ASCII), re.compile(_TELLS.encode(), re.ASCII)
 _STOPPED_BY = ("agent", "user")
 
 
@@ -114,6 +122,15 @@ class Witness:
         if before is not None and (before.goal_id, before.state) == (goal_id, state):
             since = before.since
         self._found = Goal(state, since, by, goal_id)
+
+
+def may_tell(line: bytes | str) -> bool:
+    """Whether `line`, a record's, may be one of the entries that tell of a goal, by what it names and without
+    parsing it: a goal tool as its `toolName`, or a checkpoint's or a focus's entry as its `customType`. Every
+    such entry is one, and a line that only quotes one in a text is none, its quotes being escaped there; what
+    else is one says nothing once it is parsed (`Witness.note`). The far side's command picks its lines by the
+    same pattern (`readers.pinative.REMOTE_SCRIPT`)."""
+    return (_TELLS_BYTES if isinstance(line, bytes) else _TELLS_TEXT).search(line) is not None
 
 
 def kept(before: Goal | None, now: Goal) -> Goal:
