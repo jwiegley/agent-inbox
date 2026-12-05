@@ -18,7 +18,7 @@ import type { VNode } from "preact";
 import type { AnswerBar } from "../../core/item/answerBar";
 import type { ShownScreen } from "../../core/item/itemScreen";
 import { headerParts } from "../../core/item/screenModel";
-import { options, terminalCapture } from "../../core/lines";
+import { options, terminalCapture, wardenForm } from "../../core/lines";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
@@ -90,10 +90,14 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
     </div>
   );
   if (part === "top") return top;
+  // The blocks of a hold's context are the commands that pi-warden held, which he reads to approve them: they
+  // wrap inside their box, as the command's own block does, where any other context's block, a drawing in
+  // characters among them, keeps its lines and scrolls sideways in itself (item.css).
+  const commands = wardenForm(screen.item.risk.rule) === "hold";
   const body = (
     <>
       {context !== null && !content.contextIsCapture && (
-        <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined}>
+        <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined} data-commands={commands ? "true" : undefined}>
           {content.contextFormat === MARKDOWN ? <Markdown text={context} origin={origin} /> : <pre class="mono">{context}</pre>}
         </div>
       )}

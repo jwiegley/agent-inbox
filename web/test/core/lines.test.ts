@@ -454,6 +454,12 @@ describe("the lines this client composes", () => {
     expect(header).toContain("L.waitingPlace(item.source)");
   });
 
+  // pi-warden's two questions are known by the rule that their risk stands on, and by nothing of their words.
+  it("anItemIsPiWardensByItsRisksRuleAlone", () => {
+    expect([L.wardenForm("warden-hold"), L.wardenForm("warden-confirm")]).toEqual(["hold", "dialog"]);
+    for (const rule of [null, "", "permission-dialog", "vocab:git push", "warden", "warden-hold "]) expect(L.wardenForm(rule), String(rule)).toBeNull();
+  });
+
   it("the strip's lines", () => {
     expect(L.answered("1", "ares-pipeline")).toBe("Answered 1 \u00B7 ares-pipeline \u00B7 Undo");
     // The owner's word of 2026-12-02: the strip names the answered option by its label, `Answered Birch`, cut with an ellipsis where it is long, and by its key only where it has none.

@@ -54,7 +54,8 @@
 // and the Reply can be brought into the window and pressed. Two calls held
 // in one turn are one row whose line is `pi-warden held 2 calls`, with no
 // command's block: the context lists each call with its command and its
-// reasons, under the answers; Approve says before its message that
+// reasons, under the answers, each command wrapped inside its block as the
+// command's own block wraps one; Approve says before its message that
 // pi-warden runs one call for each approval, and sends the one message.
 // And with hera's Auto-approve on, a hold is a row as before and is never
 // approved.
@@ -318,6 +319,10 @@ test("aLongCommandAThreeLineOneAndACutOneAreWholeInTheirBlockWithTheAnswersInRea
     const blocks = page.getByTestId("item-context").locator("pre");
     expect(await blocks.evaluateAll((all) => all.map((one) => one.textContent)), "the commands of the two calls").toEqual([LONG, PUSH]);
     expect(await blocks.evaluateAll((all) => all.every((one) => { const box = one.getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth; })), "each command's block inside the window").toBe(true);
+    // A hold's commands wrap inside their blocks, as the command's own block does: nothing of one is reached by a sideways scroll of its box.
+    expect(await blocks.evaluateAll((all) => all.map((one) => one.scrollWidth <= one.clientWidth)), "each command's block as wide as its words wrapped").toEqual([true, true]);
+    const drawn = await blocks.evaluateAll((all) => all.map((one) => { const range = document.createRange(); range.selectNodeContents(one); return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size; }));
+    expect([(drawn[0] ?? 0) >= 2, drawn[1]], "the long command drawn on several lines, the short one on its one").toEqual([true, 1]);
     await inReach(page, controls(page));
   } finally {
     await ended(page);
@@ -336,6 +341,9 @@ test("twoHeldCallsAreOneRowWhoseContextListsBothUnderTheAnswersAndApproveSendsTh
     await expect(page.getByTestId("panel-command"), "a command's block, for a hold of two calls").toHaveCount(0);
     const context = page.getByTestId("item-context");
     expect(await context.locator("pre").evaluateAll((all) => all.map((one) => one.textContent)), "the commands of the two calls, each in its block").toEqual([THREE, PUSH]);
+    // Short lines are drawn as they were written: three lines and one, none wrapped, and no block scrolls sideways in itself.
+    expect(await context.locator("pre").evaluateAll((all) => all.map((one) => { const range = document.createRange(); range.selectNodeContents(one);
+      return [new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size, one.scrollWidth <= one.clientWidth]; })), "each block's lines, and that it is no wider than its box").toEqual([[3, true], [1, true]]);
     expect(await context.locator("p").allTextContents(), "the context: each call under its number with pi-warden's reasons, then the agent's words").toEqual([
       "1. bash", WHY + "destructive: rm -rf", "2. bash", WHY + "destructive: force push", ASKS, "Two steps here cannot be undone: the cache is removed and the branch is overwritten. Shall I run both?"]);
     // The answers stand over what they answer (J121, J124: the answers, and then what the question says).

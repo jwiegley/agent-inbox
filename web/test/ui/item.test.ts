@@ -309,6 +309,13 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector)?.decls;
     expect(declsOf(".item-context pre")).toMatchObject({ "white-space": "pre", "overflow-x": "auto", "overscroll-behavior": "contain" });
     expect(declsOf(".item-context")).toMatchObject({ "overflow-wrap": "anywhere" });
+    expect(context.props["data-commands"], "an ordinary context's blocks keep their lines").toBeUndefined();
+    // But the blocks of a hold's context, the item whose risk stands on pi-warden's own rule, are the commands that he reads to approve them: they
+    // wrap inside their box, as the command's own block does. The dialog's item, whose command is in the command's block, is not so marked.
+    const held = (rule: string): El => byTestId(expand(Context({ screen: screenOf(item("c17-poll", { context: "**1. bash**\n\n```\ngit clean -fdx\n```", context_format: "markdown",
+      risk: { level: "protected", rule, context_word: null } })), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-context");
+    expect([held("warden-hold").props["data-commands"], held("warden-confirm").props["data-commands"], held("vocab:git push").props["data-commands"]]).toEqual(["true", undefined, undefined]);
+    expect(declsOf(".item-context[data-commands] pre")).toEqual({ "white-space": "pre-wrap", "overflow-wrap": "anywhere" });
     // The review of a form: every question with its answer, plainly, as a list.
     const answers = "**All 2 questions**\n\n1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**";
     const review = expand(Context({ screen: screenOf(item("c17-poll", { ask: "Submit these answers?", context: answers, context_format: "markdown",

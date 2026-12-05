@@ -229,6 +229,16 @@
   overscroll-behavior: contain;
 }
 
+/* The blocks of a hold's context (Context.tsx): the commands that pi-warden
+   held, which he reads to approve them. Each wraps inside its box and
+   breaks a long word where it must, as the command's own block does: on a
+   phone a command of 500 characters on one line showed 44 of them in a box
+   to be dragged eleven widths. Its own line breaks are kept. */
+.item-context[data-commands] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Code in a line of the context: the mono face, at the line's own height. */
 .item-context code {
   font-family: var(--font-mono);

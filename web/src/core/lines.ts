@@ -645,6 +645,14 @@ export function waitingPlace(source: string): string | null {
   }
 }
 
+// Own (the lead's word of 2026-12-04). Which of pi-warden's two questions an item is, by the rule that its risk
+// stands on, which hera sets for these two items alone whatever their words (C1.2's `risk.rule`; C8.25): `hold`
+// for a call that pi-warden held with no dialog, which waits for a message (`warden-hold`), and `dialog` for its
+// approval dialog (`warden-confirm`). Null for every other item, and for one whose rule is withheld.
+export function wardenForm(rule: string | null): "hold" | "dialog" | null {
+  return rule === "warden-hold" ? "hold" : rule === "warden-confirm" ? "dialog" : null;
+}
+
 // S6.2; Lines.swift. The status segment of a chat or a page's question, whose asker waits on John.
 export function waitingForYou(age: string): string {
   return "Waiting for you for " + age;
