@@ -5914,8 +5914,13 @@ acts. The page's side:
   and `undelivered` are receipts an answer settles in for the flow
   (`FINAL_RECEIPTS` of `src/core/item/answerFlow.ts`): the mark `sending`
   and the Undo go, and the receipt's line passes once in the foot band, as
-  a warning. What becomes of the answer afterwards is the item's own to
-  say.
+  a warning. hera's line of an answer that she tries again names the
+  option by its key, `Answered 1, not delivered yet: {reason}; trying
+  again`; where the item holds that option's label the strip names it by
+  the label, as it named the answer in its hold, `Answered Strict, not
+  delivered yet: ...` (`saidByLabel` of `answerFlow.ts`, `retryingSaid` of
+  `src/core/lines.ts`; the lead's word of 2026-12-04, as for Read's
+  lines). What becomes of the answer afterwards is the item's own to say.
 - **The row he answered stays in place, closed, and its line follows the
   receipt** (`#following`, `saidOf` and `waitsOn` of
   `src/core/stream/stable.ts`): `Answered 1, not delivered yet: {reason};

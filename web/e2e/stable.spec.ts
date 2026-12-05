@@ -323,8 +323,9 @@ test("anAnswerHeraCouldNotDeliverLeavesNoRowAndLandsByHerasOwnTry", async ({ fre
   await gone(page, id, ACT_WAIT_MS);
   expect(inbox(["disable"]).status, "agent-inbox disable, inside the answer's hold").toBe(0);
   try {
-    // hera keeps the answer, and says so by its receipt, which the strip in the foot band reads: no row of the list does.
-    await expect.poll(async () => (await strip()).some((line) => /^Answered 1, not delivered yet: .+; trying again$/.test(line)),
+    // hera keeps the answer, and says so by its receipt, which the strip in the foot band reads, with the option's label where her line has its key
+    // (the lead's word of 2026-12-04: a key tells John nothing of what was answered): no row of the list does.
+    await expect.poll(async () => (await strip()).some((line) => /^Answered Strict, not delivered yet: .+; trying again$/.test(line)),
       { message: "the strip reads the receipt of an answer hera keeps", timeout: KEPT_WAIT_MS }).toBe(true);
     expect(paneText("dev-menu"), "nothing was typed while answers were paused").not.toContain(STRICT_TAKEN);
     await gone(page, id, ACT_WAIT_MS);

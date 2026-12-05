@@ -806,7 +806,8 @@ describe("AnswerFlowContractTests.swift", () => {
   });
 
   it("eachFinalReceiptShowsForTwoSecondsInItsTone", async () => {
-    const cases: [string, string, StripTone][] = [
+    // Each state with hera's line of it and its tone; and, where the strip says the line otherwise than she sent it, what it says.
+    const cases: [string, string, StripTone, string?][] = [
       ["recorded", RECORDED, "success"], ["applied", "\u2713 Applied", "success"],
       ["unconfirmed", "\u26A0 Unconfirmed: check the pane", "warning"], ["uncertain", UNCERTAIN, "warning"],
       ["sent", "Sent to ingest-steward", "neutral"],
@@ -814,10 +815,12 @@ describe("AnswerFlowContractTests.swift", () => {
       ["not_applied", "Default applied 17:00Z: hold; your 1 was not applied", "neutral"],
       ["dropped", "Not sent: already answered in the pane (2)", "neutral"],
       // J90 (C8.21): an answer that could not be delivered is hera's to keep and try again; the device's write is over, and the line passes as a warning.
-      ["retrying", "Answered 1, not delivered yet: the question's box is not on screen; trying again", "warning"],
+      // Her line names the option by its key, and the strip by its label, as it named the answer in its hold (the lead's word of 2026-12-04).
+      ["retrying", "Answered 1, not delivered yet: the question's box is not on screen; trying again", "warning",
+        "Answered File (2) only, not delivered yet: the question's box is not on screen; trying again"],
       ["undelivered", "Not delivered: the question's box is not on screen", "warning"],
     ];
-    for (const [state, text, tone] of cases) {
+    for (const [state, text, tone, shown] of cases) {
       const w = await world();
       w.f.on("POST", ANSWER, accepted(H));
       await w.flow.answer(show(sample(POLL)), "1", null, "screen");
@@ -827,8 +830,17 @@ describe("AnswerFlowContractTests.swift", () => {
       w.flow.itemsChanged([settled(POLL, newUuid(), state, text), sample(STQ)], null);
       expect(sending(w), state + ": another answer's receipt is not this one's").toEqual([POLL]);
       w.flow.itemsChanged([settled(POLL, id, state, text)], null);
-      expect(w.flow.strip.get(), state).toEqual(outcome(w, text, POLL, tone));
+      expect(w.flow.strip.get(), state).toEqual(outcome(w, shown ?? text, POLL, tone));
       expect(sending(w), state).toEqual([]);
+    }
+    // The retry's line is hers as sent for an answer of his own words, which took no option, and for an item that holds no label of the option.
+    for (const over of [{ text: "his own words" }, { choice: "9" }]) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      const id = firstAnswerId(w.f), served = "Answered " + (over.choice ?? "1") + ", not delivered yet: the session is working; trying again";
+      w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null }), { state: "retrying", code: null, text: served, at: null }, id, over)], null);
+      expect(w.flow.strip.get(), JSON.stringify(over)).toEqual(outcome(w, served, POLL, "warning"));
     }
   });
 

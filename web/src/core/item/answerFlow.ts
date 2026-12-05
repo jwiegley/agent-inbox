@@ -495,6 +495,18 @@ function toneOf(receipt: Receipt): StripTone {
   return state === "unconfirmed" || state === "uncertain" || state === "retrying" || state === "undelivered" ? "warning" : "neutral";
 }
 
+// `receipt`, the receipt of the answer that `item` holds, as the strip says it. hera's line of an answer of one
+// option that she keeps and tries again names the option by its key (C8.21's `retrying`); where the item holds
+// that option's label the line names it by the label, as the strip named the answer in its hold
+// (`L.retryingSaid`). Every other receipt is hers as sent: one of his own words, which took no option; a form's,
+// whose step is no one option's of the item; and one whose item holds no label, a Positron item's withheld.
+function saidByLabel(item: Item, receipt: Receipt): Receipt {
+  const answer = item.answer, key = answer?.choice ?? null;
+  if (receipt.state !== "retrying" || receipt.text === null || answer === null || key === null || answer.text !== null || item.form !== null) return receipt;
+  const label = item.options?.find((option) => option.key === key)?.label ?? null;
+  return { ...receipt, text: L.retryingSaid(receipt.text, key, label) };
+}
+
 // Whether `receipt` is of one question of a session's own call of several,
 // chosen in its dialog (C8.18): `sent` with the code `chosen`. It is final
 // as it stands: the item is open again at the form's next step, and no
@@ -1877,7 +1889,7 @@ export class AnswerFlow {
             if (write.mayBeHeldUnseen && write.byReceipt && write.marks.includes(item.id) && write.answerId === answerId) write.heldBeforeReply = { holdId, dueAtMs };
         }
         if (!FINAL_RECEIPTS.has(answer.receipt.state)) continue;
-        if (this.#onTheirWay.some((write) => write.answerId === answerId && write.marks.includes(item.id))) this.#settle(item.id, answerId, answer.receipt);
+        if (this.#onTheirWay.some((write) => write.answerId === answerId && write.marks.includes(item.id))) this.#settle(item.id, answerId, saidByLabel(item, answer.receipt));
       }
       for (const item of items) {
         this.#learnDraft(item);

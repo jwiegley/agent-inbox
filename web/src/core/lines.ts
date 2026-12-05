@@ -848,6 +848,16 @@ export function answeredSaid(served: string, key: string, label: string | null):
   return labelInTheKeysPlace("Answered", served, key, label);
 }
 
+// hera's receipt of an answer of one option that she keeps and tries again (C8.21; the gateway's vocab.py, `retrying`:
+// `Answered 1, not delivered yet: the session is working; trying again`), with the label of what he answered in its
+// key's place, as the strip said the answer in its hold: `Answered Approve, not delivered yet: ...` (the lead's word of
+// 2026-12-04, as for Read's lines: a key tells John nothing of what was answered). Her line as it was sent where the
+// label is away or empty, and where the line is not of that form with that key: nothing is guessed into it.
+export function retryingSaid(served: string, key: string, label: string | null): string {
+  const head = "Answered " + key + ", ", said = optionSaid(key, label);
+  return said === key || !served.startsWith(head) ? served : "Answered " + said + ", " + served.slice(head.length);
+}
+
 // C11.2: an answer in its hold. `said` is what names the option: its label as the strip says it, or its key (`optionSaid`).
 export function answered(said: string, title: string): string {
   return "Answered " + said + " \u00B7 " + title + " \u00B7 Undo";

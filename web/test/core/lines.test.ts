@@ -486,6 +486,15 @@ describe("the lines this client composes", () => {
       ["Answered 1", "1", "Keep"], ["Answered 1 from the watch", "1", "Keep"], ["Answered 1, then chat", "1", "Keep"], ["Answered at the terminal: 1", "1", "Keep"],
       ["Answered (text)", "1", "Keep"], ["Auto-approved 1 \u00B7 14:02", "1", "Keep"]] as const)
       expect(L.answeredSaid(served, key, label), served + " " + key).toBe(served);
+    // Her line of an answer that she keeps and tries again (C8.21), the same way and under the same fall-backs: the label in the key's place, the cause
+    // and the rest after it as she sent them; and her line as sent with no label, another key, a longer key, and any other line of hers.
+    expect([L.retryingSaid("Answered 1, not delivered yet: the session is working; trying again", "1", "Approve"),
+      L.retryingSaid("Answered B, not delivered yet: the question's box is not on screen; trying again", "B", "Write the migration for both files")])
+      .toEqual(["Answered Approve, not delivered yet: the session is working; trying again", "Answered Write the migration for\u2026, not delivered yet: the question's box is not on screen; trying again"]);
+    for (const [served, key, label] of [["Answered 1, not delivered yet: x; trying again", "1", null], ["Answered 1, not delivered yet: x; trying again", "1", " "],
+      ["Answered 1, not delivered yet: x; trying again", "2", "Decline"], ["Answered 12, not delivered yet: x; trying again", "1", "Approve"],
+      ["Not delivered: x", "1", "Approve"], ["Answered 1 \u00B7 9 s", "1", "Approve"], ["Answered (text), not delivered yet: x; trying again", "1", "Approve"]] as const)
+      expect(L.retryingSaid(served, key, label), served + " " + key).toBe(served);
     // A form's steps in their hold (C8.18; John's word of 2026-11-30): a question's choice says which question it is of, and the review that it submits.
     expect([L.chosenStep("2", 1, 2, "ares-pipeline"), L.submittingAnswers("ares-pipeline")])
       .toEqual(["Chosen 2 \u00B7 question 1 of 2 \u00B7 ares-pipeline \u00B7 Undo", "Submitting answers \u00B7 ares-pipeline \u00B7 Undo"]);
