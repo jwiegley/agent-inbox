@@ -9,17 +9,26 @@
 // that the list is empty when the case means it to be, whatever the fleet's own sessions ask meanwhile; the fleet
 // itself is hera's, read by the page as it stands: the summary's lines are held against the snapshot hera served
 // that page (`lastFleet`), by a table of colours that is the test's own. The fixture fleet holds every colour:
-// sessions that work, that ask, that are limited, paused or stale, two in error, and those at rest and stopped.
+// sessions that work, that ask, that are limited or stale, two in error, and those at rest and stopped. A
+// conductor's session has no line (J160): the fixture has four, the director's and two stewards' among them.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
+import { listIdle } from "../src/core/lines";
+import { IDLE_PURGE_MS } from "../src/core/positron/purge";
 import { declaredPoll, KEEP, PROSE } from "./support/appPage";
 import { objectOf } from "./support/digest";
-import { lastFleet, noteFleet } from "./support/fleetPage";
-import type { ServedSession } from "./support/fleetPage";
+import { restoreFleet, setFleet } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, openStream, option, rowButton, rowOf, ROW_WAIT_MS } from "./support/page";
+import { alter, FRAMES_MS, HAND_MS, letPass, openStream, option, rowButton, rowOf, ROW_WAIT_MS, stopClock } from "./support/page";
 
 const GLANCE_TEST_MS = 240_000;
+// How long hera may take to list a session that `dev-fleet set` changed, and the page to read that: some 15 s for a
+// session of hera's own, and up to a minute for a remote's reach (the gateway's README, its development section).
+const LISTED_WAIT_MS = 90_000;
+// The session the fixture fleet keeps at its prompt for a test to change, and the remote whose reach a test sets.
+const IDLE = "dev-idle", REMOTE = "dev-remote";
+// A second of the page's tick.
+const TICK_MS = 1_000;
 // How long the page may take to clear the pane of an item that an empty Inbox no longer lists (INBOX_ZERO_CLEAR_MS, and a write's own time).
 const CLEARED_WAIT_MS = 30_000;
 
@@ -104,9 +113,41 @@ function drawn(page: Page): Promise<[string | null, string, string][]> {
     line.querySelector(".glance-title")?.textContent ?? "", line.querySelector(".glance-host")?.textContent ?? ""]));
 }
 
-// The lines that `sessions`, a snapshot hera served, come to: one a session, by colour and then by title.
-function expected(sessions: readonly ServedSession[]): [string, string, string][] {
-  const lines = sessions.map((one): [string, string, string, string] => [COLOUR[one.status] ?? "grey", one.title ?? one.id, one.host, one.id]);
+// A session of a snapshot hera served a page, as far as the summary reads it, each value as hera sent it.
+interface Served { id: string; title: string | null; host: string; status: string; role: string | null }
+
+// The newest snapshot hera served each page that `noteFleet` was called for (GET /v1/fleet, her 200s alone); and
+// its sessions, once one came. As support/fleetPage.ts keeps them, with each session's `role` besides, which the
+// summary reads and that file does not.
+const snapshots = new WeakMap<Page, { newest: Promise<unknown> | null }>();
+function noteFleet(page: Page): void {
+  if (snapshots.has(page)) return;
+  const kept: { newest: Promise<unknown> | null } = { newest: null };
+  snapshots.set(page, kept);
+  page.on("response", (response) => {
+    if (response.request().method() !== "GET" || new URL(response.url()).pathname !== "/v1/fleet" || response.status() !== 200) return;
+    const body: Promise<unknown> = response.json();
+    body.catch(() => undefined);
+    kept.newest = body;
+  });
+}
+async function lastFleet(page: Page): Promise<{ sessions: Served[] }> {
+  const newest = snapshots.get(page)?.newest ?? null;
+  if (newest === null) throw new Error("hera has served the page no snapshot yet, or its snapshots are not noted");
+  const sessions = objectOf(await newest)["sessions"];
+  if (!Array.isArray(sessions)) throw new Error("the snapshot holds no sessions");
+  const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
+  return { sessions: sessions.map((one: unknown): Served => {
+    const session = objectOf(one);
+    return { id: String(session["id"]), title: text(session["title"]), host: String(session["host"]), status: String(session["status"]), role: text(session["role"]) };
+  }) };
+}
+
+// The lines that `sessions`, a snapshot hera served, come to: one a session, by colour and then by title. But for
+// the director's, a steward's and any other conductor's, which have none (J160, John's word of 2026-12-04: "The
+// conductors and stewards almost never actually 'need' me. Don't show them in the status list.").
+function expected(sessions: readonly Served[]): [string, string, string][] {
+  const lines = sessions.filter((one) => one.role === null).map((one): [string, string, string, string] => [COLOUR[one.status] ?? "grey", one.title ?? one.id, one.host, one.id]);
   lines.sort((a, b) => ORDER.indexOf(a[0]) - ORDER.indexOf(b[0]) || a[1].localeCompare(b[1]) || a[3].localeCompare(b[3]));
   return lines.map(([colour, title, host]) => [colour, title, host]);
 }
@@ -130,6 +171,12 @@ test("theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough", async ({ fresh }, inf
     expect((summary?.y ?? 0) >= (line?.y ?? 0) + (line?.height ?? 0) - 0.5, "under the line of an empty Inbox").toBe(true);
   }
   await expect.poll(async () => drawn(page), "a line a session, each its colour").toEqual(expected((await lastFleet(page)).sessions));
+  // But for the conductors' sessions, the director's and the stewards' among them, which have none (J160); and the head counts the lines that are drawn.
+  const led = (await lastFleet(page)).sessions.filter((one) => one.role !== null), titles = (await drawn(page)).map(([, title]) => title);
+  expect(led.length, "the fixture fleet's conductors' sessions").toBeGreaterThanOrEqual(3);
+  expect(led.filter((one) => titles.includes(one.title ?? one.id)), "a conductor's session with a line").toEqual([]);
+  const head = (await page.getByTestId("fleet-glance-head").textContent()) ?? "";
+  expect((head.match(/\d+/g) ?? []).reduce((sum, one) => sum + Number(one), 0), "the head's counts: " + head).toBe(titles.length);
 
   // An item arrives: the summary leaves, and comes back when it is answered.
   const first = declaredPoll(mine + ", its first row?");
@@ -181,4 +228,175 @@ test("besideAListTheSummaryComesInThePaneThatTheLastAnswerEmptied", async ({ fre
   await expect(item, "the item's screen is cleared from the pane").toHaveCount(0, { timeout: CLEARED_WAIT_MS });
   await expect(glanceOf(page), "the summary, in the pane the last answer emptied").toBeVisible({ timeout: LIVE_WAIT_MS });
   expect(await stands(page)).toEqual([0, 1]);
+});
+
+// An empty Inbox of the test's own on `fresh`, with the summary drawn: the page, live, on the stream.
+async function atTheSummary(fresh: BrowserContext, mine: string): Promise<Page> {
+  await ownList(fresh, mine);
+  const { page } = await pairIn(fresh, uniqueName("glance"));
+  noteFleet(page);
+  await openStream(page);
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(glanceOf(page)).toBeVisible({ timeout: LIVE_WAIT_MS });
+  return page;
+}
+
+// The line of the session titled `title`: its colour and its place among the lines, null while none is drawn.
+async function lineOf(page: Page, title: string): Promise<[string | null, number] | null> {
+  const lines = await drawn(page), at = lines.findIndex(([, named]) => named === title);
+  const found = lines[at];
+  return found === undefined ? null : [found[0], at];
+}
+
+// Every control of the page, with its box: what a pointer can press, wherever it stands.
+function controls(page: Page): Promise<unknown[]> {
+  return page.evaluate(() => [...document.querySelectorAll('a[href], button, input, select, textarea, summary, [role="button"], [tabindex]')].map((one) => {
+    const box = one.getBoundingClientRect();
+    return [one.getAttribute("data-testid") ?? one.tagName, Math.round(box.left * 100) / 100, Math.round(box.top * 100) / 100, Math.round(box.width * 100) / 100, Math.round(box.height * 100) / 100];
+  }));
+}
+
+// A session whose status changes while he looks at the summary changes its line's colour and its place, with no
+// Fleet opened and nothing pressed: the summary is a view of the fleet, read at hera's frame. The fixture's
+// dev-idle is set to run a turn: its line, grey among those at rest, turns green and stands among those that work;
+// every line is again what hera served; and no control of the page stands anywhere but where it stood, the
+// navigation's entries and the list's bar among them. Lines only: nothing of the summary takes a press, so a line
+// that moves under a mouse at rest moves no control under it. The fleet is put back as it began.
+test("aSessionThatBeginsToWorkTurnsItsLineAndMovesNoControl", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  const page = await atTheSummary(fresh, "Keep the fixture glance of " + info.project.name + " still at " + String(Date.now()));
+  restoreFleet();
+  await expect.poll(async () => (await lineOf(page, IDLE))?.[0], { message: IDLE + " at its prompt", timeout: LISTED_WAIT_MS }).toBe("grey");
+  const before = await lineOf(page, IDLE), stood = await controls(page);
+  expect(stood.length, "the page's controls, the navigation's among them").toBeGreaterThanOrEqual(5);
+  // A mouse at rest on the line that is about to move, in the desktop projects.
+  if (!info.project.name.endsWith("-phone")) {
+    const box = await page.locator('[data-testid="fleet-glance-line"]').nth(before?.[1] ?? 0).boundingBox();
+    if (box !== null) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  try {
+    setFleet([IDLE, "status=running", "substate=running"]);
+    await expect.poll(async () => (await lineOf(page, IDLE))?.[0], { message: IDLE + "'s line, once it runs a turn", timeout: LISTED_WAIT_MS }).toBe("green");
+    const after = await lineOf(page, IDLE);
+    expect((after?.[1] ?? 99) < (before?.[1] ?? 0), "it stands higher, among those that work: " + JSON.stringify([before, after])).toBe(true);
+    await expect.poll(async () => drawn(page), "every line is what hera served").toEqual(expected((await lastFleet(page)).sessions));
+    expect(await controls(page), "no control of the page moved").toEqual(stood);
+    expect(await stands(page)).toEqual(info.project.name.endsWith("-phone") ? [1, 0] : [0, 1]);
+  } finally {
+    restoreFleet();
+  }
+});
+
+// At 390 px, the phone's width, in every project: the summary scrolls nothing sideways, and a line whose title is
+// longer than its room cuts the title by the ellipsis and keeps the word and the host whole beside it. The fleet
+// as hera served it, with dev-idle's title made a long one on the answer of the page's own read.
+test("at390PxNoLineScrollsSidewaysAndALongTitleIsCutBeforeItsWordAndHost", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  const long = "a-session-whose-title-is-far-longer-than-a-phone-is-wide-" + "and-then-some-".repeat(4) + "end";
+  const mine = "Keep the fixture glance of " + info.project.name + " narrow at " + String(Date.now());
+  await ownList(fresh, mine);
+  const { page } = await pairIn(fresh, uniqueName("glance"));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const endFleet = await alter(page, "**/v1/fleet*", (json) => {
+    const fleet = objectOf(json);
+    return { ...fleet, sessions: (Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : []).map((one) => (objectOf(one)["title"] === IDLE ? { ...objectOf(one), title: long } : one)) };
+  });
+  try {
+    await openStream(page);
+    await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(glanceOf(page)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    expect(await stands(page), "one column at 390 px: in the list").toEqual([1, 0]);
+    const line = page.locator('[data-testid="fleet-glance-line"]').filter({ hasText: long });
+    await expect(line).toHaveCount(1);
+    const read = await line.evaluate((own) => {
+      const part = (name: string): { left: number; right: number; cut: boolean; overflow: string } => {
+        const el = own.querySelector(name) as HTMLElement, box = el.getBoundingClientRect();
+        return { left: box.left, right: box.right, cut: el.scrollWidth > el.clientWidth, overflow: getComputedStyle(el).textOverflow };
+      };
+      const scroller = own.closest(".scroll");
+      return { title: part(".glance-title"), word: part(".glance-word"), host: part(".glance-host"), width: window.innerWidth,
+        page: [document.documentElement.scrollWidth, document.documentElement.clientWidth], list: scroller === null ? null : [scroller.scrollWidth, scroller.clientWidth] };
+    });
+    expect(read.width).toBe(390);
+    expect([read.title.cut, read.title.overflow], "the title is cut, by the ellipsis: " + JSON.stringify(read)).toEqual([true, "ellipsis"]);
+    expect([read.word.cut, read.host.cut], "the word and the host are whole").toEqual([false, false]);
+    expect(read.word.left >= read.title.right - 0.5 && read.host.left >= read.word.right - 0.5 && read.host.right <= 390, "title, word, host, in that order, inside the window: " + JSON.stringify(read)).toBe(true);
+    expect(read.host.right - read.host.left > 10 && read.word.right - read.word.left > 10, "each has its room").toBe(true);
+    expect([(read.page[0] ?? 1) <= (read.page[1] ?? 0), read.list !== null && (read.list[0] ?? 1) <= (read.list[1] ?? 0)], "nothing scrolls sideways: " + JSON.stringify(read)).toEqual([true, true]);
+    // And no line of the summary reaches past the window.
+    expect(await page.locator('[data-testid="fleet-glance-line"]').evaluateAll((lines) => Math.max(...lines.map((one) => one.getBoundingClientRect().right)))).toBeLessThanOrEqual(390);
+    // A fleet of more lines than the list is tall scrolls with the list: at its end the last line stands whole over the list's foot.
+    const foot = await page.locator('[data-testid="fleet-glance-line"]').last().evaluate((last) => {
+      const scroller = last.closest(".scroll");
+      if (scroller === null) return null;
+      scroller.scrollTop = scroller.scrollHeight;
+      return [last.getBoundingClientRect().bottom, scroller.getBoundingClientRect().bottom];
+    });
+    expect(foot !== null && (foot[0] ?? 1) <= (foot[1] ?? 0) + 0.5, "the last line, with the list at its end: " + JSON.stringify(foot)).toBe(true);
+  } finally {
+    await endFleet();
+  }
+});
+
+// A line as of an old listing is dimmed, and says its colour all the same: the fixture's remote is put out of
+// reach, hera marks its host so, and its two sessions read unreachable, yellow, as of that host's last listing
+// (`data-old`, drawn at less than its whole strength); the lines of hera's own sessions are not. The fleet is put
+// back as it began.
+test("aLineOfAHostOutOfReachIsYellowAndDimmedAsOfItsLastListing", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  const page = await atTheSummary(fresh, "Keep the fixture glance of " + info.project.name + " honest at " + String(Date.now()));
+  // The lines of the sessions on `host`: each one's colour, whether it is marked old, and how strongly it is drawn.
+  const on = (host: string): Promise<[string | null, boolean, number][]> => page.locator('[data-testid="fleet-glance-line"]').evaluateAll((lines, named) => lines
+    .filter((line) => line.querySelector(".glance-host")?.textContent === named)
+    .map((line) => [line.getAttribute("data-colour"), line.hasAttribute("data-old"), Number(getComputedStyle(line).opacity)]), host);
+  restoreFleet();
+  await expect.poll(async () => (await on(REMOTE)).map(([, old]) => old), { message: "the remote's sessions, within reach", timeout: LISTED_WAIT_MS }).toEqual([false, false]);
+  try {
+    setFleet(["--remote", REMOTE, "reachable=false"]);
+    await expect.poll(async () => (await on(REMOTE)).map(([colour, old]) => [colour, old]), { message: "the remote's sessions, out of reach", timeout: LISTED_WAIT_MS })
+      .toEqual([["yellow", true], ["yellow", true]]);
+    for (const [, , strength] of await on(REMOTE)) expect(strength, "a dimmed line").toBeLessThan(1);
+    const heras = await on("hera");
+    expect(heras.length).toBeGreaterThan(10);
+    expect(heras.filter(([, old, strength]) => old || strength < 1), "no line of hera's own sessions is dimmed").toEqual([]);
+  } finally {
+    restoreFleet();
+  }
+});
+
+// Ten idle minutes: the page lets go of Positron text, the fleet's snapshot with it (C1.6), and covers its list,
+// under the one button that says so, `Idle for 10 minutes . Show the list`: the summary, which names every
+// session, is drawn nowhere, in the list or beside it, and no line of an old listing stands. His press on that
+// button ends the idle spell: the list reads clear again, the snapshot is read anew, and the summary is back, each
+// line as hera serves it then. The clock is the test's own, put ten minutes on while it stands (as
+// e2e/positron.spec.ts has it).
+test("tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack", async ({ fresh }, info) => {
+  test.setTimeout(GLANCE_TEST_MS);
+  await fresh.clock.install();
+  const page = await atTheSummary(fresh, "Keep the fixture glance of " + info.project.name + " idle at " + String(Date.now()));
+  await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
+  const cover = page.getByTestId("stream-cover");
+  await expect(cover).toHaveCount(0);
+  await stopClock(page);
+  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + IDLE_PURGE_MS);
+  let covered = false;
+  for (let passed = 0; passed <= TICK_MS + FRAMES_MS && !covered; passed += FRAMES_MS) {
+    await letPass(page, FRAMES_MS);
+    covered = (await cover.count()) === 1;
+  }
+  expect(covered, "the list is covered within a tick of the ten minutes").toBe(true);
+  await expect(cover).toHaveText(listIdle);
+  await letPass(page, FRAMES_MS);
+  await expect(glanceOf(page), "no summary on an idle page, in the list or beside it").toHaveCount(0);
+  await expect(page.locator('[data-testid="fleet-glance-line"]')).toHaveCount(0);
+  await expect(page.getByTestId("stream-clear")).toHaveCount(0);
+  // The clock the machine's again, and his press on the cover's button: the list, its line, and the summary read anew.
+  await page.clock.setSystemTime(Date.now());
+  await page.clock.resume();
+  if (info.project.name.endsWith("-phone")) await cover.tap();
+  else await cover.click();
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect(glanceOf(page), "the summary, after his press").toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
+  expect(await stands(page)).toEqual(info.project.name.endsWith("-phone") ? [1, 0] : [0, 1]);
 });

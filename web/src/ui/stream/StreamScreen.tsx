@@ -933,8 +933,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     telling.current?.(selectedId);
   }, [selectedId]);
   useEffect(() => () => telling.current?.(null), []);
-  // And whether the list reads clear, likewise.
-  const clear = screen.clear !== null;
+  // And whether the list reads clear, likewise: its line drawn, which the idle cover stands in the place of.
+  const clear = screen.clear !== null && !covered;
   const tellingClear = useRef(onClear);
   tellingClear.current = onClear;
   useEffect(() => {
