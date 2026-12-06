@@ -553,6 +553,17 @@ A Claude session in Code Mode (the Positron profile's default on hera) asks from
 - **What is refused**, and left to the director's card: several questions, several choices, a dialog with previews, a question or label that the script builds from variables, and a dialog that changed between two looks.
 - **What is weaker.** A wrapped line's spacing is inferred, and a label long enough to wrap cannot be told from a description. There is no call id before the answer, so a dialog is known by its script and its place in it. The item appears a round after the dialog and leaves a round after it.
 
+## pi-goal-x's questionnaire and its task list
+
+Two dialogs of pi-goal-x's are asked and answered from the inbox as pi-warden's approval dialog is (the contracts' C8.29).
+
+- **The questionnaire** (`goal_questionnaire`; `goal_question` up to pi-goal-x 0.34.1), which an agent that drafts a goal opens to ask one question or several. Each tab is an item of its own while the dialog shows it, with the question's own options; the review is submitted by the gateway itself. The row `Write your own answer...` and its editor are answered at the terminal.
+- **The task list's confirmation** (`set_goal_tasks`): an item with the dialog's two rows, `Confirm task list` and `Keep current tasks`, and the proposed tasks as its context. It is `risky`, and Auto-approve never takes it, nor a questionnaire's tab.
+- **How they are read.** The session's record shows only the call with no result, as for a command at work, so the pane is looked at too, by the look that pi-warden's dialog gets, and the dialog must be whole and hold that call's own words. The gateway types Down, Up and Enter and nothing else, and reads the record again before Enter.
+- **What is not an item.** The editor of his own answer, a review with a question unanswered, a dialog that a short pane cut, and one whose words are no waiting call's: each makes its session one of Health's unread sessions after a minute.
+- **A dialog that a `codemode` script opened.** A script can call pi-goal-x's tools, and the dialog then stands under the script's call, whose arguments are in its source: it is no item, and its session is one of Health's unread sessions after a minute. (`ask_user` cannot be called from a script at all: pi-ask-user keeps it for the model.)
+- **The live test** runs only where it is asked for, against a real Pi with the real extension under a scripted provider and no model: `AGENT_INBOX_GOAL_LIVE=1 gateway/.venv/bin/python -m pytest gateway/tests/test_goal_dialogs_live.py -m hera` (`AGENT_INBOX_GOAL_LIVE_EXT` names the extension's `goal.ts` where the store's 0.35.6 is not the one wanted).
+
 ## A Codex session's question
 
 A Codex session that asks through its `request_user_input` tool is stopped in a dialog until it is answered, and its record, the rollout under its Codex home, holds the call before it holds the output. The gateway reads that call and answers its dialog itself (the contracts' C8.27). Only sessions on hera are read; a Codex session of another host is left to the director's card.

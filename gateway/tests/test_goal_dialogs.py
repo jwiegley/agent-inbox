@@ -60,6 +60,23 @@ def test_a_question_of_a_call_of_one_is_that_calls_question(size):
     assert seen("one-bottom", quest("q1"))[0].asked.pointer == 4               # the row of his own answer
 
 
+def test_the_tools_old_name_is_known_with_its_one_question_as_its_own_arguments():
+    """Up to pi-goal-x 0.34.1 the tool of one question was `goal_question`, its question the arguments
+    themselves; both calls of the fleet's records bear that name (the coordinator's count of 2026-12-06)."""
+    flat = {key: ONE[key] for key in ("question", "options", "recommended")}
+    old = {"type": "toolCall", "id": "q7", "name": "goal_question", "arguments": flat}
+    reading, cause = on_screen(waiting(old), screen("one-open"))
+    assert cause is None and reading.asked == QuestAsked(QUEST_CALL + "q7#1", AT, 1, 1, ONE["question"], None,
+                                                         tuple(ONE["options"]), 1)
+    assert on_screen(waiting(dict(old, arguments=dict(flat, allow_custom=False))), screen("one-open"))[1] == "match"
+    assert on_screen(waiting(dict(old, arguments={"questions": [ONE]})), screen("one-open"))[1] == "match"
+    assert on_screen(waiting(dict(old, arguments=flat)), screen("many-open"))[1] == "match"     # it asks one alone
+    assert on_screen(waiting(dict(old, arguments=flat)), screen("own-editor")) == (pinative.unknown("screen-unfit"),
+                                                                                  "typed")
+    assert on_screen(waiting(dict(quest("q1"), arguments=flat)), screen("one-open"))[1] == "match"   # nor the new flat
+    assert on_screen(waiting(dict(old, name="goal_questions")), screen("one-open")) == (None, "no-dialog")
+
+
 @pytest.mark.parametrize("size", ["120x50", "80x30"])
 def test_a_tab_of_several_questions_is_the_question_whose_words_it_shows(size):
     first, cause = seen("many-open", quest("q2", *MANY), size=size)

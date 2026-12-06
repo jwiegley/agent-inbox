@@ -285,17 +285,33 @@ def test_no_key_but_down_up_and_enter_is_ever_sent(tmp_path):
     assert nativegoalask.KEYS == ("Down", "Up", "Enter")
 
 
-def test_auto_approve_takes_no_question_of_a_questionnaire_nor_the_task_list(tmp_path):
+def test_auto_approve_never_takes_a_tab_of_a_questionnaire_whatever_its_labels(tmp_path, monkeypatch):
     ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
     settings.set_auto_approve(ctx.db, True, "d" * 32, T0)
     asked = dataclasses.replace(ctx.pinative.readings()[SID][0].asked, question="Go on with the fixture?",
                                 options=("Yes", "No"))
     shaped = {**goalask.shape_quest(PI, asked, positron_hosts=(), first_seen=T0), "state": "open", "stream": "blocking"}
     assert [one["label"] for one in shaped["options"]] == ["Yes", "No"] and shaped["risk"]["level"] == "routine"
+    plain = {**shaped, "native": {**shaped["native"], "tool_use_id": "call_a"}}
+    assert ownsubmit.approve_only(plain) == "1"                                # the same words on any other call's item
     assert ownsubmit.approve_only(shaped) is None and ownsubmit.take(ctx, shaped, T0) is None
-    ctx, pane, item = made(tmp_path / "tasks", tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
+    # By what it is, and by no accident of its id: with the mark of a question read from a screen another one
+    monkeypatch.setattr(ownsubmit.claudenative, "SCREEN_MARK", "\x00")
+    assert ownsubmit.approve_only(plain) == "1" and ownsubmit.approve_only(shaped) is None
+    assert ownsubmit.take(ctx, shaped, T0) is None
+
+
+def test_auto_approve_never_takes_the_task_list_whatever_its_labels_and_its_level(tmp_path):
+    ctx, pane, item = made(tmp_path, tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
     settings.set_auto_approve(ctx.db, True, "d" * 32, T0)
-    assert ownsubmit.approve_only(item) is None and ownsubmit.take(ctx, get_item(ctx.db, TASKS_ID), T0) is None
+    stored = get_item(ctx.db, TASKS_ID)
+    assert ownsubmit.approve_only(stored) is None and ownsubmit.take(ctx, stored, T0) is None
+    worded = {**stored, "options": [{**one, "label": label} for one, label in zip(stored["options"], ("Yes", "No"))]}
+    assert ownsubmit.approve_only(worded) is None                              # with words that the rule knows
+    routine = {**worded, "risk": {"level": "routine", "rule": None, "context_word": None}}
+    assert ownsubmit.approve_only(routine) is None                             # by what it is, not by its level
+    plain = {**worded, "native": {**worded["native"], "tool_use_id": "call_a"}}
+    assert ownsubmit.approve_only(plain) == "1"                                # the same words on any other call's item
 
 
 # Several questions: a tab at a time, and the review, which the gateway submits by itself.

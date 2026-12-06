@@ -3,12 +3,13 @@ contracts' C8.29; CC-159; John's word of 2026-12-06 on the dialogs that no reade
 of them"): the part of the background reader that finds the dialogs which pi-goal-x's tools `goal_questionnaire`
 and `set_goal_tasks` open in a Pi session, as `readers.wardenscreen` finds pi-warden's.
 
-**The record's witness.** While either dialog stands, the session's record shows its call as it shows any call
-at work: the newest assistant's message, the call in it, no result (`Reading.waiting`). pi-goal-x writes nothing
-until the answer. `goal_questionnaire` opens its dialog only while a goal is being drafted, and answers at once
-otherwise; `set_goal_tasks` only for a goal that is active or paused and a task list that it accepts; and
-`update_goal_task` opens none, ever (read from pi-goal-x 0.35.6's source and seen in its captures). So a call
-with a result is no question, and a call with none may be a tool at work.
+**The record's witness.** While either dialog stands, the session's record shows its call as it shows any call at
+work: the newest assistant's message, the call in it, no result (`Reading.waiting`). pi-goal-x writes nothing until
+the answer. `goal_questionnaire` opens its dialog only while a goal is being drafted, and answers at once otherwise,
+and so did `goal_question`, its tool of one question up to 0.34.1, whose call is read as a call of that one question
+(OLD_QUEST_TOOL); `set_goal_tasks` only for a goal that is active or paused and a task list that it accepts; and
+`update_goal_task` opens none, ever (read from pi-goal-x 0.35.6's source and seen in its captures). So a call with a
+result is no question, and a call with none may be a tool at work.
 
 **The screen's witness.** A screen alone proves nothing, since a session's own words can draw anything; so the
 pane's dialog must be whole (`executors.questbox`, `executors.tasksbox`) AND hold that call's own words:
@@ -53,6 +54,9 @@ if TYPE_CHECKING:  # the reader's own module imports this one inside a function
     from agent_inbox.readers.pinative import Reading
 
 QUEST_TOOL, TASKS_TOOL = "goal_questionnaire", "set_goal_tasks"  # pi-goal-x's two tools that open these dialogs
+# The questionnaire's tool of one question up to pi-goal-x 0.34.1, whose arguments are the question's own members
+# and no list of questions: the name that the fleet's records of a questionnaire bear (2026-12-06)
+OLD_QUEST_TOOL = "goal_question"
 QUEST_CALL, TASKS_CALL = "pi-goal-question:", "pi-goal-tasks:"  # the heads of the ids that their questions go by
 STEP = "#"  # between a questionnaire's call and the number of the tab, in the id of a tab's question
 NO_DIALOG = "no-dialog"  # the cause of a look that found neither dialog (`readers.wardenscreen.NO_DIALOG`)
@@ -135,6 +139,13 @@ def questions_of(arguments: object) -> tuple[Question, ...] | None:
     return tuple(found)
 
 
+def _one(arguments: object) -> dict | None:
+    """The arguments of a call by the tool's old name (OLD_QUEST_TOOL), one question's own members, as the
+    arguments of a call of that one question; None for arguments that hold a list of questions, which that
+    tool's schema refused, and for any that are no object."""
+    return {"questions": [arguments]} if isinstance(arguments, dict) and "questions" not in arguments else None
+
+
 def task_lines(arguments: object) -> tuple[list[str], bool] | None:
     """The lines of the proposal that `set_goal_tasks` shows for a call's `arguments` (pi-goal-x's
     `convertFlatTasks` and `renderTaskLines`), a task a line, a subtask indented under its task, and whether
@@ -211,8 +222,9 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
     under a waiting script's call, `unknown` by the cause `script` (the module's "A dialog that a script
     opened")."""
     from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
-    calls = [(call_id, tool, arguments) for call_id, tool, arguments in reading.waiting
-             if tool in (QUEST_TOOL, TASKS_TOOL) and isinstance(call_id, str)]
+    calls = [(call_id, QUEST_TOOL, _one(arguments)) if tool == OLD_QUEST_TOOL else (call_id, tool, arguments)
+             for call_id, tool, arguments in reading.waiting
+             if tool in (QUEST_TOOL, OLD_QUEST_TOOL, TASKS_TOOL) and isinstance(call_id, str)]
     unfit = unknown("screen-unfit")
     if any(tool == TASKS_TOOL for _, tool, _ in calls):
         box = tasksbox.read(lines)
