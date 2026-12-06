@@ -58,6 +58,7 @@ import json
 import os
 import re
 import stat
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +81,8 @@ TOOL = "codex"  # the catalog's word for a Codex session
 PROGRAM = "codex"  # and the name of Codex's own process
 ASK_TOOL = "request_user_input"
 ASK_CALL = "codex-ask:"  # the head of the id that the question's item goes by, before the call's own
+EXEC_TOOL = "exec_command"  # the tool that runs a command, and applies a patch: the one whose call Codex asks about
+APPROVAL_CALL = "codex-approval:"  # the head of the id that an approval's item goes by (`readers.codexscreen`)
 CODEX_ROOTS = (Path.home() / ".codex", Path.home() / ".config" / "codex")  # the Codex homes of this host
 SESSIONS = "sessions"  # the directory of a Codex home that holds its rollouts, by year, month and day
 # How far back from a record's end its first read looks for the beginning of the newest turn. Four times the
@@ -115,6 +118,22 @@ class CodexAsked:
     asked_at: float | None
     questions: tuple[Question, ...]
     ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CodexApproval:
+    """One call that Codex asks an approval for, in its dialog (`readers.codexscreen`; C8.28): its id under
+    APPROVAL_CALL; the time of its line; the dialog's `kind`, `command` or `edits`; the call's own command,
+    `cmd`, as the record holds it, which for `edits` applies a patch; that patch's files, as its own lines name
+    them; the reason that the call gave, None for none; and the environment's word, which is the screen's
+    alone, None where the dialog names none."""
+    call_id: str
+    asked_at: float | None
+    kind: str
+    cmd: str
+    files: tuple[str, ...]
+    reason: str | None
+    environment: str | None
 
 
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
@@ -430,6 +449,11 @@ class CodexRecords:
         self._header: dict[str, tuple[int, int]] = {}
         self._said: dict[str, str] = {}  # by session id: the code of what `find` last chose, for the log
         self._failed: str | None = None  # which command of the last look that ran one failed
+        self._reading = threading.Lock()  # one read of a record at a time: a round's, or a timer's
+        # By session id: the calls of EXEC_TOOL that its record last showed with no output, and the timer after
+        # which they are read again (`readers.codexscreen`)
+        self._asking: dict[str, tuple[str, ...]] = {}
+        self._soon: dict[str, asyncio.Task] = {}
 
     async def look(self, ctx: "Context", sessions: Sequence[Session]) -> None:
         """Look at `sessions`, Codex sessions of this host (`readers.piheld.look`, for the process named
@@ -493,6 +517,10 @@ class CodexRecords:
     def read(self, session: Session) -> Reading:
         """The reading of the session's record now, read on from where the last read of the same file ended
         (the module's "How far it is read")."""
+        with self._reading:
+            return self._read(session)
+
+    def _read(self, session: Session) -> Reading:
         found = self.find(session)
         if isinstance(found, Reading):
             self._kept.pop(session.id, None)
@@ -526,7 +554,9 @@ class CodexRecords:
     async def round(self, reader: "PiNative", sessions: Sequence[Session]) -> None:
         """The reader's round for the Codex sessions among `sessions`, those of this host: one look for them
         all, then each one's record read in a thread, and its reading kept as the reader keeps a Pi session's,
-        with the clock's time at which its read began."""
+        with the clock's time at which its read began. A reading that shows a command's call waiting is given
+        to the screen's part (`readers.codexscreen.screened`), which may look at the session's pane."""
+        from agent_inbox.readers import codexscreen  # which imports this module
         mine = [session for session in sessions if session.tool == TOOL and session.host == HERA]
         if not mine:
             return
@@ -538,7 +568,8 @@ class CodexRecords:
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("codexnative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading = unknown("read-failed")
-            reader._readings[session.id], reader._at[session.id] = reading, at
+            reader._readings[session.id], reader._at[session.id] = await codexscreen.screened(
+                self, reader, session, reading), at
 
     async def record_now(self, ctx: "Context", session: Session,
                          seen: dict | None = None) -> tuple[Reading, list[bytes]]:
@@ -558,6 +589,12 @@ class CodexRecords:
 
     def forget(self, listed: set[str]) -> None:
         """Drop what is kept of every session that is none of `listed`."""
-        for kept in (self._looked, self._kept, self._header, self._said):
+        for kept in (self._looked, self._kept, self._header, self._said, self._asking, self._soon):
             for gone in kept.keys() - listed:
                 del kept[gone]
+
+    def stop(self) -> None:
+        """End every timer of the screen's part, at the reader's own end."""
+        for timer in self._soon.values():
+            timer.cancel()
+        self._soon.clear()

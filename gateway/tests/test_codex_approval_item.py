@@ -1,0 +1,225 @@
+"""A call that Codex asks an approval for, read by the record and the screen together and shaped as an item (the
+contracts' C8.28): a risky poll of two options, Yes and No, with the command as the record holds it; never the
+row that gives a standing permission; protected where the command's own words say so; and never Auto-approve's.
+The pane is scripted, drawn as the real dialog was captured (`tests.codexboxes`); the record is a real file of the
+test's."""
+import dataclasses
+import logging
+
+import pytest
+
+from agent_inbox.engine import Engine
+from agent_inbox.executors import ownsubmit
+from agent_inbox.piasks import is_native
+from agent_inbox.readers import codexscreen, pinative
+from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexApproval, CodexRecords
+from agent_inbox.readers.pinative import NONE, PiNative, unknown
+from agent_inbox.shape.codexask import (APPROVAL_RULE, COMMAND_MOST, STOPS, is_approval, is_question,
+                                        shape_codex_approval)
+from agent_inbox.shape.piask import native_id
+from agent_inbox.store import get_item
+from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
+from tests.codexboxes import ApprovalPane, approval, approval_screen, patch
+from tests.codexrecords import APPROVALS, custom
+from tests.fakes import FakeSources
+from tests.helpers import CTX_NOW, make_ctx, run
+from tests.test_native_answer import Catalog
+from tests.test_piasks import PI, SID, T0, WORK
+
+CODEX = dataclasses.replace(PI, tool="codex", title="codex-work")
+TOUCH = {"cmd": "touch made-up-file.txt", "justification": "Make it?"}
+ASKED = CodexApproval(APPROVAL_CALL + "call_a", T0 - 30, "command", "touch made-up-file.txt", (), "Make it?", "local")
+ID = native_id(SID, APPROVAL_CALL + "call_a")
+SECOND = native_id(SID, APPROVAL_CALL + "call_b")
+
+
+def shaped(session=CODEX, asked=ASKED, **more):
+    return shape_codex_approval(session, asked, positron_hosts=more.pop("positron_hosts", ()), first_seen=T0, **more)
+
+
+def of(**changed):
+    return shaped(asked=dataclasses.replace(ASKED, **changed))
+
+
+# The item's shape.
+
+def test_an_approval_is_a_risky_question_of_two_options_with_the_records_own_command():
+    item = shaped()
+    assert item["id"] == ID and (item["kind"], item["source"], item["shape"]) == ("poll", "menu", "derived")
+    assert item["ask"] == "Would you like to run the following command?"
+    assert item["command"] == {"text": "touch made-up-file.txt", "warning": None, "clipped": False}
+    assert item["context"] == "Reason: Make it?\n\nEnvironment: local"
+    assert item["options"] == [
+        {"key": "1", "label": "Yes, proceed", "description": None, "recommended": False, "enabled": True,
+         "disabled_reason": None},
+        {"key": "2", "label": "No, and tell Codex what to do differently", "description": STOPS,
+         "recommended": False, "enabled": True, "disabled_reason": None}]
+    assert item["risk"] == {"level": "risky", "rule": APPROVAL_RULE, "context_word": None}
+    assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
+    assert item["marks"]["needs_pane"] is None and item["form"] is None
+    assert item["native"]["tool_use_id"] == APPROVAL_CALL + "call_a"
+    assert is_approval(item) and is_native(item) and not is_question(item)
+    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
+
+
+def test_the_row_that_gives_a_standing_permission_is_no_option_of_the_item():
+    labels = [one["label"] for one in shaped()["options"]]
+    assert labels == ["Yes, proceed", "No, and tell Codex what to do differently"]
+    assert not any("don't ask again" in (one["label"] + (one["description"] or "")) for one in shaped()["options"])
+
+
+def test_a_command_of_the_vocabulary_is_protected_whatever_its_floor():
+    item = of(cmd="git push --force origin main")
+    assert item["risk"]["level"] == "protected" and item["risk"]["rule"] == "vocab:git push"
+    assert of(cmd="rm -rf made-up-dir")["risk"]["level"] == "protected"
+    assert of(reason="Shall I push it?")["risk"] == {"level": "risky", "rule": APPROVAL_RULE, "context_word": "push"}
+
+
+def test_a_long_command_is_cut_and_says_so_and_no_reason_and_no_environment_leave_no_context():
+    long = of(cmd="touch " + "made-up " * 1000)
+    assert len(long["command"]["text"]) == COMMAND_MOST and long["command"]["clipped"] is True
+    assert of(reason=None, environment=None)["context"] is None
+    assert of(reason=None)["context"] == "Environment: local"
+
+
+def test_a_patch_is_asked_with_its_files_and_its_own_lines_and_no_command():
+    asked = dataclasses.replace(ASKED, kind="edits", cmd=patch("made-up-a.txt", "sub/made-up-b.txt"),
+                                files=("made-up-a.txt", "sub/made-up-b.txt"), reason=None, environment=None)
+    item = shaped(asked=asked)
+    assert item["ask"] == "Would you like to make the following edits?" and item["command"] is None
+    assert item["context"].startswith("Files:\n\n- made-up-a.txt\n- sub/made-up-b.txt\n\n```text\n*** Begin Patch\n")
+    assert item["context"].endswith("*** End Patch\n```") and "apply_patch" not in item["context"]
+    assert item["risk"] == {"level": "risky", "rule": APPROVAL_RULE, "context_word": None}
+    assert [one["label"] for one in item["options"]] == ["Yes, proceed", "No, and tell Codex what to do differently"]
+
+
+def test_a_session_with_no_terminal_and_a_positron_session_are_said_so():
+    assert shaped(session=dataclasses.replace(CODEX, tmux_session=None))["marks"]["needs_pane"] == NO_TERMINAL
+    assert shaped(session=dataclasses.replace(WORK, tool="codex"))["positron"] is True
+
+
+def test_auto_approve_never_takes_a_codex_approval_whatever_its_labels():
+    item = dict(shaped(), state="open")
+    assert [one["label"].split(",")[0] for one in item["options"]] == ["Yes", "No"]   # words that the rule knows
+    assert item["risk"]["level"] == "risky" and ownsubmit.approve_only(item) is None
+    routine = {**item, "risk": {"level": "routine", "rule": None, "context_word": None}}
+    assert ownsubmit.approve_only(routine) is None                   # by what it is, not by its level
+    plain = {**item, "native": {**item["native"], "tool_use_id": "call_a"}}
+    assert ownsubmit.approve_only(plain) == "1"                      # the same words on any other call's item
+
+
+# The reading: the record and the screen together.
+
+def reader(tmp_path, *calls, **pane):
+    ctx = make_ctx(tmp_path / "state")
+    scripted = ApprovalPane(tmp_path / "codex", *calls, **pane)
+    ctx.catalog = Catalog(CODEX)
+    ctx.run_text, ctx.run = scripted.local, scripted.remote
+    ctx.pinative = PiNative(ctx, roots=(), claude_roots=(), codex=CodexRecords((tmp_path / "nowhere",)))
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: CODEX}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    return ctx, scripted
+
+
+def rounds(ctx, count=1):
+    for _ in range(count):
+        run(ctx.pinative.refresh_local())
+    return ctx.pinative.readings()[SID][0]
+
+
+def looks(pane):
+    return sum(1 for argv, _ in pane.calls if "display-message" in argv)
+
+
+def test_the_first_reading_of_a_waiting_call_looks_at_no_pane_and_the_second_reads_its_dialog(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH))
+    first = rounds(ctx)
+    assert first.state == "none" and [one[0] for one in first.waiting] == ["call_a"] and looks(pane) == 0
+    second = rounds(ctx)
+    assert looks(pane) == 1 and pane.keys == []
+    assert second.state == "pending" and second.asked == dataclasses.replace(ASKED, asked_at=second.asked.asked_at)
+    run(ctx.engine.tick())
+    item = get_item(ctx.db, ID)
+    assert is_approval(item) and (item["state"], item["stream"]) == ("open", "blocking")
+    assert item["command"]["text"] == "touch made-up-file.txt"
+
+
+def test_the_timer_reads_the_session_again_soon_and_looks(tmp_path, monkeypatch):
+    monkeypatch.setattr(codexscreen, "SOON_S", 0.01)
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH))
+
+    async def go():
+        await ctx.pinative.refresh_local()
+        assert ctx.pinative.readings()[SID][0].state == "none"
+        timer = ctx.pinative.codex._soon[SID]
+        await timer
+        return ctx.pinative.readings()[SID][0]
+    assert run(go()).state == "pending" and looks(pane) == 1 and SID not in ctx.pinative.codex._soon
+
+
+def test_a_command_that_runs_shows_no_dialog_and_reads_none(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH))
+    pane.lines = list(APPROVALS["screens"]["approval/approved"]["lines"])
+    assert rounds(ctx, 3) == NONE and looks(pane) == 2 and ctx.pinative.unread_sessions(CTX_NOW + 600) == []
+
+
+def test_a_call_of_another_tool_is_never_looked_for(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH))
+    pane.record[2:] = [custom("call_c", text="run()")]
+    pane.save()
+    assert rounds(ctx, 3).waiting[0][0] == "call_c" and looks(pane) == 0
+
+
+@pytest.mark.parametrize("lines, cause", [
+    (approval_screen(approval(TOUCH, title="  Would you like to grant these permissions?"), "x"), "other"),
+    (list(APPROVALS["screens"]["approval_multi/short_9"]["lines"]), "cut"),
+    (approval_screen(approval({"cmd": "touch another-file.txt"}), "x"), "match"),
+    (approval_screen(approval(TOUCH, foot="  Press enter to confirm"), "x"), "foot"),
+])
+def test_a_dialog_that_is_not_whole_or_not_this_calls_makes_no_item_and_health_says_so(tmp_path, caplog, lines,
+                                                                                      cause):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH))
+    pane.lines = lines
+    with caplog.at_level(logging.INFO, logger="agent_inbox"):
+        assert rounds(ctx, 3) == unknown("screen-unfit")
+    said = [record.getMessage() for record in caplog.records if "codexnative.dialog_unseen" in record.getMessage()]
+    assert len(said) == 1 and cause in said[0] and "touch" not in said[0]   # once, and no word of the call
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID) is None and pane.keys == []
+    assert ctx.pinative.unread_sessions(CTX_NOW + pinative.DIALOG_UNREAD_AFTER_S - 1) == []
+    assert ctx.pinative.unread_sessions(CTX_NOW + pinative.DIALOG_UNREAD_AFTER_S) == [
+        {"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": CTX_NOW}]
+    pane.lines = None                                                # the dialog whole again: read, and out of Health
+    assert rounds(ctx).state == "pending" and ctx.pinative.unread_sessions(CTX_NOW + 600) == []
+
+
+def test_a_look_that_cannot_be_had_closes_nothing_and_is_no_word_for_health(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH))
+    pane.fail.add("look")
+    assert rounds(ctx, 2) == NONE                                    # the record's own reading, as before any look
+    pane.fail.clear()
+    assert rounds(ctx).state == "pending"
+    pane.tmux_mode = "1"                                             # the pane scrolled by a hand: the item stands
+    assert rounds(ctx) == unknown("screen-unread") and ctx.pinative.unread_sessions(CTX_NOW + 600) == []
+
+
+def test_two_calls_of_one_message_are_two_dialogs_and_two_items_one_after_the_other(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH), ("call_b", {"cmd": "touch made-up-two.txt"}))
+    assert rounds(ctx, 2).asked.call_id == APPROVAL_CALL + "call_a"
+    run(ctx.engine.tick())
+    pane.press("Enter")                                              # the first is approved at the terminal
+    second = rounds(ctx)
+    assert second.asked.call_id == APPROVAL_CALL + "call_b" and second.asked.reason is None
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID)["state"] == "resolved_elsewhere" and get_item(ctx.db, SECOND)["state"] == "open"
+    pane.press("Enter")
+    assert rounds(ctx) == NONE
+
+
+def test_a_patchs_dialog_is_read_as_its_calls_own(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", {"cmd": patch("made-up-a.txt", "sub/made-up-b.txt")}))
+    asked = rounds(ctx, 2).asked
+    assert (asked.kind, asked.files, asked.reason, asked.environment) == (
+        "edits", ("made-up-a.txt", "sub/made-up-b.txt"), None, None)
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID)["ask"] == "Would you like to make the following edits?"

@@ -1,6 +1,7 @@
-"""The fixture fleet's pane program for dev-codex (`codexfleet`; the contracts' C8.27): a Codex session stopped in
-the dialog of its `request_user_input` call, as `python3 -u codexpanes.py question <state> <title>`, and the screens
-that it draws. As a script it uses the standard library alone, and `panes` and `talkback` from its own directory.
+"""The fixture fleet's pane programs for dev-codex (`codexfleet`; the contracts' C8.27, C8.28): a Codex session
+stopped in the dialog of its `request_user_input` call, as `python3 -u codexpanes.py question <state> <title>`, or
+in the dialog that asks whether a command may run, as `codexpanes.py approval <state> <title>`, and the screens
+that they draw. As a script it uses the standard library alone, and `panes` and `talkback` from its own directory.
 
 The dialog is drawn as Codex CLI 0.172.0 was captured drawing it (`tests/fixtures/codex_question.json`, to which
 the tests hold this drawing line for line), and moved as the real one was seen to move: Down and Up move the
@@ -9,6 +10,13 @@ does that row's digit, at once; Escape interrupts the turn. Every other key does
 the session's record is what the real one writes: the call's output, as the dialog's own result has it or as an
 interrupted call's, and the turn's end. The words that the gateway's own reader holds the dialog to are those of
 `executors.codexbox`, which this script cannot import; `tests.test_devfleet_codex` holds the two equal.
+
+The approval's dialog is drawn as the same Codex was captured drawing it (`tests/fixtures/codex_approval.json`)
+and moved as it was seen to move: Down and Up go round its three rows; Enter takes the pointed row; `y` takes Yes
+at once and a digit its row, as was seen, and `p` the row of the standing permission and Escape No, as the rows
+name those keys. A Yes, of either kind, writes
+the call's output as a command that ran has it and ends the turn; a No writes an interrupted call's and the
+turn's abort, as the real dialog does.
 
 Every text here is made up, and nothing is run: the session's "call" is a line in a record."""
 import codecs
@@ -45,6 +53,18 @@ QUESTION = {"id": "colour", "header": "Colour", "question": "Which colour for th
                         {"label": "Green", "description": "The other one."}]}
 
 
+EXEC_TOOL = "exec_command"
+RUN_TITLE = "  Would you like to run the following command?"
+APPROVAL_FOOT = "  Press enter to confirm or esc to cancel"
+YES_ROW, NO_ROW = "Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"
+STANDING_ROW = "Yes, and don't ask again for commands that start with `{cmd}` (p)"
+COMMAND = "touch fixture-scratch.txt"  # the fixture's command, which nothing runs
+REASON = "Make the fixture's scratch file?"  # and the reason that its call gives
+APPROVAL_REQUEST = "Make the fixture's scratch file."  # what John typed
+RAN = "Chunk ID: f1x7u2\nWall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
+ABORTED_CALL = "Wall time: 1.0 seconds\naborted by user"  # the output of a call that the dialog's No interrupted
+
+
 def line(kind: str, payload: dict, now: float) -> dict:
     """One line of a rollout, as Codex writes one."""
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now * 1000) % 1000:03d}Z"
@@ -71,6 +91,68 @@ def answered(call_id: str, turn: str, question: dict, label: str | None, now: fl
             line("response_item", {"type": "message", "role": "assistant",
                                    "content": [{"type": "output_text", "text": DONE}]}, now),
             line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": DONE}, now)]
+
+
+def approving(call_id: str, turn: str, now: float) -> list[dict]:
+    """The lines of a turn that begins with John's request and stops in a command's call that asks to run
+    outside the sandbox, which Codex asks an approval for."""
+    arguments = {"cmd": COMMAND, "sandbox_permissions": "require_escalated", "justification": REASON}
+    return [line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn}, now),
+            line("response_item", {"type": "message", "role": "user",
+                                   "content": [{"type": "input_text", "text": APPROVAL_REQUEST}]}, now),
+            line("response_item", {"type": "function_call", "id": "fc_" + call_id, "name": EXEC_TOOL,
+                                   "arguments": json.dumps(arguments), "call_id": call_id}, now)]
+
+
+def decided(call_id: str, turn: str, yes: bool, now: float) -> list[dict]:
+    """The lines that end the command's call and its turn: after a Yes its output as a command that ran has
+    it, and what the session then says; after a No an interrupted call's, and the turn aborted."""
+    if not yes:
+        return [line("response_item", {"type": "function_call_output", "call_id": call_id, "output": ABORTED_CALL},
+                     now),
+                line("event_msg", {"type": "turn_aborted", "turn_id": turn, "reason": "interrupted"}, now)]
+    return [line("response_item", {"type": "function_call_output", "call_id": call_id, "output": RAN}, now),
+            line("response_item", {"type": "message", "role": "assistant",
+                                   "content": [{"type": "output_text", "text": DONE}]}, now),
+            line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": DONE}, now)]
+
+
+def waiting(record: Path) -> tuple[str, str, dict] | None:
+    """The record's waiting command: the id of its newest turn's `exec_command` call with no output, that
+    turn's id, and the call's arguments; None where it has none."""
+    turn, calls = "", {}
+    for raw in record.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(raw) if raw.strip() else {}
+        payload = entry.get("payload") or {}
+        if entry.get("type") == "event_msg" and payload.get("type") in ("task_started", "task_complete",
+                                                                       "turn_aborted"):
+            turn, calls = payload.get("turn_id") or "", {}
+        elif payload.get("type") == "function_call" and payload.get("name") == EXEC_TOOL:
+            calls[payload["call_id"]] = json.loads(payload["arguments"])
+        elif payload.get("type") == "function_call_output":
+            calls.pop(payload.get("call_id"), None)
+    return next(((call_id, turn, arguments) for call_id, arguments in calls.items()), None)
+
+
+def approval_rows(arguments: dict) -> list[str]:
+    return [YES_ROW, STANDING_ROW.format(cmd=arguments["cmd"]), NO_ROW]
+
+
+def approval_lines(arguments: dict, pointer: int) -> list[str]:
+    """The approval dialog's lines, from its title to its keys' line, the pointer before the row `pointer`."""
+    reason = arguments.get("justification")
+    return [RUN_TITLE, "", "  Environment: local", "", *([f"  Reason: {reason}", ""] if reason else []),
+            f"  $ {arguments['cmd']}", "", "",
+            *(f"{POINTER if number == pointer else ' '} {number}. {row}"
+              for number, row in enumerate(approval_rows(arguments), 1)), "", APPROVAL_FOOT]
+
+
+def approval_screen(arguments: dict, pointer: int, said: str = APPROVAL_REQUEST) -> str:
+    """The pane with the approval dialog at its foot, its keys' line the pane's last, under Codex's head, what
+    the user asked and Codex's own line of the call at work."""
+    top = [*TOP, f"{POINTER} {said}", "", "", f"\u2022 Running {arguments['cmd']}"]
+    drawn = approval_lines(arguments, pointer)
+    return "\n".join([*top, *([""] * (HEIGHT - len(top) - len(drawn))), *drawn])
 
 
 def record_of(state: Path, row: dict) -> Path | None:
@@ -167,7 +249,45 @@ def question(state: Path, title: str) -> None:
     _idle(said)
 
 
-PROGRAMS = {"question": question}
+def approval(state: Path, title: str) -> None:
+    """The program `approval` (the module's docstring)."""
+    row = panes._row(state, title)
+    record = record_of(state, row)
+    asked = None if record is None else waiting(record)
+    if asked is None:
+        return _idle(IDLE if record is None else DONE)
+    call_id, turn, arguments = asked
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    rows, pointer, taken = len(approval_rows(arguments)), 1, 0
+    while not taken:
+        panes._draw(approval_screen(arguments, pointer))
+        data = os.read(0, 1024)
+        if not data:
+            raise SystemExit(0)
+        for key in panes.keys(decode(data)):
+            if key == "Down":
+                pointer = pointer % rows + 1
+            elif key == "Up":
+                pointer = (pointer - 2) % rows + 1
+            elif key in ("\r", "\n"):
+                taken = pointer
+            elif key in ("Esc", "\x03"):
+                taken = rows
+            elif key in ("y", "p"):  # the rows' own letters take them at once
+                taken = 1 if key == "y" else 2
+            elif key.isdigit() and 1 <= int(key) <= rows:
+                taken = int(key)
+            if taken:
+                break
+    yes = taken != rows
+    talkback.append(record, decided(call_id, turn, yes, time.time()))
+    said = DONE if yes else STOPPED
+    talkback.write_live(state, row["id"], status="waiting", response=said)
+    _idle(said)
+
+
+PROGRAMS = {"question": question, "approval": approval}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

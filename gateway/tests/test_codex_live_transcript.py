@@ -65,3 +65,51 @@ def test_the_record_was_found_by_the_look_at_the_sessions_own_process_before_eve
         process = [step["program"] for step in run["steps"] if step["does"] == "process"]
         assert process[:3] == ["tmux", "ps", "lsof"] and len(process) % 3 == 0, run["run"]
         assert all(step["ok"] for step in run["steps"] if step["does"] == "process")
+
+
+# The approvals (C8.28).
+
+APPROVALS = {one["run"]: one for one in LIVE["approvals"]}
+
+
+def approval_keys(name):
+    return [step["key"] for step in APPROVALS[name]["steps"] if step["does"] == "key"]
+
+
+def approval_looks(name):
+    return [step["shows"] for step in APPROVALS[name]["steps"] if step["does"] == "look"]
+
+
+def test_no_key_but_one_arrow_at_the_most_and_enter_was_sent_to_an_approval():
+    for run in LIVE["approvals"]:
+        sent = [step["key"] for step in run["steps"] if step["does"] == "key"]
+        assert set(sent) <= {"Down", "Up", "Enter"} and len(sent) <= 2 and sent.count("Enter") <= 1, run["run"]
+        assert sent[-1:] in ([], ["Enter"]), run["run"]              # and no key after Enter
+
+
+def test_yes_took_no_arrow_and_no_went_round_to_the_last_row():
+    assert approval_keys("yes") == ["Enter"] and approval_looks("yes")[:2] == [1, 1]
+    assert APPROVALS["yes"]["said"] == "ran" and APPROVALS["yes"]["receipt"][0] in ("recorded", "sent")
+    assert approval_keys("no") == ["Up", "Enter"]
+    assert approval_looks("no")[:3] == [1, 3, 3]                     # from the first row to the third, never the second
+    assert APPROVALS["no"]["receipt"] == ["recorded", None] and APPROVALS["no"]["said"] == "aborted"
+
+
+def test_a_chat_while_the_dialog_stood_was_refused_with_nothing_typed():
+    chat = APPROVALS["a chat while the dialog stands"]
+    assert chat["receipt"] == ["refused", "working"] and chat["steps"] == []
+
+
+def test_two_dialogs_of_one_message_were_each_answered_by_one_enter():
+    first, second = APPROVALS["first of two"], APPROVALS["second of two"]
+    assert approval_keys("first of two") == ["Enter"] and first["receipt"] == ["sent", "dialog_closed"]
+    assert approval_looks("first of two")[-2:] == [1, 1]             # the second call's dialog, seen twice, untouched
+    assert approval_keys("second of two") == ["Enter"] and second["receipt"][0] in ("recorded", "sent")
+    assert second["said"] == "ran"
+
+
+def test_a_patch_was_applied_at_a_yes_and_a_dialog_cut_by_a_short_pane_got_no_key():
+    assert approval_keys("a patch") == ["Enter"] and APPROVALS["a patch"]["said"] == "applied"
+    short = APPROVALS["a short pane"]
+    assert approval_keys("a short pane") == [] and short["receipt"] == ["retrying", "other_box"]
+    assert approval_looks("a short pane") == ["cut"]

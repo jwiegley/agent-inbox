@@ -13,18 +13,18 @@ import pytest
 
 from agent_inbox.cli import main
 from agent_inbox.devfleet import codexfleet, codexpanes, fleet
-from agent_inbox.executors import codexbox, native
+from agent_inbox.executors import codexbox, native, nativecodex
 from agent_inbox.executors.codexbox import Box
 from agent_inbox.launch import development_env
 from agent_inbox.readers import codexnative, pinative
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.readers.codexnative import ASK_CALL, CodexAsked, CodexRecords, judge, result_of
+from agent_inbox.readers.codexnative import ASK_CALL, CodexApproval, CodexAsked, CodexRecords, judge, result_of
 from agent_inbox.readers.pinative import PiNative
-from agent_inbox.shape.codexask import is_question
+from agent_inbox.shape.codexask import is_approval, is_question
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.codexboxes import dialog as drawn_dialog
-from tests.codexrecords import COLOUR, FIX
+from tests.codexrecords import APPROVALS, COLOUR, FIX
 from tests.fakes import FakeSources
 from tests.helpers import enrol, make_ctx, run, until_sync
 from tests.test_devfleet import decoy_tmux, fleet_up, shown  # noqa: F401  (the fixtures)
@@ -78,7 +78,7 @@ def test_the_lines_that_the_pane_writes_read_as_the_captured_ones_do(tmp_path):
 def test_the_script_runs_where_the_package_cannot_be_imported(tmp_path):
     out = subprocess.run([sys.executable, "-E", "-S", "-B", str(codexfleet.PANES)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=30)
-    assert out.returncode == 2 and out.stderr.startswith("usage: codexpanes.py question <state> <title>")
+    assert out.returncode == 2 and out.stderr.startswith("usage: codexpanes.py question|approval <state> <title>")
 
 
 # The session, on the fleet's own tmux server.
@@ -248,3 +248,112 @@ def test_the_development_gateway_reads_the_question_and_a_tap_answers_it(fleet_u
     assert [(one["status"], one.get("arrows")) for one in audit] == [("calling", None), ("answered", arrows)]
     tick(ctx)
     assert get_item(ctx.db, item["id"])["state"] == "answered" and box(cfg) is None
+
+
+# The approval's dialog (C8.28).
+
+APPROVE = {"cmd": codexpanes.COMMAND, "justification": codexpanes.REASON}
+
+
+def test_the_approval_panes_words_are_the_dialogs_own_as_the_gateways_reader_holds_them():
+    assert (codexpanes.RUN_TITLE, codexpanes.APPROVAL_FOOT) == (codexbox.RUN_TITLE, codexbox.APPROVAL_FOOT)
+    assert (codexpanes.YES_ROW, codexpanes.NO_ROW) == (codexbox.YES, codexbox.NO)
+    assert codexpanes.STANDING_ROW.startswith(codexbox.STANDING) and codexpanes.EXEC_TOOL == codexnative.EXEC_TOOL
+    assert codexpanes.ABORTED_CALL.endswith(nativecodex.ABORTED)
+
+
+def test_the_pane_draws_the_approval_as_it_was_captured_and_the_gateways_reader_reads_it():
+    from tests.codexboxes import approval
+    captured = {"cmd": "touch made-up-file.txt", "justification": "Make the made-up file?"}
+    for pointer, name in ((1, "approval/open"), (2, "approval/after_down"), (3, "approval/after_down_2")):
+        lines = APPROVALS["screens"][name]["lines"]
+        assert codexpanes.approval_lines(captured, pointer) == lines[-len(codexpanes.approval_lines(captured, 1)):]
+        assert codexpanes.approval_lines(APPROVE, pointer) == approval(APPROVE, pointer)
+        box = codexbox.read_approval(codexpanes.approval_screen(APPROVE, pointer).split("\n"))
+        assert isinstance(box, codexbox.Approval) and box.pointer == pointer
+        assert codexbox.command_of(box) == ("local", codexpanes.REASON, codexpanes.COMMAND)
+    assert codexbox.read_approval(codexpanes.composer_screen(codexpanes.DONE).split("\n")) is None
+
+
+def test_the_lines_that_the_approval_pane_writes_read_as_the_captured_ones_do(tmp_path):
+    record = tmp_path / "rollout.jsonl"
+    asked = codexpanes.approving("call_1", "turn-1", 1796590982.0)
+
+    def written(*more):
+        record.write_text("".join(json.dumps(one) + "\n" for one in ({"type": "session_meta", "payload": {}},
+                                                                    *asked, *more)))
+        return [line.encode() for line in record.read_text().splitlines()]
+    reading = judge(written(), whole=True)
+    assert reading.state == "none" and reading.waiting == (("call_1", "exec_command", {
+        "cmd": codexpanes.COMMAND, "sandbox_permissions": "require_escalated", "justification": codexpanes.REASON}),)
+    assert codexpanes.waiting(record)[0] == "call_1" and codexpanes.pending(record) is None
+    ran = written(*codexpanes.decided("call_1", "turn-1", True, 1796590990.0))
+    assert judge(ran, whole=True).waiting == () and codexpanes.waiting(record) is None
+    assert nativecodex.approval_outcome(1, result_of(ran, "call_1"), True) == ("answered", None)
+    stopped = written(*codexpanes.decided("call_1", "turn-1", False, 1796590990.0))
+    assert nativecodex.approval_outcome(2, result_of(stopped, "call_1"), True) == ("answered", None)
+    captured = [line.encode() for line in APPROVALS["records"]["approval_no/declined"]]
+    assert result_of(captured, "call_fixture_a2").endswith(nativecodex.ABORTED)
+
+
+def approval_box(cfg):
+    return codexbox.read_approval(codexfleet.capture(cfg).split("\n"))
+
+
+@pytest.mark.parametrize("typed, yes", [
+    (("Enter",), True), (("Up", "Enter"), False), (("Down", "Down", "Down", "Enter"), True),
+    (("y",), True), (("p",), True), (("3",), False), (("x", "Space", "Escape"), False),
+])
+def test_the_keys_answer_the_approval_as_the_real_one_was_seen_to(fleet_up, typed, yes):
+    cfg = fleet_up
+    codexfleet.ask(cfg, approval=True)
+    assert row_of(cfg)["status"] == "running" and isinstance(approval_box(cfg), codexbox.Approval)
+    (call_id, _, arguments), = reading(cfg).waiting
+    assert codexbox.asked_by(approval_box(cfg), reading(cfg).waiting) == call_id and arguments["cmd"] == "touch " \
+        "fixture-scratch.txt"
+    with pytest.raises(fleet.FleetError, match="still open"):
+        codexfleet.ask(cfg)
+    keys(cfg, *typed)
+    until_sync(lambda: reading(cfg).waiting == () and approval_box(cfg) is None)
+    assert result_of(lines(cfg), call_id).endswith(nativecodex.ABORTED) is not yes
+    assert shown(cfg, TITLE)["status"] == "waiting"
+
+
+def test_the_command_opens_an_approval_and_refuses_it_with_end(fleet_up, capsys):
+    cfg = fleet_up
+    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "codex"]
+    capsys.readouterr()
+    assert main([*argv, "--end", "--approval"]) == 1 and "takes --end alone" in capsys.readouterr().err
+    assert row_of(cfg) is None
+    assert main([*argv, "--approval"]) == 0
+    assert capsys.readouterr().out == "dev-codex: a command waits for approval\n" and len(reading(cfg).waiting) == 1
+    assert main([*argv, "--end"]) == 0
+
+
+@pytest.mark.parametrize("choice, typed, aborted", [("1", ["Enter"], False), ("2", ["Up", "Enter"], True)])
+def test_the_development_gateway_reads_the_approval_and_a_tap_answers_it(fleet_up, tmp_path, monkeypatch, choice,
+                                                                         typed, aborted):
+    cfg = fleet_up
+    codexfleet.ask(cfg, approval=True)
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    tick(ctx)
+    assert ctx.db.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0   # the first reading: a call at work
+    tick(ctx)
+    asked = ctx.pinative.readings()[session.id][0].asked
+    assert isinstance(asked, CodexApproval)
+    item = get_item(ctx.db, native_id(session.id, asked.call_id))
+    assert is_approval(item)
+    assert (item["state"], item["stream"], item["risk"]["level"], item["risk"]["rule"]) == (
+        "open", "blocking", "risky", "codex-approval")
+    assert (item["ask"], item["command"]["text"]) == ("Would you like to run the following command?",
+                                                      codexpanes.COMMAND)
+    assert [one["label"] for one in item["options"]] == ["Yes, proceed", "No, and tell Codex what to do differently"]
+    ctx.device = enrol(ctx)
+    status, _ = answer(ctx, item, choice)
+    assert status == 202 and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("recorded", None)
+    call_id = asked.call_id.removeprefix(codexnative.APPROVAL_CALL)
+    assert result_of(lines(cfg), call_id).endswith(nativecodex.ABORTED) is aborted
+    audit = [json.loads(row["body"]) for row in ctx.db.execute(
+        "SELECT body FROM audit WHERE op = 'native-answer' ORDER BY seq")]
+    assert [(one["status"], one.get("arrows")) for one in audit] == [("calling", None), ("answered", len(typed) - 1)]
+    assert get_item(ctx.db, item["id"])["state"] == "answered" and approval_box(cfg) is None
