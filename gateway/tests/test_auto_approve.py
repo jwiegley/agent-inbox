@@ -235,9 +235,13 @@ def labelled(first, second):
     return {**item, "options": [{**item["options"][0], "label": first}, {**item["options"][1], "label": second}]}
 
 
-AFFIRMS = ("Approve", "Yes", "Proceed", "Allow", "Go ahead", "Confirm", "Continue", "OK", "Accept")
+# The last three of AFFIRMS and of DECLINES are John's of 2026-12-06 (J178, by a tally of the two-option questions the
+# rule had left out since he turned Auto-approve on: "Ready / Defer", "Prepare / Wait", "Run / Stop", "Run / Pause",
+# "Allow / Do not"). The last of DECLINES is "Don't" with a typographic apostrophe.
+AFFIRMS = ("Approve", "Yes", "Proceed", "Allow", "Go ahead", "Confirm", "Continue", "OK", "Accept", "Ready", "Run",
+           "Prepare")
 DECLINES = ("No", "Deny", "Reject", "Cancel", "Hold", "Wait", "Not yet", "Decline", "Stop", "Skip", "Abort", "Defer",
-            "Pause")
+            "Pause", "Do not", "Don't", "Don\u2019t")
 
 
 def test_the_predicate_takes_a_question_of_two_one_that_approves_and_one_that_declines():
@@ -260,8 +264,13 @@ def test_every_word_of_the_two_lists_is_read_at_a_labels_start_whatever_its_case
 def test_no_word_is_of_both_lists_and_a_label_that_read_as_both_would_be_no_ones(monkeypatch):
     assert not any(ownsubmit._DECLINES.match(word) for word in ownsubmit.APPROVING)
     assert not any(ownsubmit._APPROVES.match(word) for word in ownsubmit.DECLINING)
-    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (9, 13)
+    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (12, 16)
     assert approve_only(labelled("Yes", "Something else")) is None
+    # J178's words begin a label and end there: a choice between two things to run is no approval, nor is "Do it" a decline
+    assert approve_only(labelled("Run the first", "Run the second")) is None
+    assert approve_only(labelled("Ready", "Do it later")) is None
+    assert approve_only(labelled("Running late", "Wait")) is None and approve_only(labelled("Readying", "Defer")) is None
+    assert approve_only(labelled("Ready: start it", "Defer")) == "1" and approve_only(labelled("Do not allow it", "Allow it")) == "2"
     monkeypatch.setattr(ownsubmit, "_DECLINES", ownsubmit._begins(("yes",)))   # were a word ever in both lists
     assert approve_only(labelled("Yes", "Something else")) is None
     monkeypatch.setattr(ownsubmit, "_DECLINES", ownsubmit._begins(("no", "yes")))

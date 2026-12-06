@@ -123,9 +123,14 @@ _SUBMIT_KEY = "1"  # the review's one option, as its shaper keys it
 APPROVE_OP = "auto-approve"  # the audit's record of a question that the gateway took to approve by itself (C8.22)
 # The words that a label begins with where its option approves, and where it declines or puts off (C8.22): each
 # read at the label's start, whatever its case, and ended there. The second holds `shape.cards`' `_REFUSING`.
-APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "continue", "ok", "accept")
+# The words a label begins with. `ready`, `run` and `prepare`, and `do not` with its two short forms, are John's of
+# 2026-12-06 (J178): he chose them from a tally of the first words of the two-option questions that the lists had
+# left out since he turned Auto-approve on ("Ready / Defer", "Prepare / Wait", "Run / Stop", "Run / Pause",
+# "Allow / Do not"). A question is still taken only where its other option begins with a word of the other list.
+APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "continue", "ok", "accept", "ready", "run",
+             "prepare")
 DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decline", "stop", "skip", "abort",
-             "defer", "pause")
+             "defer", "pause", "do not", "don't", "don\u2019t")
 _LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know
 _APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
 
