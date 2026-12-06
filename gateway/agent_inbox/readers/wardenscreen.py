@@ -23,8 +23,8 @@ first takes the timer's place, and so does anything else that this reader makes 
 timer writes only while it is still the session's own, asked again after everything that it awaited. A
 session that the catalog lists no more is neither read nor looked at. So the item of a held call comes SOON_S
 and a look after the round that first reads its call, and no longer a round after it. A session of another
-host waits for its next round, as before (30 s): its record is read by its host's one command a round, and a
-timer would be one more ssh command for every call that outlasts it.
+host has no timer here: its second reading is its host's early read, SOON_S after the read that first shows
+the calls, by the host's own one command (`readers.pinative.PiNative.refresh_early`; CC-150).
 
 **What a look gives** (`screened`):
 

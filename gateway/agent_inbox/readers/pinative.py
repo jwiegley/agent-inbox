@@ -29,6 +29,7 @@ whose command keeps failing is named by `PiNative.failing`, which Health makes o
 line when that begins and when it ends, none a round.
 
 `PiNative` is the background reader: hera's Pi sessions every LOCAL_PERIOD_S and each remote's every REMOTE_PERIOD_S,
+a remote whose Pi record is seen to change sooner for a while (`PiNative.refresh_early`; CC-150),
 never awaited in the engine's tick, which takes the last readings as they stand, each with the time of its read
 (`PiNative.readings`). A file that has not changed since its last read, by its identity and its size, is not read
 again, here or on a remote: its reading stands, as of the newer time.
@@ -108,6 +109,12 @@ GOAL_MOST = 512 * 1024
 DRAFT_LINES = 4  # and the most lines of that look that name a goal draft's entry, taken where LINE_MOST holds them
 FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
+# And sooner while one of its Pi records is seen to change (`PiNative.refresh_early`; CC-150): its Pi sessions
+# are read again EARLY_PERIOD_S after each read, for EARLY_FOR_S after the last change that a read saw. The
+# reader's loop looks every EARLY_TICK_S for a host whose early read is due.
+EARLY_PERIOD_S = 5.0
+EARLY_FOR_S = 60.0
+EARLY_TICK_S = 0.5
 # C8.13: a remote whose command has failed for this long is unread: Health raises its notice (`pi-unread-<host>`), and
 # no card or page of its sessions waits for a reading that will not come (`piasks.NativeAsks._awaits_reading`)
 UNREAD_AFTER_S = 300.0
@@ -1378,6 +1385,14 @@ class PiNative:
         # By Pi session id: which file that state was read of, on hera its device and inode and on another host
         # its name, so that what stood ends when another file becomes the session's record
         self._goal_file: dict[str, object] = {}
+        # By remote host: when its next early read is due, on the context's monotonic clock (`refresh_early`),
+        # and until when its reads go on being early, EARLY_FOR_S after the last change of a Pi record there
+        self._early: dict[str, float] = {}
+        self._early_until: dict[str, float] = {}
+        self._in_round: set[str] = set()  # the remote hosts whose command is out now: none is begun beside it
+        # The remote Pi sessions whose record first showed calls with no result at their last read: their
+        # second reading, by which the pane is looked at, is the next read's whether or not the record changed
+        self._second: set[str] = set()
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -1496,6 +1511,7 @@ class PiNative:
                      self._goals, self._goal_file):
             for gone in kept.keys() - named:
                 del kept[gone]
+        self._second &= named
         if self._held is not None:
             self._held.forget(named)
 
@@ -1713,6 +1729,61 @@ class PiNative:
         for host in hosts:
             self._note_unread(listed[host])
 
+    async def refresh_early(self) -> list[str]:
+        """Read again, before its round, each remote host whose early read is due (CC-150), the hosts together;
+        and return which were read.
+
+        A host's Pi record that shows a call which pi-warden holds, in its dialog or with none, waited for its
+        host's next round to be read, REMOTE_PERIOD_S at the worst, and a dialog for the round after that
+        (`readers.wardenscreen`'s two readings). A session that comes to such a call is one at work, whose
+        record changes; so a host is read early only while a read of it has seen a Pi record change: its next
+        read comes EARLY_PERIOD_S after each read, until EARLY_FOR_S have passed since the last change. And a
+        record that first shows calls with no result is read again after `wardenscreen.SOON_S`, the second
+        reading that a look at its pane needs. A host none of whose records changes gets nothing new.
+
+        An early read is the host's own one command (`_refresh_remote`), naming its Pi sessions that were read
+        before (`_early_sessions`), each with the size kept of its record: a record as it was costs its
+        "unchanged" answer, and is left as it was read, with no look at any pane; a record that changed is read
+        as its round reads it. A round that fails begins no early read."""
+        if not self._remote or not self._early:
+            return []
+        now, listed = self._ctx.clock.monotonic(), self._listed()
+        for gone in self._early.keys() - (listed.keys() - {HERA}):
+            del self._early[gone]
+            self._early_until.pop(gone, None)
+        due = sorted(host for host, at in self._early.items() if at <= now and host not in self._in_round)
+        for host in due:
+            del self._early[host]
+        await asyncio.gather(*(self._refresh_remote(host, self._early_sessions(listed[host]), early=True)
+                               for host in due))
+        return due
+
+    def _early_sessions(self, sessions: list[Session]) -> list[Session]:
+        """The sessions of `sessions`, a remote host's, that an early read names: its Pi sessions whose record
+        a round has read, so that the command names each by the size kept of it. A Claude session, and a
+        session not read yet, are their host's round's."""
+        return [session for session in sessions if session.tool == "pi" and session.id in self._far]
+
+    def _note_early(self, host: str, changed: bool, soon: bool, failed: bool) -> None:
+        """After a read of `host`, say when its next early read is due, if any (`refresh_early`): `changed`,
+        the read saw a Pi record there change; `soon`, it saw calls with no result for the first time;
+        `failed`, the command failed."""
+        now = self._ctx.clock.monotonic()
+        if failed:
+            self._early.pop(host, None)
+            self._early_until.pop(host, None)
+            return
+        if changed or soon:
+            self._early_until[host] = now + EARLY_FOR_S
+        if soon:
+            from agent_inbox.readers import wardenscreen  # which imports this module
+            self._early[host] = now + wardenscreen.SOON_S
+        elif now + EARLY_PERIOD_S < self._early_until.get(host, now):
+            self._early[host] = now + EARLY_PERIOD_S
+        else:
+            self._early.pop(host, None)
+            self._early_until.pop(host, None)
+
     def _note_round(self, host: str, at: float, failure: dict | None) -> None:
         """Note that the round of `host` begun at `at` failed, with `failure` what the log says of it, or was got,
         None. The log has one line when a run of failures begins and one when it ends, and none for a round
@@ -1751,7 +1822,22 @@ class PiNative:
             pi += session.tool != "claude"
         return chosen
 
-    async def _refresh_remote(self, host: str, sessions: list[Session]) -> None:
+    async def _refresh_remote(self, host: str, sessions: list[Session], *, early: bool = False) -> None:
+        """One read of `host`'s `sessions` by its one command. `early` says that it is no round of the host's
+        but a read before its round (`refresh_early`): a record that the far side says is unchanged is then left
+        as it was read, its pane not looked at, unless it is due its second reading (`_second`). A host whose
+        command is out is not read beside it: an early read is then not made, and a round waits for it."""
+        while host in self._in_round:
+            if early:
+                return
+            await asyncio.sleep(EARLY_TICK_S / 10)
+        self._in_round.add(host)
+        try:
+            await self._read_remote(host, sessions, early)
+        finally:
+            self._in_round.discard(host)
+
+    async def _read_remote(self, host: str, sessions: list[Session], early: bool) -> None:
         at = self._ctx.clock.now()
         sendable, locators = [], {}
         for session in sessions:
@@ -1794,10 +1880,23 @@ class PiNative:
             found = {session_id: (None, None, unknown("remote-failed")) for session_id in known}
         self._note_round(host, at, failure)
         listed = {session.id: session for session in sessions}
+        changed = soon = False
         for session_id, (name, size, reading) in found.items():
+            # A Pi record that the far side found as it was kept, and one that it read anew (`_named`)
+            kept = self._far.get(session_id) if session_id in wanted else None
+            same = kept is not None and (name, size) == kept[:2]
+            changed = changed or (kept is not None and name is not None and not same)
+            if early and same and session_id not in self._second:
+                self._at[session_id] = at  # read, and as it was: what was made of it stands, with no look
+                continue
+            self._second.discard(session_id)
+            waited = self._warden_waiting.get(session_id)
             self._note_goal(session_id, reading, name)
             shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
             self._readings[session_id], self._at[session_id] = shown, at
+            if session_id in wanted and self._warden_waiting.get(session_id) not in (None, waited):
+                self._second.add(session_id)  # calls first seen waiting: read again soon (`refresh_early`)
+                soon = True
             # A Pi record that is another file than was read, or more than a tail longer, or shorter: words of
             # it lie where no tail read them, so no size is kept of it and the next round reads it as a first,
             # with the far side's look further back (REMOTE_SCRIPT)
@@ -1807,6 +1906,7 @@ class PiNative:
                 self._far.pop(session_id, None)
             else:
                 self._far[session_id] = (name, size, reading)
+        self._note_early(host, changed, soon, failure is not None)
 
     # A Code Mode session's question, read from its terminal's screen (C8.20).
 
@@ -2049,7 +2149,8 @@ class PiNative:
                     log_event("pinative.round_failed", source=name, error=type(error).__name__.lower())
                 await asyncio.sleep(max(0.0, period - (loop.time() - started)))
         tasks = [asyncio.create_task(every("local", self.refresh_local, LOCAL_PERIOD_S)),
-                 asyncio.create_task(every("remotes", self.refresh_remotes, REMOTE_PERIOD_S))]
+                 asyncio.create_task(every("remotes", self.refresh_remotes, REMOTE_PERIOD_S)),
+                 asyncio.create_task(every("early", self.refresh_early, EARLY_TICK_S))]
         try:
             await stop.wait()
         finally:
