@@ -137,6 +137,8 @@
   --w-side: 10rem;
   --w-list: clamp(20rem, 32vw, 26rem);
   --w-inspector: 22rem;
+  /* The most that a list's rows take of a pane that has the list's column and the detail's both (base.css, `data-full`). */
+  --w-full: 72rem;
 
   /* A column of reading at its widest. */
   --measure: 36rem;
