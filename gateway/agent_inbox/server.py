@@ -104,7 +104,8 @@ from agent_inbox.notify import policy, push
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import expire_pending, roster
-from agent_inbox.readers import claudenative
+from agent_inbox.readers import claudenative, codexnative
+from agent_inbox.readers.codexnative import CodexRecords
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
@@ -243,10 +244,11 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
         ctx.asks = AsksReader(ctx)
     # Each Pi session's own record of its open question (C8.13), and each Claude session's (C8.14): a remote is read
     # only by production's gateway, the development fleet's remote being no host that ssh reaches. A Pi session of
-    # this host whose own process holds its record open outside Pi's directory is read there (CC-134).
+    # this host whose own process holds its record open outside Pi's directory is read there (CC-134). And each
+    # Codex session's of this host (C8.27), from the rollout that its own process holds open.
     ctx.pinative = PiNative(ctx, roots=roots_of(cfg), claude_roots=claudenative.roots_of(cfg),
                             remote=cfg.env == "prod", worked=remembered(db), remember=remember_in(db),
-                            held=HeldRecords())
+                            held=HeldRecords(), codex=CodexRecords(codexnative.roots_of(cfg)))
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))

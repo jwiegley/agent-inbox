@@ -92,6 +92,7 @@ if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.config import Config
     from agent_inbox.context import Context
     from agent_inbox.readers import claudegoal  # which imports this module
+    from agent_inbox.readers.codexnative import CodexRecords  # which imports this module
     from agent_inbox.readers.piheld import HeldRecords  # which imports this module
 
 # Each session's directory is under one of these, by agent-deck's id: the two places that the director's own reader
@@ -1481,7 +1482,7 @@ class PiNative:
                  claude_roots: Sequence[Path] | None = None, remote: bool = True,
                  run: Callable[..., Awaitable[RunResult]] | None = None, worked: Iterable[object] = (),
                  remember: Callable[[tuple[str, ...]], None] | None = None,
-                 held: "HeldRecords | None" = None) -> None:
+                 held: "HeldRecords | None" = None, codex: "CodexRecords | None" = None) -> None:
         """`roots` hold the Pi sessions' directories of this host, and `claude_roots` the trees in which alone a
         Claude session's transcript is read here, Claude's own two where none are given; `remote` says whether
         the remotes are read at all; `run` is the runner of the remote command, the context's own, as it stands at
@@ -1490,10 +1491,12 @@ class PiNative:
         (`_note_worked`): the gateway keeps them in its store (`remembered`, `remember_in`). `held` is the look
         at this host's Pi processes by which a record outside Pi's directory is found (`readers.piheld`,
         CC-134): with none, a session's record is its directory's newest file and no command of this host is
-        run for it."""
+        run for it. `codex` reads the Codex sessions of this host (`readers.codexnative`, C8.27): with none, no
+        Codex session is read."""
         from agent_inbox.readers.claudenative import CLAUDE_ROOTS  # which imports this module
         self._ctx, self._roots, self._remote, self._run = ctx, tuple(roots), remote, run
         self._held = held
+        self._codex = codex
         self._claude_roots = tuple(CLAUDE_ROOTS if claude_roots is None else claude_roots)
         self._readings: dict[str, Reading] = {}
         self._at: dict[str, float] = {}  # by session id: when the read that its reading stands by began
@@ -1618,6 +1621,11 @@ class PiNative:
         return self._roots
 
     @property
+    def codex(self) -> "CodexRecords | None":
+        """What reads this host's Codex sessions' records (`readers.codexnative`); None where nothing does."""
+        return self._codex
+
+    @property
     def held(self) -> "HeldRecords | None":
         """The look by which this reader finds a record outside Pi's directory; None where it has none."""
         return self._held
@@ -1700,8 +1708,9 @@ class PiNative:
         found: dict[str, list[Session]] = {}
         for session in catalog.sessions().values():
             state = hosts.get(session.host)
-            if session.tool in TOOLS and not session.archived and not halted(session) and state is not None \
-                    and state.reachable:
+            read = session.tool in TOOLS or (session.tool == "codex" and session.host == HERA
+                                             and self._codex is not None)  # a Codex session of this host (C8.27)
+            if read and not session.archived and not halted(session) and state is not None and state.reachable:
                 found.setdefault(session.host, []).append(session)
         return found
 
@@ -1717,6 +1726,8 @@ class PiNative:
         self._second &= named
         if self._held is not None:
             self._held.forget(named)
+        if self._codex is not None:
+            self._codex.forget(named)
 
     async def refresh_local(self) -> None:
         """Read hera's sessions, each in a thread, off the event loop; a file that is the one last read, by its
@@ -1731,7 +1742,11 @@ class PiNative:
         if self._held is not None:  # which file each Pi session's own process holds open (CC-134): one look a round
             await self._held.look(self._ctx, [session for session in listed.get(HERA, []) if session.tool == "pi"])
             chosen = (self._held.find,)
+        if self._codex is not None:  # the Codex sessions' own records, each read on from where it was last read
+            await self._codex.round(self, listed.get(HERA, []))
         for session in listed.get(HERA, []):
+            if session.tool == "codex":
+                continue
             at = self._ctx.clock.now()
             if session.tool == "claude":
                 path, listed_as = session.transcript_path, (session.claude_session_id,)
@@ -1791,7 +1806,7 @@ class PiNative:
         if catalog is None:
             return
         new = [session.id for session in catalog.sessions().values()
-               if session.tool == "pi" and session.id not in self._worked and busy(session)]
+               if session.tool in ("pi", "codex") and session.id not in self._worked and busy(session)]
         if not new:
             return
         self._worked.update(dict.fromkeys(new))
@@ -1833,7 +1848,7 @@ class PiNative:
         whose reading is `unknown` is in a run that began at the read which first gave it so, and one whose
         reading proves something, or that has none, is in no run."""
         for session in sessions:
-            if session.tool != "pi":
+            if session.tool not in ("pi", "codex"):
                 continue
             reading = self._readings.get(session.id)
             if reading is not None and reading.state == "unknown" and reading.cause not in _SCREEN_CAUSES:

@@ -20,7 +20,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
-from agent_inbox.devfleet import fakeha, fakepush, fleet, review, wardenfleet
+from agent_inbox.devfleet import codexfleet, fakeha, fakepush, fleet, review, wardenfleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
@@ -1020,6 +1020,26 @@ def dev_fleet_warden(args: argparse.Namespace, cfg: Config) -> int:
             return 0
         wardenfleet.hold(cfg, steer=args.steer, two=args.two)
         print(f"{wardenfleet.WARDEN.title}: a held call waits for approval")
+        return 0
+    return _dev_fleet(act)
+
+
+@command("dev-fleet codex", "open a question of dev-codex's, a fixture Codex session stopped in the dialog of its "
+                            "request_user_input call, which the development gateway reads and answers itself, or "
+                            "with --end take the session away",
+         (("--end",), {"action": "store_true", "help": "take dev-codex away whole: its pane, its row and its record"}))
+def dev_fleet_codex(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh question on the fixture fleet's Codex session, dev-codex (`devfleet.codexfleet.ask`; C8.27):
+    the session is started where the fleet has none. Print `dev-codex: a question waits for an answer` and
+    return 0. With `--end`, take the session away (`devfleet.codexfleet.end`), print `dev-codex: ended` and
+    return 0. Every refusal of the fleet's is said on stderr with a return of 1."""
+    def act() -> int:
+        if args.end:
+            codexfleet.end(cfg)
+            print(f"{codexfleet.CODEX.title}: ended")
+            return 0
+        codexfleet.ask(cfg)
+        print(f"{codexfleet.CODEX.title}: a question waits for an answer")
         return 0
     return _dev_fleet(act)
 

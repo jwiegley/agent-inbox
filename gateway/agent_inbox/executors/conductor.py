@@ -466,6 +466,9 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
             # knows no Pi session, so its identity and its baseline are never had. The gateway's own way carries
             # every write into one, under its own guards (the coordinator's ruling of 2026-12-04; CC-138).
             return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
+        if await _codex_mid_call(ctx, attempt, current):  # a dialog of Codex's takes a typed character (C8.27)
+            log_event("conductor.mid_call", send=send_id, op=attempt.op)
+            return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
         identity = await _identity(ctx, copy_dir, current)
         taken = None if identity is None else await Transcripts(ctx.cfg, lambda: copy_dir, run=ctx.run).snapshot(
             identity, current.tool)
@@ -561,9 +564,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # line that it ended with before the send, and read on from where it ended (`_FROM`). Else agent-deck's
     # reading of the last response, as before.
     read = await _record_read(ctx, current)
-    if current.tool == "pi" and _mid_call(read):
+    if (current.tool == "pi" and _mid_call(read)) or await _codex_mid_call(ctx, attempt, current):
         # A call with no result: a command at work, or one that pi-warden holds in its dialog, where the Enter
         # after typed text would take the row that the dialog points at. Nothing of John's is typed into it.
+        # Nor into a Codex session in the middle of a call, whose dialog takes a typed character (C8.27).
         log_event("conductor.mid_call", send=send_id, op=attempt.op)
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
     recorded = None if read is None else read[1]
@@ -856,6 +860,21 @@ def _mid_call(read: "tuple[Reading, list] | None") -> bool:
         return False
     reading = read[0]
     return bool(reading.waiting) or (reading.state == "pending" and not isinstance(reading.asked, WardenHeld))
+
+
+async def _codex_mid_call(ctx: Context, attempt: _Send, session: Session) -> bool:
+    """Whether `session` is a Codex session of this host, no conductor's own, whose own record, read afresh
+    here under the session's lock, shows it in the middle of a call (`readers.codexnative.mid_call`; C8.27): a
+    call with no output, behind which an approval's dialog or a question's may stand, where a typed character
+    is the dialog's answer. Read from the record alone: no command of agent-deck's, no key and no look at the
+    pane comes before it. A conductor's own session is not held to it, as before; nor is a session of another
+    host, or of a gateway with no reader of Codex sessions, whose record is not read."""
+    from agent_inbox.executors.native import read_now  # the executor of a session's own question
+    from agent_inbox.readers import codexnative
+    if session.tool != codexnative.TOOL or session.host != HERA or attempt.conductor is not None:
+        return False
+    reading, _ = await read_now(ctx, session, None)
+    return codexnative.mid_call(reading)
 
 
 async def _record_read(ctx: Context, session: Session) -> "tuple[Reading, list] | None":
