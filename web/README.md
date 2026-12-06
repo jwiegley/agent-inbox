@@ -7267,6 +7267,115 @@ actually 'need' me. Don't show them in the status list."
 Held by `e2e/glance.spec.ts` ("The fleet at a glance, in the browser",
 above), `test/core/stream/glance.test.ts` and `test/ui/glance.test.ts`.
 
+### Read's decision log, since J172
+
+John's word of 2026-12-05 (J172): a "Decision Log" beside Read's entries,
+"very simple, line-by-line, session names, abbreviated titles, and the
+abbreviated answer I gave. If it was auto-approved, I want that indicated.
+Primarily I intend to look at this to check whether auto-approvals have
+been happening and when, but it's useful to see when they happen within
+the flow of my other answers." The first form is the lead's, served by the
+fast path on 2026-12-05 for John to judge; what follows says it as built,
+and what its cases found.
+
+- **Where it stands.** A second button of Read's segmented control,
+  `Decision log` (`history-log`), beside Recently Answered. While it is
+  pressed the log stands in the rows' place (`decision-log`), under the
+  day's line and the list's own lines, over the control for the page
+  after and the footer. Recently Answered lists none of hera's approvals,
+  so the two are never on together: each turns the other off
+  (`showLog` of `src/ui/history/HistoryScreen.tsx`). The page keeps which
+  was shown for as long as it stands, in memory alone, so Read is found
+  as he left it when he comes back from the Inbox; a reload begins with
+  the rows.
+- **What it lists.** It is a function of the history's own view
+  (`decisionDays` of `src/core/history/decisions.ts`) and reads nothing
+  by itself: the pages held, a search's results while one is on, and the
+  page after by the same control. Under each day of Read that holds one,
+  a line for each item that left by an answer (`decided` of
+  `src/core/history/days.ts`: the codes `answered`, `answered_text` and
+  `answered_chat`), newest first: his own answers and hera's approvals in
+  the one flow. What was answered at the terminal, marked read, withdrawn
+  or superseded has no line, and a day with none no heading.
+- **What a line says**, in this order: when the item left the stream
+  (`HH:MM`); the asker's title, as its row of Read says it; the
+  question's first line; and what was answered, in the heavier weight:
+  his own words' first line where he typed, else the option's label as
+  the strip cuts it (`optionSaid`), its key where the page holds no
+  label, else hera's reason in today's words, which is what a form says,
+  a step's and the review's alike. A Positron item whose snapshot is
+  withheld reads `Positron item`, no question and the answer's key; where
+  the session holds its copy with its text, as for a row on screen, the
+  line is the copy's, as the row is, until the next purge takes the copy.
+- **hera's own approval is marked** (`autoApproved`: its answer `by`
+  `policy`, and no form): the look's tag in the attention's tone, `auto`,
+  at the line's end (`decision-auto`), and for a reader's software the
+  words `Auto-approved: ` before the answer, the tag itself unsaid. The
+  review of a form that the gateway submits is `by` `policy` too and is
+  his: it has no mark.
+- **Lines only.** Nothing in the log takes a press, the focus or a key:
+  it draws no control, Tab goes past it, and while it stands a key that
+  would select or open a row of Read is not taken, since none is drawn.
+  So a line that comes or goes changes no control under a pointer. And
+  nothing can be opened from it, so no screen is pushed from Read while
+  it is on, and the place kept for his return from one (J53) has no case
+  with the log.
+- **One line each.** The time and the mark keep their width; the title
+  gives way from 40 % of the line and the answer from 45 %, each to a
+  point; the question takes what is left and is cut first
+  (`src/styles/history.css`). Measured on the fixture, 2026-12-06, at the
+  phone's width, with the desktop's in brackets, the log standing in the
+  list's column at both: beside a short title and answer (`dev-approve`,
+  `Approve`) the question has 183 px (208) of the 299 that its ten words
+  need; beside an answer of the strip's full length (`Confirm \u2014
+  create this goal\u2026`) it has 81 px (94); and beside a title of 29
+  characters, that answer and the mark it has none, the title is cut to
+  145 px (158) of its 210, and the answer to 134 (146) of its 194.
+  Whether the question is worth its column there is John's to judge;
+  nothing of the form was changed.
+- **A log with no line** says `No decisions in what is read so far.`
+  (`decision-none`) over a Read that lists rows of which none left by an
+  answer, once no page is on its way and none is to be asked for, and
+  nowhere else (`quietLog`). The first form said it wherever the log held
+  no line (the browser run of 2026-12-06): in the lines' place for the
+  moment a search is asked for, each time he typed one; under `Nothing
+  found.`; under `Hidden while this page is idle` once the page was put
+  away or had stood idle; and under hera's line while she could not be
+  heard. Read has no cover of its own: at a purge its model is emptied,
+  the list says the idle line, the log stands on with no line and no
+  word, and his next press reads the pages again.
+- **The rows that come as the log is turned off wait their settle time**
+  (J139). They come by his own press on the log's button, and each
+  control of theirs that starts a write, Mark unread, Chat, `D-n undo`,
+  is drawn as ready and takes no press for `LIST_SETTLE_MS` from it; a
+  press meanwhile reads `Not taken. Press again.` and sends nothing. The
+  screen tells the rows' record in each drawing under the log that no row
+  is drawn (`drewNone` of `src/core/history/model.ts`), as the stream's
+  does under the idle cover. The first form told it of Read's rows as
+  drawn all the while the log stood, so each kept the time it had come
+  at and took a press in the drawing that brought it back (the browser
+  run of 2026-12-06).
+- **Held by** `test/core/history/decisions.test.ts` (each branch of what
+  a line says, the mark, what is listed, a Positron item with and without
+  its copy, when a log with no line says so), the model's case
+  `theDecisionLogListsWhatTheViewHoldsOfThePagesAndOfASearchsResults` of
+  `test/core/history/model.test.ts`, `the decision log (J172)` of
+  `test/ui/history.test.ts` (the log as drawn, nothing in it a control,
+  the list's one word, the screen's wiring),
+  `theRowsThatComeAsTheDecisionLogIsTurnedOffWaitTheirSettleTimeFromThen`
+  of `test/core/history/screen.test.ts`, and in a browser by three cases
+  of `e2e/auto-approve.spec.ts`, in chromium-desktop, webkit-phone and
+  Firefox, the first two on the fleet's own call, dev-approve:
+  `theDecisionLogListsHisAnswerAndHerasApprovalInOneFlowAndMarksHers`
+  (hera approves one question by herself and he the next; the two are
+  the log's newest lines, hers marked; no row under the log; no press,
+  key or Tab stop in it; the two filters never both on; the log on still
+  at his return from an item of the Inbox; one line each and nothing past
+  the window's edge; the control for the page after, whose page is the
+  test's own),
+  `aDecisionLogWithNoLineSaysSoOnlyOverRowsOfWhichNoneWasAnswered` and
+  `theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime`.
+
 ## W3: what is built
 
 W3 is the plan `docs/superpowers/plans/2026-11-17-web-client-chat.md`: the
