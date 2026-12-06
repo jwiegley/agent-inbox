@@ -111,7 +111,8 @@ FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
 # And sooner while one of its Pi records is seen to change (`PiNative.refresh_early`; CC-151): its Pi sessions
 # are read again EARLY_PERIOD_S after each read, for EARLY_FOR_S after the last change that a read saw. The
-# reader's loop looks every EARLY_TICK_S for a host whose early read is due.
+# reader's loop looks every EARLY_TICK_S for a host whose early read is due. The gateway's own Enter into one of
+# its Pi sessions begins them as a change seen does (`PiNative.expect`; CC-155).
 EARLY_PERIOD_S = 10.0
 EARLY_FOR_S = 60.0
 EARLY_TICK_S = 0.5
@@ -1397,6 +1398,37 @@ class PiNative:
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
 
+    def _keep(self, session_id: str, reading: Reading) -> None:
+        """Keep `reading` as what the session `session_id` was last read to say; and where it is a question that
+        the reading before it was not, a first question or another one, wake the engine (CC-155), whose tick
+        makes the question's item: the item then waits for no tick. A question that stands as it was read
+        wakes nothing, and neither does a reading that is none. An engine that cannot be woken costs the
+        reading nothing: its next tick comes in its own time."""
+        before = self._readings.get(session_id)
+        self._readings[session_id] = reading
+        if reading.state != "pending" or (before is not None and before.state == "pending"
+                                          and before.asked == reading.asked):
+            return
+        try:
+            engine = getattr(self._ctx, "engine", None)  # a reader made by itself has a context with none
+            if engine is not None:
+                engine.wake()
+        except Exception as error:
+            log_event("pinative.wake_failed", session=session_id, error=type(error).__name__.lower())
+
+    def expect(self, session: Session) -> None:
+        """Take the gateway's word that it has just sent John's Enter into the pane of `session`, at the end of
+        an answer of his or a message (`executors.native.Terminal.enter`; CC-155): where it is a remote's Pi
+        session, its host's early reads begin (`refresh_early`; CC-151) as at a change seen of a record there,
+        the first EARLY_PERIOD_S from now unless one is due sooner. What the session does next, a question
+        among it, is then read as a host's at work is, where a host none of whose records had changed waited
+        for its round. A session of this host has its own round, and a Claude session no early read."""
+        if session.host == HERA or session.tool != "pi":
+            return
+        now = self._ctx.clock.monotonic()
+        self._early_until[session.host] = now + EARLY_FOR_S
+        self._early[session.host] = min(self._early.get(session.host, now + EARLY_PERIOD_S), now + EARLY_PERIOD_S)
+
     def goals(self) -> dict[str, "goalstate.Goal"]:
         """The state of each Pi session's goal, by session id, as its record last said it: the newest word that
         any read of the session has given, kept through the reads that tell nothing of a goal, which a tail that
@@ -1546,7 +1578,7 @@ class PiNative:
                         and before.state != "unknown":
                     self._at[session.id] = at
                     if session.id in self._scripted:  # the file as it was: the screen is looked at again
-                        self._readings[session.id] = await self._screened(session, before)
+                        self._keep(session.id, await self._screened(session, before))
                     continue
                 # A Pi record that no read has given a reading of yet, this file's, or that is more than a tail
                 # longer than it was read, or shorter, so that words of it lie where no tail read them: its goal
@@ -1561,7 +1593,8 @@ class PiNative:
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
             self._note_goal(session.id, reading, None if identity is None else identity[:2])
-            self._readings[session.id], self._at[session.id] = await self._screened(session, reading), at
+            self._keep(session.id, await self._screened(session, reading))
+            self._at[session.id] = at
             if identity is None:
                 self._local.pop(session.id, None)
             else:
@@ -1739,7 +1772,8 @@ class PiNative:
         record changes; so a host is read early only while a read of it has seen a Pi record change: its next
         read comes EARLY_PERIOD_S after each read, until EARLY_FOR_S have passed since the last change. And a
         record that first shows calls with no result is read again after `wardenscreen.SOON_S`, the second
-        reading that a look at its pane needs. A host none of whose records changes gets nothing new.
+        reading that a look at its pane needs. A host none of whose records changes gets nothing new, but for
+        the while that follows the gateway's own Enter into one of its Pi sessions (`expect`; CC-155).
 
         An early read is the host's own one command (`_refresh_remote`), naming its Pi sessions that were read
         before (`_early_sessions`), each with the size kept of its record: a record as it was costs its
@@ -1843,7 +1877,8 @@ class PiNative:
         for session in sessions:
             locator = self._locator(session)
             if isinstance(locator, Reading):
-                self._readings[session.id], self._at[session.id] = locator, at
+                self._keep(session.id, locator)
+                self._at[session.id] = at
                 self._far.pop(session.id, None)
             else:
                 sendable.append(session)
@@ -1893,7 +1928,8 @@ class PiNative:
             waited = self._warden_waiting.get(session_id)
             self._note_goal(session_id, reading, name)
             shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
-            self._readings[session_id], self._at[session_id] = shown, at
+            self._keep(session_id, shown)
+            self._at[session_id] = at
             if session_id in wanted and self._warden_waiting.get(session_id) not in (None, waited):
                 self._second.add(session_id)  # calls first seen waiting: read again soon (`refresh_early`)
                 soon = True
