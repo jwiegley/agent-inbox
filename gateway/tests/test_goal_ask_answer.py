@@ -1,0 +1,437 @@
+"""John's answer to pi-goal-x's questionnaire and to its task list confirmation, given in the dialog by the
+gateway itself (C8.27; CC-159): the record read afresh, the terminal looked at before a key is sent, Down and Up
+a row at a time and each seen to land, the record and the screen read again before Enter, no key after it, and
+what came of it read from the screen and the call's result. The terminal shows the real captures, one after
+another as the keys moved the real dialogs (`tests.goalpanes`); the session's file is a real file of the test's."""
+import asyncio
+import dataclasses
+import json
+
+import pytest
+
+from agent_inbox import settings
+from agent_inbox.engine import Engine
+from agent_inbox.executors import native, nativegoalask, ownsubmit
+from agent_inbox.executors.native import key_argv, look_argv, target_of
+from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALL
+from agent_inbox.readers.pinative import PiNative
+from agent_inbox.shape import goalask
+from agent_inbox.shape.piask import native_id
+from agent_inbox.store import get_item, open_items, put_item, txn
+from agent_inbox.vocab import SUBMIT_ANSWERS
+from tests.fakes import FakeSources
+from tests.goalpanes import (CANCELLED, KEPT, MANY, MANY_KEYS, ONE, ONE_ANSWERS, ONE_KEYS, SET, TASKS_KEYS, GoalPane,
+                             quest, screen, tasks)
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.test_native_answer import PANE, Catalog, answer, receipt, records
+from tests.test_piasks import PI, SID
+from tests.wardenboxes import ran
+
+NAME = PI.tmux_session
+CLIO = dataclasses.replace(PI, host="clio", remote="clio")
+ONE_ID = native_id(SID, QUEST_CALL + "q1#1")
+TASKS_ID = native_id(SID, TASKS_CALL + "s1")
+T0 = 1796004600.0
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr(native, "SETTLE_S", 0)
+    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+
+
+def made(tmp_path, block, keys, at, *, far=False, session=None, tick=True, **more):
+    """A context whose engine has made the item of the dialog that the session's pane shows, read by the real
+    reader from the session's file and its pane, at its second round: `(ctx, pane, item)`."""
+    ctx = make_ctx(tmp_path / "state")
+    pane = GoalPane(tmp_path / "pi", block, keys, at, far=far, **more)
+    session = session or (CLIO if far else PI)
+    ctx.catalog = Catalog(session)
+    ctx.run_text, ctx.run = pane.local, pane.remote
+    ctx.pinative = PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=())
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    ctx.device = enrol(ctx)
+    read(ctx, far, 2)
+    if tick:
+        run(ctx.engine.tick())
+    pane.calls.clear()
+    pane.targets.clear()
+    found = open_items(ctx.db)
+    return ctx, pane, (found[0] if found else None)
+
+
+def read(ctx, far=False, rounds=1):
+    async def go():
+        from agent_inbox.readers import wardenscreen
+        for _ in range(rounds):
+            await (ctx.pinative.refresh_remotes() if far else ctx.pinative.refresh_local())
+        wardenscreen.stop(ctx.pinative)
+    run(go())
+
+
+def state(ctx, item_id):
+    item = get_item(ctx.db, item_id)
+    return item["state"], item["stream"], (item["reason"] or {}).get("code")
+
+
+def stopped(ctx, pane, item_id, why, keys=(), n=None):
+    assert pane.keys == list(keys)
+    assert state(ctx, item_id) == kept_as(receipt(ctx), why, n)
+
+
+def argvs(pane):
+    return [argv for argv, _ in pane.calls]
+
+
+# One question.
+
+def test_the_pointed_option_takes_enter_alone_after_two_looks_and_the_record_confirms_it(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    assert item["id"] == ONE_ID and goalask.is_quest(item)
+    status, body = answer(ctx, item, "2")
+    assert status == 202 and pane.keys == ["Enter"]
+    assert argvs(pane)[:3] == [look_argv(target_of(NAME)), look_argv(PANE), key_argv(PANE, "Enter")]
+    assert all(argv == look_argv(PANE) for argv in argvs(pane)[3:])            # after Enter: looks, and no key
+    assert receipt(ctx) | {"at": None} == {"state": "recorded", "code": None, "text": "\u2713 Recorded", "at": None}
+    assert state(ctx, ONE_ID) == ("answered", None, "answered")
+    assert [(one["status"], one.get("reason"), one.get("arrows")) for one in records(ctx)] == [
+        ("calling", None, None), ("answered", None, 0)]
+    assert "store" not in json.dumps(records(ctx)) and "fixture" not in json.dumps(records(ctx))
+
+
+@pytest.mark.parametrize("at, choice, keys", [
+    ("one-open", "1", ["Up", "Enter"]), ("one-open", "3", ["Down", "Enter"]),
+    ("one-bottom", "1", ["Up", "Up", "Up", "Enter"]), ("one-up-up", "3", ["Down", "Down", "Enter"]),
+])
+def test_the_pointer_is_walked_a_row_a_key_and_seen_on_each(tmp_path, at, choice, keys):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, at)
+    answer(ctx, item, choice)
+    assert pane.keys == keys and receipt(ctx)["state"] == "recorded"
+    label = ONE["options"][int(choice) - 1]
+    assert pane.entries[-1]["message"]["content"][0]["text"] == ONE_ANSWERS.format(answer=label)
+    looks = [index for index, argv in enumerate(argvs(pane)) if argv == look_argv(PANE)]
+    arrows = [index for index, argv in enumerate(argvs(pane)) if argv[-1] in ("Up", "Down")]
+    assert all(index + 1 in looks for index in arrows)                         # a look after every arrow
+    assert [one.get("arrows") for one in records(ctx)] == [None, len(keys) - 1]
+
+
+def test_a_remote_sessions_dialog_is_answered_through_its_own_host(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open", far=True)
+    answer(ctx, item, "3")
+    assert pane.keys == ["Down", "Enter"] and receipt(ctx)["state"] == "recorded"
+    assert all(argv[0] == "ssh" or argv[0].endswith("ssh") for argv in argvs(pane))
+
+
+def test_the_row_of_his_own_answer_is_no_option_and_no_key_goes_to_it(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    assert [one["key"] for one in item["options"]] == ["1", "2", "3"]
+    status, _ = answer(ctx, item, "4")
+    assert status != 202 and pane.keys == []
+
+
+def test_a_result_that_gives_another_answer_or_none_is_uncertain(tmp_path):
+    keys = dict(ONE_KEYS, **{"one-open": {"Enter": ONE_ANSWERS.format(answer="Both stores")}})
+    ctx, pane, item = made(tmp_path, quest("q1"), keys, "one-open")
+    answer(ctx, item, "2")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+    keys = dict(ONE_KEYS, **{"one-open": {"Enter": CANCELLED}})
+    ctx, pane, item = made(tmp_path / "cancelled", quest("q1"), keys, "one-open")
+    answer(ctx, item, "2")
+    assert receipt(ctx)["state"] == "uncertain"
+    assert nativegoalask.quest_outcome("The archive store", "**Q:** x\n**A:** The archive store and more", True)[0] \
+        == native._UNCERTAIN                                                   # the whole answer, not its beginning
+    assert nativegoalask.quest_outcome("The archive store", "**Q:** x\n**A:** The archive store", True)[0] \
+        == native._ANSWERED
+
+
+def test_a_dialog_seen_gone_with_no_result_yet_is_sent_and_one_that_stands_is_uncertain(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+
+    def gone(key):
+        if key == "Enter":
+            pane.at = None                                                     # closed, and its result not written yet
+            return True
+    pane.on_key = gone
+    answer(ctx, item, "2")
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+    assert state(ctx, ONE_ID) == ("answered", None, "answered")
+    ctx, pane, item = made(tmp_path / "stands", quest("q1"), ONE_KEYS, "one-open")
+    pane.on_key = lambda key: key == "Enter"                                   # Enter is not taken
+    answer(ctx, item, "2")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+
+
+def test_a_call_answered_at_the_terminal_meanwhile_takes_no_key(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    pane.at = None
+    pane.entries.append(ran("q1", "goal_questionnaire", ONE_ANSWERS.format(answer="Both stores")))
+    pane.save()
+    answer(ctx, item, "2")
+    assert pane.keys == [] and receipt(ctx)["state"] != "recorded"
+    assert state(ctx, ONE_ID)[0] == "resolved_elsewhere"                       # Answered at the terminal
+
+
+@pytest.mark.parametrize("shown, why", [("own-editor", "other_box"), ("cancelled", "no_box"),
+                                        ("many-open", "other_box"), ("tasks-open", "no_box")])
+def test_a_pane_that_does_not_show_the_items_question_whole_takes_no_key(tmp_path, shown, why):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    pane.at = shown
+    answer(ctx, item, "2")
+    stopped(ctx, pane, ONE_ID, why)
+    assert records(ctx) == []                                                  # nothing was begun
+
+
+def test_a_record_that_cannot_be_read_and_a_look_that_fails_send_nothing(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    pane.fail = {"look"}
+    answer(ctx, item, "2")
+    stopped(ctx, pane, ONE_ID, "no_terminal")
+    ctx, pane, item = made(tmp_path / "record", quest("q1"), ONE_KEYS, "one-open")
+    (tmp_path / "record" / "pi" / SID).rename(tmp_path / "record" / "pi" / "elsewhere")
+    answer(ctx, item, "2")
+    stopped(ctx, pane, ONE_ID, "no_record")
+
+
+def test_an_item_that_shows_other_words_than_the_dialog_takes_no_key(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    stored = get_item(ctx.db, ONE_ID)
+    stored["options"][1]["label"] = "The archive shop"
+    with txn(ctx.db):
+        stored = put_item(ctx.db, stored, ctx.clock.now(), ctx.tag_key)
+    answer(ctx, stored, "2")
+    stopped(ctx, pane, ONE_ID, "changed")
+
+
+def test_an_arrow_that_is_not_seen_to_land_ends_the_answer_before_enter(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    pane.on_key = lambda key: key == "Down"                                    # the pane takes no arrow
+    answer(ctx, item, "3")
+    stopped(ctx, pane, ONE_ID, "arrow_stuck", keys=["Down"])
+    assert [(one["status"], one.get("reason"), one.get("arrows")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", "arrow_stuck", 1)]
+
+
+def test_the_walk_ends_at_the_first_arrow_that_is_not_seen_to_land(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-up-up")
+    taken = []
+    pane.on_key = lambda key: not taken.append(key) and len(taken) == 1        # the first key is lost, no other
+    answer(ctx, item, "3")
+    stopped(ctx, pane, ONE_ID, "arrow_stuck", keys=["Down"])                   # and no second arrow on a guess
+
+
+def test_a_pointer_that_moved_between_the_first_look_and_the_last_gets_no_enter(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    looks, shown = [], pane.shown
+
+    def moved():
+        looks.append(1)
+        if len(looks) == 2:                                                    # he pressed Down at the terminal
+            pane.at = "one-down"
+        return shown()
+    pane.shown = moved
+    answer(ctx, item, "2")
+    stopped(ctx, pane, ONE_ID, "changed")
+
+
+def test_one_look_with_no_dialog_proves_none_gone(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    after, shown = [], pane.shown
+
+    def flicker():
+        if "Enter" in pane.keys:
+            after.append(1)
+            if len(after) == 1:
+                return screen("cancelled")                                     # between two drawings of the screen
+        return shown()
+    pane.shown, pane.on_key = flicker, lambda key: key == "Enter"              # and Enter was not taken
+    answer(ctx, item, "2")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+
+
+def test_a_row_that_is_no_option_of_the_items_is_never_the_question_shown(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    asked = ctx.pinative.readings()[SID][0].asked
+    assert [nativegoalask._shown(ctx, item, PI, asked, row) for row in (0, 1, 3, 4)] == [False, True, True, False]
+
+
+def test_an_arrow_that_lands_elsewhere_says_where_it_left_the_pointer(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-up-up")
+    pane.table = dict(ONE_KEYS, **{"one-up-up": {"Down": "one-down"}})         # one Down, and it stands on row 3
+    answer(ctx, item, "2")
+    stopped(ctx, pane, ONE_ID, "arrow_moved", keys=["Down"], n=3)
+
+
+def test_a_dialog_that_changes_between_the_arrow_and_enter_gets_no_enter(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+
+    def answered(key):
+        if key == "Down":                                                      # he answers it at the terminal just then
+            pane.at = None
+            pane.entries.append(ran("q1", "goal_questionnaire", CANCELLED))
+            pane.save()
+            return True
+    pane.on_key = answered
+    answer(ctx, item, "3")
+    stopped(ctx, pane, ONE_ID, "arrow_sent", keys=["Down"])
+
+
+def test_no_key_but_down_up_and_enter_is_ever_sent(tmp_path):
+    for at, choice in (("one-open", "1"), ("one-bottom", "2"), ("one-up-up", "3")):
+        ctx, pane, item = made(tmp_path / at, quest("q1"), ONE_KEYS, at)
+        answer(ctx, item, choice)
+        assert set(pane.keys) <= {"Down", "Up", "Enter"} and pane.keys[-1] == "Enter" and pane.keys.count("Enter") == 1
+    assert nativegoalask.KEYS == ("Down", "Up", "Enter")
+
+
+def test_auto_approve_takes_no_question_of_a_questionnaire_nor_the_task_list(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
+    settings.set_auto_approve(ctx.db, True, "d" * 32, T0)
+    asked = dataclasses.replace(ctx.pinative.readings()[SID][0].asked, question="Go on with the fixture?",
+                                options=("Yes", "No"))
+    shaped = {**goalask.shape_quest(PI, asked, positron_hosts=(), first_seen=T0), "state": "open", "stream": "blocking"}
+    assert [one["label"] for one in shaped["options"]] == ["Yes", "No"] and shaped["risk"]["level"] == "routine"
+    assert ownsubmit.approve_only(shaped) is None and ownsubmit.take(ctx, shaped, T0) is None
+    ctx, pane, item = made(tmp_path / "tasks", tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
+    settings.set_auto_approve(ctx.db, True, "d" * 32, T0)
+    assert ownsubmit.approve_only(item) is None and ownsubmit.take(ctx, get_item(ctx.db, TASKS_ID), T0) is None
+
+
+# Several questions: a tab at a time, and the review, which the gateway submits by itself.
+
+def test_a_tab_of_several_is_answered_once_it_is_seen_ticked_and_another_shown(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-q3")
+    pane.table = dict(MANY_KEYS, **{"many-q3": {"Enter": "many-submit", "Down": "many-q3"}})
+    third = native_id(SID, QUEST_CALL + "q2#3")
+    assert item["id"] == third
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+    assert state(ctx, third) == ("answered", None, "answered")
+
+
+def test_another_tab_of_the_same_call_than_the_items_takes_no_key(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-q3")
+    pane.at = "many-open"                                                      # he went back to the first question
+    answer(ctx, item, "1")
+    stopped(ctx, pane, native_id(SID, QUEST_CALL + "q2#3"), "other_box")
+
+
+def test_a_tab_left_unticked_or_standing_still_is_not_taken_for_answered(tmp_path):
+    third = native_id(SID, QUEST_CALL + "q2#3")
+    ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-q3")
+    pane.table = dict(MANY_KEYS, **{"many-q3": {"Enter": "many-open"}})        # another tab shown, this one unticked
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+    ctx, pane, item = made(tmp_path / "still", quest("q2", *MANY), MANY_KEYS, "many-q3")
+
+    def ticked(key):
+        if key == "Enter":                                                     # ticked, and the same tab shown still
+            tabs = next(line for line in screen("many-submit") if "Submit" in line and "q1" in line)
+            pane.lines = [tabs if "Submit" in line and "q1" in line else line for line in screen("many-q3")]
+            return True
+    pane.on_key = ticked
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain" and state(ctx, third)[0] != "answered"
+
+
+def test_the_first_tab_answered_leaves_the_next_question_to_its_own_reading(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-open")
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and pane.at == "many-q2-editor"
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+    read(ctx)
+    assert ctx.pinative.readings()[SID][0].cause == "screen-unfit"            # his own words, at the terminal
+
+
+def test_a_tab_that_stands_as_it_was_after_enter_is_uncertain(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-q3")
+    pane.on_key = lambda key: key == "Enter"
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+
+
+def test_the_review_is_the_gateways_own_to_submit_and_is_never_shown(tmp_path):
+    ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-submit", tick=False)
+    review = native_id(SID, QUEST_CALL + "q2#4")
+    shaped = goalask.shape_quest(PI, ctx.pinative.readings()[SID][0].asked, positron_hosts=(), first_seen=T0)
+    assert shaped["form"] == {"step": 4, "steps": 4, "review": True} and shaped["native"]["question_index"] == 3
+    assert [(one["key"], one["label"]) for one in shaped["options"]] == [("1", SUBMIT_ANSWERS)]
+    assert ownsubmit.submit_only({**shaped, "state": "open"}) == "1"
+
+    async def go():
+        await ctx.engine.tick()
+        for _ in range(200):
+            if pane.keys:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*list(ctx.ha_tasks.values()), return_exceptions=True)
+    run(go())
+    assert pane.keys == ["Enter"] and pane.at is None
+    stored = get_item(ctx.db, review)
+    assert stored["state"] == "answered" and stored["answer"]["by"] == "policy"
+    assert stored["answer"]["receipt"]["state"] == "recorded"
+
+
+def test_a_review_whose_result_lacks_an_answer_is_uncertain():
+    answers = ("The scratch store", "(wrote) Fixture notes, one page", "Remove them")
+    whole = "**Q:** a\n**A:** The scratch store\n\n---\n\n**Q:** b\n**A:** Fixture notes, one page\n\n---\n\n" \
+            "**Q:** c\nOptions: Keep them / Remove them\n**A:** Remove them"
+    assert nativegoalask.review_outcome(answers, whole, True) == (native._ANSWERED, None)
+    other = whole.replace("Remove them", "Keep them")
+    assert nativegoalask.review_outcome(answers, other, True)[0] == native._UNCERTAIN
+    assert nativegoalask.review_outcome(answers, CANCELLED, True)[0] == native._UNCERTAIN
+    assert nativegoalask.review_outcome(answers, None, True) == (native._ANSWERED, nativegoalask.DONE)
+    assert nativegoalask.review_outcome(answers, None, False)[0] == native._UNCERTAIN
+    assert nativegoalask.review_outcome(answers, whole + "\n\n---\n\n**Q:** d\n**A:** more", True)[0] \
+        == native._UNCERTAIN                                                   # a fourth answer that no review showed
+    assert nativegoalask.review_outcome(answers[:2], whole, True)[0] == native._UNCERTAIN
+
+
+# The task list.
+
+@pytest.mark.parametrize("at, choice, keys, said", [
+    ("tasks-open", "1", ["Enter"], SET), ("tasks-open", "2", ["Down", "Enter"], KEPT),
+    ("tasks-down", "1", ["Up", "Enter"], SET), ("tasks-down", "2", ["Enter"], KEPT),
+])
+def test_the_task_list_is_confirmed_or_kept_by_an_arrow_at_the_most_and_the_tools_result_records_it(
+        tmp_path, at, choice, keys, said):
+    ctx, pane, item = made(tmp_path, tasks("s1"), TASKS_KEYS, at, draft=False)
+    assert item["id"] == TASKS_ID and goalask.is_tasks(item)
+    answer(ctx, item, choice)
+    assert pane.keys == keys and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["message"]["content"][0]["text"] == said
+    assert state(ctx, TASKS_ID) == ("answered", None, "answered")
+
+
+@pytest.mark.parametrize("choice, said, outcome", [
+    (1, SET, "_ANSWERED"), (1, "Task list set and confirmed. 1 task. (blockCompletion enabled)", "_ANSWERED"),
+    (1, KEPT, "_UNCERTAIN"), (1, "Task list not applied: the goal was replaced during confirmation.", "_UNCERTAIN"),
+    (2, KEPT, "_ANSWERED"), (2, SET, "_UNCERTAIN"), (2, "Task list kept unchanged. And more.", "_UNCERTAIN"),
+])
+def test_only_the_tools_own_word_of_the_choice_records_it(choice, said, outcome):
+    assert nativegoalask.tasks_outcome(choice, said, True) == (getattr(native, outcome), None)
+    assert nativegoalask.tasks_outcome(choice, None, True) == (native._ANSWERED, nativegoalask.DONE)
+    assert nativegoalask.tasks_outcome(choice, None, False) == (native._UNCERTAIN, None)
+
+
+def test_a_task_list_of_another_call_than_the_items_takes_no_key(tmp_path):
+    ctx, pane, item = made(tmp_path, tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
+    pane.at = "tasks-confirmed-then-long"                                      # another list stands there
+    answer(ctx, item, "1")
+    stopped(ctx, pane, TASKS_ID, "other_box")
+    ctx, pane, item = made(tmp_path / "again", tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
+    pane.entries[-1]["message"]["content"][0]["id"] = "s2"                     # the same list, proposed again
+    pane.save()
+    answer(ctx, item, "1")
+    assert pane.keys == [] and state(ctx, TASKS_ID)[0] == "resolved_elsewhere"
+
+
+def test_a_session_with_no_terminal_says_so_on_both_items():
+    from agent_inbox.readers.goaldialogs import QuestAsked, TasksAsked
+    bare = dataclasses.replace(PI, tmux_session=None)
+    for item in (goalask.shape_quest(bare, QuestAsked(QUEST_CALL + "q1#1", T0, 1, 1, "Which?", None, ("A", "B")),
+                                     positron_hosts=(), first_seen=T0),
+                 goalask.shape_tasks(bare, TasksAsked(TASKS_CALL + "s1", T0, ("[ ] t1: x",), False), positron_hosts=(),
+                                     first_seen=T0)):
+        assert item["marks"]["needs_pane"] is not None and not any(one["enabled"] for one in item["options"])

@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.logrule import log_event
+from agent_inbox.readers import goaldialogs
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked, command_of, path_of
@@ -161,8 +162,9 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
     _seen(reader, session, CONFIRM_CALL + ",".join(ids), cause)
     if cause in _UNREAD:  # nothing was seen: a dialog's item that stands is not closed by it, and nothing else is said
         kept = reader._readings.get(session.id)
-        stood = kept is not None and kept.state == "pending" and isinstance(kept.asked, WardenAsked) \
-            and kept.asked.call_id in {CONFIRM_CALL + call_id for call_id in ids}
+        stood = kept is not None and kept.state == "pending" and (
+            (isinstance(kept.asked, WardenAsked) and kept.asked.call_id in {CONFIRM_CALL + call_id for call_id in ids})
+            or goaldialogs.call_of(getattr(kept.asked, "call_id", "")) in ids)  # or one of pi-goal-x's two
         return found if stood else reading
     return found if isinstance(found, Reading) else reading
 
@@ -201,8 +203,8 @@ async def _on_screen(reader: "PiNative", session: Session, reading: "Reading") -
     if why is not None:
         return unknown("screen-unread"), why
     box = wardenbox.read(screen[1:])
-    if box is None:
-        return None, NO_DIALOG
+    if box is None:  # none of pi-warden's: one of pi-goal-x's two, where a call of its tools waits (C8.27)
+        return goaldialogs.on_screen(reading, screen[1:])
     if isinstance(box, str):
         return unknown("screen-unfit"), box
     call_id = wardenbox.asked_by(box, reading.waiting)

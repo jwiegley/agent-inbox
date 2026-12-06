@@ -121,7 +121,7 @@ from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import claudeask, escapes, goaldraft, limitmenu, wardendialog, wardenhold
+from agent_inbox.shape import claudeask, escapes, goalask, goaldraft, limitmenu, wardendialog, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT
@@ -668,6 +668,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if wardendialog.is_dialog(item):  # pi-warden's own dialog: an arrow at the most and Enter, as a goal draft's
         from agent_inbox.executors import nativewarden  # which builds on this module
         return await nativewarden.send_choice(ctx, item, answer, session, terminal, destination)
+    if goalask.is_quest(item) or goalask.is_tasks(item):  # pi-goal-x's questionnaire and its task list (C8.27)
+        from agent_inbox.executors import nativegoalask  # which builds on this module
+        return await nativegoalask.send_choice(ctx, item, answer, session, terminal, destination)
     if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
