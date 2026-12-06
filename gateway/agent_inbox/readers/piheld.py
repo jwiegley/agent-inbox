@@ -146,10 +146,11 @@ def processes(text: str) -> dict[str, tuple[str, str]]:
     return found
 
 
-def pi_under(procs: dict[str, tuple[str, str]], pane_pid: str) -> str | None:
+def pi_under(procs: dict[str, tuple[str, str]], pane_pid: str, program: str = PI_PROGRAM) -> str | None:
     """The pid of the one Pi process of the pane whose own process is `pane_pid`: the one named PI_PROGRAM in
     that process's tree, itself among them, that has none of that name above it there. None where there is none,
-    and where there are two."""
+    and where there are two. `program` names another program's process to find so, as the Codex reader's does
+    (`readers.codexnative`)."""
     children: dict[str, list[str]] = {}
     for pid, (parent, _) in procs.items():
         children.setdefault(parent, []).append(pid)
@@ -159,7 +160,7 @@ def pi_under(procs: dict[str, tuple[str, str]], pane_pid: str) -> str | None:
         if pid in seen:
             continue
         seen.add(pid)
-        if procs[pid][1] == PI_PROGRAM:
+        if procs[pid][1] == program:
             found.append(pid)  # and nothing under it is looked at: what a Pi starts is that Pi's own
         else:
             left.extend(children.get(pid, ()))
@@ -185,7 +186,7 @@ def held_by(text: str) -> dict[str, tuple[str, ...]]:
     return {pid: tuple(sorted(names)) for pid, names in found.items()}
 
 
-async def look(ctx: "Context", sessions: Sequence[Session]
+async def look(ctx: "Context", sessions: Sequence[Session], program: str = PI_PROGRAM
                ) -> tuple[dict[str, tuple[str, tuple[str, ...]]], str | None] | None:
     """The look (the module's docstring) at `sessions`, Pi sessions of this host: by session id, the pid of the
     session's one Pi process and the names of the `.jsonl` files that it holds open, for each session that has a
@@ -194,7 +195,8 @@ async def look(ctx: "Context", sessions: Sequence[Session]
     with no one active pane, with no one Pi process, or that a command failed for has no reading, and that is
     no failure but the last. No command is run where no session can have a reading: None then, which says
     nothing of the commands either. It raises nothing, and logs nothing: its commands are quiet ones
-    (`readers.run.run_text`), and `HeldRecords.look` says what failed."""
+    (`readers.run.run_text`), and `HeldRecords.look` says what failed. With `program`, the sessions are another
+    program's and the process looked for is the one of that name (`pi_under`)."""
     wanted = {session.id: session.tmux_session for session in sessions
               if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session)}
     cfg = ctx.cfg
@@ -213,7 +215,7 @@ async def look(ctx: "Context", sessions: Sequence[Session]
         procs = processes(listed)
         pids = {}
         for session_id, name in wanted.items():
-            pid = pi_under(procs, by_name[name]) if name in by_name else None
+            pid = pi_under(procs, by_name[name], program) if name in by_name else None
             if pid is not None and len(pids) < PIDS_MOST:
                 pids[session_id] = pid
         if not pids:

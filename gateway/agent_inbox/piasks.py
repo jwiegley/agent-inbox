@@ -92,9 +92,12 @@ from agent_inbox.logrule import log_event
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.codexnative import CodexAsked
 from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
+from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.claudeask import shape_claude_ask
+from agent_inbox.shape.codexask import shape_codex_ask
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
@@ -110,7 +113,7 @@ from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
 # item that no tap answers waits for a scanner's pass begun after the call was first read.
 SETTLE_LOCAL_S, SETTLE_REMOTE_S = 25.0, 65.0
 SETTLE_PASS_S = 75.0
-_READ_TOOLS = ("pi", "claude")  # the tools whose sessions' own records the reader reads
+_READ_TOOLS = ("pi", "claude")  # the tools whose sessions' own records the reader reads, wherever they are
 # Why no call's own item claims a card that is shown (`NativeAsks._unclaimed`), a code of this fixed list:
 # `not_read`, its session is none that a reader reads, no reader at all, a session that the catalog does not list,
 # or a tool whose record the reader does not read; `no_reading`, the reader has no reading of it; `none`, a reading
@@ -155,8 +158,10 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     reader saw whole, by that one's (C8.23); a Claude session's rate-limit options menu by its own (C8.24); a
     call that pi-warden held in a Pi session, and that waits on the user's reply, by its own
     (`shape.wardenhold`), and one that its dialog asks about, which the reader saw whole, by that one's
-    (`shape.wardendialog`); a call of several questions at the step that `progress` says (C8.18)."""
+    (`shape.wardendialog`); a Codex session's `request_user_input` call by its own (`shape.codexask`, C8.27); a
+    call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
+        shape_codex_ask if isinstance(asked, CodexAsked) else \
         shape_limit_menu if isinstance(asked, claudenative.LimitAsked) else \
         shape_warden_hold if isinstance(asked, WardenHeld) else \
         shape_warden_dialog if isinstance(asked, WardenAsked) else \
@@ -262,6 +267,16 @@ class NativeAsks:
             log_event("piasks.readings_failed", error=type(error).__name__.lower())
             self._pane_gone = frozenset()
 
+    def _is_read(self, session: Session | None) -> bool:
+        """Whether `session` is one whose own record the gateway's reader reads: a Pi or a Claude session of any
+        host, and a Codex session of this host where the reader has what reads one (`readers.codexnative`,
+        C8.27). Not a session that the catalog does not list, nor any where the gateway has no reader."""
+        reader = self.ctx.pinative
+        if reader is None or session is None:
+            return False
+        return session.tool in _READ_TOOLS or (
+            session.tool == "codex" and session.host == HERA and getattr(reader, "codex", None) is not None)
+
     def _awaits_reading(self, key: str, since: float, session: Session | None, now: float) -> bool:
         """Whether something new of `session`'s that the scanner or the router saw at `since`, a card or a page,
         named `key`, is still to wait before it is stored at all (the module's "Settled before it is shown"):
@@ -271,7 +286,7 @@ class NativeAsks:
         fixture session's of the development fleet, and a gateway with no reader wait for nothing. Nor does a
         session of a host that the reader has failed to read for UNREAD_AFTER_S, Health's `pi-unread-<host>`
         state: no reading of it is coming, so nothing will claim its box, and its card is shown at first sight."""
-        if self.ctx.pinative is None or session is None or session.tool not in _READ_TOOLS:
+        if not self._is_read(session):
             self._waiting_since.pop(key, None)
             return False
         unread = self._unread.get(session.host)
@@ -332,7 +347,7 @@ class NativeAsks:
         (`card.unclaimed`, with the item's id and this code and nothing else; the coordinator's ruling of
         2026-12-04): a card is often a question that John can meet only at the terminal, and nothing said
         whether its session had no call, or had one that the reader did not read in time."""
-        if self.ctx.pinative is None or session is None or session.tool not in _READ_TOOLS:
+        if not self._is_read(session):
             return "not_read"
         reading, at = self._native.get(session.id, (None, 0.0))
         if reading is None:

@@ -121,7 +121,7 @@ from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import claudeask, escapes, goaldraft, limitmenu, wardendialog, wardenhold
+from agent_inbox.shape import claudeask, codexask, escapes, goaldraft, limitmenu, wardendialog, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT
@@ -585,6 +585,11 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
     try:
         if session.tool == "claude":
             return await _read_claude(ctx, session, destination)
+        if session.tool == "codex":  # a Codex session's rollout, of this host alone (C8.27)
+            records = getattr(reader, "codex", None)
+            if records is None or destination is not None:
+                return pinative.unknown("no-reader"), []
+            return await records.record_now(ctx, session, _RECORD_SEEN.get())
         if destination is None:
             now = getattr(reader, "record_now", None)
             if callable(now):
@@ -665,6 +670,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if wardenhold.is_hold(item):  # a call that pi-warden held: one message into the session's chat, and no key
         from agent_inbox.executors import wardensteer  # which builds on this module
         return await wardensteer.send_choice(ctx, item, answer, session, terminal, destination)
+    if codexask.is_question(item):  # a Codex session's question (C8.27): arrows and Enter, by what the screen shows
+        from agent_inbox.executors import nativecodex  # which builds on this module
+        return await nativecodex.send_choice(ctx, item, answer, session, terminal, destination)
     if wardendialog.is_dialog(item):  # pi-warden's own dialog: an arrow at the most and Enter, as a goal draft's
         from agent_inbox.executors import nativewarden  # which builds on this module
         return await nativewarden.send_choice(ctx, item, answer, session, terminal, destination)
@@ -736,7 +744,9 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     if (not item["id"].startswith("page:") or item["native"].get("tool_use_id") is None
             or item["marks"]["needs_pane"] is not None or not asked):
         raise _Stop(_NOT_SENT, "at_terminal")
-    if session is None or session.tool not in pinative.TOOLS or not isinstance(session.tmux_session, str) \
+    # A Codex call's item is answered in a Codex session, and every other in a Pi or a Claude one
+    tools = (codexask.TOOL,) if codexask.is_codex(item) else pinative.TOOLS
+    if session is None or session.tool not in tools or not isinstance(session.tmux_session, str) \
             or TMUX_NAME.fullmatch(session.tmux_session) is None:
         raise _Stop(_NOT_SENT, "no_terminal")
     destination = None
