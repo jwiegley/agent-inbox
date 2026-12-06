@@ -184,6 +184,26 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(textOf(byTestId(marked, "item-context-mark"))).toBe("Context mentions push");
   });
 
+  // The lead's ruling of 2026-12-05: the head of an item an answer of his to which did not go says so, as its last line, in the danger's colour
+  // (`ItemView.earlier`). Where he has answered again and the item stays, the words are unseen and unsaid and the line keeps its room, so that
+  // nothing under it moves; on any other item the head has no such line and no room for one.
+  it("theHeadSaysThatAnEarlierAnswerWasNotSentAsItsLastLineAndKeepsItsRoomOnceHeHasAnsweredAgain", () => {
+    const screen = screenOf(item("c17-poll", { risk: { level: "protected", rule: null, context_word: "push" } }));
+    const head = (earlier: boolean | null | undefined): El => {
+      const drawn = expand(Context({ screen, timeZone: "UTC", origin: ORIGIN, onSession: null, ...(earlier === undefined ? {} : { earlier }) }));
+      return all(drawn, (el) => el.tag === "header" && el.props.class === "item-head")[0]!;
+    };
+    for (const none of [undefined, null]) expect(withId([head(none)], "item-not-sent")).toEqual([]);
+    const said = head(true), line = byTestId([said], "item-not-sent");
+    expect([textOf(line), line.props["data-said"], line.props["aria-hidden"], line.props.class]).toEqual(["Your earlier answer was not sent.", "true", undefined, "item-head-unsent"]);
+    expect(said.children.at(-1), "the head's last line, after the context's mark").toBe(line);
+    const kept = byTestId([head(false)], "item-not-sent");
+    expect([textOf(kept), kept.props["data-said"], kept.props["aria-hidden"]]).toEqual(["Your earlier answer was not sent.", "false", "true"]);
+    const sheet = rules(readText("src/styles/item.css"));
+    expect(sheet.filter((rule) => rule.selector.startsWith(".item-head-unsent")).map((rule) => [rule.selector, rule.decls]))
+      .toEqual([[".item-head-unsent", { color: "var(--danger)" }], ['.item-head-unsent[data-said="false"]', { visibility: "hidden" }]]);
+  });
+
   // The owner's ruling of 2026-11-30: what scrolls on an item's own screen is
   // in one order. The question first, as the screen's heading; then what the
   // asker wrote beside it; then every option, pressable or not, each with its

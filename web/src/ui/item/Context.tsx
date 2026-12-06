@@ -18,7 +18,7 @@ import type { VNode } from "preact";
 import type { AnswerBar } from "../../core/item/answerBar";
 import type { ShownScreen } from "../../core/item/itemScreen";
 import { headerParts } from "../../core/item/screenModel";
-import { options, terminalCapture, wardenForm } from "../../core/lines";
+import { earlierAnswerNotSent, options, terminalCapture, wardenForm } from "../../core/lines";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
@@ -43,12 +43,15 @@ export interface ContextProps {
   // question and under it the header's lines, which stand over the panel; `body`, what the asker wrote and the
   // rest, which stand under it. Left out, both, one after the other.
   part?: "top" | "body";
+  // Whether the head says that an earlier answer of his to the item did not go (`ItemView.earlier`): null or left out, no line and no place
+  // for one; true, the line; false, its place kept and the words unseen.
+  earlier?: boolean | null;
 }
 
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null, part }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null, part, earlier = null }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
@@ -86,6 +89,9 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
           )}
           {header.status !== "" && <p data-testid="item-status">{header.status}</p>}
           {header.contextMark !== null && <p class="item-head-mark" data-testid="item-context-mark">{header.contextMark}</p>}
+          {/* An earlier answer of his to this item did not go (`ItemView.earlier`): the head's last line, over the answers. Once he has answered
+              again on a screen that stays, the words are unseen and unsaid and their line keeps its room: nothing under it moves at his press. */}
+          {earlier !== null && <p class="item-head-unsent" data-testid="item-not-sent" data-said={earlier ? "true" : "false"} aria-hidden={earlier ? undefined : "true"}>{earlierAnswerNotSent}</p>}
         </header>
     </div>
   );

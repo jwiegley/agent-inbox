@@ -3559,3 +3559,71 @@ describe("the items an answer to which did not go", () => {
     expect(returned(closed)).toEqual([]);
   });
 });
+
+// What the item's own screen says of such an answer (the lead's ruling of 2026-12-05): in one column his pass comes to the item with no row in
+// sight, and the row's word went at the opening. The flow holds the item for its screen, `earlierNotSent`, from the moment the answer is known
+// not to have gone until he writes to it again or leaves the screen that said so; an opening takes nothing from it.
+describe("the item whose screen says that an earlier answer did not go", () => {
+  const refusedWorld = async (): Promise<World> => {
+    const w = await world();
+    w.f.on("POST", ANSWER, refuses(409, "item_changed", "Item changed: look again."));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    return w;
+  };
+
+  it("itIsHeldFromTheRefusalThroughItsOpeningUntilTheScreenThatSaidSoIsLeft", async () => {
+    const w = await world();
+    expect(w.flow.earlierNotSent(POLL)).toBe(false);
+    const left = await refusedWorld();
+    expect([left.flow.earlierNotSent(POLL), left.flow.earlierNotSent(YESNO)]).toEqual([true, false]);
+    // The opening takes the row's word, and not the screen's.
+    left.flow.reopened(POLL);
+    expect([[...left.flow.marks.get().returned], left.flow.earlierNotSent(POLL)]).toEqual([[], true]);
+    // Another item's screen is left: nothing of this one's.
+    left.flow.leftNotSent(YESNO);
+    expect(left.flow.earlierNotSent(POLL)).toBe(true);
+    // Its own is left: the next screen of it says nothing, and no mark changed for it.
+    const marks = left.flow.marks.get();
+    left.flow.leftNotSent(POLL);
+    expect([left.flow.earlierNotSent(POLL), left.flow.marks.get() === marks]).toEqual([false, true]);
+  });
+
+  it("itGoesAtHisNextWriteToTheItemAndAtThePairingsEnd", async () => {
+    // He answers it again: at the press.
+    const answered = await refusedWorld();
+    const held = gate(answered.f, "POST", ANSWER, accepted(H));
+    const answering = answered.flow.answer(show(sample(POLL)), "2", null, "screen");
+    await arrived(answered.f, 2);
+    expect(answered.flow.earlierNotSent(POLL)).toBe(false);
+    held.open();
+    await answering;
+    // He marks it read.
+    const read = await refusedWorld();
+    read.f.on("POST", "/v1/items/" + POLL + "/read", accepted(H2, { op: "read" }));
+    await read.flow.write({ type: "read" }, show(sample(POLL)));
+    expect(read.flow.earlierNotSent(POLL)).toBe(false);
+    // The pairing ends.
+    const closed = await refusedWorld();
+    closed.flow.close();
+    expect(closed.flow.earlierNotSent(POLL)).toBe(false);
+    // And an answer refused again is held again, for a screen that had said so of the first.
+    const again = await refusedWorld();
+    again.flow.leftNotSent(POLL);
+    await again.flow.answer(show(sample(POLL)), "2", null, "screen");
+    expect(again.flow.earlierNotSent(POLL)).toBe(true);
+  });
+
+  it("anAnswerRefusedAtTheTapWhereTheScreenStaysAndACallWithNoReplyAreNotHeld", async () => {
+    const atTheTap = await world();
+    await atTheTap.flow.answer(show(sample(YESNO)), "1", null, "swipe");
+    expect(atTheTap.flow.earlierNotSent(YESNO)).toBe(false);
+    const lost = await world();
+    const began = lost.clock.now();
+    lost.f.on("POST", answerOf(YESNO), { fail: true });
+    await lost.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    expect(lost.flow.earlierNotSent(YESNO)).toBe(false);
+    // Let go a minute on, it is.
+    lost.flow.streamHeard([sample(YESNO)], began + 70_000);
+    expect(lost.flow.earlierNotSent(YESNO)).toBe(true);
+  });
+});

@@ -322,6 +322,8 @@ const constants: [string, string][] = [
   ["neverReachedHera", "it did not reach hera"],
   ["neverReachedHeraBack", "it did not reach hera: the question is back in the list"],
   ["openItsItem", "Open"],
+  // The head of the screen of an item an answer of his to which did not go (the lead's ruling of 2026-12-05).
+  ["earlierAnswerNotSent", "Your earlier answer was not sent."],
   // The lead's ruling of 2026-12-05: a press on a control that waits its settle time is told so, where the list's rest rule says its own.
   ["notTaken", "Not taken. Press again."],
 ];

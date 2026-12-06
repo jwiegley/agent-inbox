@@ -955,6 +955,17 @@ export class AnswerFlow {
   // (`reopened`) or writes to it again (`begin`). Until the pairing ends
   // otherwise: an item that has left the list has no row to say it.
   readonly #returned = new Set<string>();
+  // And of an item so marked, what its own screen is yet to say, or says
+  // now: `Your earlier answer was not sent.` (lines.ts; the lead's ruling of
+  // 2026-12-05). In one column his pass comes to the item with no row in
+  // sight, and the row's word went with the opening: without the screen's
+  // he cannot tell whether he answered it. The item stands here from the
+  // moment its answer is known not to have gone until he writes to it again
+  // (`begin`) or leaves the screen that said so (`leftNotSent`); an opening
+  // takes nothing from it. Named in no mark: the screen's model reads it as
+  // it comes to an item (`earlierNotSent`), and every change of it but his
+  // leaving comes with a change of the marks.
+  readonly #toSay = new Set<string>();
   // The lines that wait to say an answer did not go, in their order (`showNotSent`), and the one of them that stands in the strip now.
   #owed: NotSent[] = [];
   #standing: NotSent | null = null;
@@ -2202,6 +2213,21 @@ export class AnswerFlow {
     if (this.#returned.has(itemId)) this.#changing(() => void this.#returned.delete(itemId));
   }
 
+  // Whether an answer of his to the item `itemId` did not go, he has not
+  // written to it since, and no screen of it has said so and been left
+  // (`toSay`): what the item's own screen reads as it comes to the item, and
+  // for as long as it shows it.
+  earlierNotSent(itemId: string): boolean {
+    return this.#toSay.has(itemId);
+  }
+
+  // The screen that said so of the item `itemId` shows it no more: he has
+  // read it there, and the next screen of it says nothing of that answer.
+  // No mark changes, and nothing that is drawn.
+  leftNotSent(itemId: string): void {
+    this.#toSay.delete(itemId);
+  }
+
   // John pressed the strip's control beside such a line, at `nowMs`: the
   // item it opens, the line gone with the press; null, and nothing done,
   // where the strip is no such line or the line still rests.
@@ -2224,6 +2250,7 @@ export class AnswerFlow {
       this.#closed = true;
       this.#owed = [];
       this.#returned.clear();
+      this.#toSay.clear();
       this.#writes = [];
       this.#onTheirWay = [];
       this.#earlyEnds.clear();
@@ -3696,7 +3723,10 @@ export class AnswerFlow {
     // He answers the item again: nothing more is said of an answer of his to it that did not go. And any write of his to an item is his
     // dealing with it: its row says `Not sent` no more.
     if (write.answerId !== null) this.#letGoNotSent(write.target);
-    for (const id of write.marks) this.#returned.delete(id);
+    for (const id of write.marks) {
+      this.#returned.delete(id);
+      this.#toSay.delete(id);
+    }
     this.#writes.push(write);
     if (write.marks.length > 0) this.#onTheirWay.push(write);
     if (takesStrip) this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: null, holdId: null }, write);
@@ -3766,7 +3796,10 @@ export class AnswerFlow {
   // is his to answer again: its row says `Not sent` from now (`returned`).
   // Not while the device cannot tell, when the item is out of the list.
   #showNotSent(write: TrackedWrite, compose: (said: string, title: string) => string, back: boolean): void {
-    if (back) for (const id of write.marks) this.#returned.add(id);
+    if (back) for (const id of write.marks) {
+      this.#returned.add(id);
+      this.#toSay.add(id);
+    }
     const named = write.named ?? { said: write.key ?? "", title: write.target, withheld: null };
     // The write's own line, `Answered` with its Undo, gives way to this one at once; another write's stands.
     if (this.#stripOwner === write) this.#clearStrip();
@@ -3786,6 +3819,7 @@ export class AnswerFlow {
     if (shown === null || shown.text !== line || shown.undoable || shown.opens !== undefined || this.#stripOwner !== null) return;
     this.#clearStrip();
     this.#returned.add(item.id);
+    this.#toSay.add(item.id);
     this.#letGoNotSent(item.id);
     this.#owed.push({ target: item.id, named: namedOf(item, key), compose: (said, title) => L.answerNotSent(said, title, line) });
     this.#showOwed();

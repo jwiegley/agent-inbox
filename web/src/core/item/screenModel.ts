@@ -221,6 +221,12 @@ export interface ItemView {
   // (app/waitingPress.ts; the lead's ruling of 2026-12-05). False for an item whose options this screen has not drawn: a first opening has no
   // place he could have aimed at.
   away: boolean;
+  // Whether an answer of his to the item shown did not go, as its head says (`earlierAnswerNotSent` of lines.ts; the lead's ruling of 2026-12-05):
+  // null on any other item, where the head keeps no place for the line; true while it is said; false once he has written to the item again and
+  // the item still shows, a form's next step or an answer whose screen stays, where the words go and their place stays, so that no control of
+  // the screen moves at his press (J117). Read as the screen comes to the item, and held for as long as it shows it: an answer that is known
+  // not to have gone while its item is on screen is the strip's to say, and no line comes into a head he is looking at.
+  earlier: boolean | null;
   // Whether the pass ended at an act of John's that closed the item it showed (J104): a screen that is the page's one
   // pane then gives way to the list. False while an item shows, and for a pass that ended by a move of his or of the stream's.
   closedOut: boolean;
@@ -268,7 +274,7 @@ export interface ScreenDeps {
 }
 
 const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, hasPrevious: false, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false, waits: false, away: false, closedOut: false, unasked: false, kept: null };
+  endLine: null, positron: false, waits: false, away: false, earlier: null, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -334,6 +340,10 @@ export class ItemScreenModel {
   #armed: Armed | null = null;
   // The id of the item shown whose options this screen has drawn; null for one it has drawn none of (`ItemView.away`).
   #offered: string | null = null;
+  // The item shown whose head keeps the place of the line that an earlier answer of his to it did not go (`ItemView.earlier`); null for any other.
+  #earlier: string | null = null;
+  // The item the last drawing showed, null for none; `undefined` before any drawing.
+  #shownLast: string | null | undefined = undefined;
   // The count of purges the copies were last cleared at.
   #purges: number;
   // What each item drawn was last asked whole under (`#asking`), by id: it is not asked again under the same.
@@ -544,6 +554,14 @@ export class ItemScreenModel {
     if (this.#offered !== id) this.#offered = null;
     if (id !== null && bar === "options") this.#offered = id;
     const away = id !== null && this.#offered === id && screen?.bar.type === "loading" && screen.bar.refused === undefined;
+    // The screen comes to another item, or to none: the one whose head said that an earlier answer did not go has been read and left, and whether
+    // the head of the one it comes to says so is read now, once (`ItemView.earlier`).
+    if (this.#shownLast !== id) {
+      this.#leftEarlier();
+      if (id !== null && this.#session.flow.earlierNotSent(id)) this.#earlier = id;
+      this.#shownLast = id;
+    }
+    const earlier = id !== null && this.#earlier === id ? this.#session.flow.earlierNotSent(id) : null;
     // The item whose write he undid is the one he acted on no longer once its bar is no line: once hera's word that it is his to answer again has come.
     if (this.#undone !== null && (this.#undone !== id || (bar !== "settled" && bar !== "resolved"))) {
       if (this.#stood === this.#undone) this.#stood = null;
@@ -572,7 +590,7 @@ export class ItemScreenModel {
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
-      positron: item?.positron === true, waits, away, closedOut: id === null && this.#closedOut,
+      positron: item?.positron === true, waits, away, earlier, closedOut: id === null && this.#closedOut,
       unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
     });
     // The item shown is free once it is drawn with no write of this device's out to it, and for as long.
@@ -1170,11 +1188,18 @@ export class ItemScreenModel {
   close(): void {
     if (this.#closed) return;
     this.#close(this.#pager.current, "left");
+    this.#leftEarlier();
     this.#closed = true;
     for (const end of this.#unsubscribe) end();
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;
     this.#dropLater();
+  }
+
+  // The item whose head said that an earlier answer of his did not go is on screen no more: the flow is told, and its next screen says nothing of it.
+  #leftEarlier(): void {
+    if (this.#earlier !== null) this.#session.flow.leftNotSent(this.#earlier);
+    this.#earlier = null;
   }
 
   // The stream as the pass walks it now: its items in the order the list

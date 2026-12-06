@@ -5388,9 +5388,35 @@ with the word, what stands under his pointer the same before and after its
 return, the row as tall as it was; a click elsewhere ends the strip's line
 and not the word; opened, the word is gone with no row of what was. (In one
 column his way back from the item opens the list anew, sorted, as every
-return to it does.) Not built: the item's own screen says nothing of it
-when his pass comes to the item again in one column, where no row is in
-sight; the options it shows are the word there.
+return to it does.)
+
+**And the item's own screen says so** (the lead's ruling of 2026-12-05).
+The row's word goes as he opens the item, and in one column no row is in
+sight when his pass comes to it: he could not tell whether he had answered
+it. The head of its screen says `Your earlier answer was not sent.`
+(`earlierAnswerNotSent` of `src/core/lines.ts`; `item-not-sent`), in the
+danger's colour, as its last line, over the answers. The flow holds the
+item for its screen from the moment the answer is known not to have gone,
+in the same places as the row's word (`toSay`; `earlierNotSent`), until he
+writes to it again or leaves the screen that said so (`leftNotSent`, which
+the screen's model calls as it comes to another item and at its own end);
+an opening takes nothing from it. The model reads it once, as the screen
+comes to the item (`ItemView.earlier`), and holds the line's place while it
+shows the item: so no line comes into a head he is looking at, where the
+strip says it; where he writes again and the item stays, a form's step, the
+words are unseen and unsaid and the line keeps its room, so that no control
+moves at his press (J117); and the next screen of the item says nothing of
+that answer. In every layout, not in one column alone: beside the list the
+row's word has gone at the opening too. Held by `the item whose screen says
+that an earlier answer did not go` of `test/core/item/answerFlow.test.ts`,
+`theHeadOfAnItemWhoseAnswerDidNotGoSaysSoUntilHeLeavesItOrItsScreenGoes` of
+`test/core/item/screenModel.test.ts`, the head's case in
+`test/ui/item.test.ts`, and in a browser by
+`theScreenOfAnItemWhoseAnswerDidNotGoSaysSoInItsHeadUntilHeLeavesIt` of
+`e2e/goal-draft.spec.ts`: on a phone he comes back to the draft by the
+pass's chevron, beside the list by its row; the line stands three seconds
+on and after a click that ends the strip's line, the first answer where it
+stood; he leaves and comes back, and nothing is said.
 
 **An answer's one more try** (`again` of `src/core/item/answerFlow.ts`; the
 lead's ruling of 2026-12-05, on the same word of John's). Most presses that

@@ -908,6 +908,11 @@ export function answerWaitingToSend(said: string, title: string): string {
 // Own. The strip's one control beside such a line, which opens the answer's item again.
 export const openItsItem = "Open";
 
+// Own (the lead's ruling of 2026-12-05). What the screen of an item reads in its head, in the danger's tone, where an answer of his to it is known
+// not to have gone and he has not written to it since: his pass in one column comes to the item with no row in sight, and he would wonder
+// whether he had answered it. It stands on that screen until he answers the item or leaves it.
+export const earlierAnswerNotSent = "Your earlier answer was not sent.";
+
 // C11.2: an answer on its way; null while the device knows no key for it, as for a write that is no answer.
 export function sending(key: string | null): string {
   return key === null ? "Sending" : "Sending " + key;

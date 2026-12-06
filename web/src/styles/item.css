@@ -197,6 +197,17 @@
   color: var(--danger);
 }
 
+/* An earlier answer of his to the item did not go (ItemView.earlier): the
+   head's last line, in the danger's colour. Once he has answered again on a
+   screen that stays, the words are unseen and the line keeps its room. */
+.item-head-unsent {
+  color: var(--danger);
+}
+
+.item-head-unsent[data-said="false"] {
+  visibility: hidden;
+}
+
 /* The context. Its text wraps where it must; pane text keeps its lines, in
    the pane's colours and face, and scrolls sideways in itself, handing that
    scroll to nothing. A quote, a rule and a table bring no margin of the

@@ -1691,6 +1691,46 @@ describe("the item screen's model: the wait once what can be answered has change
     expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
   });
 
+  // The lead's ruling of 2026-12-05: where his pass comes to an item an answer of his to which did not go, the screen's head says so, `earlier`,
+  // since in one column no row is in sight and he would wonder whether he had answered it. Read as the screen comes to the item, and held
+  // while it shows it; the next screen of the item says nothing of that answer.
+  it("theHeadOfAnItemWhoseAnswerDidNotGoSaysSoUntilHeLeavesItOrItsScreenGoes", async () => {
+    const m = await opened(POLL);
+    expect(m.view.get().earlier).toBeNull();
+    f.on("POST", ANSWER, { status: 429, json: refusal("device_rate", "Too many answers: wait a moment.") });
+    expect((await m.tapOption("1"))?.type).toBe("refused");
+    await settle();
+    expect([m.view.get().id, m.view.get().earlier, session.flow.earlierNotSent(POLL)]).toEqual([PERMISSION, null, true]);
+    // His way back to it: its head says so, and goes on saying so once its row's word has gone at the opening.
+    m.previous();
+    await settle();
+    expect([m.view.get().id, m.view.get().earlier]).toEqual([POLL, true]);
+    session.flow.reopened(POLL); m.refresh();
+    expect(m.view.get().earlier).toBe(true);
+    // He leaves it, and comes back: nothing is said of that answer on this screen of it.
+    m.skip();
+    await settle();
+    expect([m.view.get().id, m.view.get().earlier]).toEqual([PERMISSION, null]);
+    m.previous();
+    await settle();
+    expect([m.view.get().id, m.view.get().earlier, session.flow.earlierNotSent(POLL)]).toEqual([POLL, null, false]);
+    // A second answer that does not go is said by the next screen of the item, as the first was.
+    await clock.advance(10 * SETTLE_MS);
+    expect((await m.tapOption("1"))?.type).toBe("refused");
+    await settle();
+    expect([m.view.get().id, m.view.get().earlier]).toEqual([PERMISSION, null]);
+    m.previous();
+    await settle();
+    expect([m.view.get().id, m.view.get().earlier]).toEqual([POLL, true]);
+    // The screen goes with the line said: the model's end is his leaving too, and a new screen of the item says nothing.
+    m.close();
+    expect(session.flow.earlierNotSent(POLL)).toBe(false);
+    const again = new ItemScreenModel(session, POLL, deps); again.refresh();
+    await settle();
+    expect([again.view.get().id, again.view.get().earlier]).toEqual([POLL, null]);
+    again.close();
+  });
+
   // The lead's ruling of 2026-12-05 (the browser run of that day: for some 60 ms at his return no control stood where a Positron item's option
   // had, and a press there said nothing). The view says that the item's options are away, `away`, once this screen has drawn them and they went
   // with the item's text, for as long as the text is read back; not at a first opening, where no option was his to aim at; and not once the

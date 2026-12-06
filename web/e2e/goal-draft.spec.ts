@@ -641,6 +641,114 @@ test("theRowOfAnAnswerThatDidNotGoComesBackAtTheEndSayingNotSentUntilHeOpensIt",
   }
 });
 
+// And the item's own screen (the lead's ruling of 2026-12-05): the row's word goes as he opens the item, and in one column no row is in sight when
+// his pass comes to it, so that he cannot tell whether he answered it. Its head says `Your earlier answer was not sent.`, in the danger's colour, as
+// its last line, over the answers. The draft is sorted among the questions by a reload, opened, and its Confirm refused at hera's door once the
+// screen has gone on to the item after it. In one column he comes back to it by the pass's own chevron; beside the list, by its row, which
+// stands at the list's end. The line is of no set time and of no act on the page: it stands while the strip's line goes at his click, and no
+// answer under it moves. He leaves the item and comes back: that screen says nothing of the answer, which he has read of. There the answer is his
+// to give, and makes the goal.
+test("theScreenOfAnItemWhoseAnswerDidNotGoSaysSoInItsHeadUntilHeLeavesIt", async ({ fresh, guard }, info) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("goal"));
+  await openStream(page);
+  const statuses = (): number[] => seen.responses("POST", "/answer").map((answer) => answer.status);
+  const item = page.getByTestId("item"), said = page.getByTestId("item-not-sent");
+  const shown = (): Promise<string | null> => item.getAttribute("data-item");
+  // The pass's own chevron, pressed until the screen shows `id`, at the most once for each row of `rows`.
+  const by = async (chevron: string, id: string, rows: number): Promise<void> => {
+    for (let n = 0; n < rows && (await shown()) !== id; n += 1) {
+      const from = (await shown()) ?? "";
+      await page.getByTestId(chevron).click();
+      await expect(item).not.toHaveAttribute("data-item", from);
+    }
+    await expect(item).toHaveAttribute("data-item", id);
+  };
+  try {
+    await expect(goalRows(page), "no draft of dev-goal's stands from before").toHaveCount(0, { timeout: GOAL_WAIT_MS });
+    goalDraft();
+    await draftRow(page);
+    await page.reload();
+    await live(page);
+    const row = await draftRow(page);
+    const before = await listedIds(page);
+    const id = await draftScreen(page, row, NEW_DRAFT);
+    expect(before.indexOf(id), "the draft's row has rows under it, of " + JSON.stringify(before)).toBeLessThan(before.length - 1);
+    await expect(said, "the head of an item he has answered nothing on says nothing").toHaveCount(0);
+    // hera refuses when the test lets her: the screen has gone on by then.
+    let refuse: () => void = () => undefined;
+    const held = new Promise<void>((go) => { refuse = go; });
+    await page.route((url) => url.pathname.endsWith("/answer"), async (route) => {
+      await held;
+      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "signature_stale", reason: CLOCK_OFF, args: {}, retry_after_s: null } }) });
+    }, { times: 1 });
+    await option(page, "1").click();
+    await expect(item, "the screen went on from the draft at his press").not.toHaveAttribute("data-item", id);
+    const next = (await shown()) ?? "";
+    expect(next, "to the item after it").not.toBe("");
+    refuse();
+    await expect.poll(statuses).toEqual([401]);
+    await expect(page.getByTestId("strip-line")).toHaveText(NOT_SENT);
+    await expect(said, "nothing comes into the head of the item he reads").toHaveCount(0);
+    // He comes to the draft again: in one column by the pass's chevron, with no row in sight; beside the list by its row, whose word goes.
+    if (phone) {
+      await expect(page.getByTestId("row")).toHaveCount(0);
+      await by("item-prev", id, before.length);
+    } else {
+      await expect(goalRows(page).getByTestId("row-not-sent")).toHaveText("Not sent");
+      await open(page, goalRows(page));
+    }
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(said).toHaveText("Your earlier answer was not sent.");
+    await expect(said).toBeVisible();
+    await expect(page.getByTestId("row-not-sent"), "the row's word went at the opening").toHaveCount(0);
+    await expect(item).toHaveAttribute("data-bar", "options");
+    // The head's last line, in the danger's colour, over the answers.
+    expect(await said.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--danger)";
+      el.parentElement?.append(probe);
+      const danger = getComputedStyle(probe).color;
+      probe.remove();
+      return [el.parentElement?.className, el.nextElementSibling === null, getComputedStyle(el).color === danger];
+    })).toEqual(["item-head", true, true]);
+    const first = option(page, "1");
+    await expect(first).toBeEnabled();
+    const lineBox = await said.boundingBox(), answer = await first.boundingBox();
+    if (lineBox === null || answer === null) throw new Error("the line or the first answer is not drawn");
+    expect(lineBox.y + lineBox.height, "the line stands over the answers").toBeLessThanOrEqual(answer.y + 1);
+    // It is of no set time and of no act on the page: three seconds on and after a click on the question, which ends the strip's line, it reads
+    // the same, and the first answer stands where it stood.
+    await page.waitForTimeout(3_000);
+    await page.getByTestId("panel-question").click();
+    await expect(page.getByTestId("strip-line")).toHaveCount(0);
+    await expect(said).toHaveText("Your earlier answer was not sent.");
+    expect(await first.boundingBox(), "no answer moved").toEqual(answer);
+    // He leaves it and comes back: the next screen of it says nothing of that answer.
+    if (phone) {
+      await by("item-next", next, 1);
+      await expect(said).toHaveCount(0);
+      await by("item-prev", id, before.length);
+    } else {
+      await open(page, page.locator('[data-testid="row"][data-item="' + next + '"]'));
+      await expect(said).toHaveCount(0);
+      await open(page, goalRows(page));
+    }
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(item).toHaveAttribute("data-bar", "options");
+    await expect(said, "said once, on the screen he left").toHaveCount(0);
+    // And there the answer is his to give.
+    await answeredBy(page, 1, CREATED, PANE_CREATED);
+    expect(statuses()).toEqual([401, 202]);
+    expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
 // The last way found for a press to look taken and come to nothing (the browser run of 2026-12-05): the page shown again while hera cannot be
 // reached. A press made then waits for the page's arrival, 5 s at the most (src/core/app/arrival.ts), with its item marked as a write's is, so the
 // screen goes on from it at the press; where hera is still not heard then, an answer that may not wait is refused by the device itself. That
