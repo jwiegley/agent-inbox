@@ -227,7 +227,7 @@ describe("the Fleet's list (S10.1)", () => {
   });
 
   // John's word of 2026-12-06: "show a goal's Blocked or Paused state on the Fleet screen's rows too." Where the goal decides how the session
-  // reads, the row bears its word as a mark, the look's tag in the goal's tone, the last part of the name's line; the status's own word stands
+  // reads, the row bears a mark that says whose word it is, `Goal blocked`, the look's tag in the goal's tone, the last part of the name's line; the status's own word stands
   // in its cell as it stood. The mark is the row's words, in the row's one control, whose name says it; and it is no control itself.
   it("aRowBearsItsGoalsMarkAfterItsNameAndKeepsItsStatussWord", async () => {
     const { screen } = await fleetOf("fleet-full", [IDS.positron]);
@@ -236,19 +236,19 @@ describe("the Fleet's list (S10.1)", () => {
     const drawnOf = (more: Partial<FleetRow>): El => (expand(SessionRow({ row: { ...row, ...more }, selected: false, timeZone: LA, onOpen: () => undefined })) as [El])[0];
     const plain = drawnOf({}), name = (of: El): El => all([of], (el) => el.props.class === "fleet-name")[0]!;
     expect([row.goalMark, withId(plain, "session-goal"), (name(plain).children as El[]).map((child) => child.props["data-testid"])]).toEqual([null, [], ["session-title"]]);
-    const blocked = drawnOf({ goalMark: { state: "blocked", word: "Blocked", tone: "danger" }, roleMark: "steward", accessibilityLabel: "Needs you, goal Blocked, ares-pipeline" });
+    const blocked = drawnOf({ goalMark: { state: "blocked", word: "Goal blocked", tone: "danger" }, roleMark: "steward", accessibilityLabel: "Needs you, Goal blocked, ares-pipeline" });
     const mark = byTestId([blocked], "session-goal");
-    expect([mark.tag, mark.props.class, mark.props["data-tone"], mark.props["data-goal"], textOf(mark)]).toEqual(["span", "tag fleet-goal", "danger", "blocked", "Blocked"]);
+    expect([mark.tag, mark.props.class, mark.props["data-tone"], mark.props["data-goal"], textOf(mark)]).toEqual(["span", "tag fleet-goal", "danger", "blocked", "Goal blocked"]);
     // The last part of the name's line, after the title and the role's mark: what stood before it stands where it stood.
     expect((name(blocked).children as El[]).map((child) => child.props["data-testid"])).toEqual(["session-title", "session-mark", "session-goal"]);
     // The status's word is in its own cell, as on the row with no mark; and every other part of the row is the same.
     expect([part(blocked, "session-word"), part(plain, "session-word"), blocked.props["data-status"]]).toEqual([row.word, row.word, row.status]);
     expect((blocked.children as El[]).map((cell) => cell.props.class)).toEqual((plain.children as El[]).map((cell) => cell.props.class));
-    const waits = byTestId([drawnOf({ goalMark: { state: "budget_limited", word: "Budget limited", tone: "attention" } })], "session-goal");
-    expect([waits.props["data-tone"], waits.props["data-goal"], textOf(waits)]).toEqual(["attention", "budget_limited", "Budget limited"]);
+    const waits = byTestId([drawnOf({ goalMark: { state: "budget_limited", word: "Goal over budget", tone: "attention" } })], "session-goal");
+    expect([waits.props["data-tone"], waits.props["data-goal"], textOf(waits)]).toEqual(["attention", "budget_limited", "Goal over budget"]);
     // The mark stands inside the row's one control, whose name says it, and takes no press of its own.
     const control = byTestId([blocked], "row-open");
-    expect([all([control], (el) => el === mark).length, control.props["aria-label"]]).toEqual([1, "Needs you, goal Blocked, ares-pipeline"]);
+    expect([all([control], (el) => el === mark).length, control.props["aria-label"]]).toEqual([1, "Needs you, Goal blocked, ares-pipeline"]);
     expect(all([blocked], (el) => el.tag === "button").length).toBe(1);
     expect(["tabindex" in mark.props, "role" in mark.props, Object.keys(mark.props).some((prop) => /^on[A-Z]/.test(prop))]).toEqual([false, false, false]);
     // The sheet: the mark keeps its width and its one line, as a role's mark keeps its width, and the name gives way; and its margins take it out

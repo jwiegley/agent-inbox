@@ -7285,9 +7285,15 @@ too. Today only the summary under an empty Inbox shows it."
   limited`, `Complete`, and a state this build does not know as hera
   sent it.
 - **On a row** (`FleetRow.goalMark`; `session-goal` of
-  `src/ui/side/SessionRow.tsx`). Where the goal decides, the row bears
-  the goal's word as a mark, the look's tag in the goal's tone: `Blocked`
-  in the danger's, `Paused` and `Budget limited` in the attention's. The
+  `src/ui/side/SessionRow.tsx`). Where the goal decides, the row bears a
+  mark that says whose word it is (`goalMarkWord`), the look's tag in the
+  goal's tone: `Goal blocked` in the danger's, `Goal paused` and `Goal
+  over budget` in the attention's. The first form's mark was the bare
+  word, and a row whose status read `Paused` and whose goal was paused
+  said `Paused` twice, with nothing to say which was the goal's (the
+  lead's ruling of 2026-12-06). The detail's line says `Goal: ` before
+  the state's own word, and the summary keeps the bare word, since there
+  the line's one word is the goal's. The
   status's own word stands in its cell as it stood, since the Fleet is
   where he reads the status itself; the summary puts the goal's word in
   the status's place, and the Fleet does not. The mark is the last part
@@ -7299,7 +7305,7 @@ too. Today only the summary under an empty Inbox shows it."
   line of the summary stays red and says Error.
 - **Its coming and going moves nothing** (J117). The mark is the row's
   words, inside the row's one control, whose name says it after the
-  status's word (`goal Blocked`); it is no control and no stop of the
+  status's word (`Working, Goal blocked, ...`); it is no control and no stop of the
   keyboard, and a press on it is a press on its row (J123). On its line
   the title gives way to it, and what stood before it stands where it
   stood. Set on the name's baseline the tag reached a pixel under the
@@ -7326,10 +7332,7 @@ too. Today only the summary under an empty Inbox shows it."
   those controls wait their settle time, as for any line that moves them.
 - **What is not there.** No session of the fixture fleet has a goal, so
   the browser case stands the field in on the page's own read of the
-  fleet, in the wire's form, as the summary's case does. A row whose
-  status reads `Paused` and whose goal is paused says `Paused` twice,
-  once as its status and once as the mark; the mark does not say whose
-  word it is, as the summary's does not.
+  fleet, in the wire's form, as the summary's case does.
 - **Held by** `test/core/side/goal.test.ts` (the rule under every status
   and state; that the summary and the row read the one rule; the mark;
   the line for every state, an unknown one and none, and since when by

@@ -92,8 +92,8 @@ export interface FleetRow {
   status: string;
   // The session's goal as served, null where hera knows none: what the summary under an empty Inbox reads (stream/glance.ts).
   goal: SessionGoal | null;
-  // The goal's word and tone where the goal decides how the session reads (side/goal.ts), a mark beside the title on the row, which keeps the
-  // status's own word; null where the status alone does, and for a session with no goal.
+  // The goal's mark, `Goal blocked`, and its tone where the goal decides how the session reads (side/goal.ts), beside the title on the row, which
+  // keeps the status's own word; null where the status alone does, and for a session with no goal.
   goalMark: GoalMark | null;
   // The goal's state for the session's detail and the inspector, whatever it is, and since when; null for a session with no goal.
   goalLine: GoalLine | null;
@@ -201,7 +201,7 @@ export function sessionRow(p: { session: FleetSession; host: FleetHost | null; r
     reason: session.reason.text, roleMark, last: last.text, lastGrey: last.grey, lastAsOf, age: idle === null ? null : ageShortSeconds(idle),
     lastActivityAt: session.last_activity_at, asOf: listing.asOf, grey: listing.grey, positron: session.positron,
     accessibilityLabel: L.fleetRowSpoken(word, title, session.host, session.reason.text, roleMark, idle === null ? null : ageSpokenSeconds(idle),
-      present([last.text, lastAsOf, listing.asOf]), mark === null ? null : L.goalSpoken(mark.word)),
+      present([last.text, lastAsOf, listing.asOf]), mark === null ? null : mark.word),
   };
 }
 

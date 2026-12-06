@@ -11,8 +11,8 @@
 // own next answers.
 //
 // Where the goal decides how the session reads, by the rule the summary reads too (src/core/side/goal.ts), the row
-// keeps its status's own word and bears the goal's word as a mark after its title: Blocked in the danger's colour,
-// Paused and Budget limited in the attention's. The mark is the row's words, inside the row's one control, which
+// keeps its status's own word and bears a mark after its title that says whose word it is: `Goal blocked` in the
+// danger's colour, `Goal paused` and `Goal over budget` in the attention's. The mark is the row's words, inside the row's one control, which
 // says it in its name; a press on it opens the session, as a press anywhere on the row does. Its presence moves
 // nothing: with the mark taken out of the row for a moment, the row, its status's word, its control, its title, its
 // host and its age each stand where they stood with it, and so does every row under it. And the session's detail
@@ -40,8 +40,8 @@ const GOALS: Readonly<Record<string, string>> = { "dev-running": "blocked", [IDL
 const SINCE = "2026-12-04T19:27:00.000Z";
 // What each row is to bear: its status's own word, and its goal's mark with its tone, null for none.
 const ROWS: Readonly<Record<string, { word: string; mark: [string, string] | null }>> = {
-  "dev-running": { word: "Working", mark: ["Blocked", "danger"] }, [IDLE]: { word: "Idle", mark: ["Paused", "attention"] },
-  "dev-workflow": { word: "Working", mark: ["Budget limited", "attention"] }, "dev-auth": { word: "Error", mark: null },
+  "dev-running": { word: "Working", mark: ["Goal blocked", "danger"] }, [IDLE]: { word: "Idle", mark: ["Goal paused", "attention"] },
+  "dev-workflow": { word: "Working", mark: ["Goal over budget", "attention"] }, "dev-auth": { word: "Error", mark: null },
   "dev-hooklag": { word: "Working", mark: null }, "dev-doorbell": { word: "Idle", mark: null },
 };
 // How far a box may stand from where it stood and still be the same box, in CSS pixels.
@@ -111,7 +111,7 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
 
     // The goals stand in from hera's next answer: the marks come, on the rows whose goal decides and on no other.
     standing.in = true;
-    await expect(markOf(page, "dev-running"), "the mark comes with hera's next answer").toHaveText("Blocked", { timeout: NEXT_READ_MS });
+    await expect(markOf(page, "dev-running"), "the mark comes with hera's next answer").toHaveText("Goal blocked", { timeout: NEXT_READ_MS });
     for (const [title, wanted] of Object.entries(ROWS)) {
       const row = sessionRow(page, title), mark = row.getByTestId("session-goal");
       await expect(row.getByTestId("session-word"), title + " keeps its status's own word").toHaveText(wanted.word);
@@ -128,7 +128,7 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
       const control = row.getByTestId("row-open");
       expect(await mark.evaluate((el) => [el.closest('[data-testid="row-open"]') !== null, el.tagName, el.hasAttribute("tabindex"), el.hasAttribute("role"), el.querySelector("button, a") === null]))
         .toEqual([true, "SPAN", false, false, true]);
-      expect((await control.getAttribute("aria-label")) ?? "", title + ": the control's name").toContain(", goal " + word + ", " + title + ",");
+      expect((await control.getAttribute("aria-label")) ?? "", title + ": the control's name").toContain(", " + word + ", " + title + ",");
       expect(await row.locator("button").count(), title + ": the row's controls").toBe(1);
       // On the title's own line, after the title, whole and inside the window.
       const laid = await row.evaluate((el) => {
@@ -209,7 +209,7 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
     }
 
     // hera's answers carry no goal again: the marks go, and each row has its status's word still.
-    await expect(markOf(page, "dev-running")).toHaveText("Blocked", { timeout: NEXT_READ_MS });
+    await expect(markOf(page, "dev-running")).toHaveText("Goal blocked", { timeout: NEXT_READ_MS });
     standing.in = false;
     await expect(page.getByTestId("session-goal"), "the marks go with hera's next answer").toHaveCount(0, { timeout: NEXT_READ_MS });
     for (const [title, wanted] of Object.entries(ROWS)) await expect(sessionRow(page, title).getByTestId("session-word"), title).toHaveText(wanted.word);

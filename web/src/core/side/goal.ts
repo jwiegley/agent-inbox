@@ -15,8 +15,9 @@
 // Inbox, which gives the session's line the goal's colour and word in the
 // status's place (stream/glance.ts); and the Fleet's row, which keeps the
 // status's own word, since the Fleet is where he reads the status itself,
-// and sets the goal's word beside it as a mark (`goalMark`). A session's
-// detail says its goal's state whatever it is (`goalLine`).
+// and sets the goal's state beside it as a mark that says whose it is,
+// `Goal blocked` (`goalMark`). A session's detail says its goal's state
+// whatever it is (`goalLine`).
 //
 // Pure: nothing here reads a clock or the page.
 import * as L from "../lines";
@@ -48,7 +49,7 @@ export function goalTone(state: string): GoalTone | null {
   return WAITS.includes(state) ? "attention" : null;
 }
 
-// The mark of a session's goal on its row of the Fleet: the goal's word and its tone.
+// The mark of a session's goal on its row of the Fleet: its words, which say whose they are (`Goal blocked`; lines.ts, `goalMarkWord`), and its tone.
 export interface GoalMark { state: string; word: string; tone: GoalTone }
 
 // The mark of the row of a session of `status` whose goal is `goal`, where
@@ -57,7 +58,7 @@ export interface GoalMark { state: string; word: string; tone: GoalTone }
 export function goalMark(row: { status: string; goal: SessionGoal | null }): GoalMark | null {
   const state = decidingGoal(row);
   const tone = state === null ? null : goalTone(state);
-  return state === null || tone === null ? null : { state, word: L.goalWord(state), tone };
+  return state === null || tone === null ? null : { state, word: L.goalMarkWord(state), tone };
 }
 
 // The line of a session's goal in its detail: the state's word, for every

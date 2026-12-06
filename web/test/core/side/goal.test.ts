@@ -46,7 +46,9 @@ describe("where a session's goal decides how it reads", () => {
       for (const state of [...STATES, null]) {
         const row = { status, goal: state === null ? null : goal(state), word: L.fleetWord(status) };
         const mark = goalMark(row), what = String(state) + " under " + status;
-        expect(glanceWord(row), what).toBe(mark === null ? row.word : mark.word);
+        // The summary's one word is the goal's bare word; the row's mark says whose it is.
+        expect(glanceWord(row), what).toBe(mark === null ? row.word : L.goalWord(mark.state));
+        if (mark !== null) expect(mark.word, what).toBe(L.goalMarkWord(mark.state));
         if (mark === null) expect(glanceColour(row), what).toBe(glanceColour({ status, goal: null }));
         else expect(glanceColour(row), what).toBe(mark.tone === "danger" ? "red" : "yellow");
       }
@@ -59,10 +61,12 @@ describe("where a session's goal decides how it reads", () => {
 });
 
 describe("the mark of a session's goal on its row", () => {
-  it("isTheGoalsWordInTheDangersToneForBlockedAndTheAttentionsForAGoalThatWaits", () => {
-    expect(goalMark({ status: "working", goal: goal("blocked") })).toEqual({ state: "blocked", word: "Blocked", tone: "danger" });
-    expect(goalMark({ status: "idle", goal: goal("paused") })).toEqual({ state: "paused", word: "Paused", tone: "attention" });
-    expect(goalMark({ status: "working", goal: goal("budget_limited") })).toEqual({ state: "budget_limited", word: "Budget limited", tone: "attention" });
+  it("saysWhoseItIsInTheDangersToneForBlockedAndTheAttentionsForAGoalThatWaits", () => {
+    expect(goalMark({ status: "working", goal: goal("blocked") })).toEqual({ state: "blocked", word: "Goal blocked", tone: "danger" });
+    expect(goalMark({ status: "idle", goal: goal("paused") })).toEqual({ state: "paused", word: "Goal paused", tone: "attention" });
+    expect(goalMark({ status: "working", goal: goal("budget_limited") })).toEqual({ state: "budget_limited", word: "Goal over budget", tone: "attention" });
+    // A session that is itself paused and whose goal is paused: the status's word is the Fleet's, and the mark says that it is the goal's.
+    expect([L.fleetWord("paused"), goalMark({ status: "paused", goal: goal("paused") })?.word]).toEqual(["Paused", "Goal paused"]);
     expect([goalTone("blocked"), goalTone("paused"), goalTone("budget_limited"), goalTone("active"), goalTone("complete"), goalTone("something-new"), goalTone("")])
       .toEqual(["danger", "attention", "attention", null, null, null, null]);
   });

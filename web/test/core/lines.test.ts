@@ -550,10 +550,11 @@ describe("the lines this client composes", () => {
     // A goal's word by its state (C8.26): pi-goal-x's five, and a state this build does not know as hera sent it.
     expect(["active", "paused", "blocked", "budget_limited", "complete", "napping", "Blocked", ""].map(L.goalWord))
       .toEqual(["Active", "Paused", "Blocked", "Budget limited", "Complete", "napping", "Blocked", ""]);
-    expect([L.goalSpoken("Blocked"), L.goalSpoken("Budget limited")]).toEqual(["goal Blocked", "goal Budget limited"]);
+    // The mark of a goal on its row of the Fleet says whose word it is (the lead's ruling of 2026-12-06: a row read `Paused` twice).
+    expect(["blocked", "paused", "budget_limited", "napping"].map(L.goalMarkWord)).toEqual(["Goal blocked", "Goal paused", "Goal over budget", "Goal napping"]);
     expect(L.goalLabel + "Blocked" + L.afterAWord(L.since("14:02"))).toBe("Goal: Blocked since 14:02");
     // A row's control says the goal's mark after its word, and nothing of it where the row has none.
-    expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [], L.goalSpoken("Blocked"))).toBe("Working, goal Blocked, tron, on hera, turn running, 1 minute ago");
+    expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [], L.goalMarkWord("blocked"))).toBe("Working, Goal blocked, tron, on hera, turn running, 1 minute ago");
     expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [])).toBe("Working, tron, on hera, turn running, 1 minute ago");
   });
 

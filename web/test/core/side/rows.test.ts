@@ -70,12 +70,14 @@ describe("a session's goal on its row of the Fleet", () => {
 
   it("theRowKeepsItsStatussWordAndBearsTheGoalsMarkWhereTheGoalDecides", () => {
     const blocked = with_(4, "blocked");
-    expect([blocked.status, blocked.word, blocked.dot, blocked.goalMark]).toEqual(["working", "Working", rowOf(4).dot, { state: "blocked", word: "Blocked", tone: "danger" }]);
-    expect([with_(4, "paused").goalMark, with_(4, "budget_limited").goalMark]).toEqual([{ state: "paused", word: "Paused", tone: "attention" }, { state: "budget_limited", word: "Budget limited", tone: "attention" }]);
+    expect([blocked.status, blocked.word, blocked.dot, blocked.goalMark]).toEqual(["working", "Working", rowOf(4).dot, { state: "blocked", word: "Goal blocked", tone: "danger" }]);
+    expect([with_(4, "paused").goalMark, with_(4, "budget_limited").goalMark]).toEqual([{ state: "paused", word: "Goal paused", tone: "attention" }, { state: "budget_limited", word: "Goal over budget", tone: "attention" }]);
     // A goal that does not decide leaves no mark: active, complete, a state this build does not know, and none at all.
     expect(["active", "complete", "something-new", null].map((state) => with_(4, state).goalMark)).toEqual([null, null, null, null]);
     // A session in error: a blocked goal is marked still, and one that only waits is not.
-    expect([with_(4, "blocked", { status: "error" }).goalMark?.word, with_(4, "paused", { status: "error" }).goalMark, with_(4, "budget_limited", { status: "error" }).goalMark]).toEqual(["Blocked", null, null]);
+    expect([with_(4, "blocked", { status: "error" }).goalMark?.word, with_(4, "paused", { status: "error" }).goalMark, with_(4, "budget_limited", { status: "error" }).goalMark]).toEqual(["Goal blocked", null, null]);
+    // A session that is itself paused and whose goal is paused reads `Paused` once, as its status, and `Goal paused` as its mark.
+    expect([with_(4, "paused", { status: "paused" }).word, with_(4, "paused", { status: "paused" }).goalMark?.word]).toEqual(["Paused", "Goal paused"]);
     // Nothing else of the row is another for its goal.
     const plain = rowOf(4), marked = with_(4, "blocked");
     expect({ ...marked, goal: null, goalMark: null, goalLine: null, accessibilityLabel: "" }).toEqual({ ...plain, accessibilityLabel: "" });
@@ -83,8 +85,8 @@ describe("a session's goal on its row of the Fleet", () => {
 
   it("theRowsControlSaysTheGoalsMarkAfterItsWordAndNothingOfAGoalThatDoesNotDecide", () => {
     expect(rowOf(4).accessibilityLabel).toBe("Working, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
-    expect(with_(4, "blocked").accessibilityLabel).toBe("Working, goal Blocked, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
-    expect(with_(4, "budget_limited").accessibilityLabel).toBe("Working, goal Budget limited, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
+    expect(with_(4, "blocked").accessibilityLabel).toBe("Working, Goal blocked, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
+    expect(with_(4, "budget_limited").accessibilityLabel).toBe("Working, Goal over budget, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
     expect(with_(4, "active").accessibilityLabel).toBe(rowOf(4).accessibilityLabel);
   });
 
