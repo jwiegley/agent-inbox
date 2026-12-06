@@ -5292,7 +5292,8 @@ of `test/core/item/answerFlow.test.ts`,
 
 **An answer that did not go is said plainly, until his next act** (the same
 word of his; the lead's ruling of that day: a press either becomes an answer
-or the page tells him plainly that it did not). At his press the strip says
+or the page tells him plainly that it did not; the lines of this and of the
+four paragraphs after it are entered in the contracts' C11.7, with CC-147). At his press the strip says
 `Answered` and the screen goes on to the next item (J104). What came when
 the answer then did not go was hera's reason alone, or C11.2's uncertain
 line, of no item, in the neutral tone, for 2 s under an item it was not of:
