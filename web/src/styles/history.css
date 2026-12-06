@@ -183,6 +183,15 @@
   box-shadow: inset var(--s-2) 0 0 var(--attention);
 }
 
+/* On her line the quiet words, the time and the question, take the text's
+   own colour: the muted one on the tint falls under the floor of a text in
+   the dark scheme (4.3 to 1 where 4.5 is asked; the browser run of
+   2026-12-06). The tint stays the look's own 18%. */
+.decision[data-auto="true"] > .decision-time,
+.decision[data-auto="true"] > .decision-ask {
+  color: var(--text);
+}
+
 /* The log's head: how many of the answers read hera approved by herself. A
    quiet line while there is none, and the attention's colour once there is. */
 .decision-count {

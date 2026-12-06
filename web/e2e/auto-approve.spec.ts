@@ -808,8 +808,10 @@ test("theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime", 
 // when the log is back; and over a search whose one result is an answer of his own it says that there is none, of one answer, quietly. Her line
 // has its mark first after the time, solid, and a tint with a bar at its start; it is one line still, inside the window; and no other line is
 // set in or moved by it: every line begins at the same place, and every time and every unmarked title at its own. In the light scheme and in
-// the dark, the mark's word against its fill and her line's title and answer against the line's tint meet the floor of a text, and the mark's fill
-// stands off the tint as a boundary does. And the tint is the line's own: a pointer over it changes nothing.
+// the dark, the mark's word against its fill and every word of her line against the line's tint meet the floor of a text, and the mark's fill
+// stands off the tint as a boundary does. And the tint is the line's own: a pointer over it changes nothing. The line's two quiet words, its
+// time and its question, were the muted colour on the tint, which in the dark scheme is 4.3 to 1 where a text needs 4.5 (the browser run of
+// 2026-12-06): on her line they are the text's own colour, and on his lines the muted one as before.
 const TEXT_FLOOR = 4.5, BOUNDARY_FLOOR = 3;
 
 // In the page: the computed colour of `text`, and the background it is drawn on, the nearest up from it that is not clear; both opaque.
@@ -921,12 +923,19 @@ test("theLogsHeadCountsHerasApprovalsAndHerLineIsPlainInTheLightSchemeAndInTheDa
       expect(await ratioOf(page, mark.colour, mark.background), colorScheme + ": the mark's word, " + mark.colour + " on " + mark.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
       const tint = await hers.evaluate((line) => getComputedStyle(line).backgroundColor);
       expect(tint, colorScheme + ": her line has a tint of its own").not.toBe((await lines.filter({ hasNot: aMark }).first().evaluate(coloursOf)).background);
-      for (const part of [".decision-title", ".decision-answer"]) {
+      for (const part of [".decision-time", ".decision-title", ".decision-ask", ".decision-answer"]) {
         const read = await hers.locator(part).evaluate(coloursOf);
         expect(read.background, colorScheme + ": " + part + " is drawn on the line's tint").toBe(tint);
         expect(await ratioOf(page, read.colour, read.background), colorScheme + ": " + part + ", " + read.colour + " on " + read.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
       }
       expect(await ratioOf(page, mark.background, tint), colorScheme + ": the mark's fill " + mark.background + " off the tint " + tint).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
+      // The quiet words: the text's own colour on her line, and the muted one on his, each over the floor on its own ground.
+      const [text, muted] = [await page.evaluate(tokenColour, "--text"), await page.evaluate(tokenColour, "--text-muted")];
+      for (const part of [".decision-time", ".decision-ask"]) {
+        const quiet = await lines.filter({ hasNot: aMark }).first().locator(part).evaluate(coloursOf);
+        expect([(await hers.locator(part).evaluate(coloursOf)).colour, quiet.colour], colorScheme + ": " + part + " on her line and on his").toEqual([text, muted]);
+        expect(await ratioOf(page, quiet.colour, quiet.background), colorScheme + ": " + part + " of his line, " + quiet.colour + " on " + quiet.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      }
       const count = await head.evaluate(coloursOf);
       expect(await ratioOf(page, count.colour, count.background), colorScheme + ": the head, " + count.colour + " on " + count.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
       // The tint is the line's own: a pointer over it, and one over a line of his, change neither.

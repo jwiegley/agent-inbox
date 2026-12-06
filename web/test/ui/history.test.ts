@@ -355,7 +355,11 @@ describe("the decision log (J172)", () => {
     const declared = (selector: string, property: string): string | undefined => sheet.filter((rule) => rule.selector === selector && rule.media === null).map((rule) => rule.decls[property]).filter((value) => value !== undefined).at(-1);
     expect([declared(".decision-time", "order"), declared(".decision > .tag", "order")]).toEqual(["-2", "-1"]);
     expect([declared(".decision > .tag", "color"), declared(".decision > .tag", "background-color")]).toEqual(["var(--surface)", "var(--attention)"]);
-    expect(sheet.map((rule) => rule.selector).filter((selector) => selector.includes("data-auto"))).toEqual(['.decision[data-auto="true"]', '.decision-count[data-auto="true"]']);
+    expect(sheet.map((rule) => rule.selector).filter((selector) => selector.includes("data-auto"))).toEqual(['.decision[data-auto="true"]', '.decision[data-auto="true"] > .decision-time',
+      '.decision[data-auto="true"] > .decision-ask', '.decision-count[data-auto="true"]']);
+    // On her line the time and the question are the text's own colour: the muted one on the tint is under the floor of a text in the dark scheme
+    // (the browser run of 2026-12-06, 4.3 to 1). On every other line they are the muted one, as they were.
+    for (const part of [".decision-time", ".decision-ask"]) expect([declared(part, "color"), declared('.decision[data-auto="true"] > ' + part, "color")], part).toEqual(["var(--text-muted)", "var(--text)"]);
     const colours = sheet.flatMap((rule) => Object.entries(rule.decls).filter(([property]) => /color|shadow|background/.test(property)).map(([, value]) => value));
     expect(colours.length).toBeGreaterThan(4);
     expect(colours.filter((value) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(/i.test(value)), "the colours written out").toEqual([]);
