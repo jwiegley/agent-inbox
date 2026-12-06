@@ -5381,6 +5381,38 @@ draft that is risky) and
 `aConfirmThatHerasDoorRefusesForItsRateWaitsHerSecondAndGoesOnceMore` of
 `e2e/goal-draft.spec.ts`.
 
+**A press on a control that waits its settle time is told so**
+(`src/core/app/waitingPress.ts`; the lead's ruling of 2026-12-05, on the
+same word of John's). A control whose press would start a write takes none
+for a settle time after it comes, or after what it would answer changes
+(J139): a row's own buttons as the row comes to its place, an item's
+options as its screen opens or as a Positron item's text comes back at his
+return. It is disabled meanwhile and drawn as ready, since nothing dims
+(`data-settling` of `src/ui/look/Button.tsx`), so a press on it gave no
+click: nothing sent, nothing changed, nothing said (measured: a pointer
+down on a disabled option 10 to 20 ms after its screen opened, and 28 ms
+after the options came back at his return to the window). The page's notice
+line now reads `Not taken. Press again.` for its 2 s, anew at each such
+press, where the list's rest rule says `The list moved. Press again.`; the
+control is drawn as it was. Since no click tells of such a press, the root
+hears the pointers themselves, on the document, before any control: a
+press is a primary pointer's main button that came down on a waiting
+control and went up on the same one, still waiting and still in the page,
+within `PRESS_SLOP_PX`, 10 px, of where it came down. So a finger that
+comes down on it and begins a scroll says nothing (the engine cancels that
+pointer), nor does a pointer dragged off; nor the mouse events an engine
+makes up after a finger's tap on another control, which are no pointer's;
+nor a control whose wait ended between the two, whose click is the engine's
+to give. Every control the look marks so is covered by the one rule: the
+chips of a chat, a sheet's Send, the strip's Open in its rest. Held by
+`test/core/app/waitingPress.test.ts`, and in a browser, under the test's
+own clock, by
+`aPressOnAnOptionInsideItsSettleTimeIsToldNotTakenAndAScrollsPointerIsNot`
+of `e2e/goal-draft.spec.ts`: a cancelled pointer and a drag say nothing; a
+mouse's press, and on the phone a finger's tap, is told, sends nothing and
+leaves Confirm as it was drawn; the tap that opened the screen said
+nothing; and the same control takes his press once its time is over.
+
 **The outbox** (`src/core/store/outbox.ts`; 7.5). A routine answer of a
 personal item, given out of hera's reach, waits on the device with the
 digest of the version shown. Nothing risky or protected, no Reply, no held

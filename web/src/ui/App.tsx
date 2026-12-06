@@ -65,8 +65,10 @@ import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
 import { TypingWatch } from "../core/app/typing";
+import { WaitingPress } from "../core/app/waitingPress";
 import type { KeyAction } from "../core/app/keyMap";
 import { layoutOf, THREE_QUERY, TWO_QUERY } from "../core/app/layout";
+import { notTaken } from "../core/lines";
 import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
 import type { NavPane } from "../core/app/navPane";
 import type { Layout } from "../core/app/layout";
@@ -108,6 +110,7 @@ import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, Sai
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
 import { watchHand } from "./look/hand";
+import { pressesAControl, waitingControl } from "./look/waitingControl";
 import { sheetsOpen } from "./look/useModal";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
@@ -534,6 +537,28 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     document.addEventListener("click", clicked, true);
     return () => document.removeEventListener("click", clicked, true);
   }, [session, now]);
+  // A press on a control that waits its settle time gives no click, and is
+  // never silent (core/app/waitingPress.ts): the page's notice line says
+  // that it was not taken, for its 2 s, anew at each such press, as the
+  // list's rest rule says its own; nothing else changes.
+  useEffect(() => {
+    const press = new WaitingPress();
+    const down = (event: PointerEvent): void => press.down(event.pointerId, waitingControl(event.target), event.clientX, event.clientY, pressesAControl(event));
+    const cancelled = (event: PointerEvent): void => press.cancelled(event.pointerId);
+    const up = (event: PointerEvent): void => {
+      if (!press.up(event.pointerId, waitingControl(event.target), event.clientX, event.clientY) || session === null) return;
+      session.line.set(null);
+      session.line.set(notTaken);
+    };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointercancel", cancelled, true);
+    document.addEventListener("pointerup", up, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointercancel", cancelled, true);
+      document.removeEventListener("pointerup", up, true);
+    };
+  }, [session]);
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
       if (typedIntoNothing(typing, event, document.activeElement)) {

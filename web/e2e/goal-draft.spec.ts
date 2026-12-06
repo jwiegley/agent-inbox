@@ -38,7 +38,9 @@ import { expect, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { openHistory, toTheStream } from "./support/appPage";
 import { endGoalDraft, goalDraft, paneKeys, paneText, times } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { FRAMES_MS, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, stopClock, takeCutLines, watch } from "./support/page";
+import {
+  FRAMES_MS, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START, SETTLE_MS, stopClock, takeCutLines, watch,
+} from "./support/page";
 
 const GOAL = "dev-goal";
 // The dialog's header, which is the item's question.
@@ -74,6 +76,8 @@ const CLOCK_OFF = "Request refused: this device's clock is off by more than a mi
 const NOT_SENT = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 " + CLOCK_OFF;
 // What the strip says while a Confirm that hera's door refused for its rate waits the second she named, with its Undo (`answerWaitingToSend`).
 const WAITING_TO_SEND = "Waiting to send \u00B7 " + SAID[0] + " \u00B7 " + GOAL;
+// The page's line for a press on a control that waits its settle time (src/core/lines.ts, `notTaken`).
+const NOT_TAKEN = "Not taken. Press again.";
 // The list's line for a press that a pointer at rest made on a row another hand brought there (src/core/lines.ts, `listMoved`).
 const LIST_MOVED = "The list moved. Press again.";
 // How long a live page takes to let go of such an answer that hera never took: the minute in which she could still take the request, the margin
@@ -462,6 +466,83 @@ test("aConfirmThatHerasDoorRefusesForItsRateWaitsHerSecondAndGoesOnceMore", asyn
     guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 429/.test(written)));
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
+// The third way a press of his ended with no answer and no word (the browser runs of 2026-12-05): on a control inside its settle time, which is
+// disabled and drawn as ready, so that the press gives no click. The draft's screen is opened under the test's own clock, which stands inside the
+// options' settle time for as long as the test likes. A pointer that comes down on Confirm and is cancelled, as a finger's is that begins a scroll,
+// says nothing; nor does a mouse dragged off across more than a tremor. A press does: the page's notice line reads `Not taken. Press again.`,
+// nothing is sent, and Confirm is drawn as it was. On a phone the press is a finger's tap, and the tap that opened the screen, with the mouse
+// events an engine makes up after it, said nothing. Its settle time over, the same control takes his press.
+test("aPressOnAnOptionInsideItsSettleTimeIsToldNotTakenAndAScrollsPointerIsNot", async ({ fresh }, info) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  await fresh.clock.install();
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const sent = (): number => seen.paths("POST").filter((path) => path.endsWith("/answer")).length;
+  const notice = page.getByTestId("stream-line"), confirm = option(page, "1");
+  // How Confirm is drawn: whether it takes a press, and the mark of a control that waits and is drawn as ready.
+  const drawn = (): Promise<unknown[]> => confirm.evaluate((button) => [(button as HTMLButtonElement).disabled, button.getAttribute("data-settling"), button.className]);
+  let stopped = false;
+  try {
+    goalDraft();
+    const row = await draftRow(page);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    const opener = await row.getByTestId("row-open").boundingBox();
+    if (opener === null) throw new Error("the row's own control is not drawn");
+    await page.mouse.move(opener.x + ROW_START.x, opener.y + ROW_START.y);
+    await stopClock(page);
+    stopped = true;
+    if (phone) await page.touchscreen.tap(opener.x + ROW_START.x, opener.y + ROW_START.y);
+    else await pressAtRest(page);
+    await letPass(page, FRAMES_MS);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await expect(confirm).toBeVisible();
+    const waiting = await drawn();
+    expect(waiting.slice(0, 2), "Confirm waits its settle time, drawn as ready").toEqual([true, "true"]);
+    await expect(notice, "the press that opened the screen said nothing").toHaveText("");
+    const box = await confirm.boundingBox();
+    if (box === null) throw new Error("Confirm is not drawn");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+
+    // A finger that comes down on it and begins a scroll: the engine cancels the pointer. Nothing is said.
+    await confirm.evaluate((button, [px, py]) => {
+      const at = { bubbles: true, cancelable: true, composed: true, pointerId: 41, pointerType: "touch", isPrimary: true, button: 0, clientX: px, clientY: py };
+      button.dispatchEvent(new PointerEvent("pointerdown", at));
+      button.dispatchEvent(new PointerEvent("pointercancel", at));
+    }, [x, y]);
+    await letPass(page, 20);
+    await expect(notice).toHaveText("");
+    // A mouse that comes down on it and is dragged off across more than a tremor. Nothing is said.
+    if (!phone) {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 4, y + 40, { steps: 2 });
+      await page.mouse.up();
+      await letPass(page, 20);
+      await expect(notice).toHaveText("");
+      await page.mouse.move(x, y);
+    }
+
+    // His press: told, and nothing sent; the control as it was.
+    if (phone) await page.touchscreen.tap(x, y);
+    else await pressAtRest(page);
+    await letPass(page, 20);
+    await expect(notice).toHaveText(NOT_TAKEN);
+    expect([sent(), await drawn()], "nothing is sent, and Confirm is drawn as it was").toEqual([0, waiting]);
+
+    // Its settle time over, the clock the machine's again: the same control takes his press, and hera takes the answer.
+    await letPass(page, SETTLE_MS);
+    await expect(confirm).toBeEnabled();
+    await page.clock.resume();
+    stopped = false;
+    await answeredBy(page, 1, CREATED, PANE_CREATED);
+    expect(sent()).toBe(1);
+  } finally {
+    if (stopped) await page.clock.resume();
     await ended(page);
   }
 });

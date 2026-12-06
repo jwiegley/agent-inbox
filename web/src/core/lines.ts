@@ -1436,6 +1436,11 @@ export const couldNotCopy = "Could not copy.";
 // double click (core/stream/stillness.ts, `refused`). The row takes the next press on it.
 export const listMoved = "The list moved. Press again.";
 
+// Own (the lead's ruling of 2026-12-05, on John's word of that day: a press either becomes an answer or the page tells him plainly that it did not).
+// What the page's notice line reads for about 2 seconds after a press on a control that waits its settle time, drawn as ready and taking no press:
+// a row's own button as its row comes, an item's option as its screen opens or its text comes back (core/app/waitingPress.ts).
+export const notTaken = "Not taken. Press again.";
+
 // What became of the item of a row that stands as it was (stream/stable.ts; John's word of 2026-12-03: what he sees
 // does not change under him): hera took it, answered elsewhere, superseded or withdrawn; or it asks otherwise now,
 // and its new row is at the list's end. Each is short enough for the place a row's age stands in. A row whose item
