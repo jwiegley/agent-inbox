@@ -196,6 +196,12 @@ class Turn:
         return tuple((call_id, call["name"], call.get("arguments")) for call_id, call in self._calls.items()
                      if call_id not in answered and isinstance(call.get("name"), str))
 
+    def orphaned(self) -> bool:
+        """Whether the entries end in a turn's end over results none of whose calls they hold: a tail that
+        begins after the message which made the calls. One of those results may be of a call that pi-warden
+        held, which `held` cannot say without its call (`readers.pinative.Reading.short`)."""
+        return self._said is not None and not self._calls and bool(self._results)
+
     def called_at(self) -> float | None:
         """The time of the assistant's message whose calls `waiting` gives, where its entry says one."""
         return self._called_at

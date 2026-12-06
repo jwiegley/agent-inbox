@@ -653,12 +653,14 @@ def test_a_pending_call_that_is_the_newest_line_is_read_whatever_the_length_of_t
         assert reading.state == "pending" and reading.asked.call_id == "call_9"
     # While the long line is itself the newest, the tail shows no whole line: unknown, which opens and closes nothing
     path = write(tmp_path, raw=b"".join(line + b"\n" for line in (*lines(header(), assistant(ask())), big)))
-    assert read_file(path, path.stat()) == Reading("unknown", None, "no-message")
+    assert read_file(path, path.stat(), far=False) == Reading("unknown", None, "no-message")
+    assert read_file(path, path.stat()).asked.call_id == "call_1"    # and so the record is read from further back (CC-157)
     # And its result after such a line ends the call
     raw = b"".join(line + b"\n" for line in (*lines(header(), assistant(ask("call_9"))), big,
                                              *lines(result("call_9"))))
     path = write(tmp_path, raw=raw)
-    assert read_file(path, path.stat()) == Reading("unknown", None, "no-message")
+    assert read_file(path, path.stat(), far=False) == Reading("unknown", None, "no-message")
+    assert read_file(path, path.stat()) == pinative.NONE             # from further back: answered (CC-157)
 
 
 # The gateway's own answer.
