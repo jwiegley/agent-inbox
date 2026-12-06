@@ -98,6 +98,8 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
+from agent_inbox.readers.goaldialogs import QuestAsked, TasksAsked
+from agent_inbox.shape.goalask import shape_quest, shape_tasks
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
@@ -159,15 +161,18 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     call that pi-warden held in a Pi session, and that waits on the user's reply, by its own
     (`shape.wardenhold`), and one that its dialog asks about, which the reader saw whole, by that one's
     (`shape.wardendialog`); a Codex session's `request_user_input` call by its own (`shape.codexask`, C8.27), and
-    a call that Codex asks an approval for, whose dialog the reader saw whole, by that module's other (C8.28); a
-    call of several questions at the step that `progress` says (C8.18)."""
+    a call that Codex asks an approval for, whose dialog the reader saw whole, by that module's other (C8.28); the
+    tab that pi-goal-x's questionnaire shows and its task list's confirmation, each by its own (`shape.goalask`;
+    C8.29); a call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
         shape_codex_ask if isinstance(asked, CodexAsked) else \
         shape_codex_approval if isinstance(asked, CodexApproval) else \
         shape_limit_menu if isinstance(asked, claudenative.LimitAsked) else \
         shape_warden_hold if isinstance(asked, WardenHeld) else \
         shape_warden_dialog if isinstance(asked, WardenAsked) else \
-        shape_goal_draft if isinstance(asked, GoalAsked) else shape_pi_ask
+        shape_goal_draft if isinstance(asked, GoalAsked) else \
+        shape_quest if isinstance(asked, QuestAsked) else \
+        shape_tasks if isinstance(asked, TasksAsked) else shape_pi_ask
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
 
 
