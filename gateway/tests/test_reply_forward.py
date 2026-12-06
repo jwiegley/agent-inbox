@@ -356,3 +356,78 @@ def test_a_remote_record_is_read_from_its_place_by_its_hosts_one_command():
     assert run(forward.read(ctx, far, None)) is None and len(sent) == calls
     ctx.pinative = None
     assert run(forward.read(ctx, far, None)) is None
+
+
+# The session's words in the store: bounded, and gone when the send settles (the coordinator's ruling of 2026-12-06).
+
+def test_no_more_of_the_sessions_words_is_carried_than_the_newest_64_kib(tmp_path):
+    assert conductor.SAID_KEPT_MOST == 64 * 1024
+    long = "caf\u00e9 \u2192 " * 20_000                               # 180,000 bytes of UTF-8, none of it ASCII alone
+    reply = conductor.Reply.of(None)
+    reply.feed([json.dumps(asked()), json.dumps(said(long, "toolUse"))], "pi", "Status?")
+    assert reply.found() == (long, False)                            # within a poll the words are whole
+    kept = reply.kept()["said"]
+    assert len(kept.encode()) <= conductor.SAID_KEPT_MOST < len(kept.encode()) + 4 and long.endswith(kept)
+    assert conductor.Reply.of(reply.kept()).found() == (kept, False)
+    short = conductor.Reply.of(None)
+    short.feed([json.dumps(asked()), json.dumps(said("All quiet."))], "pi", "Status?")
+    assert short.kept()["said"] == "All quiet."
+    arrows = conductor.Reply.of(None)                                # 30,000 characters, and 90,000 bytes
+    arrows.feed([json.dumps(asked()), json.dumps(said("\u2192" * 30_000, "toolUse"))], "pi", "Status?")
+    assert len(arrows.kept()["said"].encode()) == 65_535 and set(arrows.kept()["said"]) == {"\u2192"}
+    exact = conductor.Reply.of(None)
+    exact.feed([json.dumps(asked()), json.dumps(said("x" * conductor.SAID_KEPT_MOST, "toolUse"))], "pi", "Status?")
+    assert exact.kept()["said"] == "x" * conductor.SAID_KEPT_MOST    # as long as the bound: whole
+    # And so in the store, between two polls
+    ctx, session, record = pi_ctx(tmp_path)
+    sending(ctx, record, asked())
+    assert run(send(ctx, session, "Status?", chat_id=CHAT, op="message"))["state"] == "sent"
+    record(asked(), said(long, "toolUse"))
+    assert run(match_replies(ctx, NOW + 5)) == 0
+    assert len(state_of(ctx)["reply"]["said"].encode()) <= conductor.SAID_KEPT_MOST
+    assert len(rows(ctx)[0]["baseline"].encode()) < 2 * conductor.SAID_KEPT_MOST
+
+
+def test_the_words_leave_the_baseline_when_the_send_settles_whatever_its_end(tmp_path):
+    # Replied: the words are the chat's message now, and the row keeps none
+    ctx, session, record = pi_ctx(tmp_path)
+    sending(ctx, record, asked())
+    assert run(send(ctx, session, "Status?", chat_id=CHAT, op="message"))["state"] == "sent"
+    record(asked(), said("I will look.", "toolUse"))
+    assert run(match_replies(ctx, NOW + 5)) == 0 and state_of(ctx)["reply"]["said"] == "I will look."
+    record(asked(), said("I will look.", "toolUse"), ran(10), said("All quiet."))
+    assert run(match_replies(ctx, NOW + 10)) == 1 and rows(ctx)[0]["state"] == "replied"
+    assert "said" not in state_of(ctx).get("reply", {}) and "I will look." not in rows(ctx)[0]["baseline"]
+    assert "All quiet." not in rows(ctx)[0]["baseline"]
+    # Held for want of a reply in its hour: none either, nor at the late polls after it
+    ctx, session, record = pi_ctx(tmp_path / "held")
+    sending(ctx, record, asked())
+    assert run(send(ctx, session, "Status?", chat_id=CHAT, op="message"))["state"] == "sent"
+    record(asked(), said("I will look.", "toolUse"))
+    assert run(match_replies(ctx, NOW + 5)) == 0 and "I will look." in rows(ctx)[0]["baseline"]
+    assert run(match_replies(ctx, NOW + conductor.NO_REPLY_S + 60)) == 0 and rows(ctx)[0]["state"] == "held"
+    assert "said" not in state_of(ctx)["reply"] and "I will look." not in rows(ctx)[0]["baseline"]
+    record(asked(), said("I will look.", "toolUse"), ran(10), said("Still looking.", "toolUse"))
+    conductor._LATE_POLLED.clear()
+    assert run(match_replies(ctx, NOW + conductor.NO_REPLY_S + 600)) == 0     # a late poll: at work still
+    assert rows(ctx)[0]["state"] == "held" and "Still looking." not in rows(ctx)[0]["baseline"]
+    assert state_of(ctx)["reply"]["asked"] is True                   # what it knows of the turn is kept; its words are not
+    record(asked(), said("I will look.", "toolUse"), ran(10), said("Still looking.", "toolUse"), ran(10), said("All quiet."))
+    conductor._LATE_POLLED.clear()
+    assert run(match_replies(ctx, NOW + conductor.NO_REPLY_S + 1200)) == 1    # the late reply, its words and its end read together
+    assert [m["text"] for m in messages(ctx, CHAT) if m["from"] == "agent"] == ["All quiet."]
+    assert "All quiet." not in rows(ctx)[0]["baseline"]
+
+
+def test_a_line_that_is_none_of_the_conversations_changes_nothing_of_a_claude_reply():
+    noise = [{"type": "api-request-blob", "sessionId": CLAUDE_ID, "request": {"messages": [{"role": "user", "content": "Status?"}]}},
+             {"type": "api-request", "message": {"role": "assistant", "content": [{"type": "text", "text": "A copy."}]}},
+             {"type": "queue-operation", "operation": "enqueue", "content": "Status?"}, {"type": "custom-title", "customTitle": "t"},
+             {"type": "last-prompt", "lastPrompt": "Status?"}, {"type": "system", "subtype": "informational", "content": "Status?"},
+             {"type": "assistant", "isSidechain": True, "message": {"role": "assistant", "id": "s1", "stop_reason": "end_turn",
+                                                                    "content": [{"type": "text", "text": "A helper's."}]}}]
+    plain = [json.dumps(one).encode() for one in CLAUDE_TURN]
+    mixed = [line for one in CLAUDE_TURN for line in (json.dumps(one).encode(), *(json.dumps(n).encode() for n in noise))]
+    for upto in range(len(CLAUDE_TURN) + 1):
+        assert reply_of(mixed[:upto * (1 + len(noise))], "claude", "Status?", None) == reply_of(plain[:upto], "claude", "Status?", None)
+    assert reply_of([json.dumps(n).encode() for n in noise], "claude", "Status?", None) is None   # and none of them is his prompt

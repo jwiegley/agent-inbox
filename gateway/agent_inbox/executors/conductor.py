@@ -663,6 +663,21 @@ _AFTER = "after"  # the key of an own way's baseline state that holds the record
 # And of the place where the record ended at the send, `{"file", "at"}`, which each poll moves on to where it has
 # read (CC-158; `readers.forward`); and of what the polls have made of the reply so far (`Reply.kept`).
 _FROM, _REPLY = "from", "reply"
+# The most of the session's words that a baseline carries between two polls, in bytes of UTF-8, the newest kept:
+# the reply's own stored form, a chat's message, has no bound, so this is the coordinator's (2026-12-06). They are
+# carried only while the row is `sent`, and leave the baseline when it settles, whatever its end (`_wordless`):
+# a session's words, a Positron session's among them, lie in the store no longer than its reply would.
+SAID_KEPT_MOST = 64 * 1024
+
+
+def _wordless(baseline: dict) -> dict:
+    """`baseline` without the words that its polls carried of the reply (`Reply.kept`): what a row keeps once it
+    has settled, and at each poll after that. What the polls know of the turn besides is kept."""
+    state = baseline.get("state") if isinstance(baseline, dict) else None
+    reply = state.get(_REPLY) if isinstance(state, dict) else None
+    if not isinstance(reply, dict):
+        return baseline
+    return {**baseline, "state": {**state, _REPLY: {key: value for key, value in reply.items() if key != "said"}}}
 # How a Claude message says that it ended (`stop_reason`): the turn's last, and one that a tool's result follows.
 _CLAUDE_ENDED = ("end_turn", "stop_sequence", "max_tokens", "refusal")
 _CLAUDE_GOES_ON = ("tool_use", "pause_turn")
@@ -735,12 +750,18 @@ class Reply:
         if isinstance(kept, dict) and type(kept.get("asked")) is bool and type(kept.get("done")) is bool \
                 and isinstance(kept.get("said"), (str, type(None))) and isinstance(kept.get("last"), (str, type(None))) \
                 and (kept.get("over") is None or type(kept.get("over")) is bool):
-            reply.asked, reply.said, reply.over = kept["asked"], kept["said"], kept["over"]
-            reply.last, reply.done = kept["last"], kept["done"]
+            reply.asked, reply.said, reply.over = kept["asked"], kept.get("said"), kept.get("over")
+            reply.last, reply.done = kept.get("last"), kept["done"]  # its words may have left it (`_wordless`)
         return reply
 
     def kept(self) -> dict:
-        return {"asked": self.asked, "said": self.said, "over": self.over, "last": self.last, "done": self.done}
+        """What a baseline carries of it: of its words no more than the newest SAID_KEPT_MOST bytes."""
+        said = self.said
+        if said is not None and len(said) * 4 > SAID_KEPT_MOST:  # a character is four bytes at the most
+            raw = said.encode("utf-8", "surrogatepass")
+            if len(raw) > SAID_KEPT_MOST:
+                said = raw[-SAID_KEPT_MOST:].decode("utf-8", "ignore")  # a character that the cut halved is left out
+        return {"asked": self.asked, "said": said, "over": self.over, "last": self.last, "done": self.done}
 
     def found(self) -> tuple[str | None, bool | None] | None:
         """`reply_of`'s answer of the lines fed so far."""
@@ -971,6 +992,7 @@ async def watch_typed(ctx: Context, now: float) -> int:
                     log_event("conductor.own_confirmed", send=row["send_id"], watched=True)
                     seen += 1
                 elif now >= watch["until"]:
+                    # (a watched row is not polled for its reply, `_unseen`: its baseline carries no words)
                     ctx.db.execute("UPDATE conductor_sends SET state = 'uncertain' WHERE send_id = ? "
                                    "AND state = 'sent'", (row["send_id"],))
                     log_event("conductor.own_unseen", send=row["send_id"])
@@ -2066,7 +2088,7 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
         kept = {**_learned(baseline, result), "state": result["state"]}
         with txn(ctx.db):
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'held'",
-                           (json.dumps(kept, ensure_ascii=False), row["send_id"]))
+                           (json.dumps(_wordless(kept), ensure_ascii=False), row["send_id"]))
         return 0
     if outcome == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]:
         log_event("conductor.poll_failed", send=row["send_id"])
@@ -2218,7 +2240,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
         if row["op"] == "answer" and item_kind == "stq":  # S2's line settles a steward answer left uncertain
             settle_unapplied(ctx, row["item_id"], row["send_id"], text, now)
         db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ?, baseline = ? WHERE send_id = ?",
-                   ((reply or held or {}).get("message_id"), json.dumps(baseline, ensure_ascii=False),
+                   ((reply or held or {}).get("message_id"), json.dumps(_wordless(baseline), ensure_ascii=False),
                     row["send_id"]))
         if chat is not None and chat["chat"] is not None:
             turn = _turn_of(db, row["chat_id"])
@@ -2287,8 +2309,14 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
             return
+        if baseline is None:  # the one that the row has: without the words that its polls carried, as any is
+            try:
+                baseline = json.loads(row["baseline"] or "null")
+            except ValueError:
+                baseline = None
         ctx.db.execute("UPDATE conductor_sends SET state = 'held', baseline = COALESCE(?, baseline) WHERE send_id = ?",
-                       (None if baseline is None else json.dumps(baseline, ensure_ascii=False), row["send_id"]))
+                       (None if not isinstance(baseline, dict) else json.dumps(_wordless(baseline), ensure_ascii=False),
+                        row["send_id"]))
         chat = get_item(ctx.db, row["chat_id"])
         _johns_delivery(ctx, row, "held_no_reply", _NO_REPLY_LINE, now, True if chat is None else chat["positron"])
         _turn_follows(ctx, row["chat_id"], now)
