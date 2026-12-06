@@ -1571,8 +1571,10 @@ def test_a_line_typed_into_a_turn_in_progress_is_sending_until_the_record_shows_
     item = get_item(ctx.db, STQ)
     assert (got, item["state"], item["stream"], item["answer"]["receipt"]) == (sending, "sending", None, sending)
     (row,) = send_rows_of(ctx)
-    assert (row["state"], conductor.watched(row["baseline"])) == (
-        "sent", {"typed": 0, "until": SENT_AT + conductor.WATCH_S, "seen": None})
+    watch = conductor.watched(row["baseline"])
+    place = watch.pop("from")                                        # where the record ended at the send (CC-158)
+    assert (row["state"], watch) == ("sent", {"typed": 0, "until": SENT_AT + conductor.WATCH_S, "seen": None})
+    assert sorted(place) == ["at", "file"] and place["at"] > 0
     assert [(r["state"], r["code"]) for r in records(ctx, "steward-answer")] == [("sending", "unseen")]
     engine, heard = engine_for(ctx)
     for later in (5, 15, 120):  # no doubt is shown while its record is read
