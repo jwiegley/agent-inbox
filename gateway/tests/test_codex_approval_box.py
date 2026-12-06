@@ -1,0 +1,187 @@
+"""Codex's approval dialogs, of a command and of a patch, read from a screen's lines (the contracts' C8.28), held
+line for line to the real captures of Codex CLI 0.172.0 (`fixtures/codex_approval.json`): what is whole is read,
+everything else is named by why it is not, and a dialog is a call's only where its body is that call's own."""
+import pytest
+
+from agent_inbox.executors import codexbox
+from agent_inbox.executors.codexbox import (APPROVAL_FOOT, NO, YES, Approval, asked_by, command_of, destinations_of,
+                                            files_of, read, read_approval)
+from agent_inbox.readers.codexnative import judge
+from tests.codexrecords import FIX, approval_lines, approval_record
+
+MULTI = ("printf '%s\\n' made-up-one made-up-two made-up-three made-up-four made-up-five made-up-six made-up-seven "
+         "made-up-eight made-up-nine made-up-ten made-up-eleven > made-up-list.txt\nfor n in 1 2 3; do\n"
+         "  echo \"made-up line $n\" >> made-up-list.txt\ndone\nwc -l made-up-list.txt")
+PATCH = "apply_patch <<'PATCH'\n*** Begin Patch\n{files}*** End Patch\nPATCH\n"
+
+
+def waiting(name):
+    """The calls with no output of the captured record `name`."""
+    reading = judge(approval_record(name), whole=True)
+    assert reading.state == "none" and reading.waiting
+    return reading.waiting
+
+
+def squeezed(text):
+    return "".join(text.split())
+
+
+def test_the_captured_dialog_of_a_command_is_read_whole_with_what_it_says():
+    box = read_approval(approval_lines("approval/open"))
+    assert isinstance(box, Approval) and (box.kind, box.pointer) == ("command", 1)
+    assert box.rows == (YES, "Yes, and don't ask again for commands that start with `touch made-up-file.txt` (p)", NO)
+    assert command_of(box) == ("local", "Make the made-up file?", "touch made-up-file.txt")
+    assert asked_by(box, waiting("approval/open")) == "call_fixture_a1"
+
+
+def test_the_real_pointer_goes_round_both_ways():
+    order = ["open", "after_down", "after_down_2", "after_down_3", "after_up_from_1", "after_up", "after_up_2"]
+    assert [read_approval(approval_lines("approval/" + name)).pointer for name in order] == [1, 2, 3, 1, 3, 2, 1]
+    two = ["wide", "on_no", "round_to_yes"]
+    assert [read_approval(approval_lines("approval_multi/" + name)).pointer for name in two] == [1, 2, 1]
+
+
+@pytest.mark.parametrize("name", ["approval_multi/wide", "approval_multi/narrow_60", "approval_multi/wide_again"])
+def test_a_command_of_several_lines_that_the_pane_wrapped_is_its_calls_own_and_has_two_rows(name):
+    box = read_approval(approval_lines(name))
+    assert isinstance(box, Approval) and box.rows == (YES, NO)
+    environment, reason, command = command_of(box)
+    assert (environment, reason) == ("local", "Write the made-up list?") and squeezed(command) == squeezed(MULTI)
+    assert asked_by(box, waiting("approval_multi/open")) == "call_fixture_a3"
+
+
+def test_a_long_command_and_the_row_that_repeats_it_are_read_whole():
+    box = read_approval(approval_lines("approval_long/open"))
+    assert isinstance(box, Approval) and len(box.rows) == 3 and box.rows[1].endswith("made-up-long-039.txt` (p)")
+    assert command_of(box)[1] is None and asked_by(box, waiting("approval_long/open")) == "call_fixture_a6"
+
+
+def test_two_calls_of_one_message_are_two_dialogs_and_the_body_says_which():
+    both = waiting("approval_two/first")
+    assert [call_id for call_id, _, _ in both] == ["call_fixture_a4", "call_fixture_a5"]
+    assert waiting("approval_two/second") == both                    # nothing is written between the two
+    assert asked_by(read_approval(approval_lines("approval_two/first")), both) == "call_fixture_a4"
+    assert asked_by(read_approval(approval_lines("approval_two/second")), both) == "call_fixture_a5"
+    assert judge(approval_record("approval_two/done"), whole=True).waiting == ()
+
+
+@pytest.mark.parametrize("name, record, call, files", [
+    ("patch/open", "patch/open", "call_fixture_p1", 1), ("patch/after_down", "patch/open", "call_fixture_p1", 1),
+    ("patch_two_files/open", "patch_two_files/open", "call_fixture_p3", 2),
+    ("patch_two_files/narrow_60", "patch_two_files/open", "call_fixture_p3", 2),
+    ("patch_update/open", "patch_update/open", "call_fixture_p5", 2),   # listed by path, not in the patch's order
+])
+def test_the_captured_dialog_of_a_patch_is_its_calls_own_by_its_destinations(name, record, call, files):
+    box = read_approval(approval_lines(name))
+    assert isinstance(box, Approval) and box.kind == "edits"
+    assert box.rows == (YES, "Yes, and don't ask again for these files (a)", NO)
+    assert len(destinations_of(box)) == files and all(path.startswith("/home/dev/") for path in destinations_of(box))
+    assert asked_by(box, waiting(record)) == call
+
+
+@pytest.mark.parametrize("name", ["approval_multi/short_14", "approval_multi/short_9", "patch_two_files/short_9"])
+def test_a_dialog_whose_body_a_short_pane_cut_is_not_whole(name):
+    assert read_approval(approval_lines(name)) == "cut"
+
+
+@pytest.mark.parametrize("name", ["approval/approved", "approval_no/declined", "approval_two/done", "patch/approved",
+                                  "patch_no/declined", "approval_letter/after_y", "approval_digit/after_3"])
+def test_a_pane_with_no_dialog_shows_none(name):
+    assert read_approval(approval_lines(name)) is None
+    assert read_approval([]) is None and read_approval(["", ""]) is None
+
+
+def test_a_question_is_no_approval_and_an_approval_no_question():
+    assert read_approval(FIX["screens"]["question/open"]["lines"]) is None
+    assert read(approval_lines("approval/open")) is None and read(approval_lines("patch/open")) is None
+
+
+def changed(name="approval/open", **swap):
+    """The captured dialog `name` with a line replaced: `title`, `foot`, or a row by its number."""
+    lines = approval_lines(name)
+    at = {"title": next(i for i, line in enumerate(lines) if line.startswith("  Would you like")),
+          "foot": next(i for i, line in enumerate(lines) if line == APPROVAL_FOOT)}
+    for what, text in swap.items():
+        index = at[what] if what in at else next(i for i, line in enumerate(lines) if line[2:5] == f"{what[-1]}. ")
+        lines[index] = text
+    return lines
+
+
+@pytest.mark.parametrize("swap, why", [
+    ({"title": "  Would you like to grant these permissions?"}, "other"),
+    ({"title": "  Would you like to send input to the existing terminal?"}, "other"),
+    ({"title": "  Would you like to run the following command? (demo)"}, "other"),
+    ({"foot": "  Press enter to confirm or esc to go back"}, "foot"),
+    ({"foot": "  Press enter to confirm"}, "foot"),
+    ({"row1": "  1. Yes, proceed (y)"}, "pointer"),                  # no row is pointed at
+    ({"row3": "\u203a 3. No, and tell Codex what to do differently (esc)"}, "pointer"),
+    ({"row1": "\u203a 1. Yes, and allow these permissions for this session"}, "rows"),
+    ({"row3": "  3. No, continue without running it"}, "rows"),
+    ({"row2": "  2. Yes, and allow this host in the future"}, "rows"),
+    ({"row2": "  4. Yes, and don't ask again for this command in this session"}, "rows"),
+])
+def test_anything_else_of_the_dialogs_frame_is_refused(swap, why):
+    assert read_approval(changed(**swap)) == why
+
+
+def test_a_title_that_a_narrow_pane_wrapped_and_a_frame_with_a_line_missing_are_refused():
+    lines = approval_lines("approval/open")
+    at = lines.index("  Would you like to run the following command?")
+    wrapped = [*lines[:at], "  Would you like to run the following", "  command?", *lines[at + 1:]]
+    assert read_approval(wrapped) == "other"
+    assert read_approval([*lines[:at + 1], *lines[at + 2:]]) == "frame"   # no blank line under the title
+    rows = next(i for i, line in enumerate(lines) if line.startswith("\u203a 1."))
+    assert read_approval([*lines[:rows - 1], *lines[rows:]]) == "frame"   # one blank line before the rows, not two
+    assert read_approval([*lines, "  fixture-model default"]) == "foot"   # lines under the keys' line
+
+
+def call(call_id, cmd, name="exec_command", **more):
+    return (call_id, name, {"cmd": cmd, **more})
+
+
+def test_a_dialog_is_a_calls_only_where_every_character_of_its_body_is_that_calls_own():
+    box = read_approval(approval_lines("approval/open"))
+    reason = "Make the made-up file?"
+    assert asked_by(box, (call("a", "touch made-up-file.txt", justification=reason),)) == "a"
+    assert asked_by(box, (call("a", "touch  made-up-file.txt\n", justification=reason),)) == "a"  # the pane's spaces
+    assert asked_by(box, (call("a", "touch made-up-file.tx", justification=reason),)) is None
+    assert asked_by(box, (call("a", "touch made-up-file.txt"),)) is None          # the dialog gives a reason
+    assert asked_by(box, (call("a", "touch made-up-file.txt", justification="Another reason?"),)) is None
+    assert asked_by(box, (call("a", "touch made-up-file.txt", "shell", justification=reason),)) is None
+    assert asked_by(box, (("a", "exec", "touch made-up-file.txt"),)) is None      # a call whose input is no object
+    same = call("a", "touch made-up-file.txt", justification=reason), call("b", "touch made-up-file.txt",
+                                                                        justification=reason)
+    assert asked_by(box, same) is None                               # two calls that it could be: never a guess
+    assert asked_by(box, ()) is None
+    plain = read_approval(approval_lines("approval_two/second"))     # a dialog that gives no reason
+    assert asked_by(plain, (call("b", "touch made-up-two.txt"),)) == "b"
+    assert asked_by(plain, (call("b", "touch made-up-two.txt", justification="A reason?"),)) is None
+
+
+def test_a_patchs_files_are_read_from_its_own_lines_and_a_move_is_no_patch_that_is_matched():
+    add = "*** Add File: made-up-a.txt\n+A line.\n"
+    assert files_of(PATCH.format(files=add)) == ("made-up-a.txt",)
+    assert files_of(PATCH.format(files=add + "*** Update File: sub/b.txt\n@@\n-x\n+y\n*** Delete File: c.txt\n")) == (
+        "made-up-a.txt", "sub/b.txt", "c.txt")
+    assert files_of(PATCH.format(files="*** Update File: b.txt\n*** Move to: d.txt\n@@\n-x\n+y\n")) is None
+    assert files_of("touch made-up-a.txt") is None and files_of(PATCH.format(files="")) is None
+    assert files_of("echo '*** Begin Patch' && " + PATCH.format(files=add)) is None   # not the patch's own command
+
+
+def test_a_patch_dialog_is_a_calls_only_where_its_destinations_are_that_patchs_files_one_for_one():
+    box = read_approval(approval_lines("patch_two_files/open"))
+    two = PATCH.format(files="*** Add File: made-up-a.txt\n+x\n*** Add File: sub/made-up-b.txt\n+y\n")
+    assert asked_by(box, (call("p", two),)) == "p"
+    one = PATCH.format(files="*** Add File: made-up-a.txt\n+x\n")
+    other = PATCH.format(files="*** Add File: made-up-a.txt\n+x\n*** Add File: sub/made-up-c.txt\n+y\n")
+    twice = PATCH.format(files="*** Add File: made-up-a.txt\n+x\n*** Add File: made-up-a.txt\n+y\n")
+    for cmd in (one, other, twice, "touch made-up-a.txt"):
+        assert asked_by(box, (call("p", cmd),)) is None
+    # A file's name that ends another's: each destination is one file's, and each file one destination's
+    nested = Approval("edits", ("Description: Apply proposed file edits", "Destination:", "/w/a.txt", "Destination:",
+                                "/w/sub/a.txt"), (YES, NO), 1)
+    assert asked_by(nested, (call("p", PATCH.format(files="*** Add File: sub/a.txt\n+x\n*** Add File: a.txt\n+y\n")),
+                             )) == "p"
+    assert asked_by(nested, (call("p", PATCH.format(files="*** Add File: a.txt\n+x\n*** Add File: b/a.txt\n+y\n")),
+                             )) is None
+    assert codexbox.FILES_MOST >= 2

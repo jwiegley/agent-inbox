@@ -3,7 +3,8 @@ no part of the fleet which `fleet.up` starts, as dev-warden is none: a Codex ses
 `request_user_input` call. Its record is a rollout where the development gateway's own reader of Codex sessions
 looks for one by its name (`readers.codexnative.roots_of`), and its pane draws what a real Codex was captured
 drawing (`codexpanes`), so that the development gateway reads the question itself, makes its item and answers it
-as it answers a real session's (`executors.nativecodex`).
+as it answers a real session's (`executors.nativecodex`). With `approval` the session is stopped in the dialog
+that asks whether a command may run (C8.28), its record holding that command's call with no output.
 
 The session is there only between `ask` and `end`; a fleet written again lists none, and `ask` clears what an
 ended one left. No Codex is run, and no model is called."""
@@ -21,7 +22,8 @@ from agent_inbox.devfleet.fleet import Fixture, FleetError
 PANES = Path(codexpanes.__file__).resolve()
 CODEX = Fixture("dev-codex", "de0e000a-1794100000", "question", "", "dev-fleet", None, codexpanes.REQUEST,
                 codexpanes.DONE, None)
-DRAWN = "enter to submit answer"  # what the pane shows once its program has drawn
+# What the pane shows once its program has drawn: the question's keys' line, or with `approval` the approval's
+DRAWN = {False: "enter to submit answer", True: "Press enter to confirm"}
 
 
 def home(cfg: Config) -> Path:
@@ -55,8 +57,9 @@ def capture(cfg: Config) -> str:
     return done.stdout
 
 
-def ask(cfg: Config) -> None:
-    """A fresh question of dev-codex's (the module's docstring). The session is made where the fleet lists none:
+def ask(cfg: Config, *, approval: bool = False) -> None:
+    """A fresh question of dev-codex's (the module's docstring); with `approval`, a fresh command's call that
+    Codex asks an approval for, in that dialog (C8.28). The session is made where the fleet lists none:
     its record begun with a rollout's first line, its row, a Codex session's at work in its dialog, and its pane
     started on the fleet's tmux server; else a new turn of its record and its pane started again. A fleet that
     is not up, and a question that still waits, are each a FleetError, and nothing is written."""
@@ -66,7 +69,8 @@ def ask(cfg: Config) -> None:
     fixture, file = CODEX, record(cfg)
     doc = fleet._fleet_doc(cfg)
     listed = any(row.get("id") == fixture.id for row in doc["sessions"])
-    if listed and file.exists() and codexpanes.pending(file) is not None:
+    if listed and file.exists() and (codexpanes.pending(file) is not None
+                                     or codexpanes.waiting(file) is not None):
         raise FleetError(f"{fixture.title} has a question still open: answer it first, or end it with "
                          "dev-fleet codex --end")
     if not listed:
@@ -81,7 +85,8 @@ def ask(cfg: Config) -> None:
                                                 "cwd": str(cfg.state_dir / "fleet"), "originator": "codex-tui",
                                                 "cli_version": "0.172.0", "source": "cli"}, now)
         fleet._write(file, json.dumps(meta) + "\n")
-    talkback.append(file, codexpanes.asking(f"call_{uuid.uuid4().hex[:24]}", str(uuid.uuid4()), now))
+    opened = codexpanes.approving if approval else codexpanes.asking
+    talkback.append(file, opened(f"call_{uuid.uuid4().hex[:24]}", str(uuid.uuid4()), now))
     if not listed:
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
         doc["sessions"].append({"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),
@@ -91,7 +96,8 @@ def ask(cfg: Config) -> None:
         doc["outputs"][fixture.id] = {"content": fixture.response, "timestamp": at}
         fleet._write_doc(cfg, doc)
     talkback.write_live(cfg.state_dir, fixture.id, status="running")
-    program = [sys.executable, "-u", str(PANES), "question", str(cfg.state_dir), fixture.title]
+    program = [sys.executable, "-u", str(PANES), "approval" if approval else "question", str(cfg.state_dir),
+               fixture.title]
     if runs(cfg):
         began = fleet._tmux(cfg, "respawn-pane", "-k", "-t", fleet._target(fixture), *program)
     else:
@@ -99,7 +105,7 @@ def ask(cfg: Config) -> None:
     if began.returncode:
         raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
     deadline = time.monotonic() + fleet.DRAWN_WITHIN_S
-    while DRAWN not in fleet._pane_text(cfg, fixture):
+    while DRAWN[approval] not in fleet._pane_text(cfg, fixture):
         if time.monotonic() >= deadline:
             raise FleetError(f"the pane of {fixture.title} did not draw within {fleet.DRAWN_WITHIN_S:g} s")
         time.sleep(fleet.DRAWN_POLL_S)

@@ -26,11 +26,12 @@ import pytest
 
 from agent_inbox.engine import Engine
 from agent_inbox.executors import codexbox
-from agent_inbox.executors.codexbox import Box
+from agent_inbox.executors.codexbox import Approval, Box
+from agent_inbox.executors.conductor import send
 from agent_inbox.readers.codexnative import CodexRecords, answers_of, result_of
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.readers.run import run_text
-from agent_inbox.shape.codexask import is_question
+from agent_inbox.shape.codexask import is_approval, is_question
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
@@ -135,8 +136,15 @@ class Pane:
                   f"the dialog whole, the pointer on row {pointer}")
         time.sleep(0.5)
 
+    def approval(self, pointer: int = 1) -> None:
+        self.wait(lambda: isinstance(codexbox.read_approval(self.screen()), Approval)
+                  and codexbox.read_approval(self.screen()).pointer == pointer,
+                  f"the approval's dialog whole, the pointer on row {pointer}")
+        time.sleep(0.5)
+
     def gone(self) -> None:
-        self.wait(lambda: self.box() is None and any("Ask Codex to do anything" in line for line in self.screen()),
+        self.wait(lambda: self.box() is None and codexbox.read_approval(self.screen()) is None
+                  and any("Ask Codex to do anything" in line for line in self.screen()),
                   "the dialog gone, the composer back")
         time.sleep(1.0)
 
@@ -164,7 +172,7 @@ class Gateway:
         self.session = session = dataclasses.replace(PI, tool="codex", title="codex-live", tmux_session=NAME,
                                                      codex_session_id=None)
         ctx.catalog = Catalog(session)
-        ctx.run_text = self.ran
+        ctx.run_text, ctx.run = self.ran, self.deck
         ctx.pinative = PiNative(ctx, roots=(), claude_roots=(), remote=False,
                                 codex=CodexRecords((pane.base / "no-codex-home",)))
         ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
@@ -182,12 +190,17 @@ class Gateway:
             assert argv[:2] == ["tmux", "-u"] and env is not None and env["TMUX"] == ""
             lines = None if result.text is None else result.text.split("\n")[1:-1]
             box = None if lines is None else codexbox.read(lines)
-            step.update(does="look", shows=box.pointer if isinstance(box, Box) else box)
+            if box is None and lines is not None:                    # no question's dialog: an approval's, or none
+                box = codexbox.read_approval(lines)
+            step.update(does="look", shows=box.pointer if isinstance(box, (Box, Approval)) else box)
         else:
             assert argv[2] == "send-keys" and argv[-1] in ("Down", "Up", "Enter"), argv   # and no other key, ever
             step.update(does="key", key=argv[-1])
         self.seen.append(step)
         return result
+
+    async def deck(self, argv, **_):
+        raise AssertionError("a command of agent-deck's was run: " + " ".join(argv[1:3]))
 
     def read(self) -> dict | None:
         """One round of the reader and one tick: the item of the session's question, None where there is none."""
@@ -198,6 +211,18 @@ class Gateway:
         if reading.state != "pending":
             return None
         return get_item(self.ctx.db, native_id(SID, reading.asked.call_id))
+
+    def chat(self, text: str) -> tuple:
+        """A message of John's into the session, by the gateway's own way, its path of the direct route paused
+        as while no copy is approved: the send's state and code. agent-deck is no part of this gateway: a send
+        that reached it would fail the test."""
+        del self.seen[:]
+        self.who = "chat"
+        if not getattr(self, "paused", False):
+            self.ctx.switches.pause_path("conductor", "router_drift", self.ctx.clock.now())
+            self.paused = True
+        got = run(send(self.ctx, self.session, text, chat_id=f"chat:{SID}", op="message"))
+        return got["state"], got["code"]
 
     def tap(self, item: dict, choice: str) -> dict:
         """John's tap on the option `choice`, through the signed API: the answer's receipt."""
@@ -303,8 +328,9 @@ def test_the_gateway_reads_and_answers_a_real_codex_question(live):
 
     out = os.environ.get("AGENT_INBOX_CODEX_LIVE_OUT")
     if out:
+        whole = json.loads(Path(out).read_text()) if Path(out).exists() else {}
         Path(out).write_text(json.dumps({
-            "about": "tests/test_codex_live.py, run by hand on 2026-12-06 against Codex CLI 0.172.0 under the "
+            **whole, "about": "tests/test_codex_live.py, run by hand on 2026-12-06 against Codex CLI 0.172.0 under the "
                      "scripted provider of fixtures/codex_faux.py: no model. Each run is what the gateway's own "
                      "executor ran for one tap, in order: a look with what its own box reader made of the screen "
                      "(the pointer's row, why a dialog is not whole, or null for none), a key, and the commands of "
@@ -312,3 +338,124 @@ def test_the_gateway_reads_and_answers_a_real_codex_question(live):
                      "record then said was answered, and the audit's records. No word of a question and no path "
                      "is kept.",
             "codex": "0.172.0", "runs": runs}, indent=1) + "\n")
+
+
+def escalated(call_id: str, cmd: str, reason: str | None = None) -> dict:
+    """A call that asks to run `cmd` outside the sandbox, which Codex asks an approval for."""
+    arguments = {"cmd": cmd, "sandbox_permissions": "require_escalated",
+                 **({"justification": reason} if reason else {})}
+    return {"type": "function_call", "id": "fc_" + call_id, "call_id": call_id, "name": "exec_command",
+            "arguments": json.dumps(arguments)}
+
+
+def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
+    pane, gateway = live
+    work, runs = pane.base / "work", []
+
+    def asked(*calls, said="Make the fixture file."):
+        pane.arm(list(calls))
+        pane.say(said)
+        pane.approval()
+        assert gateway.read() is None                                # the first reading: a call at work, no look
+        item = gateway.read()                                        # the second looks at the pane
+        assert item is not None and is_approval(item) and item["marks"]["needs_pane"] is None
+        assert (item["risk"]["level"], item["risk"]["rule"]) == ("risky", "codex-approval")
+        assert [one["label"] for one in item["options"]] == ["Yes, proceed",
+                                                              "No, and tell Codex what to do differently"]
+        return item
+
+    def output(call_id):
+        return result_of(pane.lines(), call_id)
+
+    # 1. Yes, from the dialog as it opens: no arrow, Enter, and the command runs outside the sandbox.
+    item = asked(escalated("call_live_a1", "touch made-up-live-1.txt", "Make the first made-up file?"))
+    assert item["command"]["text"] == "touch made-up-live-1.txt"
+    assert item["context"] == "Reason: Make the first made-up file?\n\nEnvironment: local"
+    got = gateway.tap(item, "1")
+    assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
+    pane.gone()
+    assert (work / "made-up-live-1.txt").exists() and not output("call_live_a1").rstrip().endswith("aborted by user")
+    runs.append(kept("yes", gateway, got, "ran"))
+
+    # 2. No: one arrow, Up, round to the last row and never onto the standing permission's; the turn is stopped.
+    item = asked(escalated("call_live_a2", "touch made-up-live-2.txt"))
+    got = gateway.tap(item, "2")
+    assert keys_of(gateway) == ["Up", "Enter"] and (got["state"], got["code"]) == ("recorded", None)
+    pane.gone()
+    assert not (work / "made-up-live-2.txt").exists() and output("call_live_a2").rstrip().endswith("aborted by user")
+    runs.append(kept("no", gateway, got, "aborted"))
+
+    # 3. A chat message while the dialog stands, whose first letter the dialog would take for Yes: refused from
+    #    the record alone before the reader has read anything of the call (`working`), and by the reading that
+    #    the gateway keeps once it has (`menu`); nothing typed, the pane not looked at; and the dialog answered
+    #    afterwards as ever.
+    assert gateway.read() is None                                    # the reader's own word: the turn is over
+    pane.arm([escalated("call_live_a3", "touch made-up-live-3.txt")])
+    pane.say("Make the fixture file.")
+    pane.approval()
+    assert gateway.chat("yes, go on then") == ("refused", "working")
+    assert [step["does"] for step in gateway.seen] == ["process"] * 3   # the look at the process, and no pane
+    assert gateway.read() is None
+    item = gateway.read()
+    assert is_approval(item) and gateway.chat("yes, go on then") == ("refused", "menu") and gateway.seen == []
+    assert isinstance(codexbox.read_approval(pane.screen()), Approval) and not (work / "made-up-live-3.txt").exists()
+    runs.append({"run": "a chat while the dialog stands", "receipt": ["refused", "working"], "said": None,
+                 "steps": [], "audit": []})
+    got = gateway.tap(item, "2")
+    assert keys_of(gateway) == ["Up", "Enter"] and got["state"] == "recorded"
+    pane.gone()
+
+    # 4. Two calls of one message: two dialogs, each its own item, in whichever order Codex asks them (it is not
+    #    always the calls' own); the first Yes is sent, its output held back until the second is answered.
+    item = asked(escalated("call_live_a4", "touch made-up-live-4.txt", "Make the first of two?"),
+                 escalated("call_live_a5", "touch made-up-live-5.txt"))
+    both = {"touch made-up-live-4.txt", "touch made-up-live-5.txt"}
+    assert item["command"]["text"] in both
+    got = gateway.tap(item, "1")
+    assert keys_of(gateway) == ["Enter"] and (got["state"], got["code"]) == ("sent", "dialog_closed")
+    runs.append(kept("first of two", gateway, got, None))
+    pane.approval()
+    second = gateway.read()
+    assert second is not None and second["id"] != item["id"]
+    assert {item["command"]["text"], second["command"]["text"]} == both   # the body said which call each was
+    got = gateway.tap(second, "1")
+    assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
+    pane.gone()
+    assert (work / "made-up-live-4.txt").exists() and (work / "made-up-live-5.txt").exists()
+    runs.append(kept("second of two", gateway, got, "ran"))
+
+    # 5. A patch: asked by its files, and applied at a Yes.
+    patch = ("apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: made-up-live-note.txt\n+A made-up line.\n"
+             "*** End Patch\nPATCH\n")
+    item = asked({"type": "function_call", "id": "fc_call_live_p1", "call_id": "call_live_p1", "name": "exec_command",
+                  "arguments": json.dumps({"cmd": patch})}, said="Write the fixture note.")
+    assert item["ask"] == "Would you like to make the following edits?" and item["command"] is None
+    assert item["context"].startswith("Files:\n\n- made-up-live-note.txt\n\n")
+    got = gateway.tap(item, "1")
+    assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
+    pane.gone()
+    assert (work / "made-up-live-note.txt").read_text() == "A made-up line.\n"
+    runs.append(kept("a patch", gateway, got, "applied"))
+
+    # 6. A pane too short for the dialog's body: no item of it, no key for the one that stood, and it stands.
+    item = asked(escalated("call_live_a6", "touch made-up-live-6.txt", "Make the last made-up file?"))
+    pane.tmux("resize-window", "-t", f"={NAME}:", "-x", "110", "-y", "7")
+    time.sleep(1.5)
+    assert codexbox.read_approval(pane.screen()) == "cut"
+    assert gateway.read() is None and gateway.ctx.pinative.readings()[SID][0].cause == "screen-unfit"
+    got = gateway.tap(item, "1")
+    assert keys_of(gateway) == [] and (got["state"], got["code"]) == ("retrying", "other_box")
+    assert output("call_live_a6") is None and not (work / "made-up-live-6.txt").exists()
+    runs.append(kept("a short pane", gateway, got, None))
+
+    out = os.environ.get("AGENT_INBOX_CODEX_LIVE_OUT")
+    if out:
+        whole = json.loads(Path(out).read_text()) if Path(out).exists() else {}
+        whole["approvals"] = runs
+        whole["approvals_about"] = (
+            "The same test's second run of that day, of Codex's approval dialogs (C8.28), kept as the question's "
+            "runs are: a look says the pointer's row in an approval's dialog whole, `cut` for one whose body a "
+            "short pane cut, or null for none; `said` is what the session's record and the scratch directory "
+            "then showed of the command, `ran`, `aborted` or `applied`. The chat's run is a send through the "
+            "gateway's own way, refused before any command.")
+        Path(out).write_text(json.dumps(whole, indent=1) + "\n")

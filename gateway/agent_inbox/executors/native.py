@@ -673,6 +673,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if codexask.is_question(item):  # a Codex session's question (C8.27): arrows and Enter, by what the screen shows
         from agent_inbox.executors import nativecodex  # which builds on this module
         return await nativecodex.send_choice(ctx, item, answer, session, terminal, destination)
+    if codexask.is_approval(item):  # Codex's approval of a command or a patch (C8.28): one arrow at the most, and Enter
+        from agent_inbox.executors import nativecodex  # which builds on this module
+        return await nativecodex.send_approval(ctx, item, answer, session, terminal, destination)
     if wardendialog.is_dialog(item):  # pi-warden's own dialog: an arrow at the most and Enter, as a goal draft's
         from agent_inbox.executors import nativewarden  # which builds on this module
         return await nativewarden.send_choice(ctx, item, answer, session, terminal, destination)

@@ -6,7 +6,8 @@ from agent_inbox.executors import native
 from agent_inbox.executors.native import key_argv, look_argv, target_of
 from agent_inbox.readers import piheld
 from agent_inbox.readers.run import TextResult
-from tests.codexrecords import COLOUR, FIX, ask, chosen, complete, meta, other, output, started, write
+from tests.codexrecords import (APPROVALS, COLOUR, FIX, aborted, ask, call, chosen, complete, meta, other, output,
+                                started, write)
 from tests.test_native_answer import PANE
 from tests.test_piasks import PI
 
@@ -130,3 +131,129 @@ class CodexPane:
 
     async def remote(self, argv, **_):
         raise AssertionError("a Codex session is reached by no ssh command")
+
+
+# The approval dialogs (`fixtures/codex_approval.json`).
+
+RUN_TITLE = "  Would you like to run the following command?"
+EDIT_TITLE = "  Would you like to make the following edits?"
+APPROVAL_FOOT = "  Press enter to confirm or esc to cancel"
+YES, NO = "Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"
+WORK = APPROVALS["screens"]["patch/open"]["lines"][-9][2:] + APPROVALS["screens"]["patch/open"]["lines"][-8][2:]
+WORK = WORK.removesuffix("/made-up-note.txt")  # the captures' own directory, as long as the real one was
+WIDTH = 110
+RUNNING = "\u2022 Running "
+ABORTED = "Wall time: 1.0 seconds\naborted by user"
+RAN = "Chunk ID: 1e4011\nWall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
+
+
+def patch(*files: str) -> str:
+    """A command that applies a patch which adds `files`."""
+    added = "".join(f"*** Add File: {file}\n+A made-up line.\n+A second made-up line.\n" for file in files)
+    return f"apply_patch <<'PATCH'\n*** Begin Patch\n{added}*** End Patch\nPATCH\n"
+
+
+def patched(cmd: str) -> list[str]:
+    return [line.split(": ", 1)[1] for line in cmd.split("\n") if line.startswith("*** ") and " File: " in line]
+
+
+def approval_rows(arguments: dict, pointer: int | None) -> list[str]:
+    """The dialog's rows for a call: the standing permission's row between Yes and No, but for a command of
+    several lines, which has none."""
+    cmd = arguments["cmd"]
+    if "*** Begin Patch" in cmd:
+        rows = [YES, "Yes, and don't ask again for these files (a)", NO]
+    elif "\n" in cmd.strip():
+        rows = [YES, NO]
+    else:
+        rows = [YES, f"Yes, and don't ask again for commands that start with `{cmd}` (p)", NO]
+    return [f"{POINTER if number == pointer else ' '} {number}. {row}" for number, row in enumerate(rows, 1)]
+
+
+def approval(arguments: dict, pointer: int | None = 1, *, title: str | None = None, foot: str = APPROVAL_FOOT,
+             width: int = WIDTH) -> list[str]:
+    """An approval dialog's lines for a call of `exec_command` with `arguments`, from its title to its keys'
+    line, in a pane wide enough for every line of a command; a patch's path is cut at the pane's width as the
+    real one is."""
+    cmd = arguments["cmd"]
+    if "*** Begin Patch" in cmd:
+        body = ["  Description: Apply proposed file edits"]
+        for path in sorted(f"{WORK}/{file}" for file in patched(cmd)):
+            body += ["  Destination:", *(f"  {path[at:at + width - 4]}" for at in range(0, len(path), width - 4))]
+        head = EDIT_TITLE
+    else:
+        reason = arguments.get("justification")
+        body = ["  Environment: local", "", *([f"  Reason: {reason}", ""] if reason else []),
+                *(f"  {line}" if line else "" for line in ("$ " + cmd).split("\n"))]
+        head = RUN_TITLE
+    return [head if title is None else title, "", *body, "", "", *approval_rows(arguments, pointer), "", foot]
+
+
+def approval_screen(drawn: list[str], said: str, height: int = HEIGHT) -> list[str]:
+    """A pane's lines with the approval dialog `drawn` at its foot, the last line of the pane, under Codex's head
+    and its own line of the call at work."""
+    top = [*APPROVALS["screens"]["approval/open"]["lines"][:8], RUNNING + said]
+    return [*top, *([""] * (height - len(top) - len(drawn))), *drawn]
+
+
+class ApprovalPane(CodexPane):
+    """A Codex session's pane with the approval dialog of its waiting call in it, moved by the keys as the real
+    one was seen to move, and the session's record: `calls` are the `exec_command` calls of one message, each
+    its id and its arguments, and Codex asks of each in turn. Down and Up move the pointer one row and go round
+    both ways. Enter on Yes, or on a standing permission's row, lets the call run; as the real one, every
+    output of the message is written only once its last dialog is answered, unless `runs` says that the last
+    command is still at work. Enter on No interrupts the turn: every call that has no output is aborted, and
+    the turn with it. Every other key is refused here: none may ever be sent."""
+
+    def __init__(self, root, *calls, runs=False, **drawn):
+        self.root, self.runs, self.drawn = root, runs, drawn
+        self.asked = list(calls) or [("call_a", {"cmd": "touch made-up-file.txt", "justification": "Make it?"})]
+        self.queue = [call_id for call_id, _ in self.asked]
+        self.pointer, self.tmux_mode, self.dead, self.pane, self.pid = 1, "0", "0", PANE, "501"
+        self.calls, self.keys, self.targets, self.rows, self.took = [], [], [], [], {}
+        self.record = [meta(), started(), *(call(call_id, **arguments) for call_id, arguments in self.asked)]
+        self.on_key, self.fail, self.lines = None, set(), None
+        self.path = self.save()
+
+    @property
+    def open(self):
+        return bool(self.queue)
+
+    def arguments(self, call_id=None):
+        return dict(self.asked)[call_id or self.queue[0]]
+
+    def shown(self):
+        if self.lines is not None:
+            return self.lines
+        if not self.open:
+            return list(COMPOSER)
+        arguments = self.arguments()
+        return approval_screen(approval(arguments, self.pointer, **self.drawn), arguments["cmd"].split("\n")[0])
+
+    def choose(self, row):
+        last = len(approval_rows(self.arguments(), None))
+        self.pointer = 1                                              # the next dialog opens on Yes
+        if row == last:                                               # No: the turn is interrupted
+            self.took[self.queue[0]] = "no"
+            self.queue = []
+            self.record += [*(output(call_id, ABORTED) for call_id, _ in self.asked), aborted()]
+            return self.save()
+        self.took[self.queue.pop(0)] = "yes" if row == 1 else "standing"
+        if not self.queue and not self.runs:
+            self.record += [*(output(call_id, RAN) for call_id, _ in self.asked), other(), complete()]
+            self.save()
+
+    def press(self, key):
+        self.keys.append(key)
+        if self.on_key is not None and self.on_key(key):
+            return
+        if not self.open or self.tmux_mode != "0":
+            return
+        rows = len(approval_rows(self.arguments(), None))
+        if key == "Down":
+            self.pointer = self.pointer % rows + 1
+        elif key == "Up":
+            self.pointer = (self.pointer - 2) % rows + 1
+        elif key == "Enter":
+            return self.choose(self.pointer)
+        self.rows.append(self.pointer)

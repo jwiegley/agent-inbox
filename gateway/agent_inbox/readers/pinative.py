@@ -2434,6 +2434,8 @@ class PiNative:
         finally:
             from agent_inbox.readers import wardenscreen  # which imports this module
             wardenscreen.stop(self)
+            if self._codex is not None:
+                self._codex.stop()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

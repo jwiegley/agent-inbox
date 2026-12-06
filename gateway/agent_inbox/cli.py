@@ -1026,20 +1026,29 @@ def dev_fleet_warden(args: argparse.Namespace, cfg: Config) -> int:
 
 @command("dev-fleet codex", "open a question of dev-codex's, a fixture Codex session stopped in the dialog of its "
                             "request_user_input call, which the development gateway reads and answers itself, or "
-                            "with --end take the session away",
+                            "with --approval a command that Codex asks an approval for, or with --end take "
+                            "the session away",
+         (("--approval",), {"action": "store_true", "help": "a command's call in Codex's approval dialog, in "
+                                                            "place of a question"}),
          (("--end",), {"action": "store_true", "help": "take dev-codex away whole: its pane, its row and its record"}))
 def dev_fleet_codex(args: argparse.Namespace, cfg: Config) -> int:
     """Open a fresh question on the fixture fleet's Codex session, dev-codex (`devfleet.codexfleet.ask`; C8.27):
     the session is started where the fleet has none. Print `dev-codex: a question waits for an answer` and
-    return 0. With `--end`, take the session away (`devfleet.codexfleet.end`), print `dev-codex: ended` and
-    return 0. Every refusal of the fleet's is said on stderr with a return of 1."""
+    return 0. With `--approval`, open a command's call that Codex asks an approval for, in its dialog (C8.28), and
+    print `dev-codex: a command waits for approval`. With `--end`, take the session away
+    (`devfleet.codexfleet.end`), print `dev-codex: ended` and return 0. `--end` with `--approval` is refused,
+    `dev-fleet codex takes --end alone`, before anything is written; that and every refusal of the fleet's is said
+    on stderr with a return of 1."""
     def act() -> int:
+        if args.end and args.approval:
+            raise fleet.FleetError("dev-fleet codex takes --end alone")
         if args.end:
             codexfleet.end(cfg)
             print(f"{codexfleet.CODEX.title}: ended")
             return 0
-        codexfleet.ask(cfg)
-        print(f"{codexfleet.CODEX.title}: a question waits for an answer")
+        codexfleet.ask(cfg, approval=args.approval)
+        print(f"{codexfleet.CODEX.title}: " + ("a command waits for approval" if args.approval
+                                               else "a question waits for an answer"))
         return 0
     return _dev_fleet(act)
 

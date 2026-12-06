@@ -68,6 +68,8 @@ so that the History lists what went through.
 
 - the item of a session's own call, as above, of kind `poll` or `yesno`, in state `open`; never a question read
   from a terminal's screen (a Code Mode session's, C8.20), whose words are what a screen drew and no record's;
+  and never a call that Codex asks an approval for (C8.28), whose Yes runs a command outside its sandbox or
+  writes files: that one is John's, whatever its labels and its level;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
 - with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them;
 - of which exactly one approves and the other declines, in either order: each by its label's first word or
@@ -105,7 +107,7 @@ from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import display_digest, display_doc
-from agent_inbox.readers import claudenative
+from agent_inbox.readers import claudenative, codexnative
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, txn
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
@@ -175,6 +177,8 @@ def approve_only(item: dict) -> str | None:
     if not item["id"].startswith("page:") or not isinstance(call_id, str) or not call_id:
         return None
     if claudenative.SCREEN_MARK in call_id:
+        return None
+    if call_id.startswith(codexnative.APPROVAL_CALL):  # Codex's approval of a command or a patch: John's (C8.28)
         return None
     if item["kind"] not in _KINDS or item["state"] != "open" or item["form"] is not None:
         return None

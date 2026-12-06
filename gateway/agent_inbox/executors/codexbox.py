@@ -110,3 +110,179 @@ def says(box: Box, question: Question) -> bool:
             and all(_squeezed(row) == _squeezed(label) + _squeezed(description)
                     for row, (label, description) in zip(box.rows, question.options))
             and _squeezed(box.rows[-1]) == _squeezed(NONE_ROW))
+
+
+# The approval dialogs (the contracts' C8.28).
+#
+# **What is drawn**, at the foot of the pane as Codex CLI 0.172.0 draws it (`tests/fixtures/codex_approval.json`),
+# each line two spaces in: the title, RUN_TITLE or EDIT_TITLE; a blank line; the body; two blank lines; the rows,
+# `<number>. <label>`, the pointer U+203A in the first column of one, a row that the pane wrapped going on five
+# spaces in; a blank line; and the keys' line, APPROVAL_FOOT, with nothing under it but blank lines. A command's
+# body is a line `Environment: <word>`, a blank line, where the call gave a reason `Reason: <its words>` and a
+# blank line, then `$ ` and the command, as many lines as it has and as the pane wraps. A patch's body is
+# `Description: Apply proposed file edits`, then for each file a line `Destination:` and the file's whole path
+# under it, cut at the pane's width wherever that falls, the files in the order of their paths. The first row is
+# YES and the last NO; between them stand the rows that give a standing permission, which no reader of this
+# module ever names as a row to take.
+#
+# **What is refused** (`read_approval`): a body that a short pane cut, which the dialog itself says by a line
+# `[... n lines] ^a view all` (`cut`); a keys' line that is not APPROVAL_FOOT whole and last (`foot`); a dialog of
+# the same frame under any other title, one that a narrow pane wrapped among them (`other`); a frame with a
+# line missing (`frame`); other rows than those (`rows`); no pointer, or two (`pointer`).
+RUN_TITLE = "  Would you like to run the following command?"
+EDIT_TITLE = "  Would you like to make the following edits?"
+TITLES = {RUN_TITLE: "command", EDIT_TITLE: "edits"}
+TITLE_HEAD = "  Would you like to "  # how every title of this frame begins
+APPROVAL_FOOT = "  Press enter to confirm or esc to cancel"
+_FOOT_HEAD = "Press enter to confirm"
+YES, NO = "Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"
+STANDING = "Yes, and don't ask again "  # how a row that gives a standing permission begins
+APPROVAL_ROWS_MOST = 4
+_CUT = re.compile(r"\s*\[\u2026 \d+ lines?\] ")  # the dialog's own word of a body that it cut
+_APPROVAL_ROW = re.compile(rf"({POINTER}| ) (\d)\. (\S.*)")
+ENVIRONMENT, REASON, COMMAND = "Environment: ", "Reason: ", "$ "
+DESCRIPTION, DESTINATION = "Description: ", "Destination:"
+PATCH_BEGIN, PATCH_END = "*** Begin Patch", "*** End Patch"
+_PATCH_COMMAND = re.compile(r"\s*apply_patch\b")
+_PATCH_FILE = re.compile(r"\*\*\* (?:Add|Update|Delete) File: (\S.*)")
+_PATCH_MOVE = "*** Move to: "
+FILES_MOST = 6  # the files of a patch whose dialog is matched to it
+
+
+@dataclass(frozen=True)
+class Approval:
+    """An approval dialog as a screen shows it whole: `kind`, `command` or `edits` by its title; `said`, the
+    lines of its body, each without the dialog's two spaces before it, as the pane drew them; `rows`, each
+    row's words after its number, a wrapped line joined to the one before by a space; `pointer`, the row that
+    is pointed at, from 1. The first row is YES and the last NO."""
+    kind: str
+    said: tuple[str, ...]
+    rows: tuple[str, ...]
+    pointer: int
+
+
+def read_approval(lines: list[str]) -> Approval | str | None:
+    """The approval dialog that `lines`, a pane's lines, show whole; why a part of one is not whole (the
+    comment above); None where they show none: no title of this frame and no keys' line of it."""
+    last = len(lines)
+    while last and not lines[last - 1].strip():
+        last -= 1
+    shown = [line.rstrip() for line in lines[:last]]
+    titles = [index for index, line in enumerate(shown) if line.startswith(TITLE_HEAD)]
+    if not shown or (not titles and not any(_FOOT_HEAD in line for line in shown[-3:])):
+        return None
+    if any(_CUT.match(line) for line in shown[titles[-1]:] if titles):
+        return "cut"
+    if shown[-1] != APPROVAL_FOOT:
+        return "foot"
+    if not titles or shown[titles[-1]] not in TITLES:
+        return "other"
+    title = titles[-1]
+    first = next((index for index in range(title + 1, len(shown)) if _APPROVAL_ROW.fullmatch(shown[index])), None)
+    if first is None or first - title < 5 or shown[title + 1] or shown[first - 1] or shown[first - 2] \
+            or not shown[first - 3] or shown[-2]:
+        return "frame"
+    rows, pointed = [], []
+    for line in shown[first:-2]:
+        row = _APPROVAL_ROW.fullmatch(line)
+        if row is not None and int(row[2]) == len(rows) + 1:
+            rows.append(row[3])
+            if row[1] == POINTER:
+                pointed.append(len(rows))
+        elif row is None and rows and _MORE.fullmatch(line):
+            rows[-1] += " " + line.strip()
+        else:
+            return "rows"
+    if not 2 <= len(rows) <= APPROVAL_ROWS_MOST or rows[0] != YES or rows[-1] != NO \
+            or not all(row.startswith(STANDING) for row in rows[1:-1]):
+        return "rows"
+    if len(pointed) != 1:
+        return "pointer"
+    said = tuple(line[2:] if line.startswith("  ") else line for line in shown[title + 2:first - 2])
+    return Approval(TITLES[shown[title]], said, tuple(rows), pointed[0])
+
+
+def command_of(box: Approval) -> tuple[str | None, str | None, str] | None:
+    """What a command's dialog says: the environment's word, None where it names none; the reason, its wrapped
+    lines joined by a space, None where it gives none; and the command, its lines joined by line feeds. None
+    for a body that is not in that form."""
+    said = list(box.said)
+    at = next((index for index, line in enumerate(said) if line.startswith(COMMAND)), None)
+    if box.kind != "command" or at is None:
+        return None
+    environment = reason = None
+    blocks = [block.strip("\n") for block in "\n".join(said[:at]).split("\n\n") if block.strip()]
+    for block in blocks:
+        if block.startswith(ENVIRONMENT) and environment is None and reason is None and "\n" not in block:
+            environment = block[len(ENVIRONMENT):].strip()
+        elif block.startswith(REASON) and reason is None:
+            reason = " ".join(block[len(REASON):].split())
+        else:
+            return None
+    return environment, reason, "\n".join([said[at][len(COMMAND):], *said[at + 1:]])
+
+
+def destinations_of(box: Approval) -> tuple[str, ...] | None:
+    """The files that a patch's dialog names, each its whole path with what the pane cut it into put together
+    again, in the dialog's order. None for a body that is not in that form."""
+    said = list(box.said)
+    if box.kind != "edits" or len(said) < 3 or not said[0].startswith(DESCRIPTION) or said[1] != DESTINATION:
+        return None
+    paths: list[str] = []
+    for line in said[1:]:
+        if line == DESTINATION:
+            paths.append("")
+        elif line.strip() and not line.startswith(" "):
+            paths[-1] += line
+        else:
+            return None
+    return tuple(paths) if all(paths) else None
+
+
+def files_of(cmd: object) -> tuple[str, ...] | None:
+    """The files of the patch that the command `cmd` applies, as its own lines name them, in their order: a
+    command that is `apply_patch` with one patch as its input, each file one that it adds, updates or deletes.
+    None for any other command, for a patch that moves a file, whose dialog was not seen, and for one of no
+    file or of more than FILES_MOST."""
+    if not isinstance(cmd, str) or _PATCH_COMMAND.match(cmd) is None or cmd.count(PATCH_BEGIN) != 1 \
+            or cmd.count(PATCH_END) != 1:
+        return None
+    files = []
+    for line in cmd[cmd.index(PATCH_BEGIN):cmd.index(PATCH_END)].split("\n"):
+        if line.startswith(_PATCH_MOVE):
+            return None
+        named = _PATCH_FILE.fullmatch(line.rstrip())
+        if named is not None:
+            files.append(named[1].strip())
+    return tuple(files) if 1 <= len(files) <= FILES_MOST else None
+
+
+def _one_for_one(paths: tuple[str, ...], files: tuple[str, ...]) -> bool:
+    """Whether each of `paths` ends with one of `files` as its last parts, each file for one path."""
+    if not paths:
+        return not files
+    return any(_squeezed(paths[0]).endswith("/" + _squeezed(file).lstrip("/"))
+               and _one_for_one(paths[1:], files[:index] + files[index + 1:]) for index, file in enumerate(files))
+
+
+def says_call(box: Approval, tool: object, arguments: object) -> bool:
+    """Whether the dialog `box` is the one of a call of `tool` with `arguments`: an `exec_command` call whose
+    command is the dialog's own, every character of it but white space, under the reason that the call gave,
+    or under none where it gave none; or one whose command applies a patch (`files_of`) of exactly the files
+    that the dialog names, one for one, each path ending with its file's own."""
+    if tool != "exec_command" or not isinstance(arguments, dict) or not isinstance(arguments.get("cmd"), str):
+        return False
+    if box.kind == "edits":
+        paths, files = destinations_of(box), files_of(arguments["cmd"])
+        return paths is not None and files is not None and len(paths) == len(files) and _one_for_one(paths, files)
+    said = command_of(box)
+    reason = arguments.get("justification")
+    return (said is not None and _squeezed(said[2]) == _squeezed(arguments["cmd"]) != ""
+            and _squeezed(said[1]) == _squeezed(reason if isinstance(reason, str) else None))
+
+
+def asked_by(box: Approval, calls: tuple[tuple[str, object, object], ...]) -> str | None:
+    """The id of the one call among `calls`, each its id, its tool and its input, that the dialog `box` asks
+    about (`says_call`); None where it is none of them, and where it could be two."""
+    mine = [call_id for call_id, tool, arguments in calls if says_call(box, tool, arguments)]
+    return mine[0] if len(mine) == 1 else None

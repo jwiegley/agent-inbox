@@ -7,6 +7,7 @@ from pathlib import Path
 from agent_inbox.readers.codexnative import ASK_TOOL
 
 FIX = json.loads((Path(__file__).parent / "fixtures" / "codex_question.json").read_text())
+APPROVALS = json.loads((Path(__file__).parent / "fixtures" / "codex_approval.json").read_text())
 CODEX_ID = "01a24d2a-d2c7-7c53-80f6-25cd3bcae696"  # a Codex thread's id: the end of its rollout's name
 OTHER_ID = "01a24d2b-098e-73d1-bf8b-151b98462eff"
 NAME = f"rollout-2026-12-06T13-03-02-{CODEX_ID}.jsonl"
@@ -29,6 +30,16 @@ def screen_of(name: str) -> list[str]:
     shot = FIX["screens"][name]
     mode, dead = shot["flags"].split()[:2]
     return [f"{mode} {dead} %7", *shot["lines"]]
+
+
+def approval_lines(name: str) -> list[str]:
+    """The pane's lines of the captured look `name` at an approval dialog."""
+    return list(APPROVALS["screens"][name]["lines"])
+
+
+def approval_record(name: str) -> list[bytes]:
+    """The lines of the captured record `name` of a session that asks an approval, as bytes."""
+    return [line.encode() for line in APPROVALS["records"][name]]
 
 
 def line(kind: str, payload: dict, at: str = AT) -> bytes:
