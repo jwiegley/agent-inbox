@@ -7,12 +7,15 @@
 // serves as they are, as e2e/glance.spec.ts stands it in for the summary: one that works whose goal reads blocked,
 // one at rest whose goal is paused, one that works whose goal is out of its budget, one in error whose goal is
 // paused, one whose goal is active, one whose goal is in a state this build does not know, and dev-menu, which asks
-// a question, for the inspector. The test turns the standing-in on and off, so that the marks come and go by hera's
-// own next answers.
+// a question, for the inspector; and, since CC-153, one whose goal is active with a wait scheduled two hours on, one
+// whose wait ended 26 hours ago, one in error whose goal waits so, and one whose goal has failed. The test turns the standing-in on and off, so that
+// the marks come and go by hera's own next answers.
 //
 // Where the goal decides how the session reads, by the rule the summary reads too (src/core/side/goal.ts), the row
 // keeps its status's own word and bears a mark after its title that says whose word it is: `Goal blocked` in the
-// danger's colour, `Goal paused` and `Goal over budget` in the attention's. The mark is the row's words, inside the row's one control, which
+// danger's colour, `Goal paused` and `Goal over budget` in the attention's; `Goal failed` in the danger's for a goal
+// that has failed, and `Goal waiting` in the attention's for an active goal with a wait scheduled (John's choice of
+// 2026-12-06, "Scheduled wait shows yellow"), whose detail says until when it waits, or that the wait has ended. The mark is the row's words, inside the row's one control, which
 // says it in its name; a press on it opens the session, as a press anywhere on the row does. Its presence moves
 // nothing: with the mark taken out of the row for a moment, the row, its status's word, its control, its title, its
 // host and its age each stand where they stood with it, and so does every row under it. And the session's detail
@@ -27,7 +30,7 @@ import { objectOf } from "./support/digest";
 import { openForm } from "./support/fleet";
 import { openFleet, openSession, restoreFleet, sessionRow } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { alter, question, ROW_WAIT_MS, waitedOut } from "./support/page";
+import { alter, middleOf, question, ROW_WAIT_MS, waitedOut } from "./support/page";
 
 // How long the whole case may take: three answers of hera's to the page's own reads of the fleet, 30 s apart at the most, and the screens between.
 const GOAL_TEST_MS = 300_000;
@@ -35,15 +38,29 @@ const GOAL_TEST_MS = 300_000;
 const NEXT_READ_MS = 75_000;
 // The sessions the fixture fleet keeps as they are, by what the test stands in as each one's goal; and when each goal last changed.
 const IDLE = "dev-idle", MENU = "dev-menu";
+// The sessions whose goal waits by its own schedule, has waited, and has failed: three more that hera lists under her own host.
+const WAITS = "dev-stalled", WAITED = "dev-remote-shell", FAILED = "dev-limited";
+// A session in error whose goal is active with a wait scheduled: the error is the worse news, and its row bears no mark.
+const ERRED = "dev-exited";
 const GOALS: Readonly<Record<string, string>> = { "dev-running": "blocked", [IDLE]: "paused", "dev-workflow": "budget_limited", "dev-auth": "paused", "dev-hooklag": "active",
-  "dev-doorbell": "something-new", [MENU]: "paused" };
+  "dev-doorbell": "something-new", [MENU]: "paused", [WAITS]: "active", [WAITED]: "active", [FAILED]: "failed", [ERRED]: "active" };
 const SINCE = "2026-12-04T19:27:00.000Z";
+// The waits the test stands in: one until two hours on, with its next look an hour on, and one that ended 26 hours ago, which hera serves
+// still, since nothing in a session's record says that a wait's moment has passed (CC-152): the day before the device's own, so that its
+// words name the day.
+const HOUR_MS = 3_600_000;
+const UNTIL = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 2 * HOUR_MS).toISOString(), ENDED = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 26 * HOUR_MS).toISOString();
+const WAITING: Readonly<Record<string, { until: string; next_check: string | null }>> = {
+  [WAITS]: { until: UNTIL, next_check: new Date(Date.parse(UNTIL) - HOUR_MS).toISOString() }, [WAITED]: { until: ENDED, next_check: null },
+  [ERRED]: { until: UNTIL, next_check: null } };
 // What each row is to bear: its status's own word, and its goal's mark with its tone, null for none.
 const ROWS: Readonly<Record<string, { word: string; mark: [string, string] | null }>> = {
   "dev-running": { word: "Working", mark: ["Goal blocked", "danger"] }, [IDLE]: { word: "Idle", mark: ["Goal paused", "attention"] },
   "dev-workflow": { word: "Working", mark: ["Goal over budget", "attention"] }, "dev-auth": { word: "Error", mark: null },
-  "dev-hooklag": { word: "Working", mark: null }, "dev-doorbell": { word: "Idle", mark: null },
+  "dev-hooklag": { word: "Working", mark: null }, "dev-doorbell": { word: "Idle", mark: null }, [ERRED]: { word: "Error", mark: null },
 };
+// And of the three whose status the test reads off the page as hera serves it: each one's mark.
+const MORE: Readonly<Record<string, [string, string]>> = { [WAITS]: ["Goal waiting", "attention"], [WAITED]: ["Goal waiting", "attention"], [FAILED]: ["Goal failed", "danger"] };
 // How far a box may stand from where it stood and still be the same box, in CSS pixels.
 const SAME_PX = 0.5;
 
@@ -93,13 +110,15 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
   const phone = info.project.name.endsWith("-phone");
   openForm(MENU);
   const { page } = await pairIn(fresh, uniqueName("goal"));
-  const standing = { in: false };
+  // Whether the goals stand in hera's answers; and whether the wait of WAITS does, which hera serves none of while its check runs (CC-152).
+  const standing = { in: false, wait: true };
   const endFleet = await alter(page, "**/v1/fleet*", (json) => {
     const fleet = objectOf(json);
     if (!standing.in) return fleet;
     return { ...fleet, sessions: (Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : []).map((one) => {
       const state = GOALS[String(objectOf(one)["title"])];
-      return state === undefined ? one : { ...objectOf(one), goal: { state, since: SINCE } };
+      const title = String(objectOf(one)["title"]);
+      return state === undefined ? one : { ...objectOf(one), goal: { state, since: SINCE, wait: title === WAITS && !standing.wait ? null : WAITING[title] ?? null } };
     }) };
   });
   try {
@@ -108,11 +127,18 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
     // As hera serves them: each row has its status's word, and no row a goal's mark.
     for (const [title, wanted] of Object.entries(ROWS)) await expect(sessionRow(page, title).getByTestId("session-word"), title).toHaveText(wanted.word, { timeout: NEXT_READ_MS });
     await expect(page.getByTestId("session-goal")).toHaveCount(0);
+    // The three more: each has a row, whose status's word is read as hera serves it, and is held to it from here on.
+    const rows: Record<string, { word: string; mark: [string, string] | null }> = { ...ROWS };
+    for (const [title, mark] of Object.entries(MORE)) {
+      await expect(sessionRow(page, title), "the row of " + title).toBeVisible({ timeout: NEXT_READ_MS });
+      rows[title] = { word: (await sessionRow(page, title).getByTestId("session-word").textContent()) ?? "", mark };
+      expect(rows[title]?.word, "the status's word of " + title).not.toBe("");
+    }
 
     // The goals stand in from hera's next answer: the marks come, on the rows whose goal decides and on no other.
     standing.in = true;
     await expect(markOf(page, "dev-running"), "the mark comes with hera's next answer").toHaveText("Goal blocked", { timeout: NEXT_READ_MS });
-    for (const [title, wanted] of Object.entries(ROWS)) {
+    for (const [title, wanted] of Object.entries(rows)) {
       const row = sessionRow(page, title), mark = row.getByTestId("session-goal");
       await expect(row.getByTestId("session-word"), title + " keeps its status's own word").toHaveText(wanted.word);
       if (wanted.mark === null) {
@@ -144,7 +170,7 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
     // The mark's presence moves nothing: with each mark taken out of its row for a moment, every part of every row stands where it stood with it.
     await sessionRow(page, "dev-running").scrollIntoViewIfNeeded();
     const withMarks = await page.evaluate(placesInPage);
-    expect(Object.keys(withMarks).filter((name) => name.endsWith(" row")).length, "the rows measured").toBeGreaterThanOrEqual(Object.keys(ROWS).length);
+    expect(Object.keys(withMarks).filter((name) => name.endsWith(" row")).length, "the rows measured").toBeGreaterThanOrEqual(Object.keys(rows).length);
     const without = await page.evaluate((places) => {
       const marks = [...document.querySelectorAll<HTMLElement>('[data-testid="session-goal"]')];
       for (const mark of marks) mark.style.display = "none";
@@ -154,6 +180,32 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
       return measured;
     }, placesInPage.toString());
     expect(moved(withMarks, without), "what stands elsewhere without the marks").toEqual([]);
+
+    // A wait goes and comes by hera's own answers: she serves none while a wait's check runs, and the wait again once the agent declares
+    // it (CC-152), so a row's mark may go and come back within minutes. With the pointer at rest on that row's control: the mark goes, the
+    // row's status's word stands, the same control is under the pointer, and no row, control, word, title or host of the list stands
+    // elsewhere; and so again when the mark comes back. (A row's age is left out: its words are the clock's and change by themselves.)
+    const comesAndGoes = sessionRow(page, WAITS);
+    await comesAndGoes.scrollIntoViewIfNeeded();
+    const under = await middleOf(comesAndGoes.getByTestId("row-open"));
+    if (!phone) await page.mouse.move(under.x, under.y);
+    const pointed = (): Promise<string | null> => page.evaluate(({ x, y }) => {
+      const control = document.elementFromPoint(x, y)?.closest('[data-testid="row-open"]') ?? null;
+      return control === null ? null : control.closest('[data-testid="session-row"]')?.getAttribute("data-session") ?? null;
+    }, under);
+    const still = (places: Record<string, number[]>): Record<string, number[]> => Object.fromEntries(Object.entries(places).filter(([name]) => !name.endsWith(" session-age")));
+    const waiting = still(await page.evaluate(placesInPage)), waiter = await comesAndGoes.getAttribute("data-session");
+    expect(await pointed(), "the control under the pointer is the waiting row's").toBe(waiter);
+    standing.wait = false;
+    await expect(markOf(page, WAITS), "the mark goes with hera's next answer, which serves no wait").toHaveCount(0, { timeout: NEXT_READ_MS });
+    await expect(comesAndGoes.getByTestId("session-word")).toHaveText(rows[WAITS]?.word ?? "");
+    await expect(markOf(page, WAITED), "another row's mark stands").toHaveText("Goal waiting");
+    expect(moved(waiting, still(await page.evaluate(placesInPage))), "what stands elsewhere once the wait's mark has gone").toEqual([]);
+    expect(await pointed(), "the control under the pointer, the mark gone").toBe(waiter);
+    standing.wait = true;
+    await expect(markOf(page, WAITS), "the mark comes back with the wait").toHaveText("Goal waiting", { timeout: NEXT_READ_MS });
+    expect(moved(waiting, still(await page.evaluate(placesInPage))), "what stands elsewhere once the wait's mark is back").toEqual([]);
+    expect(await pointed(), "the control under the pointer, the mark back").toBe(waiter);
 
     // A press on the mark is a press on its row: the session's detail opens, and says the goal on one line.
     const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -175,12 +227,31 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
 
     // Every state the wire may send is said by its word; a state this build does not know as sent; and a session with no goal has no such line.
     const said: [string, string, string | null][] = [[IDLE, "Paused", "attention"], ["dev-workflow", "Budget limited", "attention"], ["dev-auth", "Paused", "attention"],
-      ["dev-hooklag", "Active", null], ["dev-doorbell", "something-new", null]];
+      ["dev-hooklag", "Active", null], ["dev-doorbell", "something-new", null], [FAILED, "Failed", "danger"]];
     for (const [title, word, tone] of said) {
       await openSession(page, title);
       await expect(goal, title).toHaveText("Goal: " + word + since);
+      await expect(page.getByTestId("detail-goal-wait"), title + " says no wait").toHaveCount(0);
       if (tone === null) await expect(goal.getByTestId("detail-goal-word"), title).not.toHaveAttribute("data-tone", /./);
       else await expect(goal.getByTestId("detail-goal-word"), title).toHaveAttribute("data-tone", tone);
+      if (phone) await page.getByTestId("detail-back").click();
+    }
+    // An active goal with a wait scheduled says until when it waits, in since when's place, as the look's time of that moment; and one whose
+    // wait is past, which hera serves still, that the wait has ended, with its day, which is not the device's own. Each in the attention's
+    // tone, as its row's mark.
+    const now = Date.now();
+    for (const [title, until, words] of [[WAITS, UNTIL, L.goalWaitingUntil(L.dated(Date.parse(UNTIL), now, zone, false))], [WAITED, ENDED, L.goalWaitEnded(L.dated(Date.parse(ENDED), now, zone, false))],
+      [ERRED, UNTIL, L.goalWaitingUntil(L.dated(Date.parse(UNTIL), now, zone, false))]] as const) {
+      await openSession(page, title);
+      await expect(goal, title).toHaveText("Goal: Active, " + words);
+      if (title === WAITED) expect(words, "a wait that ended on another day names the day").toMatch(/^wait ended \d{1,2} [A-Z][a-z]{2} \d{2}:\d{2}$/);
+      await expect(goal.getByTestId("detail-goal-word"), title).toHaveAttribute("data-tone", "attention");
+      const wait = goal.getByTestId("detail-goal-wait");
+      await expect(wait).toHaveAttribute("datetime", until);
+      expect(await wait.evaluate((el) => el.tagName)).toBe("TIME");
+      await expect(goal.getByTestId("detail-goal-since"), title + " says no since").toHaveCount(0);
+      // The comma is the text's, and is not drawn beside the word's tag: it takes no room on the line.
+      expect(await goal.locator(".vh").evaluate((el) => [el.textContent, el.getBoundingClientRect().width <= 1])).toEqual([",", true]);
       if (phone) await page.getByTestId("detail-back").click();
     }
     const plain = page.getByTestId("session-row").filter({ hasNot: page.getByTestId("session-goal") })
@@ -212,7 +283,7 @@ test("aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidIn
     await expect(markOf(page, "dev-running")).toHaveText("Goal blocked", { timeout: NEXT_READ_MS });
     standing.in = false;
     await expect(page.getByTestId("session-goal"), "the marks go with hera's next answer").toHaveCount(0, { timeout: NEXT_READ_MS });
-    for (const [title, wanted] of Object.entries(ROWS)) await expect(sessionRow(page, title).getByTestId("session-word"), title).toHaveText(wanted.word);
+    for (const [title, wanted] of Object.entries(rows)) await expect(sessionRow(page, title).getByTestId("session-word"), title).toHaveText(wanted.word);
   } finally {
     await endFleet();
   }

@@ -137,7 +137,8 @@ function drawn(page: Page): Promise<[string | null, string, string][]> {
 }
 
 // A session of a snapshot hera served a page, as far as the summary reads it, each value as hera sent it.
-interface Served { id: string; title: string | null; host: string; status: string; role: string | null; goal: string | null }
+// `goal` is the goal's state; and `waits` says that the goal has a wait scheduled, as its `wait` holds one (CC-153).
+interface Served { id: string; title: string | null; host: string; status: string; role: string | null; goal: string | null; waits: boolean }
 
 // The newest snapshot hera served each page that `noteFleet` was called for (GET /v1/fleet, her 200s alone); and
 // its sessions, once one came. As support/fleetPage.ts keeps them, with each session's `role` besides, which the
@@ -164,17 +165,19 @@ async function lastFleet(page: Page): Promise<{ sessions: Served[] }> {
     const session = objectOf(one);
     const goal = session["goal"];
     return { id: String(session["id"]), title: text(session["title"]), host: String(session["host"]), status: String(session["status"]), role: text(session["role"]),
-      goal: typeof goal === "object" && goal !== null ? text(objectOf(goal)["state"]) : null };
+      goal: typeof goal === "object" && goal !== null ? text(objectOf(goal)["state"]) : null,
+      waits: typeof goal === "object" && goal !== null && typeof objectOf(goal)["wait"] === "object" && objectOf(goal)["wait"] !== null };
   }) };
 }
 
-// The colour of a served session, by the test's own reading of John's words: a goal that reads blocked is red
-// whatever the status says; one that is paused or out of its budget is yellow, unless the status is red; and else
-// the status's own colour.
-function colourOf(one: Pick<Served, "status" | "goal">): string {
+// The colour of a served session, by the test's own reading of John's words: a goal that reads blocked, or has
+// failed, is red whatever the status says; one that is paused or out of its budget, or active with a wait scheduled
+// (his choice of 2026-12-06, "Scheduled wait shows yellow"), is yellow, unless the status is red; and else the
+// status's own colour.
+function colourOf(one: Pick<Served, "status" | "goal" | "waits">): string {
   const byStatus = COLOUR[one.status] ?? "grey";
-  if (one.goal === "blocked") return "red";
-  return (one.goal === "paused" || one.goal === "budget_limited") && byStatus !== "red" ? "yellow" : byStatus;
+  if (one.goal === "blocked" || one.goal === "failed") return "red";
+  return (one.goal === "paused" || one.goal === "budget_limited" || (one.goal === "active" && one.waits)) && byStatus !== "red" ? "yellow" : byStatus;
 }
 
 // The lines that `sessions`, a snapshot hera served, come to: one a session, by colour and then by title. But for
@@ -451,10 +454,16 @@ test("tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack", asy
 // works and whose goal reads blocked is red and says Blocked; one at rest whose goal is paused, and one that works
 // whose goal is out of its budget, are yellow and say Paused and Budget limited; one in error whose goal is paused
 // stays red and says Error; and a goal that is active, and one in a state this build does not know, leave the
-// line as its status has it. Every line stands in the summary's order by those colours, and the head counts them.
+// line as its status has it. Since CC-153: one that works whose goal is active with a wait scheduled is yellow and
+// says Waiting, one in error whose goal waits so stays red and says Error, and one whose goal has failed is red and
+// says Failed. Every line stands in the summary's order by those colours, and the head counts them.
 test("aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow", async ({ fresh }, info) => {
   test.setTimeout(GLANCE_TEST_MS);
-  const goals: Record<string, string> = { "dev-running": "blocked", [IDLE]: "paused", "dev-workflow": "budget_limited", "dev-auth": "paused", "dev-hooklag": "active", "dev-doorbell": "something-new" };
+  const goals: Record<string, string> = { "dev-running": "blocked", [IDLE]: "paused", "dev-workflow": "budget_limited", "dev-auth": "paused", "dev-hooklag": "active", "dev-doorbell": "something-new",
+    "dev-remote-workflow": "active", "dev-exited": "active", "dev-limited": "failed" };
+  // The two whose active goal has a wait scheduled, until two hours on.
+  const waits: readonly string[] = ["dev-remote-workflow", "dev-exited"];
+  const wait = { until: new Date(Date.now() + 2 * 3_600_000).toISOString(), next_check: null };
   const mine = "Keep the fixture glance of " + info.project.name + " by its goals at " + String(Date.now());
   await ownList(fresh, mine);
   const { page } = await pairIn(fresh, uniqueName("glance"));
@@ -462,8 +471,8 @@ test("aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow", asy
   const endFleet = await alter(page, "**/v1/fleet*", (json) => {
     const fleet = objectOf(json);
     return { ...fleet, sessions: (Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : []).map((one) => {
-      const state = goals[String(objectOf(one)["title"])];
-      return state === undefined ? one : { ...objectOf(one), goal: { state, since: "2026-12-04T19:27:00.000Z" } };
+      const title = String(objectOf(one)["title"]), state = goals[title];
+      return state === undefined ? one : { ...objectOf(one), goal: { state, since: "2026-12-04T19:27:00.000Z", wait: waits.includes(title) ? wait : null } };
     }) };
   });
   try {
@@ -475,7 +484,7 @@ test("aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow", asy
     const said = (): Promise<Record<string, [string | null, string]>> => page.locator('[data-testid="fleet-glance-line"]').evaluateAll((lines) => Object.fromEntries(lines.map((line) => [
       line.querySelector(".glance-title")?.textContent ?? "", [line.getAttribute("data-colour"), line.querySelector(".glance-word")?.lastChild?.textContent ?? ""]])));
     const wanted = { "dev-running": ["red", "Blocked"], [IDLE]: ["yellow", "Paused"], "dev-workflow": ["yellow", "Budget limited"], "dev-auth": ["red", "Error"],
-      "dev-hooklag": ["green", "Working"], "dev-doorbell": ["grey", "Idle"] };
+      "dev-hooklag": ["green", "Working"], "dev-doorbell": ["grey", "Idle"], "dev-remote-workflow": ["yellow", "Waiting"], "dev-exited": ["red", "Error"], "dev-limited": ["red", "Failed"] };
     await expect.poll(async () => {
       const lines = await said();
       return Object.fromEntries(Object.keys(wanted).map((title) => [title, lines[title] ?? null]));

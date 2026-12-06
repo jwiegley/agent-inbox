@@ -3,9 +3,10 @@
 // four colours.
 //
 //   green   it is working now;
-//   yellow  it waits on something, is paused, or asks a question;
-//   red     it is blocked: its goal reads blocked, or the session is in
-//           error;
+//   yellow  it waits on something, is paused, or asks a question; or its
+//           goal waits by its own schedule;
+//   red     it is blocked: its goal reads blocked or failed, or the session
+//           is in error;
 //   grey    it is at rest: none of the three.
 //
 // The colour is read from the session's goal first, where hera serves one,
@@ -22,7 +23,7 @@
 // where it is outside the three: a role this build does not know has its
 // line, as it has its row in the Fleet.
 import * as L from "../lines";
-import { decidingGoal } from "../side/goal";
+import { decidingGoal, goalTone } from "../side/goal";
 import type { FleetRow } from "../side/rows";
 
 export type GlanceColour = "green" | "yellow" | "red" | "grey";
@@ -45,34 +46,34 @@ function statusColour(status: string): GlanceColour {
   }
 }
 
-// What a goal's state says over the status, where it says anything (John,
+// What a goal says over the status, where it says anything (John,
 // 2026-12-04: "I can see very clearly that tron-dsv41f is blocked (the
 // pi-goal-x status reports it as such). Why is it showing up with a green
 // icon and Working?"). Where the goal decides is the Fleet's own rule
 // (`decidingGoal` of side/goal.ts, which the Fleet's rows mark by too): a
-// goal that reads blocked always, and one that is paused or out of its
-// budget unless the status is an error's, since an error is the worse news
-// and red already. `active`, `complete` and a state this build does not
-// know decide nothing.
-const BLOCKED = "blocked";
+// goal that reads blocked or has failed always; and one that is paused, out
+// of its budget, or active with a wait scheduled (John's choice of
+// 2026-12-06, "Scheduled wait shows yellow") unless the status is an
+// error's, since an error is the worse news and red already. `active` with
+// no wait, `complete` and a state this build does not know decide nothing.
 
-// The colour of a session's line: red where its goal reads blocked,
-// whatever its status says; yellow where its goal is paused or out of its
-// budget, unless its status is red; and else its status's own. Red is an
-// error's too (the lead's reading of 2026-12-04: a session in error is as
-// blocked as a session gets).
+// The colour of a session's line: red where its goal is blocked or has
+// failed, whatever its status says; yellow where its goal is paused, out of
+// its budget or waiting by its own schedule, unless its status is red; and
+// else its status's own. Red is an error's too (the lead's reading of
+// 2026-12-04: a session in error is as blocked as a session gets).
 export function glanceColour(row: Pick<FleetRow, "status" | "goal">): GlanceColour {
-  const state = decidingGoal(row);
-  if (state === BLOCKED) return "red";
-  return state !== null ? "yellow" : statusColour(row.status);
+  const reading = decidingGoal(row);
+  if (reading === null) return statusColour(row.status);
+  return goalTone(reading) === "danger" ? "red" : "yellow";
 }
 
 // The word of a session's line: its goal's, where the goal decided the
-// colour, `Blocked`, `Paused` or `Budget limited`; else the Fleet's word
-// for its status, null for a status with none.
+// colour, `Blocked`, `Failed`, `Paused`, `Budget limited` or `Waiting`; else
+// the Fleet's word for its status, null for a status with none.
 export function glanceWord(row: Pick<FleetRow, "status" | "goal" | "word">): string | null {
-  const state = decidingGoal(row);
-  return state === null ? row.word : L.goalWord(state);
+  const reading = decidingGoal(row);
+  return reading === null ? row.word : L.goalWord(reading);
 }
 
 export interface GlanceLine {

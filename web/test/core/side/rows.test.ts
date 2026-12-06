@@ -66,7 +66,7 @@ const STEWARD_LINE = "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 19m
 // control says after its word; and the goal's state for its detail, whatever it is, with since when.
 describe("a session's goal on its row of the Fleet", () => {
   const SINCE = "2026-11-07T21:02:00.000Z";
-  const with_ = (index: number, state: string | null, edit: Partial<FleetSession> = {}): FleetRow => rowOf(index, { edit: { goal: state === null ? null : { state, since: SINCE }, ...edit } });
+  const with_ = (index: number, state: string | null, edit: Partial<FleetSession> = {}): FleetRow => rowOf(index, { edit: { goal: state === null ? null : { state, since: SINCE, wait: null }, ...edit } });
 
   it("theRowKeepsItsStatussWordAndBearsTheGoalsMarkWhereTheGoalDecides", () => {
     const blocked = with_(4, "blocked");
@@ -91,16 +91,35 @@ describe("a session's goal on its row of the Fleet", () => {
   });
 
   it("theRowCarriesItsGoalsLineForTheDetailWhateverTheStateAndNoneForNoGoal", () => {
-    expect(with_(4, "blocked").goalLine).toEqual({ state: "blocked", word: "Blocked", tone: "danger", since: SINCE, sinceText: "since 13:02" });
+    expect(with_(4, "blocked").goalLine).toEqual({ state: "blocked", word: "Blocked", tone: "danger", since: SINCE, sinceText: "since 13:02", wait: null });
     expect(["active", "paused", "budget_limited", "complete", "something-new"].map((state) => { const line = with_(4, state).goalLine; return [line?.word, line?.tone]; }))
       .toEqual([["Active", null], ["Paused", "attention"], ["Budget limited", "attention"], ["Complete", null], ["something-new", null]]);
     expect([with_(4, null).goalLine, rowOf(4).goalLine]).toEqual([null, null]);
     // The line is the goal's own, whatever the status: a session in error whose goal is paused has no mark, and its detail says the goal.
     expect([with_(4, "paused", { status: "error" }).goalMark, with_(4, "paused", { status: "error" }).goalLine?.word]).toEqual([null, "Paused"]);
     // Since when is read by the device's clock, in the screen's zone: of an earlier day with its date.
-    const earlier = rowOf(4, { edit: { goal: { state: "blocked", since: "2026-11-05T19:30:00.000Z" } } }).goalLine;
+    const earlier = rowOf(4, { edit: { goal: { state: "blocked", since: "2026-11-05T19:30:00.000Z", wait: null } } }).goalLine;
     expect([earlier?.since, earlier?.sinceText]).toEqual(["2026-11-05T19:30:00.000Z", "since 5 Nov 11:30"]);
-    expect(rowOf(4, { edit: { goal: { state: "blocked", since: null } } }).goalLine).toEqual({ state: "blocked", word: "Blocked", tone: "danger", since: null, sinceText: null });
+    expect(rowOf(4, { edit: { goal: { state: "blocked", since: null, wait: null } } }).goalLine).toEqual({ state: "blocked", word: "Blocked", tone: "danger", since: null, sinceText: null, wait: null });
+  });
+
+  // CC-153: a session whose goal is active and has a wait scheduled bears `Goal waiting` in the attention's tone, and its detail's line says
+  // until when; one whose goal has failed bears `Goal failed` in the danger's. The wait is read by the device's clock.
+  it("aGoalThatWaitsByItsOwnScheduleAndOneThatHasFailedAreMarkedAndSaid", () => {
+    const wait = { until: "2026-11-07T23:00:00.000Z", next_check: null };
+    const waiting = rowOf(4, { edit: { goal: { state: "active", since: SINCE, wait } } });
+    expect([waiting.word, waiting.goalMark, waiting.goalLine]).toEqual(["Working", { state: "waiting", word: "Goal waiting", tone: "attention" },
+      { state: "active", word: "Active", tone: "attention", since: null, sinceText: null, wait: { until: wait.until, text: "waiting until 15:00" } }]);
+    expect(waiting.accessibilityLabel).toBe("Working, Goal waiting, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
+    // An hour on by the device's clock, hera serving the wait still: it has ended, and the mark stands.
+    const later = rowOf(4, { clock: clock(3_600), edit: { goal: { state: "active", since: SINCE, wait } } });
+    expect([later.goalMark?.word, later.goalLine?.wait?.text]).toEqual(["Goal waiting", "wait ended 15:00"]);
+    // In error the wait leaves no mark, and the detail says it.
+    const inError = rowOf(4, { edit: { status: "error", goal: { state: "active", since: SINCE, wait } } });
+    expect([inError.goalMark, inError.goalLine?.wait?.text]).toEqual([null, "waiting until 15:00"]);
+    const failed = with_(4, "failed");
+    expect([failed.goalMark, failed.goalLine?.word, failed.goalLine?.tone, failed.goalLine?.sinceText]).toEqual([{ state: "failed", word: "Goal failed", tone: "danger" }, "Failed", "danger", "since 13:02"]);
+    expect(with_(4, "failed", { status: "error" }).goalMark?.word).toBe("Goal failed");
   });
 });
 

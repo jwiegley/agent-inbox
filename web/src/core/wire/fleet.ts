@@ -114,9 +114,22 @@ export interface FleetSession {
 // change, null where none is known or it is out of form. A pause or a
 // resume by John's own hand is not written to the record, so the state can
 // lag those.
+//
+// `wait` is a wait the goal's own program has scheduled (C8.26; CC-153):
+// the session is at rest by its own plan until `until`, and looks again at
+// `next_check` where it has said when. Null where the goal waits for
+// nothing, from a gateway that serves no `wait`, and for one out of its
+// form, of which the goal's state and `since` are kept.
 export interface SessionGoal {
   state: string;
   since: string | null;
+  wait: GoalWait | null;
+}
+
+// A goal's scheduled wait: until when, and when it next looks, null where it has not said.
+export interface GoalWait {
+  until: string;
+  next_check: string | null;
 }
 
 // STATUS's one line (C8.5), as a steward's `status` serves it.
@@ -369,9 +382,15 @@ const decodeHost: Read<FleetHost> = (raw, at) => ({
   mail_paused: boolOrNull(raw, "mail_paused", at),
 });
 
+const decodeWait: Read<GoalWait> = (raw, at) => ({
+  until: time(raw, "until", at),
+  next_check: orNone(() => timeOrNull(raw, "next_check", at)),
+});
+
 const decodeGoal: Read<SessionGoal> = (raw, at) => ({
   state: str(raw, "state", at),
   since: orNone(() => timeOrNull(raw, "since", at)),
+  wait: orNone(() => partOrNull(raw, "wait", at, decodeWait)),
 });
 
 const decodeSession: Read<FleetSession> = (raw, at) => ({
@@ -558,5 +577,6 @@ export function sameContent(a: FleetSession, b: FleetSession): boolean {
     && a.role === b.role && a.conductor === b.conductor && a.status === b.status && a.reason.code === b.reason.code
     && a.reason.text === b.reason.text && a.chat_id === b.chat_id && a.open_items.length === b.open_items.length
     && a.open_items.every((id, index) => id === b.open_items[index])
-    && (a.goal?.state ?? null) === (b.goal?.state ?? null) && (a.goal?.since ?? null) === (b.goal?.since ?? null);
+    && (a.goal?.state ?? null) === (b.goal?.state ?? null) && (a.goal?.since ?? null) === (b.goal?.since ?? null)
+    && (a.goal?.wait?.until ?? null) === (b.goal?.wait?.until ?? null) && (a.goal?.wait?.next_check ?? null) === (b.goal?.wait?.next_check ?? null);
 }

@@ -646,7 +646,7 @@ describe("a session's detail (S10.6)", () => {
     const headOf = (line: FleetRow["goalLine"]): El => byTestId(sessionDetail(model, IDS.andoria, T0, { row: { ...row, goalLine: line } }), "detail-head");
     // No goal: the head as it always was.
     expect([row.goalLine, withId(headOf(null), "detail-goal"), partsOf(headOf(null))]).toEqual([null, [], ["side-status", "side-marks row-mark"]]);
-    const blocked = headOf({ state: "blocked", word: "Blocked", tone: "danger", since: SINCE, sinceText: "since 13:02" });
+    const blocked = headOf({ state: "blocked", word: "Blocked", tone: "danger", since: SINCE, sinceText: "since 13:02", wait: null });
     expect(partsOf(blocked)).toEqual(["side-status", "side-goal row-mark", "side-marks row-mark"]);
     const goal = byTestId([blocked], "detail-goal"), word = byTestId([blocked], "detail-goal-word"), since = byTestId([blocked], "detail-goal-since");
     expect([goal.tag, goal.props["data-goal"], textOf(goal)]).toEqual(["p", "blocked", "Goal: Blocked since 13:02"]);
@@ -654,13 +654,25 @@ describe("a session's detail (S10.6)", () => {
     expect([since.tag, since.props.datetime, since.props.title, textOf(since)]).toEqual(["time", SINCE, "Saturday 7 November 2026, 13:02:00", " since 13:02"]);
     // Each state by its word and its tone; a state with no tone is a tag of none.
     const drawn = (state: string, wordOf: string, tone: "danger" | "attention" | null): unknown[] => {
-      const head = headOf({ state, word: wordOf, tone, since: null, sinceText: null });
+      const head = headOf({ state, word: wordOf, tone, since: null, sinceText: null, wait: null });
       return [textOf(byTestId([head], "detail-goal")), byTestId([head], "detail-goal-word").props["data-tone"], withId(head, "detail-goal-since").length];
     };
     expect([drawn("active", "Active", null), drawn("paused", "Paused", "attention"), drawn("budget_limited", "Budget limited", "attention"), drawn("complete", "Complete", null),
       drawn("something-new", "something-new", null)]).toEqual([["Goal: Active", undefined, 0], ["Goal: Paused", "attention", 0], ["Goal: Budget limited", "attention", 0],
       ["Goal: Complete", undefined, 0], ["Goal: something-new", undefined, 0]]);
     expect(all([goal], (el) => ["button", "a", "input"].includes(el.tag) || "tabindex" in el.props || Object.keys(el.props).some((name) => /^on[A-Z]/.test(name)))).toEqual([]);
+    // CC-153: of an active goal with a wait scheduled the line says the wait in since when's place, as the look's time of its `until`; the comma
+    // that joins it to the word is the text's alone, for a reader's software and a copy of the line, and is not drawn.
+    const UNTIL = "2026-11-07T23:00:00.000Z";
+    const waiting = headOf({ state: "active", word: "Active", tone: "attention", since: null, sinceText: null, wait: { until: UNTIL, text: "waiting until 15:00" } });
+    const line = byTestId([waiting], "detail-goal"), wait = byTestId([waiting], "detail-goal-wait");
+    expect([textOf(line), byTestId([waiting], "detail-goal-word").props["data-tone"], withId(waiting, "detail-goal-since")]).toEqual(["Goal: Active, waiting until 15:00", "attention", []]);
+    expect([wait.tag, wait.props.datetime, wait.props.title, textOf(wait)]).toEqual(["time", UNTIL, "Saturday 7 November 2026, 15:00:00", " waiting until 15:00"]);
+    expect(all([line], (el) => el.props.class === "vh").map((el) => textOf(el))).toEqual([","]);
+    const ended = headOf({ state: "active", word: "Active", tone: "attention", since: null, sinceText: null, wait: { until: UNTIL, text: "wait ended 15:00" } });
+    expect(textOf(byTestId([ended], "detail-goal"))).toBe("Goal: Active, wait ended 15:00");
+    // And a line that says since when has no comma and no wait.
+    expect([all([goal], (el) => el.props.class === "vh"), withId(blocked, "detail-goal-wait")]).toEqual([[], []]);
   });
 
   it("aGreyDetailSaysWhenInItsHeadUnderDoingAndOverItsLastResponse", async () => {
@@ -1878,7 +1890,7 @@ describe("the inspector (S11; the design, section 8)", () => {
     const item = askedBy(IDS.ares), row = detailRow(model, IDS.ares, T0, LA)!;
     expect(withId(inspectorOf(model, item, true), "inspector-goal")).toEqual([]);
     const SINCE = "2026-11-05T19:30:00.000Z";
-    const drawn = inspectorOf(model, item, true, T0, { row: { ...row, goalLine: { state: "paused", word: "Paused", tone: "attention", since: SINCE, sinceText: "since 5 Nov 11:30" } } });
+    const drawn = inspectorOf(model, item, true, T0, { row: { ...row, goalLine: { state: "paused", word: "Paused", tone: "attention", since: SINCE, sinceText: "since 5 Nov 11:30", wait: null } } });
     const goal = byTestId(drawn, "inspector-goal"), word = byTestId(drawn, "inspector-goal-word"), since = byTestId(drawn, "inspector-goal-since");
     expect([goal.props.class, goal.props["data-goal"], textOf(goal), word.props.class, word.props["data-tone"], since.tag, since.props.datetime])
       .toEqual(["side-goal row-mark", "paused", "Goal: Paused since 5 Nov 11:30", "tag", "attention", "time", SINCE]);

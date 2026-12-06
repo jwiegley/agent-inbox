@@ -8,8 +8,9 @@ const row = (id: string, title: string, status: string, roleMark: string | null 
 
 // What the rule reads of a row: its status, the Fleet's word for it, and its goal's state where hera serves one.
 const WORDS: Record<string, string> = { working: "Working", idle: "Idle", needs_you: "Needs you", error: "Error", paused: "Paused", limited: "Limited" };
-const of = (status: string, goal?: string | null): Pick<FleetRow, "status" | "goal" | "word"> =>
-  ({ status, word: WORDS[status] ?? null, goal: goal === undefined || goal === null ? null : { state: goal, since: "2026-12-04T19:27:00.000Z" } });
+const of = (status: string, goal?: string | null, wait: boolean = false): Pick<FleetRow, "status" | "goal" | "word"> =>
+  ({ status, word: WORDS[status] ?? null, goal: goal === undefined || goal === null ? null
+    : { state: goal, since: "2026-12-04T19:27:00.000Z", wait: wait ? { until: "2026-12-06T23:00:00.000Z", next_check: null } : null } });
 
 describe("the fleet at a glance (J158)", () => {
   it("gives each of the nine statuses its colour, and grey to one it does not know", () => {
@@ -51,9 +52,27 @@ describe("the fleet at a glance (J158)", () => {
     expect(glanceWord(of("something-new"))).toBeNull();
   });
 
+  // John's choice of 2026-12-06, "Scheduled wait shows yellow" (CC-153): a session whose goal is active and has a wait scheduled is at rest by
+  // its own plan, and its line is yellow and says Waiting, whatever its status but an error's. And a goal that has failed, Claude Code's word, is
+  // red and says Failed, as a blocked one.
+  it("anActiveGoalWithAWaitScheduledIsYellowAndSaysWaitingAndAFailedGoalIsRed", () => {
+    for (const status of ["working", "idle", "stopped", "needs_you", "paused", "something-new"]) {
+      expect([glanceColour(of(status, "active", true)), glanceWord(of(status, "active", true))], status).toEqual(["yellow", "Waiting"]);
+      expect([glanceColour(of(status, "failed")), glanceWord(of(status, "failed"))], status).toEqual(["red", "Failed"]);
+    }
+    // An active goal that waits for nothing decides nothing, as before.
+    expect([glanceColour(of("working", "active")), glanceWord(of("working", "active")), glanceColour(of("idle", "active")), glanceWord(of("idle", "active"))]).toEqual(["green", "Working", "grey", "Idle"]);
+    // In error the session stays red and says Error over a wait, as over a pause; a failed goal says Failed there too, as a blocked one says Blocked.
+    expect([glanceColour(of("error", "active", true)), glanceWord(of("error", "active", true))]).toEqual(["red", "Error"]);
+    expect([glanceColour(of("error", "failed")), glanceWord(of("error", "failed"))]).toEqual(["red", "Failed"]);
+    // A wait is read of an active goal alone: a blocked, a paused and a complete goal say what they said.
+    expect([glanceWord(of("working", "blocked", true)), glanceWord(of("working", "paused", true)), glanceWord(of("working", "complete", true)), glanceColour(of("working", "complete", true))])
+      .toEqual(["Blocked", "Paused", "Working", "green"]);
+  });
+
   it("aLineStandsWhereItsGoalPutsItAndTheHeadCountsItThere", () => {
-    const blocked: FleetRow = { ...row("1", "tron", "working"), word: "Working", goal: { state: "blocked", since: null } };
-    const paused: FleetRow = { ...row("2", "apollo", "idle"), word: "Idle", goal: { state: "paused", since: null } };
+    const blocked: FleetRow = { ...row("1", "tron", "working"), word: "Working", goal: { state: "blocked", since: null, wait: null } };
+    const paused: FleetRow = { ...row("2", "apollo", "idle"), word: "Idle", goal: { state: "paused", since: null, wait: null } };
     const seen = glance([row("3", "zeus", "working"), paused, row("4", "hera", "error"), blocked, row("5", "ares", "idle")]);
     expect(seen.lines.map((line) => [line.colour, line.title, line.word])).toEqual([
       ["red", "hera", "error"], ["red", "tron", "Blocked"], ["yellow", "apollo", "Paused"], ["green", "zeus", "working"], ["grey", "ares", "idle"]]);

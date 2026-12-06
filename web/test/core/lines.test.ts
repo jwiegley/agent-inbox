@@ -190,6 +190,8 @@ const constants: [string, string][] = [
   ["doingHeading", "Doing"],
   // John's word of 2026-12-06: what stands before a goal's word in a session's detail.
   ["goalLabel", "Goal: "],
+  // CC-153: the comma between a goal's word and its wait, which the line says and does not draw.
+  ["goalThen", ","],
   ["openItems", "Open items"],
   ["membersHeading", "Members"],
   ["openQuestions", "Open questions"],
@@ -550,6 +552,11 @@ describe("the lines this client composes", () => {
     // A goal's word by its state (C8.26): pi-goal-x's five, and a state this build does not know as hera sent it.
     expect(["active", "paused", "blocked", "budget_limited", "complete", "napping", "Blocked", ""].map(L.goalWord))
       .toEqual(["Active", "Paused", "Blocked", "Budget limited", "Complete", "napping", "Blocked", ""]);
+    // Claude Code's `failed`; and `waiting`, no state of the wire's, of an active goal with a wait scheduled (CC-153).
+    expect(["failed", "waiting"].map(L.goalWord)).toEqual(["Failed", "Waiting"]);
+    expect(["failed", "waiting"].map(L.goalMarkWord)).toEqual(["Goal failed", "Goal waiting"]);
+    expect([L.goalLabel + "Active" + L.goalThen + L.afterAWord(L.goalWaitingUntil("15:00")), L.goalLabel + "Active" + L.goalThen + L.afterAWord(L.goalWaitEnded("7 Dec 15:00"))])
+      .toEqual(["Goal: Active, waiting until 15:00", "Goal: Active, wait ended 7 Dec 15:00"]);
     // The mark of a goal on its row of the Fleet says whose word it is (the lead's ruling of 2026-12-06: a row read `Paused` twice).
     expect(["blocked", "paused", "budget_limited", "napping"].map(L.goalMarkWord)).toEqual(["Goal blocked", "Goal paused", "Goal over budget", "Goal napping"]);
     expect(L.goalLabel + "Blocked" + L.afterAWord(L.since("14:02"))).toBe("Goal: Blocked since 14:02");

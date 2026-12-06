@@ -2526,7 +2526,7 @@ a table of colours that is the spec's own. Two cases set the fixture fleet
 | `aSessionThatBeginsToWorkTurnsItsLineAndMovesNoControl` | `dev-idle` set to run a turn with the summary standing and no Fleet open: its line turns from grey to green and stands higher; every line is what hera served; every control of the page stands where it stood, with a mouse at rest on the line that moved |
 | `at390PxNoLineScrollsSidewaysAndALongTitleIsCutBeforeItsWordAndHost` | every project at 390 px, a title of 116 characters: the title cut by the ellipsis, its word and host whole after it inside the window, nothing scrolling sideways, and the last line whole over the list's foot with the list at its end |
 | `aLineOfAHostOutOfReachIsYellowAndDimmedAsOfItsLastListing` | the fixture's remote out of reach: its two sessions yellow, marked old and drawn dimmed; no line of hera's own is |
-| `aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow` | with `goal` stood in on the page's own read of the fleet, in the wire's form, since no session of the fixture fleet has a goal and hera serves null for each: a working session whose goal reads blocked is red and says `Blocked`; one at rest and paused, and one working and out of its budget, are yellow and say `Paused` and `Budget limited`; one in error and paused stays red and says `Error`; `active` and an unknown state change nothing; every line in the summary's order by those colours, and the head counting them |
+| `aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow` | with `goal` stood in on the page's own read of the fleet, in the wire's form, since no session of the fixture fleet has a goal and hera serves null for each: a working session whose goal reads blocked is red and says `Blocked`; one at rest and paused, and one working and out of its budget, are yellow and say `Paused` and `Budget limited`; one in error and paused stays red and says `Error`; `active` and an unknown state change nothing; and since CC-153 a working one whose goal is `active` with a wait scheduled is yellow and says `Waiting`, one in error whose goal waits so stays red and says `Error`, and a limited one whose goal has `failed` is red and says `Failed`; every line in the summary's order by those colours, and the head counting them |
 | `turningTheWindowBetweenLayoutsMovesTheSummaryAndNeverDrawsItTwice` | the window turned through three columns, two, one, two, three and one: in each the summary stands where that layout has it, once, with the lines hera served, and a watch of the document never saw two at once |
 | `theSummaryReadsTheSnapshotAtItsComingAndEvery30sAndAsksForNoRowsLines` | 65 s of a summary that stands with no Fleet open: the snapshot read at its coming (twice at the most), twice more as it falls due, and no call for a row's lines or a session's detail |
 | `tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack` | ten idle minutes on the test's clock: the list under its cover's one button, no summary anywhere; his press on the button brings back the list's line and the summary, read anew |
@@ -7201,13 +7201,18 @@ actually 'need' me. Don't show them in the status list."
   (the pi-goal-x status reports it as such). Why is it showing up with a
   green icon and Working?"); then its served status, the nine of C3.8. A
   fleet session carries `goal`, absent or null where nothing is known,
-  else `{ state, since }`, the state the record's own word in lower case:
-  `active`, `paused`, `blocked`, `budget_limited`, `complete`. A goal
-  that reads `blocked` is red whatever the status says, and its line
-  says `Blocked`; one that is `paused` or `budget_limited` is yellow and
-  says `Paused` or `Budget limited`, unless the status is red already,
-  an error being the worse news; `active`, `complete` and a state this
-  build does not know decide nothing. Of the status: `working` is green;
+  else `{ state, since, wait }`, the state the record's own word in lower
+  case: `active`, `paused`, `blocked`, `budget_limited`, `complete`, and
+  `failed` of Claude Code's goals. A goal that reads `blocked` is red
+  whatever the status says, and its line says `Blocked`, and so is one
+  that has `failed`, which says `Failed`; one that is `paused` or
+  `budget_limited` is yellow and says `Paused` or `Budget limited`,
+  unless the status is red already, an error being the worse news; and
+  so is one that is `active` with a wait scheduled, its `wait` no null,
+  which says `Waiting` (John's choice of 2026-12-06, "Scheduled wait
+  shows yellow"; below, "A session's goal on the Fleet"). An `active`
+  goal with no wait, `complete` and a state this build does not know
+  decide nothing. Of the status: `working` is green;
   `needs_you`, `limited`, `paused`, `stale` and `unreachable` are
   yellow; `error` is red; `idle`, `stopped` and a status this build does
   not know are grey. *An error is red too:* John names a blocked goal,
@@ -7276,19 +7281,23 @@ too. Today only the summary under an empty Inbox shows it."
 
 - **One rule, in core** (`src/core/side/goal.ts`). `decidingGoal` says
   where a session's goal decides how the session reads: a goal that reads
-  `blocked` always; one that is `paused` or `budget_limited` unless the
-  session's status is `error`, the worse news; and no other state, nor a
-  session with no goal. The summary under an empty Inbox takes it from
+  `blocked` or `failed` always; one that is `paused` or `budget_limited`,
+  or `active` with a wait scheduled, unless the session's status is
+  `error`, the worse news; and no other state, nor a session with no
+  goal. What it answers is the goal's reading (`goalReading`): the state
+  itself, or `waiting` for the active goal that waits, which is no state
+  of the wire's. The summary under an empty Inbox takes it from
   there (`src/core/stream/glance.ts`, which keeps no copy of the rule or
   of the words), and so does the Fleet's row. The words are one function
   of the lines (`goalWord`): `Active`, `Paused`, `Blocked`, `Budget
-  limited`, `Complete`, and a state this build does not know as hera
-  sent it.
+  limited`, `Complete`, `Failed`, `Waiting` for the reading that waits,
+  and a state this build does not know as hera sent it.
 - **On a row** (`FleetRow.goalMark`; `session-goal` of
   `src/ui/side/SessionRow.tsx`). Where the goal decides, the row bears a
   mark that says whose word it is (`goalMarkWord`), the look's tag in the
-  goal's tone: `Goal blocked` in the danger's, `Goal paused` and `Goal
-  over budget` in the attention's. The first form's mark was the bare
+  goal's tone: `Goal blocked` and `Goal failed` in the danger's, `Goal
+  paused`, `Goal over budget` and `Goal waiting` in the attention's. The
+  first form's mark was the bare
   word, and a row whose status read `Paused` and whose goal was paused
   said `Paused` twice, with nothing to say which was the goal's (the
   lead's ruling of 2026-12-06). The detail's line says `Goal: ` before
@@ -7330,13 +7339,55 @@ too. Today only the summary under an empty Inbox shows it."
   it is a part of the key of what stands over them (`aboveOpenItems` of
   `src/core/side/detailScreens.ts`): when it comes, changes or goes,
   those controls wait their settle time, as for any line that moves them.
+- **A scheduled wait, and a goal that has failed** (CC-153; John's
+  choice of 2026-12-06, a box: "Scheduled wait shows yellow"). A goal
+  may carry `wait`, null or `{ until, next_check }`: the goal is at
+  work and has put itself to sleep until a moment of its own choosing,
+  which pi-goal-x writes as an `active` goal, so that such a session
+  read green and Working, or grey and Idle, for as long as it slept.
+  The wait is read of an `active` goal alone: it then decides yellow
+  unless the status is an error's, the summary's line says `Waiting`,
+  the row's mark `Goal waiting`, and the detail's and the inspector's
+  line `Goal: Active, waiting until 15:00`, the look's time with its
+  day where that is not the device's own (`waiting until 7 Dec 15:00`),
+  in the place of `since`, with the exact form in its title. Where
+  `until` is no later than the page's clock the line says `wait ended
+  15:00`, and the colour and the mark stand for as long as hera serves
+  the wait: the page does not end a wait by its own clock, since hera
+  reads the record and the page does not. The comma is a reader's and a
+  copy's (`goalThen`, in the look's hidden span), and is not drawn: the
+  tag parts the two. A goal that is blocked, paused or out of its budget
+  says what it said, whatever `wait` it carries. `wait` is decoded
+  leniently, as `goal` is (`src/core/wire/fleet.ts`): absent, as from a
+  gateway that serves none, and out of its form it reads as null, and
+  the goal is kept; `next_check` is read and shown nowhere. hera
+  serves the wait since 7021ca23 (C3.7, C8.26, CC-152), and what she
+  serves sets two things here. *A past wait is common:* nothing in a
+  session's record says that a wait's moment has passed, so she serves
+  such a wait as it was witnessed, hours old and of another day, and
+  `wait ended 5 Dec 15:00` is an everyday line. *A wait goes and comes
+  back:* while a wait's check runs she serves none, the session being
+  at work, and the wait again once the agent declares it, so a row may
+  lose its `Goal waiting` and bear it again within minutes; that is the
+  mark's coming and going, which moves nothing (above), and the browser
+  case holds it by her own answers, with the pointer at rest on the row.
+  In the summary the line turns from yellow to its status's colour and
+  back, and stands where that colour has it, as a line does for any
+  change of colour: lines only, which move no control.
+  And `failed`, a state that Claude Code's goals have: red under every
+  status, as `blocked` is, `Failed` in the summary, `Goal failed` on the
+  row in the danger's tone, `Goal: Failed since 14:02` in the detail.
 - **What is not there.** No session of the fixture fleet has a goal, so
   the browser case stands the field in on the page's own read of the
   fleet, in the wire's form, as the summary's case does.
 - **Held by** `test/core/side/goal.test.ts` (the rule under every status
-  and state; that the summary and the row read the one rule; the mark;
-  the line for every state, an unknown one and none, and since when by
-  the day and the zone), `a session's goal on its row of the Fleet` of
+  and state, a wait's reading among them; that the summary and the row
+  read the one rule; the mark; the line for every state, an unknown one
+  and none, since when by the day and the zone, and a wait before its
+  moment and after it), the goal's cases of
+  `test/core/wire/fleet.test.ts` (the wait's forms, and that a change of
+  it is a change of the session's content) and of
+  `test/core/stream/glance.test.ts`, `a session's goal on its row of the Fleet` of
   `test/core/side/rows.test.ts`, the key's case of
   `test/core/side/detailScreens.test.ts`, three cases of
   `test/ui/side.test.ts` (the row's mark, the head's line, the
@@ -7347,8 +7398,13 @@ too. Today only the summary under an empty Inbox shows it."
   Firefox: the marks come with hera's next answer, on the rows whose goal
   decides and on no other, each in its tone's colour, inside its row's
   control and the window; nothing stands elsewhere without them; a press
-  on a mark opens its session; the detail says each state; a session
-  with no goal has no line; from 1,100 wide the inspector says it of the
+  on a mark opens its session; one row's wait goes from hera's answers
+  and comes back, and with the pointer at rest on that row its mark goes
+  and comes, the same control stays under the pointer and no row,
+  control, word, title or host of the list stands elsewhere; the detail
+  says each state, a wait two hours on as `waiting until`, one 26 hours
+  past as `wait ended` with its day, and one of a session in error,
+  which has no mark; a session with no goal has no line; from 1,100 wide the inspector says it of the
   session that asks the selected item; and the marks go again.
 
 ### Read's decision log, since J172

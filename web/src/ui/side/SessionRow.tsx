@@ -46,10 +46,11 @@ export function WordTag({ word, dot, testid }: { word: string; dot: StatusDot | 
 
 // A session's goal in its detail and in the inspector (John's word of
 // 2026-12-06; core/side/goal.ts): one line, `Goal: ` and the state's word in
-// the look's tag, in the state's tone where it has one, and since when, as
-// the look's time, where the record says. Words alone: nothing of it takes
-// a press. Its parts' test ids are `testid` and that with `-word` and
-// `-since`.
+// the look's tag, in the tone of what the goal says where it says anything;
+// and after it, as the look's time, since when the state stands, where the
+// record says, or, of an active goal with a wait scheduled, until when it
+// waits. Words alone: nothing of it takes a press. Its parts' test ids are
+// `testid` and that with `-word`, and with `-since` or `-wait`.
 export function GoalLineDrawn({ line, timeZone, testid }: { line: GoalLine; timeZone: string; testid: string }): VNode {
   return (
     <p class="side-goal row-mark" data-testid={testid} data-goal={line.state}>
@@ -58,6 +59,10 @@ export function GoalLineDrawn({ line, timeZone, testid }: { line: GoalLine; time
       {/* The time's text begins with a space of its own (core's `afterAWord`): the sheet's gap draws the room, and the space is for a reader's
           software and for a copy of the line, in which the word and the time would else run together. */}
       {line.since !== null && line.sinceText !== null && <Time at={line.since} text={L.afterAWord(line.sinceText)} timeZone={timeZone} testid={testid + "-since"} />}
+      {/* The wait, of an active goal that has one: `Goal: Active, waiting until 15:00`. The comma is the text's, for a reader's software and
+          for a copy of the line; beside the word's tag it is not drawn. */}
+      {line.wait !== null && <span class="vh">{L.goalThen}</span>}
+      {line.wait !== null && <Time at={line.wait.until} text={L.afterAWord(line.wait.text)} timeZone={timeZone} testid={testid + "-wait"} />}
     </p>
   );
 }
