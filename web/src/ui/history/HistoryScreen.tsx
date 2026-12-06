@@ -54,7 +54,7 @@ import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { decisionDays } from "../../core/history/decisions";
+import { decisionDays, quietLog } from "../../core/history/decisions";
 import type { DecisionDay } from "../../core/history/decisions";
 import { HistorySelection, HistoryWrites, UndoAsked, historyKeyEffect, historyScreen, openHistoryChat } from "../../core/history/screen";
 import type { HistoryRowAction, HistoryScreenModel } from "../../core/history/screen";
@@ -147,7 +147,7 @@ export function HistoryList({ screen, selected, timeZone, waits, root, more, que
         {screen.unreadable !== null && <p class="history-line row-mark" data-testid="history-unreadable">{screen.unreadable}</p>}
         {screen.nothing !== null && <p class="empty" data-testid="history-nothing">{screen.nothing}</p>}
       </div>
-      {decisions !== null && <DecisionLog days={decisions} timeZone={timeZone} quiet={screen.loading || screen.more} />}
+      {decisions !== null && <DecisionLog days={decisions} timeZone={timeZone} quiet={quietLog(screen)} />}
       {decisions === null && screen.days.map((day) => (
         <section key={day.startMs} data-testid="history-day">
           <h2 class="run-head label" data-testid="history-day-title">

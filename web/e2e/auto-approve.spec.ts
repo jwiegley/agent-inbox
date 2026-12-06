@@ -44,7 +44,7 @@ import { openHistory, openSettings, takeSettingsReports, toTheStream } from "./s
 import { digestOf, objectOf } from "./support/digest";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, takeCutLines, watch, WRITE_ID } from "./support/page";
+import { alter, goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, setVisibility, takeCutLines, watch, WRITE_ID } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The block's own words (src/core/lines.ts).
@@ -636,4 +636,92 @@ test("theDecisionLogListsHisAnswerAndHerasApprovalInOneFlowAndMarksHers", async 
     await ended(page);
   }
   await takeSettingsReports(guard, browserName, 3);
+});
+
+// When a log with no line says so (the browser run of 2026-12-06). `No decisions in what is read so far.` is the log's word over a Read that
+// lists rows of which none left by an answer. It stood wherever Read listed no row at all, under the list's own word or in its place: for the
+// moment a search is asked for, each time he typed one; under `Nothing found.`; and under `Hidden while this page is idle` once the page was
+// put away. Every drawing of the page is read here from the log's turning on: through a search that finds nothing, a search that finds his
+// answer, and the page put away and shown again, the words are never in the page. And they are said where they are true: a search whose one
+// result is a notice he marked read, which is the test's own, joined to hera's answer on its way.
+const NO_DECISIONS = "No decisions in what is read so far.";
+const NONE_SEEN = "inboxE2eNoDecisionsSeen";
+const SEARCHES = "**/v1/history?q=*";
+
+test("aDecisionLogWithNoLineSaysSoOnlyOverRowsOfWhichNoneWasAnswered", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(OWN_TEST_MS);
+  const page = await atTheStream(fresh);
+  try {
+    // His own answer, so that the log has a line.
+    ownCall();
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: OWN_WAIT_MS });
+    await page.waitForTimeout(ROW_RESTS_MS);
+    await row.hover();
+    await rowButton(row, "answer:1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+    await openHistory(page);
+    const log = page.getByTestId("decision-log"), none = page.getByTestId("decision-none"), field = page.getByTestId("history-search");
+    const titles = log.getByTestId("decision-line").locator(".decision-title");
+    await page.getByTestId("history-log").click();
+    await expect(titles.first()).toHaveText(OWN);
+    await expect(none).toHaveCount(0);
+
+    // From now on each drawing is read: every time the words stood in the page, with what the list said beside them.
+    await page.evaluate(({ name, words }) => {
+      const seen: string[] = [];
+      Reflect.set(window, name, seen);
+      const text = (id: string): string => document.querySelector('[data-testid="' + id + '"]')?.textContent ?? "";
+      const look = (): void => {
+        if (text("decision-none") !== words) return;
+        const beside = "beside [" + text("history-nothing") + "] [" + text("history-line") + "]";
+        if (seen.at(-1) !== beside) seen.push(beside);
+      };
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+      look();
+    }, { name: NONE_SEEN, words: NO_DECISIONS });
+    const everSaid = (): Promise<string[]> => page.evaluate((name) => [...(Reflect.get(window, name) as string[])], NONE_SEEN);
+
+    // A search that finds nothing says so, once: the list's own word.
+    await field.fill("zzzz no such word in any item");
+    await expect(page.getByTestId("history-nothing")).toHaveText("Nothing found.", { timeout: LIVE_WAIT_MS });
+    await expect(none).toHaveCount(0);
+    // A search that finds his answer: its line, and nothing said on the way to it.
+    await field.fill(OWN);
+    await expect(titles.first()).toHaveText(OWN, { timeout: LIVE_WAIT_MS });
+    await expect(page.getByTestId("history-nothing")).toHaveCount(0);
+    await field.fill("");
+    await expect(titles.first()).toHaveText(OWN, { timeout: LIVE_WAIT_MS });
+    // The page put away: what it read is gone, and the list says why. Shown again, the log has its lines.
+    await setVisibility(page, "hidden");
+    await expect(page.getByTestId("history-line")).toHaveText("Hidden while this page is idle");
+    await expect(log.getByTestId("decision-line")).toHaveCount(0);
+    await expect(none).toHaveCount(0);
+    await setVisibility(page, "visible");
+    await expect(titles.first()).toHaveText(OWN, { timeout: LIVE_WAIT_MS });
+    expect(await everSaid(), "each time the log said that it holds no decision").toEqual([]);
+
+    // And where it is true: a search whose one result is a notice he marked read.
+    const sample = objectOf(JSON.parse(fixture("history-read")));
+    const number = (OLDER_FROM + 0x100).toString(16);
+    const read = { ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"), native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") } };
+    const joined = { ...read, display_digest: await digestOf({ item: read }) };
+    const unjoin = await alter(page, SEARCHES, (answer) => ({ ...objectOf(answer), items: [joined] }));
+    await field.fill("zzzz a notice of the test");
+    await expect(none).toHaveText(NO_DECISIONS, { timeout: LIVE_WAIT_MS });
+    await expect(page.getByTestId("history-nothing")).toHaveCount(0);
+    expect(await everSaid(), "said once, beside no word of the list's").toEqual(["beside [] []"]);
+    // The rows of that search, with the log off: the one notice.
+    await page.getByTestId("history-log").click();
+    await expect(page.getByTestId("history-row")).toHaveCount(1);
+    await unjoin();
+    await field.fill("");
+    await expect(page.getByTestId("history-row").first()).toBeVisible({ timeout: LIVE_WAIT_MS });
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+  // The browser's own lines for the calls that were cut as the page was put away.
+  takeCutLines(guard);
+  await takeSettingsReports(guard, browserName, 1);
 });

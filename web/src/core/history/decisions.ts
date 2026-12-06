@@ -17,6 +17,7 @@ import { formatWireTime, parseWireTime } from "../wire/time";
 import { autoApproved, decided } from "./days";
 import type { HistoryView } from "./model";
 import { historyRow } from "./screen";
+import type { HistoryScreenModel } from "./screen";
 
 // One line of the log.
 export interface DecisionLine {
@@ -67,4 +68,20 @@ export function decisionDays(view: HistoryView, nowMs: number, timeZone: string,
     .map((day) => ({ startMs: day.startMs, at: formatWireTime(day.startMs), title: day.title,
       lines: day.items.map((item) => mergeDisplay(item, copies.get(item.id) ?? null)).filter(decided).map((item) => lineOf(item, nowMs, timeZone)) }))
     .filter((day) => day.lines.length > 0);
+}
+
+// Whether a log that holds no line says nothing of it. It says `No decisions
+// in what is read so far.` (`noDecisionsYet`) only over a Read that lists
+// rows, none of which left by an answer, with no page of them on its way
+// and none to be asked for. Over a Read that lists no row the words are not
+// the log's to say: the list says its own there, or the truth is another.
+// While a search is asked for no row is held, and its results are a moment
+// off; a search that found nothing says `Nothing found.`; a page that was
+// hidden or stood idle holds nothing, under `Hidden while this page is
+// idle`, and one that cannot hear hera nothing, under her line; and a Read
+// that is read through and empty says `Nothing answered yet.` Until
+// 2026-12-06 the log said its line in each of these, under the list's own
+// (the browser run of that day).
+export function quietLog(screen: Pick<HistoryScreenModel, "loading" | "more" | "days">): boolean {
+  return screen.loading || screen.more || screen.days.length === 0;
 }

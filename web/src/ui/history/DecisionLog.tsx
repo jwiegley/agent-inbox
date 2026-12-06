@@ -16,7 +16,7 @@ export interface DecisionLogProps {
   days: DecisionDay[];
   // The zone a day's exact form is read in.
   timeZone: string;
-  // More of the history is on its way or to be asked for: a log with no line yet says nothing of it.
+  // A log with no line says nothing of it: more of the history is on its way or to be asked for, or Read lists no row (core's `quietLog`).
   quiet: boolean;
 }
 

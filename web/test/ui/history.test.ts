@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import { historyDays } from "../../src/core/history/days";
-import { decisionDays } from "../../src/core/history/decisions";
+import { decisionDays, quietLog } from "../../src/core/history/decisions";
 import type { HistoryView } from "../../src/core/history/model";
 import { historyRow, historyScreen } from "../../src/core/history/screen";
 import type { HistoryRowAction, UndoQuestion } from "../../src/core/history/screen";
@@ -374,6 +374,29 @@ describe("the decision log (J172)", () => {
     expect(withId(listOf(waiting, { decisions: decisionDays(waiting, T0, LA), onLog: () => undefined }).nodes, "decision-none")).toEqual([]);
     const through = viewOf([sample("history-read")], { today });
     expect(textOf(byTestId(listOf(through, { decisions: decisionDays(through, T0, LA), onLog: () => undefined }).nodes, "decision-none"))).toBe("No decisions in what is read so far.");
+  });
+
+  // The browser run of 2026-12-06: the log said `No decisions in what is read so far.` under the list's own word wherever Read listed no row.
+  // The list hands the log core's word of when it is quiet (`quietLog`), and then draws one word, the list's own, or none.
+  it("overAReadThatListsNoRowTheListSaysItsOwnWordAndTheLogNone", () => {
+    const today = "Today: 0 handled";
+    const logged = (view: HistoryView, idle: boolean = false): El[] => expand(HistoryList({ screen: historyScreen(view, T0, LA, idle), selected: null, timeZone: LA,
+      waits: () => false, onTyped: () => undefined, onRecent: () => undefined, onMore: () => undefined, onOpen: () => undefined, onAct: () => undefined, onPointer: () => undefined,
+      onFocusIn: () => undefined, decisions: decisionDays(view, T0, LA), onLog: () => undefined })) as El[];
+    const said = (nodes: El[]): (string | null)[] => ["decision-none", "history-nothing", "history-line"].map((id) => {
+      const [found] = withId(nodes, id);
+      return found === undefined ? null : textOf(found);
+    });
+    const nothing: HistoryView["search"] = { type: "found", results: { items: [], unreadable: 0, next: null, paging: false, pageLine: null } };
+    expect(said(logged(viewOf([], { today, typed: "nix", search: nothing })))).toEqual([null, "Nothing found.", null]);
+    expect(said(logged(viewOf([], { today, typed: "nix", search: { type: "asking" } })))[0]).toBeNull();
+    expect(said(logged(viewOf([]), true))).toEqual([null, null, "Hidden while this page is idle"]);
+    expect(said(logged(viewOf([], { line: "Nothing to show while hera is unreachable" })))).toEqual([null, null, "Nothing to show while hera is unreachable"]);
+    expect(said(logged(viewOf([], { today })))).toEqual([null, "Nothing answered yet.", null]);
+    // Over rows of which none was answered it is the log's to say, and the list has no word of its own.
+    expect(said(logged(viewOf([sample("history-read")], { today })))).toEqual(["No decisions in what is read so far.", null, null]);
+    expect(readText("src/ui/history/HistoryScreen.tsx")).toContain("<DecisionLog days={decisions} timeZone={timeZone} quiet={quietLog(screen)} />");
+    expect(quietLog({ loading: false, more: false, days: [] })).toBe(true);
   });
 
   it("theLogsButtonStandsBesideRecentlyAnsweredPressedWhileTheLogIsDrawn", () => {

@@ -10,7 +10,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { autoApproved, decided, historyDays } from "../../../src/core/history/days";
-import { decisionDays } from "../../../src/core/history/decisions";
+import { decisionDays, quietLog } from "../../../src/core/history/decisions";
 import type { DecisionLine } from "../../../src/core/history/decisions";
 import type { HistoryView } from "../../../src/core/history/model";
 import { historyRow, historyScreen } from "../../../src/core/history/screen";
@@ -166,6 +166,42 @@ describe("the decision log: what it lists (J172)", () => {
     const view = viewOf(items), before = JSON.stringify(view);
     expect(decisionDays(view, T0, LA)).toEqual(decisionDays(view, T0, LA));
     expect(JSON.stringify(view)).toBe(before);
+  });
+});
+
+// A log with no line says `No decisions in what is read so far.` only over a Read that lists rows, none of them answered, with no page on its
+// way and none to ask for (`quietLog`). In the browser run of 2026-12-06 it said so under the list's own word in every other state: for the
+// moment a search was asked for, under `Nothing found.`, under `Hidden while this page is idle`, and under hera's line while she was out of reach.
+describe("the decision log: when a log with no line says so (J172)", () => {
+  const today = "Today: 0 handled";
+  const quiet = (view: HistoryView, idle: boolean = false): boolean => quietLog(historyScreen(view, T0, LA, idle));
+  const none = (view: HistoryView): boolean => decisionDays(view, T0, LA).length === 0;
+
+  it("overRowsOfWhichNoneWasAnsweredItSaysSoOnceNoPageIsOnItsWayOrToBeAskedFor", () => {
+    const read = [sample("history-read"), sample("history-noise")];
+    expect([none(viewOf(read, { today })), quiet(viewOf(read, { today }))]).toEqual([true, false]);
+    expect(quiet(viewOf(read)), "before the pages reach back past today's start, with no page after").toBe(false);
+    expect([quiet(viewOf(read, { today, loading: true })), quiet(viewOf(read, { today, hasMore: true }))]).toEqual([true, true]);
+    // A search's results that hold rows, none of them answered: the same, and quiet while a later page of them is to be asked for.
+    const found = (next: string | null): HistoryView => viewOf(read, { typed: "idle", hasMore: next !== null, search: { type: "found", results: { items: read, unreadable: 0, next, paging: false, pageLine: null } } });
+    expect([quiet(found(null)), quiet(found("c2"))]).toEqual([false, true]);
+  });
+
+  it("overAReadThatListsNoRowItSaysNothing", () => {
+    // While a search is asked for; a search that found nothing, which says its own; and one that failed.
+    const nothing: HistoryView["search"] = { type: "found", results: { items: [], unreadable: 0, next: null, paging: false, pageLine: null } };
+    for (const search of [{ type: "asking" }, nothing, { type: "failed", line: "Offline" }] as HistoryView["search"][]) expect(quiet(viewOf([], { today, typed: "nix", search })), search?.type).toBe(true);
+    expect(historyScreen(viewOf([], { today, typed: "nix", search: nothing }), T0, LA).nothing).toBe("Nothing found.");
+    // A page whose text was purged, hidden or idle, and one that cannot hear hera: nothing is held.
+    expect([quiet(viewOf([]), true), historyScreen(viewOf([]), T0, LA, true).line]).toEqual([true, "Hidden while this page is idle"]);
+    expect(quiet(viewOf([], { line: "Nothing to show while hera is unreachable" }))).toBe(true);
+    // Before the first read has ended; and a Read that is read through and empty, which says its own.
+    expect([quiet(viewOf([])), quiet(viewOf([], { today })), historyScreen(viewOf([], { today }), T0, LA).nothing]).toEqual([true, true, "Nothing answered yet."]);
+  });
+
+  it("overLinesTheQuestionDoesNotArise", () => {
+    const view = viewOf([sample("answered"), sample("history-read")], { today });
+    expect([none(view), quiet(view)]).toEqual([false, false]);
   });
 });
 
