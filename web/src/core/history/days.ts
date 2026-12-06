@@ -39,6 +39,13 @@ export type HistoryAction = { type: "markUnread" } | { type: "chat" } | { type: 
 // What John answered himself, in the app or from a notification (C1.5).
 const ANSWERED: ReadonlySet<string> = new Set(["answered", "answered_text", "answered_chat"]);
 
+// Whether `item` left the stream by an answer: his own, in the app or from a
+// notification, or an approval of hera's own (`autoApproved`), which closes
+// under the same code. What the decision log lists (history/decisions.ts).
+export function decided(item: Item): boolean {
+  return item.reason !== null && ANSWERED.has(item.reason.code);
+}
+
 // Whether hera approved `item` by herself (C8.22; John's Auto-approve of
 // 2026-12-03): its answer is hers, `by` `policy`, and it is no form. Such an
 // item closes under the code `answered`, as his own answers do, with her

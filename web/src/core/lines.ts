@@ -1484,6 +1484,18 @@ export const showItHere = "Show it here";
 // S5.4; Lines.swift. The history's filter to the items John answered himself.
 export const recentlyAnswered = "Recently Answered";
 
+// The decision log (John's word of 2026-12-05, J172): Read's view of what was answered, one line each.
+export const decisionLog = "Decision log";
+
+// The decision log's mark on a line that hera approved by herself (`autoApproved` of history/days.ts).
+export const decisionAuto = "auto";
+
+// What a screen reader says before that mark's line, where the eye has the mark.
+export const decisionAutoSpoken = "Auto-approved: ";
+
+// The decision log over pages that hold no answer yet.
+export const noDecisionsYet = "No decisions in what is read so far.";
+
 // S5.4; Lines.swift. Puts an item the history lists back in the unread stream.
 export const markUnread = "Mark unread";
 

@@ -49,11 +49,13 @@
 // keyed on the session, since another pairing's history is another's. The
 // list stands inside its pane's one scroller, which is the frame's.
 import type { ComponentChildren, RefObject, VNode } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
+import { decisionDays } from "../../core/history/decisions";
+import type { DecisionDay } from "../../core/history/decisions";
 import { HistorySelection, HistoryWrites, UndoAsked, historyKeyEffect, historyScreen, openHistoryChat } from "../../core/history/screen";
 import type { HistoryRowAction, HistoryScreenModel } from "../../core/history/screen";
 import * as L from "../../core/lines";
@@ -68,6 +70,7 @@ import type { Busy } from "../look/Button";
 import { Time } from "../look/Time";
 import { useSettled } from "../look/useSettled";
 import { flag } from "../side/SessionRow";
+import { DecisionLog } from "./DecisionLog";
 import { HistoryRow } from "./HistoryRow";
 import { UndoConfirm } from "./UndoConfirm";
 
@@ -89,6 +92,10 @@ export interface HistoryListProps {
   onTyped: (text: string) => void;
   // Recently Answered is turned on, or off.
   onRecent: (on: boolean) => void;
+  // The decision log's days where the log is shown in the rows' place (J172); null while Read's own rows are.
+  decisions?: DecisionDay[] | null;
+  // The decision log is turned on, or off.
+  onLog?: (on: boolean) => void;
   // The page after those shown is asked for.
   onMore: () => void;
   // A row's own control: its item's screen is opened.
@@ -121,7 +128,7 @@ export interface HistoryListProps {
 // e2e/parity.spec.ts): a word typed into the field stood in no file of the
 // browser's own. What a desktop Chrome or a phone's browser keeps for its
 // tab restore is John's to see (his row JD.11 of README.md).
-export function HistoryList({ screen, selected, timeZone, waits, root, more, question, onTyped, onRecent, onMore, onOpen, onAct, onPointer, onFocusIn }: HistoryListProps): VNode {
+export function HistoryList({ screen, selected, timeZone, waits, root, more, question, decisions = null, onTyped, onRecent, onLog, onMore, onOpen, onAct, onPointer, onFocusIn }: HistoryListProps): VNode {
   return (
     <div class="history" data-testid="history" data-searching={flag(screen.searching)} ref={root} onPointerDown={onPointer} onPointerMove={onPointer} onFocusIn={onFocusIn}>
       <div class="history-tools">
@@ -129,6 +136,7 @@ export function HistoryList({ screen, selected, timeZone, waits, root, more, que
           onInput={(event) => onTyped(event.currentTarget.value)} />
         <div class="seg">
           <Button testid="history-recent" pressed={screen.recent} onClick={() => onRecent(!screen.recent)}>{L.recentlyAnswered}</Button>
+          {onLog !== undefined && <Button testid="history-log" pressed={decisions !== null} onClick={() => onLog(decisions === null)}>{L.decisionLog}</Button>}
         </div>
       </div>
       {screen.today !== null && <p class="history-line row-mark" data-testid="history-today">{screen.today}</p>}
@@ -139,7 +147,8 @@ export function HistoryList({ screen, selected, timeZone, waits, root, more, que
         {screen.unreadable !== null && <p class="history-line row-mark" data-testid="history-unreadable">{screen.unreadable}</p>}
         {screen.nothing !== null && <p class="empty" data-testid="history-nothing">{screen.nothing}</p>}
       </div>
-      {screen.days.map((day) => (
+      {decisions !== null && <DecisionLog days={decisions} timeZone={timeZone} quiet={screen.loading || screen.more} />}
+      {decisions === null && screen.days.map((day) => (
         <section key={day.startMs} data-testid="history-day">
           <h2 class="run-head label" data-testid="history-day-title">
             <Time at={day.at} text={day.title} timeZone={timeZone} />
@@ -180,8 +189,12 @@ export interface HistoryScreenProps {
   keys: { current: KeyTaker | null };
 }
 
+// Whether the decision log was last shown in the rows' place: the page's own, for as long as it stands, so that Read is found as he left it.
+const kept = { log: false };
+
 export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pushRoute, keys }: HistoryScreenProps): VNode {
   const history = session.history;
+  const [log, setLog] = useState(kept.log);
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLDivElement>(null);
 
@@ -243,6 +256,14 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   // The rows are drawn from the session's copies with their text, where it holds any: a work session's row then says its title.
   const copies = signalOf(session.rowCopies).value;
   const screen = useMemo(() => historyScreen(view, now(), timeZone, idle, copies), [view, now, timeZone, idle, copies]);
+  // The decision log, in the rows' place while it is on (J172): of the same view, so of the same pages and the same search. Recently Answered
+  // lists none of hera's approvals, so the two are never on together: each turns the other off.
+  const decisions = useMemo(() => (log ? decisionDays(view, now(), timeZone, copies) : null), [log, view, now, timeZone, copies]);
+  const showLog = (on: boolean): void => {
+    kept.log = on;
+    setLog(on);
+    if (on && view.recent) history.setRecent(false);
+  };
   writes.drew(view);
   // A row's write that begins or ends draws the screen again, as an open or a close of the question does.
   void signalOf(writes.busy).value;
@@ -367,6 +388,8 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
     const field = list.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
     const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf("history", null, null), layout), rows: screen.ids,
       selected: selection.selected.get(), asked: undo.covers(), searchFocused: field !== null && document.activeElement === field });
+    // While the decision log stands in the rows' place no row is drawn: a key that would select or open one is not taken.
+    if (log && effect !== null && (effect.type === "select" || effect.type === "open")) return false;
     return historyKey(effect, {
       select: (id) => {
         selection.select(id);
@@ -404,7 +427,8 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   return (
     <HistoryList screen={screen} selected={selected} timeZone={timeZone} waits={(id) => (writes.settles(id) ? "settling" : writes.waits(id))} root={list} more={more}
       question={asked !== null && <UndoConfirm asked={asked} onUndo={confirmUndo} onCancel={() => void undo.cancel()} />}
-      onTyped={(text) => history.typed(text)} onRecent={(on) => history.setRecent(on)} onMore={() => void history.more()} onOpen={open} onAct={act}
+      decisions={decisions} onLog={showLog}
+      onTyped={(text) => history.typed(text)} onRecent={(on) => { if (on) showLog(false); history.setRecent(on); }} onMore={() => void history.more()} onOpen={open} onAct={act}
       onPointer={pointer} onFocusIn={focusTaken} />
   );
 }

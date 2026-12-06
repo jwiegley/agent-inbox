@@ -106,3 +106,58 @@
   justify-content: center;
   padding: var(--s-4) var(--s-5);
 }
+
+/* The decision log (J172), in the rows' place: one line an answered item.
+   Lines only; nothing here takes a press. Each line is one line: the time
+   and the mark keep their width, the title and the answer give way to a
+   point, and the question takes what is left and is cut first. */
+.decision-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--s-5);
+}
+
+.decision {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-4);
+  min-width: 0;
+  font-size: var(--fs-ui);
+  padding: var(--s-2) 0;
+  white-space: nowrap;
+}
+
+.decision-time {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.decision-title {
+  flex: 0 1 auto;
+  min-width: 4rem;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.decision-ask {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.decision-answer {
+  flex: 0 1 auto;
+  min-width: 3rem;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.decision > .tag {
+  flex: none;
+}

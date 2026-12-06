@@ -211,6 +211,10 @@ const constants: [string, string][] = [
   ["showItHere", "Show it here"],
   // History, Health, the review, Settings, the alarms, the key map and the palette (W5, Appendix A).
   ["recentlyAnswered", "Recently Answered"],
+  ["decisionLog", "Decision log"],
+  ["decisionAuto", "auto"],
+  ["decisionAutoSpoken", "Auto-approved: "],
+  ["noDecisionsYet", "No decisions in what is read so far."],
   ["markUnread", "Mark unread"],
   ["dayToday", "Today"],
   ["dayYesterday", "Yesterday"],
