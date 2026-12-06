@@ -310,7 +310,9 @@ interface KeptText extends TextBack { positron: boolean }
 // the items whose answer waits in the outbox, the line of each that waits
 // for John's review, and how many of those there are by run.
 export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<string>; sendingLines: ReadonlyMap<string, string>;
-  reviewLines: ReadonlyMap<string, string>; notSent: { blocking: number; rest: number } }
+  reviewLines: ReadonlyMap<string, string>; notSent: { blocking: number; rest: number };
+  // The items an answer of his to which did not go, and which he has neither opened nor answered since (`returned`, below).
+  returned: ReadonlySet<string> }
 
 // What the flow is given. `holdMs` and `offline` are read at every tap;
 // `arriving` is asked before a tap is taken, and gives what the tap waits
@@ -450,7 +452,8 @@ const CHAT_OF = "chat:";
 // (`track`), and its end may have come before that.
 const ENDS_KEPT = 32;
 
-const NO_FLOW_MARKS: FlowMarks = { sending: new Set(), queued: new Set(), sendingLines: new Map(), reviewLines: new Map(), notSent: { blocking: 0, rest: 0 } };
+const NO_FLOW_MARKS: FlowMarks = { sending: new Set(), queued: new Set(), sendingLines: new Map(), reviewLines: new Map(), notSent: { blocking: 0, rest: 0 },
+  returned: new Set() };
 
 // The `{title}` of the strip's lines: the asker's title as hera sent it,
 // `Positron item` while a Positron item's text is withheld, and the item's id
@@ -873,7 +876,7 @@ function sameMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>)
 
 function sameMarks(a: FlowMarks, b: FlowMarks): boolean {
   return sameSet(a.sending, b.sending) && sameSet(a.queued, b.queued) && sameMap(a.sendingLines, b.sendingLines)
-    && sameMap(a.reviewLines, b.reviewLines) && a.notSent.blocking === b.notSent.blocking && a.notSent.rest === b.notSent.rest;
+    && sameMap(a.reviewLines, b.reviewLines) && a.notSent.blocking === b.notSent.blocking && a.notSent.rest === b.notSent.rest && sameSet(a.returned, b.returned);
 }
 
 function sameDraft(a: SheetDraft | undefined, b: SheetDraft | undefined): boolean {
@@ -935,6 +938,15 @@ export class AnswerFlow {
   // What the strip reads once Positron text is purged, null for a strip whose
   // line names no title of a Positron item the device had fetched.
   #shownWithheld: string | null = null;
+  // The items an answer of his to which did not go, hera's refusal or a call
+  // she never had, and which he has neither opened nor answered since: the
+  // marks name them, and the row each came back as says `Not sent`
+  // (stream/row.ts). The strip's line of such an answer goes at his next
+  // act, 600 ms on at the soonest, and a man answering fast acts before he
+  // has read it; the row's own word stands until he opens the item
+  // (`reopened`) or writes to it again (`begin`). Until the pairing ends
+  // otherwise: an item that has left the list has no row to say it.
+  readonly #returned = new Set<string>();
   // The lines that wait to say an answer did not go, in their order (`showNotSent`), and the one of them that stands in the strip now.
   #owed: NotSent[] = [];
   #standing: NotSent | null = null;
@@ -1146,8 +1158,9 @@ export class AnswerFlow {
         const line = reply.refusal.error.reason;
         const result = this.#changing(() => {
           this.#end(write);
-          // The strip said the answer was on its way, and the screen went on from its item at the press: that it did not go is said plainly.
-          if (!write.undoRequested) this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, line));
+          // The strip said the answer was on its way, and the screen went on from its item at the press: that it did not go is said plainly,
+          // and its row says so when it is back.
+          if (!write.undoRequested) this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, line), true);
           return refused(line);
         });
         this.#tellIfChanged(reply, item.id);
@@ -2166,6 +2179,13 @@ export class AnswerFlow {
     this.#changing(() => this.#clearStrip());
   }
 
+  // John opened the item `itemId`, by its row, by the strip's control, or
+  // the item's screen came to it in his pass: he has it before him, and its
+  // row says `Not sent` no more (`returned`).
+  reopened(itemId: string): void {
+    if (this.#returned.has(itemId)) this.#changing(() => void this.#returned.delete(itemId));
+  }
+
   // John pressed the strip's control beside such a line, at `nowMs`: the
   // item it opens, the line gone with the press; null, and nothing done,
   // where the strip is no such line or the line still rests.
@@ -2187,6 +2207,7 @@ export class AnswerFlow {
     this.#changing(() => {
       this.#closed = true;
       this.#owed = [];
+      this.#returned.clear();
       this.#writes = [];
       this.#onTheirWay = [];
       this.#earlyEnds.clear();
@@ -2569,7 +2590,7 @@ export class AnswerFlow {
   #lostUncertain(write: TrackedWrite): FlowResult {
     write.holdUnknown = true;
     if (write.heldBeforeReply !== null) this.#takeHold(write, write.heldBeforeReply.holdId, write.heldBeforeReply.dueAtMs);
-    if (write.named !== null) this.#showNotSent(write, L.answerNoReply);
+    if (write.named !== null) this.#showNotSent(write, L.answerNoReply, false);
     else if (!this.#undoStripIsLive(write)) this.#showOutcome(L.uncertain, "warning", write.target);
     return { type: "uncertain", line: L.uncertain };
   }
@@ -2616,7 +2637,7 @@ export class AnswerFlow {
     this.#end(write);
     if (write.undoRequested) return refused(line);
     if (write.named === null) return this.#refuse(line, write.target);
-    this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, line));
+    this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, line), true);
     return refused(line);
   }
 
@@ -2845,7 +2866,7 @@ export class AnswerFlow {
       if (answer === null && !write.undoRequested) {
         // hera never took it. Of an answer that is said plainly, and where its question stands; any other says C11.1's line, as before.
         const why = item.stream === null ? L.neverReachedHera : L.neverReachedHeraBack;
-        if (write.named !== null) this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, why));
+        if (write.named !== null) this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, why), true);
         else if (!this.#undoStripIsLive(null)) this.#showOutcome(L.riskyOutbox, "neutral", item.id);
       }
       return;
@@ -3657,8 +3678,10 @@ export class AnswerFlow {
   #begin(write: TrackedWrite, line: string, takesStrip: boolean = true): void {
     write.line = line;
     write.requestedAtMs = this.#deps.now();
-    // He answers the item again: nothing more is said of an answer of his to it that did not go.
+    // He answers the item again: nothing more is said of an answer of his to it that did not go. And any write of his to an item is his
+    // dealing with it: its row says `Not sent` no more.
     if (write.answerId !== null) this.#letGoNotSent(write.target);
+    for (const id of write.marks) this.#returned.delete(id);
     this.#writes.push(write);
     if (write.marks.length > 0) this.#onTheirWay.push(write);
     if (takesStrip) this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: null, holdId: null }, write);
@@ -3723,7 +3746,12 @@ export class AnswerFlow {
   // under an item it was not of. The line waits while the strip is another
   // line's, a write's Undo above all, which nothing takes from the strip,
   // and is shown once the strip is free (`showOwed`).
-  #showNotSent(write: TrackedWrite, compose: (said: string, title: string) => string): void {
+  //
+  // `back` says that the answer is known not to have gone, so that its item
+  // is his to answer again: its row says `Not sent` from now (`returned`).
+  // Not while the device cannot tell, when the item is out of the list.
+  #showNotSent(write: TrackedWrite, compose: (said: string, title: string) => string, back: boolean): void {
+    if (back) for (const id of write.marks) this.#returned.add(id);
     const named = write.named ?? { said: write.key ?? "", title: write.target, withheld: null };
     // The write's own line, `Answered` with its Undo, gives way to this one at once; another write's stands.
     if (this.#stripOwner === write) this.#clearStrip();
@@ -3920,7 +3948,7 @@ export class AnswerFlow {
       const line = this.#reviewLine(entry);
       if (line !== null) reviewLines.set(entry.target, line);
     }
-    return { sending, queued, sendingLines, reviewLines, notSent: { ...this.#waiting.notSent } };
+    return { sending, queued, sendingLines, reviewLines, notSent: { ...this.#waiting.notSent }, returned: new Set(this.#returned) };
   }
 
   // The line of an answer that waits for John's review, `Answer 1, given 14:02 offline`; null for an entry without its key or its time.

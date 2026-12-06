@@ -1243,6 +1243,8 @@ export class InboxSession {
   // to hera, and opening it again changes nothing. A mark the store cannot
   // keep, as once the session has closed, stands in memory alone.
   async markOpened(id: string): Promise<void> {
+    // And the row of an item an answer of his to which did not go says `Not sent` no more: he has the item before him (the flow's `reopened`).
+    this.flow.reopened(id);
     if (!this.#opened.has(id)) {
       this.#opened = new Set([...this.#opened, id]);
       this.#refresh();
@@ -1869,7 +1871,7 @@ export class InboxSession {
     if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened) {
       this.#localOf = { marks, opened: this.#opened };
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
-        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines });
+        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned });
     }
     // The numbers at his press: an item a write of this device's has just
     // taken is out of them from now, and one given back is in them again.

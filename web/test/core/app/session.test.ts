@@ -740,6 +740,21 @@ describe("one session for a pairing: the plan's own cases", () => {
       .toEqual([[], true, "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 it did not reach hera: the question is back in the list"]);
   });
 
+  // The row of an item an answer of his to which did not go says `Not sent` (the flow's `returned`, handed on as the device's local state), from
+  // hera's refusal until he opens the item, by its row, by the strip's control or as his pass comes to it: each is the session's `markOpened`.
+  it("theDevicesStateNamesAnItemWhoseAnswerDidNotGoUntilItIsOpened", async () => {
+    const b = await following();
+    b.f.on("POST", answerOf(POLL), { status: 409, json: { error: { code: "item_changed", reason: "Item changed: look again.", args: {}, retry_after_s: null } } });
+    b.f.on("GET", wholeOf(POLL), { fail: true });
+    expect((await b.session.flow.answer(show(sample(POLL)), "1", null, "screen")).type).toBe("refused");
+    await settle();
+    expect([[...b.session.local.get().returned], b.session.stream.orderedIds.includes(POLL)]).toEqual([[POLL], true]);
+    await b.session.markOpened(PERMISSION);
+    expect([...b.session.local.get().returned], "another item's opening").toEqual([POLL]);
+    await b.session.markOpened(POLL);
+    expect([...b.session.local.get().returned]).toEqual([]);
+  });
+
   // The rows' Positron text is fetched only while hera is heard and the page is visible, and never kept across a purge.
   it("theRowsFetchTheirPositronTextOnlyWhileLiveAndVisible", async () => {
     const b = await following();

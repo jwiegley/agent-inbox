@@ -103,8 +103,17 @@ describe("RowTests.swift", () => {
   it("presentations", () => {
     const sample = item("c17-poll");                            // since 22:08:10.000Z: 11 min 55 s before T0
     expect(presentRow(sample, NO_MARKS, T0, "UTC")).toEqual({ kindLabel: "POLL", bang: false, title: "ares-pipeline", host: "hera", age: "11m",
-      line: "Write the migration for file (2) only, or both?", marks: [], dimmed: null, unopened: true,
+      line: "Write the migration for file (2) only, or both?", marks: [], notSent: false, dimmed: null, unopened: true,
       accessibilityLabel: "Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for file (2) only, or both?" });
+    // An answer of his to it did not go, and he has neither opened nor answered it since (the device's `returned`; the lead's ruling of
+    // 2026-12-05): the row says `Not sent`, to the eye and to a reader after its line and before its marks, and is the row it was in every
+    // other part, its marks' line among them, so that the word's coming and going make it no other row (stable.test.ts).
+    const back = presentRow(sample, { ...NO_MARKS, returned: new Set([sample.id]) }, T0, "UTC");
+    expect(back).toEqual({ ...presentRow(sample, NO_MARKS, T0, "UTC"), notSent: true,
+      accessibilityLabel: "Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for file (2) only, or both?. Not sent" });
+    expect(presentRow(sample, { ...NO_MARKS, returned: new Set(["qna:4a5b6c7d8e9f"]) }, T0, "UTC").notSent, "another item's").toBe(false);
+    const both = presentRow(item("d3-permission"), { ...NO_MARKS, queued: new Set(["qna:9f3c0d1e2a4b"]), returned: new Set(["qna:9f3c0d1e2a4b"]) }, T0, "UTC");
+    expect([both.notSent, both.marks, both.accessibilityLabel.endsWith(". Not sent. " + L.queuedMark + ". " + L.needsPaneMark)]).toEqual([true, [{ kind: "queued" }, { kind: "needsPane" }], true]);
     const risky = presentRow(item("d3-permission"), { ...NO_MARKS, opened: new Set(["qna:9f3c0d1e2a4b"]), queued: new Set(["qna:9f3c0d1e2a4b"]) }, T0, "UTC");
     expect([risky.kindLabel, risky.bang, risky.unopened]).toEqual(["YES/NO", true, false]);
     expect(risky.line).toBe(withoutBlank(item("d3-permission").command!.text));           // the command, not the ask

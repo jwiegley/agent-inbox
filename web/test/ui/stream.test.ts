@@ -52,7 +52,7 @@ import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
 import { NO_SWIPE, SwipeHolder } from "../../src/ui/stream/SwipeRow";
 import type { SwipeDrawn, SwipePoint, SwipeSlot } from "../../src/ui/stream/SwipeRow";
 import { T0 } from "../support/keys";
-import { rules } from "../support/css";
+import { decl, rules } from "../support/css";
 import { fixture, readText } from "../support/node";
 import { listable } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
@@ -132,6 +132,25 @@ describe("a row of the stream (S5.2)", () => {
     // The control opens the row's item.
     (control.props.onClick as () => void)();
     expect(opened).toEqual([POLL]);
+  });
+
+  // The row of an item an answer of his to which did not go (the device's `returned`; the lead's ruling of 2026-12-05): `Not sent`, in the
+  // danger's colour, in the row's first line after the host and before the age, whole, where the title and the host give way to it. The row
+  // has no line more for it, so it is as tall as it was; and the reader's name of the row says it too.
+  it("aRowWhoseAnswerDidNotGoSaysNotSentInItsFirstLine", () => {
+    const row = itemRow([item("c17-poll")], POLL, { ...NO_MARKS, returned: new Set([POLL]) });
+    const [li] = expand(Row({ ...PLAIN, row })) as [El];
+    const control = byTestId([li], "row-open");
+    expect(testIds(control)).toEqual(["row-dot", "row-kind", "row-title", "row-host", "row-not-sent", "row-age", "row-line"]);
+    const word = byTestId([li], "row-not-sent");
+    expect([word.tag, textOf(word), word.props.class, word.props["data-tone"]]).toEqual(["span", "Not sent", "row-mark row-not-sent", "danger"]);
+    expect(all([li], (el) => el.props.class === "stream-row-marks"), "no line of marks comes for it").toEqual([]);
+    expect(control.props["aria-label"]).toBe("Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for file (2) only, or both?. Not sent");
+    // No other row says it.
+    expect(all(expand(Row({ ...PLAIN, row: itemRow([item("c17-poll")], POLL) })) as El[], (el) => el.props["data-testid"] === "row-not-sent")).toEqual([]);
+    const sheet = readText("src/styles/stream.css");
+    expect([decl(sheet, ".stream-row-head > .row-not-sent", "flex"), decl(sheet, ".stream-row-head > .row-not-sent", "white-space")]).toEqual(["none", "nowrap"]);
+    expect(decl(readText("src/styles/base.css"), '.row-mark[data-tone="danger"]', "color")).toBe("var(--danger)");
   });
 
   it("anOpenedRowHasNoDotAndNoStateToSay", () => {

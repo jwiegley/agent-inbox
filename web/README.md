@@ -5328,9 +5328,12 @@ time, and the line is back after it (`#owed`, `#showOwed` of
 earlier one's place; his next answer to the item, or hera's frame that shows
 she has the answer after all, ends it for good. A Positron item's line names
 neither label nor title once its text is purged (C1.6). The item's row is
-back where it stood, by the stable list's rule for a refusal, and takes no
-press from a pointer at rest for its settle and rest times, as any row that
-another hand brought (J117, J139). Not changed: a refusal at the tap, where
+back at the list's end, by the stable list's hard rule for every row that
+comes back (`#lateAtTheEnd` of `src/core/stream/stable.ts`; until the next
+commit's README this paragraph said `where it stood`, which is true only of
+a row that was the list's last), so that its return moves no row under a
+pointer; and it takes no press from a pointer at rest for its settle and
+rest times, as any row that another hand brought (J117, J139). Not changed: a refusal at the tap, where
 the screen stays on the item and the strip's line is of what he looks at;
 the refusal of a Mark read or a Not a question; and the flow's results,
 which carry hera's reason alone. Held by `the line that says an answer did
@@ -5339,8 +5342,44 @@ not go` of `test/core/item/answerFlow.test.ts`, the strip's rest in
 `test/ui/item.test.ts`, and in a browser by
 `aConfirmThatHeraRefusesAtHerDoorIsSaidPlainlyUntilHisNextActAndItsItemOpensFromTheStrip`
 and
-`theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPointerAtRest`
+`theRowOfAConfirmThatHeraRefusedIsBackAtTheListsEndAndTakesNoPressFromAPointerAtRest`
 of `e2e/goal-draft.spec.ts`.
+
+**The row that comes back says `Not sent`** (the lead's ruling of
+2026-12-05). The strip's line goes at his next act, 600 ms on at the
+soonest, and a man answering fast acts before he has read it. So the flow's
+marks name each item an answer of his to which is known not to have gone
+(`FlowMarks.returned`: hera's refusal, a call the device never sent, the
+letting go a minute after a call with no reply; not while the device cannot
+tell, when the item is out of the list, and not a refusal at the tap), the
+session hands them on as the device's local state (`LocalState.returned`),
+and the row says `Not sent` in the danger's colour (`row-not-sent`;
+`RowPresentation.notSent`), to a reader too, after its line. It stands
+until he opens the item, by its row, by the strip's Open, or as his pass
+comes to it on the item's screen (each is the session's `markOpened`, which
+tells the flow, `reopened`), or writes to it again, an answer or a Mark
+read. The word stands in the row's FIRST line, after the host, the title
+and the host giving way to it, and is none of the marks of the marks' line:
+a row whose marks' line comes or goes is another row to the stable list
+(`shapeOf`, `#asksOtherwise`), which would have left a row of what was,
+`Changed: see the end`, where he opened it; in the first line the row is no
+taller with the word and the same row without it. Held by
+`aRowWhoseAnswerDidNotGoComesBackAtTheEndSayingNotSentAndIsTheSameRowOnceTheWordGoes`
+of `test/core/stream/stable.test.ts`, `the items an answer to which did not
+go` of `test/core/item/answerFlow.test.ts`, the row's cases in
+`test/core/stream/row.test.ts` and `test/ui/stream.test.ts`, the session's
+`theDevicesStateNamesAnItemWhoseAnswerDidNotGoUntilItIsOpened`, and in a
+browser by
+`theRowOfAnAnswerThatDidNotGoComesBackAtTheEndSayingNotSentUntilHeOpensIt`
+of `e2e/goal-draft.spec.ts`: the draft's row sorted among the questions,
+Confirm refused a second after his press, the row back as the list's last
+with the word, what stands under his pointer the same before and after its
+return, the row as tall as it was; a click elsewhere ends the strip's line
+and not the word; opened, the word is gone with no row of what was. (In one
+column his way back from the item opens the list anew, sorted, as every
+return to it does.) Not built: the item's own screen says nothing of it
+when his pass comes to the item again in one column, where no row is in
+sight; the options it shows are the word there.
 
 **An answer's one more try** (`again` of `src/core/item/answerFlow.ts`; the
 lead's ruling of 2026-12-05, on the same word of John's). Most presses that

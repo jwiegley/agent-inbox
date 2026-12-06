@@ -49,7 +49,7 @@
 // the menu. A touch that begins on an option button is that button's, and
 // swipes nothing (SwipeRow.tsx).
 import type { VNode } from "preact";
-import { more, moreOptions, rowHost } from "../../core/lines";
+import { more, moreOptions, notSent, rowHost } from "../../core/lines";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
 import { rowActionName, rowButtons } from "../../core/stream/rowActions";
@@ -234,6 +234,7 @@ export function WasRow({ row, kind, since, timeZone, picking }: WasRowProps): VN
           <span class="stream-row-head">
             <span class="row-name" data-testid="row-title">{shown.title}</span>
             <span class="row-host" data-testid="row-host">{rowHost(shown.host)}</span>
+            {shown.notSent && <span class="row-mark row-not-sent" data-tone="danger" data-testid="row-not-sent">{notSent}</span>}
             <span class="row-age">
               {since === null
                 ? <span data-testid="row-age">{shown.age}</span>
@@ -339,6 +340,7 @@ export function Row(props: RowProps): VNode {
           <span class="stream-row-head">
             <span class="row-name" data-testid="row-title">{shown.title}</span>
             <span class="row-host" data-testid="row-host">{rowHost(shown.host)}</span>
+            {shown.notSent && <span class="row-mark row-not-sent" data-tone="danger" data-testid="row-not-sent">{notSent}</span>}
             <span class="row-age">
               {props.since === null
                 ? <span data-testid="row-age">{shown.age}</span>

@@ -96,6 +96,16 @@
   margin-inline-start: auto;
 }
 
+/* `Not sent`, on the row of an item an answer of his to which did not go
+   (Row.tsx; core/stream/row.ts, `notSent`): in the first line, after the
+   host, whole, the title and the host giving way to it as they do to the
+   age. It stands in a line every row has, so the row is no taller with it
+   than without. */
+.stream-row-head > .row-not-sent {
+  flex: none;
+  white-space: nowrap;
+}
+
 /* The age's column is of one width on every row, the widest age's ("365d"),
    so that the names end at one edge down the list. */
 .stream-row-head > .row-age {

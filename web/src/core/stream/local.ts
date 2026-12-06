@@ -38,6 +38,10 @@ export interface LocalState {
   // For an item in `queued` whose answer waits under the review line, the line
   // its answer bar reads, `Answer 1, given 14:02 offline`.
   reviewLines: ReadonlyMap<string, string>;
+  // The items an answer of his to which did not go, hera's refusal or a call
+  // she never had, and which he has neither opened nor answered since: the
+  // row each came back as bears `Not sent` (row.ts; the flow's `returned`).
+  returned: ReadonlySet<string>;
 }
 
 // A device with no marks of its own. A state made from it by a spread shares
@@ -50,6 +54,7 @@ export const NO_MARKS: LocalState = Object.freeze({
   opened: new Set<string>(),
   sendingLines: new Map<string, string>(),
   reviewLines: new Map<string, string>(),
+  returned: new Set<string>(),
 });
 
 // The run of the item: `rest` for a run this build does not know, so that a

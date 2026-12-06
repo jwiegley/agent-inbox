@@ -3467,3 +3467,74 @@ describe("an answer's one more try", () => {
     expect([posts(w.f).length, sending(w), w.flow.strip.get(), deletes(w.f)]).toEqual([1, [], null, []]);
   });
 });
+
+// The durable word of an answer that did not go (the lead's ruling of 2026-12-05): the strip's line goes at his next act, and a man answering
+// fast acts before he has read it. So the marks name the item, `returned`, from the moment its answer is known not to have gone, and its row says
+// `Not sent` (stream/row.ts) until he opens the item or writes to it again.
+describe("the items an answer to which did not go", () => {
+  const returned = (w: World): string[] => [...w.flow.marks.get().returned];
+
+  it("aRefusalALetGoAndAnUnsentCallNameTheItemAndACallWithNoReplyDoesNotYet", async () => {
+    const refused = await world();
+    refused.f.on("POST", ANSWER, refuses(429, "rate_limited", "Too many requests: wait 1 s."));
+    expect(returned(refused)).toEqual([]);
+    await refused.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect([returned(refused), sending(refused)]).toEqual([[POLL], []]);
+    // His act on the page ends the strip's line, and not the row's word.
+    await refused.clock.advance(5_000);
+    refused.flow.acted(refused.clock.now());
+    expect([refused.flow.strip.get(), returned(refused)]).toEqual([null, [POLL]]);
+
+    // No reply: the device cannot tell, and the item is out of the list, so no row says anything yet; let go a minute on, it is named.
+    const lost = await world();
+    const began = lost.clock.now();
+    lost.f.on("POST", answerOf(YESNO), { fail: true });
+    await lost.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    expect([returned(lost), sending(lost)]).toEqual([[], [YESNO]]);
+    lost.flow.streamHeard([sample(YESNO)], began + 70_000);
+    expect([returned(lost), sending(lost)]).toEqual([[YESNO], []]);
+
+    // A call the device never sent.
+    const unsent = await world({ client: { call: () => Promise.reject(new Error("no key")) } });
+    await unsent.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(returned(unsent)).toEqual([POLL]);
+
+    // Not named: a refusal at the tap, where the screen stays on the item; and an answer he undid before hera refused it.
+    const atTheTap = await world();
+    expect(await atTheTap.flow.answer(show(sample(YESNO)), "1", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect(returned(atTheTap)).toEqual([]);
+  });
+
+  it("theWordStandsUntilHeOpensTheItemOrWritesToItAgain", async () => {
+    const refusedWorld = async (): Promise<World> => {
+      const w = await world();
+      w.f.on("POST", ANSWER, refuses(409, "item_changed", "Item changed: look again."));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      expect(returned(w)).toEqual([POLL]);
+      return w;
+    };
+    // He opens it.
+    const opened = await refusedWorld();
+    opened.flow.reopened(YESNO);
+    expect(returned(opened), "another item's opening").toEqual([POLL]);
+    opened.flow.reopened(POLL);
+    expect(returned(opened)).toEqual([]);
+    // He answers it again: at the press, whatever comes of that answer.
+    const answered = await refusedWorld();
+    const held = gate(answered.f, "POST", ANSWER, accepted(H));
+    const answering = answered.flow.answer(show(sample(POLL)), "2", null, "screen");
+    await arrived(answered.f, 2);
+    expect(returned(answered)).toEqual([]);
+    held.open();
+    await answering;
+    // He marks it read: any write of his to the item is his dealing with it.
+    const read = await refusedWorld();
+    read.f.on("POST", "/v1/items/" + POLL + "/read", accepted(H2, { op: "read" }));
+    await read.flow.write({ type: "read" }, show(sample(POLL)));
+    expect(returned(read)).toEqual([]);
+    // And the pairing's end takes every word with it.
+    const closed = await refusedWorld();
+    closed.flow.close();
+    expect(returned(closed)).toEqual([]);
+  });
+});

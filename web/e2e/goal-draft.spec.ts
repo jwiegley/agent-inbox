@@ -39,7 +39,8 @@ import { openHistory, toTheStream } from "./support/appPage";
 import { endGoalDraft, goalDraft, paneKeys, paneText, times } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  FRAMES_MS, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START, SETTLE_MS, stopClock, takeCutLines, watch,
+  backToTheStream, FRAMES_MS, letPass, listedIds, LIST_SETTLE_MS, live, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
+  SETTLE_MS, stopClock, takeCutLines, watch,
 } from "./support/page";
 
 const GOAL = "dev-goal";
@@ -306,10 +307,11 @@ test("aConfirmThatHeraRefusesAtHerDoorIsSaidPlainlyUntilHisNextActAndItsItemOpen
 });
 
 // And the row of such a Confirm, given by the row's own button with the pointer left where it pressed (J117, J139): the row leaves at his press and
-// is back where it stood once hera has refused, here a second later, by no press of his. So it takes no press from the pointer at rest: none for
+// is back once hera has refused, here a second later, by no press of his: at the list's end, as every row that comes back (the stable list's hard
+// rule), which is where it stood here, the draft having been the list's last row, and so under the pointer. So it takes no press from the pointer at rest: none for
 // its settle time, when nothing is sent and nothing said yet; and past that, inside its rest time, the list says `The list moved. Press again.` and
 // sends nothing. His next press is then his answer. The page's clock is the test's, so that each press falls where it is meant to.
-test("theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPointerAtRest", async ({ fresh, guard }) => {
+test("theRowOfAConfirmThatHeraRefusedIsBackAtTheListsEndAndTakesNoPressFromAPointerAtRest", async ({ fresh, guard }) => {
   test.setTimeout(GOAL_TEST_MS);
   await fresh.clock.install();
   const page = await atTheStream(fresh);
@@ -347,7 +349,7 @@ test("theRowOfAConfirmThatHeraRefusedIsBackWhereItStoodAndTakesNoPressFromAPoint
     await expect.poll(statuses).toEqual([401]);
     await letPass(page, FRAMES_MS);
     await expect(goalRows(page), "the row is back").toHaveCount(1);
-    expect(await under(), "where it stood").toBe(id);
+    expect(await under(), "at the list's end, where it stood, under the pointer").toBe(id);
     await expect(page.getByTestId("strip-line")).toHaveText(NOT_SENT);
     // At once, the pointer at rest: nothing is sent.
     await pressAtRest(page);
@@ -543,6 +545,94 @@ test("aPressOnAnOptionInsideItsSettleTimeIsToldNotTakenAndAScrollsPointerIsNot",
     expect(sent()).toBe(1);
   } finally {
     if (stopped) await page.clock.resume();
+    await ended(page);
+  }
+});
+
+// The durable word (the lead's ruling of 2026-12-05): the strip's line of an answer that did not go ends at his next act, and a man answering fast
+// acts before he reads it. So the row that comes back says `Not sent`, in the danger's colour, until he opens the item or answers it. The draft is
+// read before the page is loaded anew, so that the list's fresh open sorts its row among the questions, with rows under it. Confirm, by the row's
+// own button, is refused at hera's door a second on: the row left at his press and the rows under it closed up, by his act; it is back at the
+// list's END (J117: no row comes above a row that stands), so that what stands under his pointer does not change at its return; it reads `Not
+// sent` in its first line and is no taller than it was. He opens it: the word goes, and the row is the row it was, with no row of what was in
+// its place. There the answer is his to give, and makes the goal.
+test("theRowOfAnAnswerThatDidNotGoComesBackAtTheEndSayingNotSentUntilHeOpensIt", async ({ fresh, guard }, info) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("goal"));
+  await openStream(page);
+  const statuses = (): number[] => seen.responses("POST", "/answer").map((answer) => answer.status);
+  const word = page.getByTestId("row-not-sent");
+  try {
+    await expect(goalRows(page), "no draft of dev-goal's stands from before").toHaveCount(0, { timeout: GOAL_WAIT_MS });
+    goalDraft();
+    await draftRow(page);
+    // The list opened anew, by a reload: the draft's row is sorted among the questions, and is not the last.
+    await page.reload();
+    await live(page);
+    const row = await draftRow(page);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    const before = await listedIds(page);
+    expect(before.indexOf(id), "the draft's row has rows under it, of " + JSON.stringify(before)).toBeLessThan(before.length - 1);
+    await expect(word, "no row says it before").toHaveCount(0);
+    const confirm = row.locator('[data-testid="row-action"][data-action="answer:1"]');
+    await expect(confirm).toBeEnabled();
+    await row.scrollIntoViewIfNeeded();
+    const tall = (await row.boundingBox())?.height ?? 0;
+    const box = await confirm.boundingBox();
+    if (box === null) throw new Error("the row's Confirm is not drawn");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const under = (): Promise<string | null> => page.evaluate(([px, py]) => document.elementFromPoint(px ?? 0, py ?? 0)?.closest('[data-testid="row"]')?.getAttribute("data-item") ?? null, [x, y]);
+    // hera refuses when the test lets her.
+    let refuse: () => void = () => undefined;
+    const held = new Promise<void>((go) => { refuse = go; });
+    await page.route((url) => url.pathname.endsWith("/answer"), async (route) => {
+      await held;
+      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "signature_stale", reason: CLOCK_OFF, args: {}, retry_after_s: null } }) });
+    }, { times: 1 });
+    await page.mouse.move(x - 40, y - 20);
+    await page.mouse.move(x, y, { steps: 3 });
+    await pressAtRest(page);
+    await expect(goalRows(page), "the row leaves at his press").toHaveCount(0);
+    // The rows under it have closed up, by his act: a second on, what stands under his pointer is another row, or the list's ground.
+    await page.waitForTimeout(1_000);
+    const stood = await under();
+    expect(stood, "what came under his pointer at his own press").not.toBe(id);
+    refuse();
+    await expect.poll(statuses).toEqual([401]);
+    await expect(goalRows(page), "the row is back").toHaveCount(1);
+    await expect(word).toHaveText("Not sent");
+    // At the end, and nothing under his pointer changed by its coming; the same rows as before, the draft's the last.
+    expect(await listedIds(page)).toEqual([...before.filter((one) => one !== id), id]);
+    expect(await under(), "what stands under his pointer after the row came back").toBe(stood);
+    // The word is the row's own, in its first line, in the danger's colour; and the row is as tall as it was.
+    const back = goalRows(page);
+    await expect(back.getByTestId("row-not-sent")).toHaveCount(1);
+    expect(await word.evaluate((el) => [el.parentElement?.className, el.getAttribute("data-tone"), getComputedStyle(el).color === getComputedStyle(document.querySelector('[data-testid="row-bang"]') ?? el).color]))
+      .toEqual(["stream-row-head", "danger", true]);
+    await back.scrollIntoViewIfNeeded();
+    expect(Math.abs(((await back.boundingBox())?.height ?? 0) - tall), "the row is no taller with the word").toBeLessThanOrEqual(1);
+    // It stands while he does other things on the page: a click on the list's ground ends the strip's line, and not the row's word.
+    await page.waitForTimeout(700);
+    await page.getByTestId("stream-title").click();
+    await expect(page.getByTestId("strip-line")).toHaveCount(0);
+    await expect(word).toHaveText("Not sent");
+    // He opens it: the word goes, and no row of what was stands for the row that bore it. Beside the item, in two columns and three, the list is as
+    // it was, the same rows in the same order. In one column his way back to the list opens it anew, sorted, as every return to it does: the
+    // draft's row is where it was sorted at first.
+    await open(page, back);
+    if (phone) await backToTheStream(page);
+    await expect(word).toHaveCount(0);
+    expect([await listedIds(page), await page.locator('[data-testid="row"][data-was]').count()]).toEqual([phone ? before : [...before.filter((one) => one !== id), id], 0]);
+    // And there the answer is his to give.
+    if (phone) await open(page, goalRows(page));
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await answeredBy(page, 1, CREATED, PANE_CREATED);
+    expect(statuses()).toEqual([401, 202]);
+    expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await ended(page);
   }
 });

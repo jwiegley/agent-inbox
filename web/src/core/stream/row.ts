@@ -5,7 +5,7 @@
 // in memory when there is one, else the stored snapshot, whose text set is
 // withheld (C1.6): the row then reads `POLL`, `Positron item`, the host and
 // the age, and no line.
-import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, positronItem, queuedMark,
+import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
   rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, waitingOnAgent } from "../lines";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
@@ -68,6 +68,16 @@ export interface RowPresentation {
   // such lines.
   line: string | null;
   marks: RowMark[];
+  // An answer of his to the item did not go, and he has neither opened nor
+  // answered it since (the device's `returned`; the lead's ruling of
+  // 2026-12-05 on John's word of that day, that a press either becomes an
+  // answer or the page tells him plainly that it did not). The strip's line
+  // of it goes at his next act; the row that came back says `Not sent` for
+  // as long as that holds, so that he does not take it for a row he has
+  // dealt with. It is no mark of the marks' line: it stands in the row's
+  // first line, which every row has, so that its coming and its going make
+  // the row no taller and no other row (stable.ts, `shapeOf`).
+  notSent: boolean;
   // Why the row is dimmed, in the words it shows: `waiting on agent`, or `Changed in the pane: re-reading`.
   dimmed: string | null;
   // True until John opens the item (S5.2).
@@ -176,7 +186,9 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
 
   // An item built by hand whose `since` is no time counts as asked now.
   const sinceMs = parseWireTime(item.since) ?? nowMs;
-  const after = line === null ? marks.map(markText) : [line, ...marks.map(markText)];
+  const returned = local.returned.has(item.id);
+  const said = returned ? [notSent, ...marks.map(markText)] : marks.map(markText);
+  const after = line === null ? said : [line, ...said];
   const spoken = rowSpoken(kindSpoken(item.kind), item.blocking.value, riskSpoken(item.risk.level), title, item.asker.host,
     ageSpoken(sinceMs, nowMs), after);
 
@@ -185,7 +197,7 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   else if (item.marks.rereading) dimmed = changedInThePane;
 
   return {
-    kindLabel: kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks,
+    kindLabel: kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned,
     dimmed, unopened: !local.opened.has(item.id), accessibilityLabel: spoken,
   };
 }

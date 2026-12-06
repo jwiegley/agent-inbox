@@ -43,9 +43,9 @@ function basicHealth(): Health {
 const LA = "America/Los_Angeles";
 const poll = "qna:2b3b5c56de32", yesno = "qna:4a5b6c7d8e9f";
 
-function marks(of: { sending?: string[]; queued?: string[]; notSent?: Partial<Record<Run, number>>; lines?: [string, string][] }): LocalState {
+function marks(of: { sending?: string[]; queued?: string[]; notSent?: Partial<Record<Run, number>>; lines?: [string, string][]; returned?: string[] }): LocalState {
   return { ...NO_MARKS, sending: new Set(of.sending ?? []), queued: new Set(of.queued ?? []), notSent: { blocking: of.notSent?.blocking ?? 0, rest: of.notSent?.rest ?? 0 },
-    sendingLines: new Map(of.lines ?? []) };
+    sendingLines: new Map(of.lines ?? []), returned: new Set(of.returned ?? []) };
 }
 
 // A model, a list over it, and what a test changes between two takings.
@@ -378,6 +378,27 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.items = basicItems();
     const again = bench.take();
     expect([keys(again).slice(0, -1), again.appended.map((slot) => slot.key)]).toEqual([before.filter((key) => key !== poll), [poll]]);
+  });
+
+  // The lead's ruling of 2026-12-05, on John's "I selected 'Confirm goal', but this selection never actually happened in the session": the row
+  // of an answer that did not go comes back saying `Not sent`, at the list's end as any row that comes back; and when he opens it, and the word
+  // goes, it is the same row where it stands: no row of what was, no new row at the end, its shape and its count of shapes as they were. A word
+  // on the marks' line would have made it another row by its going (`asksOtherwise`), which is why it is none of the marks.
+  it("aRowWhoseAnswerDidNotGoComesBackAtTheEndSayingNotSentAndIsTheSameRowOnceTheWordGoes", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    expect(keys(before).indexOf(poll)).toBeLessThan(keys(before).length - 1);
+    bench.local = marks({ sending: [poll], lines: [[poll, "Sending 2"]] });
+    bench.take();
+    // hera refused it: the mark of the write lifts, and the device's mark of an answer that did not go stands.
+    bench.local = marks({ returned: [poll] });
+    const back = bench.take();
+    expect([keys(back), back.appended.map((slot) => slot.key), slotOf(back, poll).row.notSent]).toEqual([[...keys(before).filter((key) => key !== poll), poll], [poll], true]);
+    expect([slotOf(back, poll).shape, slotOf(back, poll).row.marks], "the shape of the row he pressed, and its marks").toEqual([slotOf(before, poll).shape, slotOf(before, poll).row.marks]);
+    // He opens it: the word goes, and nothing else of the list changes.
+    bench.local = NO_MARKS;
+    const opened = bench.take();
+    expect([keys(opened), was(opened), slotOf(opened, poll).row.notSent, slotOf(opened, poll).nth, slotOf(opened, poll).held]).toEqual([keys(back), [], false, slotOf(back, poll).nth, false]);
   });
 
   it("aRowThatLeftForGoodComesBackAsAnArrival", () => {
