@@ -4278,10 +4278,12 @@ describe("a press made while the engine is on its way to hera", () => {
     const b = await settingOut();
     const answering = b.session.flow.answer(show(sample(YESNO)), "1", null, "screen");
     await settle();
-    // The item is `sending` from the press, and nothing is said or sent: the sync is in, the stream is opening.
+    // The item is `sending` from the press, and nothing is sent: the sync is in, the stream is opening. The strip says that the answer waits
+    // for hera, with its Undo (the lead's ruling of 2026-12-05).
     b.session.connectionChanged("connecting", CONNECTION);
     await settle();
-    expect([sending(b), queued(b), b.session.flow.strip.get(), bodiesTo(b.f, answerOf(YESNO)), b.session.arriving]).toEqual([[YESNO], [], null, [], true]);
+    expect([sending(b), queued(b), b.session.flow.strip.get()?.text, b.session.flow.strip.get()?.undoable, bodiesTo(b.f, answerOf(YESNO)), b.session.arriving])
+      .toEqual([[YESNO], [], "Waiting for hera \u00B7 Yes \u00B7 ingest-worker-2 \u00B7 Undo", true, [], true]);
     b.session.connectionChanged("live", CONNECTION);
     expect(b.session.arriving).toBe(false);
     expect(await answering).toEqual({ type: "held", holdId: H });
@@ -4293,7 +4295,7 @@ describe("a press made while the engine is on its way to hera", () => {
     const lost = await settingOut();
     const refusedThen = lost.session.flow.answer(show(sample(YESNO)), "1", null, "screen");
     await settle();
-    expect(lost.session.flow.strip.get()).toBeNull();
+    expect(lost.session.flow.strip.get()?.text).toBe("Waiting for hera \u00B7 Yes \u00B7 ingest-worker-2 \u00B7 Undo");
     lost.session.connectionChanged("backoff", CONNECTION);
     expect(await refusedThen).toEqual({ type: "refused", line: RISKY_OFFLINE });
     // And each press from then on at once, the engine's next try among them: hera was found out of reach.
@@ -4307,7 +4309,7 @@ describe("a press made while the engine is on its way to hera", () => {
     await slow.clock.advance(ARRIVAL_MS - 1);
     await settle();
     const changes = slow.session.changes.get();
-    expect([sending(slow), slow.session.flow.strip.get(), slow.session.arriving]).toEqual([[YESNO], null, true]);
+    expect([sending(slow), slow.session.flow.strip.get()?.text, slow.session.arriving]).toEqual([[YESNO], "Waiting for hera \u00B7 Yes \u00B7 ingest-worker-2 \u00B7 Undo", true]);
     await slow.clock.advance(1);
     expect(await bounded).toEqual({ type: "refused", line: RISKY_OFFLINE });
     // No state of the engine changed at the bound's end: the session's own count tells its screens to look again.

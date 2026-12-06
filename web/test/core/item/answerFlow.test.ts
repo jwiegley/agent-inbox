@@ -288,6 +288,9 @@ function standing(w: World, text: string, target: string): Strip {
 const saidOf = (it: Item, key: string): string => L.optionSaid(key, it.options?.find((option) => option.key === key)?.label ?? null);
 const notSentLine = (it: Item, key: string, why: string): string => L.answerNotSent(saidOf(it, key), stripTitle(it), why);
 const noReplyLine = (it: Item, key: string): string => L.answerNoReply(saidOf(it, key), stripTitle(it));
+// The strip of the answer `key` to `it` while its tap waits for the page's arrival: in the hold's form, with its Undo, for no set time.
+const waitingStrip = (it: Item, key: string): Strip =>
+  ({ text: L.answerWaitingForHera(saidOf(it, key), stripTitle(it)), undoable: true, tone: "neutral", target: it.id, untilMs: null, holdId: null });
 
 // The Queued strip on `target`, with Undo for 2 s from `w`'s now.
 function queuedStrip(w: World, target: string): Strip {
@@ -2870,8 +2873,10 @@ describe("the answer flow: a tap made while the page is on its way to hera", () 
     // In the caller's own turn the item is marked, as a write's is from its tap: the screen goes on from it, and nothing offers it a second answer.
     expect([sending(w), lines(w), queued(w)]).toEqual([[YESNO], [[YESNO, "Sending 1"]], []]);
     await settle();
-    // Nothing is said, kept or sent while it waits: no `Offline` on the strip, no entry of the outbox, no call.
-    expect([w.flow.strip.get(), await w.outbox.all(), w.f.requests, w.asked()]).toEqual([null, [], [], 1]);
+    // Nothing is kept or sent while it waits, no entry of the outbox and no call, and no `Offline` is said: the strip says that the answer
+    // waits for hera, with its Undo (the lead's ruling of 2026-12-05; until then the strip stood empty, the screen gone on from the item).
+    expect([w.flow.strip.get(), await w.outbox.all(), w.f.requests, w.asked()]).toEqual([waitingStrip(sample(YESNO), "1"), [], [], 1]);
+    expect(w.flow.strip.get()?.text).toBe("Waiting for hera \u00B7 Yes \u00B7 ingest-worker-2 \u00B7 Undo");
     w.arrive(true);
     expect(await answering).toEqual({ type: "held", holdId: H });
     const strip = w.flow.strip.get();
@@ -2923,10 +2928,68 @@ describe("the answer flow: a tap made while the page is on its way to hera", () 
     const first = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
     // Another answer to it is refused at once, with nothing awaited of the arrival.
     expect(await w.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "refused", line: "Sending 1" });
-    expect([w.asked(), w.flow.strip.get(), sending(w)]).toEqual([1, null, [YESNO]]);
+    expect([w.asked(), w.flow.strip.get(), sending(w)]).toEqual([1, waitingStrip(sample(YESNO), "1"), [YESNO]]);
     w.arrive(true);
     expect(await first).toEqual({ type: "held", holdId: H });
     expect(posts(w.f).map((at) => bodyOf(w.f, at).choice)).toEqual(["1"]);
+  });
+
+  // The lead's ruling of 2026-12-05: the strip says that the answer waits, with its Undo, and his Undo ends the wait with nothing sent.
+  it("hisUndoEndsTheWaitAtOnceWithNothingSentAndTheItemIsHisAgain", async () => {
+    const told: [string | null, string][] = [];
+    let end: () => void = () => {};
+    const arrival = new Promise<void>((resolve) => { end = resolve; });
+    const w = await world({ arriving: () => arrival, onUndo: (answerId, target) => { told.push([answerId, target]); } });
+    w.knobs.offline = true;
+    w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await settle();
+    expect([w.flow.strip.get(), sending(w)]).toEqual([waitingStrip(sample(YESNO), "1"), [YESNO]]);
+    // The Undo: the tap comes to its end before the arrival does, the strip is empty, the item is marked no longer, and whoever hears of an
+    // Undo is told of the item, with no answer's id, since none was made.
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect(await answering).toEqual({ type: "refused", line: "Sending 1" });
+    expect([w.flow.strip.get(), sending(w), queued(w), told, [...w.flow.marks.get().returned], w.flow.earlierNotSent(YESNO)]).toEqual([null, [], [], [[null, YESNO]], [], false]);
+    // The arrival ends, hera heard: nothing goes of the answer he took back, and nothing is kept.
+    w.knobs.offline = false;
+    end();
+    await settle();
+    expect([w.f.requests, await w.outbox.all(), w.flow.strip.get()]).toEqual([[], [], null]);
+    // A second Undo finds nothing; and the item is his to answer again, sent as any answer.
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    expect(await w.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect(posts(w.f).map((at) => bodyOf(w.f, at).choice)).toEqual(["2"]);
+  });
+
+  it("theWaitingLineIsNoOtherWritesToTakeAndGivesWayToWhatTheTapComesTo", async () => {
+    // A late line of another write does not take the strip from it, as from no live Undo.
+    const w = await onItsWay();
+    const refusedOne = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await settle();
+    w.flow.acted(w.clock.now() + 10_000);
+    w.flow.tick(w.clock.now() + 10_000);
+    expect(w.flow.strip.get(), "no act of his and no time ends it").toEqual(waitingStrip(sample(YESNO), "1"));
+    // The arrival finds hera out of reach: the line that says it did not go takes its place, with no Undo.
+    w.arrive(false);
+    expect((await refusedOne).type).toBe("refused");
+    expect(w.flow.strip.get()).toEqual(standing(w, notSentLine(sample(YESNO), "1", RISKY_OFFLINE), YESNO));
+    // A routine answer that the arrival finds no hera for: the Queued strip; and one it finds hera for: the answer's own line with its Undo.
+    const v = await onItsWay();
+    const kept = v.flow.answer(show(sample(POLL)), "2", null, "screen");
+    expect(v.flow.strip.get()).toEqual(waitingStrip(sample(POLL), "2"));
+    v.arrive(false);
+    expect(await kept).toEqual({ type: "queued" });
+    expect(v.flow.strip.get()).toEqual(queuedStrip(v, POLL));
+    // A second answer that waits takes the strip, as a later write's line does; the first's wait goes on, and both are sent at the arrival.
+    const two = await onItsWay();
+    two.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    two.f.on("POST", ANSWER, accepted(H2));
+    const first = two.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    const second = two.flow.answer(show(sample(POLL)), "2", null, "screen");
+    expect([two.flow.strip.get(), sending(two)]).toEqual([waitingStrip(sample(POLL), "2"), [YESNO, POLL]]);
+    two.arrive(true);
+    expect([(await first).type, (await second).type]).toEqual(["held", "held"]);
+    expect([posts(two.f).length, two.flow.strip.get()?.undoable, two.flow.strip.get()?.target]).toEqual([2, true, POLL]);
   });
 
   it("aTapTheDeviceHasSomethingAgainstDoesNotWait", async () => {

@@ -1394,9 +1394,10 @@ function noteStripLines(name: string): void {
 // and takes a press, which is the settle time of its first drawing after the document's start. The dialog is a
 // risky item's, whose answer never waits in the outbox: before, the press was refused.
 //
-// The press waits: nothing is on the strip, the bar says nothing of offline, and nothing is sent. Once the sync is
-// in the answer goes as any answer goes, under `Answered` with its Undo, and is recorded; and no line of the strip
-// ever said Offline, Queued or Sending.
+// The press waits: the strip says so, `Waiting for hera`, of the answer and its session, with its Undo (the lead's
+// ruling of 2026-12-05; until then it stood empty), the bar says nothing of offline, and nothing is sent. Once the
+// sync is in the answer goes as any answer goes, under `Answered` with its Undo, and is recorded; and no line of the
+// strip ever said Offline, Queued or Sending.
 test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fresh }) => {
   test.setTimeout(WAIT_TEST_MS);
   openForm("dev-permission");
@@ -1409,6 +1410,8 @@ test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fre
   const line = page.getByTestId("freshness"), strip = page.getByTestId("strip-line");
   const answers = (): string[] => itemWrites(seen).filter((path) => path.endsWith("/answer"));
   const stripLines = (): Promise<string[]> => page.evaluate((name) => [...(Reflect.get(window, name) as string[])], STRIP_LINES);
+  // The strip's line of the answer while its press waits for the page's arrival.
+  const WAITING = "Waiting for hera \u00B7 Yes \u00B7 dev-permission";
   expect(answers(), "nothing was answered before the load").toEqual([]);
 
   // The next document keeps its strip's lines, and its syncs are answered only once `give` is called.
@@ -1428,10 +1431,12 @@ test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fre
     await page.goto("/item/" + tag, { waitUntil: "commit" });
     await option(page, "1").click({ timeout: LIVE_WAIT_MS });
     await expect(line, "the page is on its way to hera, and not live").not.toHaveAttribute("data-state", "live");
-    // It waits, well inside its bound: nothing is said and nothing is sent.
+    // It waits, well inside its bound: the strip says that it waits, with its Undo, and nothing is sent.
+    await expect(strip).toHaveText(WAITING);
+    await expect(page.getByTestId("strip-undo")).toBeVisible();
     await page.waitForTimeout(NOTHING_SENT_MS);
     await expect(line).not.toHaveAttribute("data-state", "live");
-    expect([await stripLines(), answers()], "the strip's lines and the answers sent while the page was on its way").toEqual([[], []]);
+    expect([await stripLines(), answers()], "the strip's lines and the answers sent while the page was on its way").toEqual([[WAITING], []]);
     await expect(page.getByTestId("bar-offline"), "no line of the page says that an answer made now is made offline").toHaveCount(0);
 
     // The sync is in: the answer goes, as any answer, and is recorded.
@@ -1442,7 +1447,7 @@ test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fre
     await expect(strip).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
     await paneHolds("dev-permission", "The fixture tests pass.");
     expect(answers(), "the one answer, to the item pressed").toEqual(["/v1/items/" + id + "/answer"]);
-    expect(await stripLines(), "every line the strip drew, from the document's start").toEqual(["Answered Yes \u00B7 dev-permission", "\u2713 Recorded"]);
+    expect(await stripLines(), "every line the strip drew, from the document's start").toEqual([WAITING, "Answered Yes \u00B7 dev-permission", "\u2713 Recorded"]);
   } finally {
     give();
     await page.unroute("**/v1/sync*", kept);

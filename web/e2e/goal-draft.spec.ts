@@ -77,6 +77,8 @@ const CLOCK_OFF = "Request refused: this device's clock is off by more than a mi
 const NOT_SENT = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 " + CLOCK_OFF;
 // What the strip says while a Confirm that hera's door refused for its rate waits the second she named, with its Undo (`answerWaitingToSend`).
 const WAITING_TO_SEND = "Waiting to send \u00B7 " + SAID[0] + " \u00B7 " + GOAL;
+// And while its press waits for the page's arrival at hera.
+const WAITING_FOR_HERA = "Waiting for hera \u00B7 " + SAID[0] + " \u00B7 " + GOAL;
 // The device's own refusal of an answer that may not wait while hera is not heard (C11.1's `risky_outbox` line), and the strip's line of a Confirm
 // refused so once its press had waited for the page's arrival.
 const OFFLINE_RISKY = "Offline: answer it when hera is reachable.";
@@ -636,6 +638,73 @@ test("theRowOfAnAnswerThatDidNotGoComesBackAtTheEndSayingNotSentUntilHeOpensIt",
     expect(statuses()).toEqual([401, 202]);
     expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
+// The five seconds before that line (the lead's ruling of 2026-12-05): a press that waits for the page's arrival took the screen on from its item
+// and left the strip empty for as long as it waited. The strip says so now, `Waiting for hera`, of the answer and its session, with its Undo. His
+// Undo ends the wait with nothing sent: the screen is back on the draft, and past the arrival's five seconds nothing has gone, nothing says `Not
+// sent`, and the dialog stands in its pane. Then the same press again, and hera heard while it waits: the line gives way to the answer's own, the
+// one answer hera has, and the goal is made.
+test("aConfirmThatWaitsForThePagesArrivalSaysSoOnTheStripAndHisUndoEndsItWithNothingSent", async ({ fresh }) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const sent = (): number => seen.paths("POST").filter((path) => path.endsWith("/answer")).length;
+  const line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo"), item = page.getByTestId("item");
+  let hear: () => void = () => undefined;
+  // The page put away and shown again while hera does not answer the sync a shown page asks: it is on its way to her until `hear` is called.
+  const onItsWay = async (): Promise<void> => {
+    await setVisibility(page, "hidden");
+    const heard = new Promise<void>((go) => { hear = go; });
+    await page.route("**/v1/sync*", async (route) => {
+      await heard;
+      await route.continue();
+    });
+    await setVisibility(page, "visible");
+    await expect(page.getByTestId("cover")).toBeHidden();
+    await expect(option(page, "1")).toBeEnabled();
+  };
+  try {
+    goalDraft();
+    const id = await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    await onItsWay();
+    await option(page, "1").click();
+    await expect(line).toHaveText(WAITING_FOR_HERA);
+    await expect(undo, "his Undo stands while it waits").toBeVisible();
+    await expect(page.getByTestId("strip")).toHaveAttribute("data-tone", "neutral");
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the draft at his press").toHaveCount(0);
+    expect(sent()).toBe(0);
+    // His Undo, inside the wait: the line goes, and the draft is on screen again, his to answer.
+    await undo.click();
+    await expect(line).toHaveCount(0);
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(item).toHaveAttribute("data-bar", "options");
+    // Past the arrival's five seconds: nothing went, nothing is said of an answer that did not go, and the dialog stands.
+    await page.waitForTimeout(7_000);
+    expect([sent(), paneText(GOAL).includes(PANE_DIALOG)], "nothing was sent, and the dialog stands").toEqual([0, true]);
+    await expect(line).toHaveCount(0);
+    for (const word of ["row-not-sent", "item-not-sent", "strip-open"]) await expect(page.getByTestId(word), word + " is not drawn").toHaveCount(0);
+    await expect(item).toHaveAttribute("data-item", id);
+    hear();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await live(page);
+    // The press again, the page on its way once more, and hera heard while it waits: the answer goes, and the strip says it as any answer's.
+    await onItsWay();
+    await option(page, "1").click();
+    await expect(line).toHaveText(WAITING_FOR_HERA);
+    await expect(undo).toBeVisible();
+    expect(sent()).toBe(0);
+    hear();
+    await expect(line).toHaveText("Answered " + SAID[0] + " \u00B7 " + GOAL);
+    await expect(undo).toBeVisible();
+    await expect(line).toHaveText(CREATED, { timeout: RECEIPT_WAIT_MS });
+    await expect.poll(() => paneText(GOAL), "the pane says what its dialog took").toContain(PANE_CREATED);
+    expect(sent(), "the one answer hera has").toBe(1);
+  } finally {
+    hear();
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await ended(page);
   }

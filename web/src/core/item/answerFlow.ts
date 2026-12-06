@@ -798,8 +798,12 @@ type Tap = { type: "done"; result: FlowResult } | { type: "entering"; entered: P
 // has ended, as it then stands (`#arrived`).
 interface Waits { type: "waits"; until: Promise<void> }
 
-// A tap that waits so, while it waits: the items its write would mark, and the line they are drawn with meanwhile.
-interface Arriving { marks: readonly string[]; line: string }
+// A tap that waits so, while it waits: the items its write would mark, and the line they are drawn with meanwhile; whether his Undo ended the
+// wait, with nothing sent; and what ends it then at once (`#arrived`).
+interface Arriving { marks: readonly string[]; line: string; undone: boolean; end: () => void }
+
+// An answer's tap that waits so, as the strip says it (`#arrived`): what the answer is named by, and what its tap comes to where his Undo ends the wait.
+interface WaitSaid<T> { named: Named; undone: () => T }
 
 // What the tap of a Reply or a held Chat came to before its first wait: an
 // outcome there and then; or a write begun, with the document its digest is
@@ -943,6 +947,8 @@ export class AnswerFlow {
   // The strip as it stands, and the write whose own line it shows, null while it shows an outcome or a refusal.
   #shown: Strip | null = null;
   #stripOwner: TrackedWrite | null = null;
+  // The tap whose wait for the page's arrival the strip says, with its Undo (`#arrived`); null while the strip is any other line's, or empty.
+  #stripArriving: Arriving | null = null;
   // What the strip reads once Positron text is purged, null for a strip whose
   // line names no title of a Positron item the device had fetched.
   #shownWithheld: string | null = null;
@@ -1154,7 +1160,8 @@ export class AnswerFlow {
     // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
     let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true));
     if (tap.type === "waits") {
-      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false));
+      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false),
+        { named: namedOf(shown.item, key), undone: (): Tap => ({ type: "done", result: refused(L.sending(key)) }) });
       // The press waited for the page's arrival, its item marked as a write's is, and the screen went on from it meanwhile: a refusal that
       // ends the wait, as of an answer that may not wait while hera is still not heard, is said as any answer that did not go.
       if (tap.type === "done" && tap.result.type === "refused") {
@@ -1919,6 +1926,24 @@ export class AnswerFlow {
   // store keep it.
   async undo(): Promise<UndoOutcome> {
     if (this.#closed) return NOTHING;
+    // The Undo of an answer whose tap waits for the page's arrival still (`#arrived`): the wait ends here with nothing sent and nothing kept,
+    // its item his to answer again.
+    const waiting = this.#stripArriving;
+    if (waiting !== null && this.#shown?.undoable === true && this.#arrivals.has(waiting)) {
+      const target = this.#shown.target;
+      this.#changing(() => {
+        waiting.undone = true;
+        this.#arrivals.delete(waiting);
+        this.#clearStrip();
+      });
+      waiting.end();
+      try {
+        this.#deps.onUndo?.(null, target);
+      } catch (error) {
+        this.#fault(error);
+      }
+      return UNDONE;
+    }
     const nowMs = this.#deps.now();
     // The write whose Undo the strip offers, which is not the newest once a
     // refusal has taken a newer write's strip, else the newest that can still
@@ -2465,15 +2490,37 @@ export class AnswerFlow {
   // the same change that takes the tap, so the item is never unmarked
   // between the two. A second tap on the item meanwhile is refused with
   // `line` and no strip, as one on an item with a write on its way is.
-  // Nothing is on the strip until the tap is taken: there is no write yet
-  // to undo.
-  async #arrived<T>(until: Promise<void>, marks: readonly string[], line: string, again: () => T): Promise<T> {
-    const arriving: Arriving = { marks, line };
-    this.#changing(() => void this.#arrivals.add(arriving));
-    await until;
+  //
+  // An answer's tap says that it waits, on the strip, for as long as it
+  // does (`waiting`; the lead's ruling of 2026-12-05): `Waiting for hera
+  // \u00B7 {label} \u00B7 {title}`, in the hold's form and with its Undo. The
+  // screen has gone on from the item at the press, and the strip stood
+  // empty until the tap was taken, 5 s at the most, under an item the press
+  // was not made on. His Undo ends the wait at once, with nothing sent and
+  // nothing kept (`undo`): the tap comes to `waiting.undone`, and `again`
+  // is not asked. The line goes as the tap is taken, and what the tap comes
+  // to has the strip from then: the write's own line with its Undo, or the
+  // line that says the answer did not go. Any other tap that waits, a Reply,
+  // a held Chat, a Mark read, says nothing on the strip, as before: there
+  // is no write yet to undo, and its screen stays or says its own.
+  async #arrived<T>(until: Promise<void>, marks: readonly string[], line: string, again: () => T, waiting?: WaitSaid<T>): Promise<T> {
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => { end = resolve; });
+    const arriving: Arriving = { marks, line, undone: false, end };
+    this.#changing(() => {
+      this.#arrivals.add(arriving);
+      const target = marks[0];
+      if (waiting === undefined || target === undefined) return;
+      const named = waiting.named;
+      this.#show({ text: L.answerWaitingForHera(named.said, named.title), undoable: true, tone: "neutral", target, untilMs: null, holdId: null }, null,
+        named.withheld === null ? null : L.answerWaitingForHera(named.withheld.said, named.withheld.title));
+      this.#stripArriving = arriving;
+    });
+    await Promise.race([until, ended]);
     return this.#changing(() => {
       this.#arrivals.delete(arriving);
-      return again();
+      if (this.#stripArriving === arriving) this.#clearStrip();
+      return arriving.undone && waiting !== undefined ? waiting.undone() : again();
     });
   }
 
@@ -3778,6 +3825,7 @@ export class AnswerFlow {
     this.#standing = null;
     this.#shown = strip;
     this.#stripOwner = owner;
+    this.#stripArriving = null;
     this.#shownWithheld = withheld;
   }
 
@@ -3878,6 +3926,7 @@ export class AnswerFlow {
   #clearStrip(): void {
     this.#shown = null;
     this.#stripOwner = null;
+    this.#stripArriving = null;
     this.#shownWithheld = null;
     this.#standing = null;
   }
@@ -3901,6 +3950,8 @@ export class AnswerFlow {
   // live Undo strip is any write's.
   #undoStripIsLive(besides: TrackedWrite | null): boolean {
     const strip = this.#shown;
+    // The Undo of a tap that waits for the page's arrival is live for as long as the tap waits (`#arrived`).
+    if (strip !== null && strip.undoable && this.#stripArriving !== null) return this.#arrivals.has(this.#stripArriving);
     if (strip === null || !strip.undoable || this.#stripOwner === null || this.#stripOwner === besides) return false;
     return strip.untilMs === null || this.#deps.now() < strip.untilMs;
   }

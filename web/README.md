@@ -5418,6 +5418,37 @@ pass's chevron, beside the list by its row; the line stands three seconds
 on and after a click that ends the strip's line, the first answer where it
 stood; he leaves and comes back, and nothing is said.
 
+**A press that waits for the page's arrival says so** (the lead's ruling
+of 2026-12-05; `arrived` of `src/core/item/answerFlow.ts`). An answer
+pressed while hera is not heard and the page is on its way to her waits for
+the arrival, 5 s at the most (`src/core/app/arrival.ts`), its item marked as
+a write's is: the screen goes on from it at the press, and the strip stood
+empty for those seconds, under an item the press was not made on. The strip
+says `Waiting for hera \u00B7 {label} \u00B7 {title}` now
+(`answerWaitingForHera` of `src/core/lines.ts`), in the hold's form and
+with its Undo, for as long as the press waits. His Undo ends the wait at
+once (`undo`): the tap comes to a refusal that is said nowhere, nothing is
+sent or kept, whoever hears of an Undo is told of the item with no answer's
+id (so the item's screen comes back to it, as after any Undo), and a later
+arrival sends nothing of it. At the arrival the line goes in the change
+that takes the tap, and what the tap comes to has the strip: the answer's
+own line with its Undo, the Queued strip, or the line that says it did not
+go. While it stands it is a live Undo to every late line of another write,
+which never replaces one. A Reply, a held Chat and a Mark read that wait so
+say nothing on the strip, as before: the ruling's line is an answer's, and
+their screens stay or say their own. Held by `the answer flow: a tap made
+while the page is on its way to hera` of
+`test/core/item/answerFlow.test.ts`
+(`hisUndoEndsTheWaitAtOnceWithNothingSentAndTheItemIsHisAgain`,
+`theWaitingLineIsNoOtherWritesToTakeAndGivesWayToWhatTheTapComesTo`), the
+session's and the screen model's cases of a press made on the way
+(`theUndoOfAnAnswerThatWaitsForHeraBringsTheScreenBackToItsItemWithNothingSent`),
+and in a browser by
+`aConfirmThatWaitsForThePagesArrivalSaysSoOnTheStripAndHisUndoEndsItWithNothingSent`
+of `e2e/goal-draft.spec.ts` and
+`aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough` of
+`e2e/item.spec.ts`.
+
 **An answer's one more try** (`again` of `src/core/item/answerFlow.ts`; the
 lead's ruling of 2026-12-05, on the same word of John's). Most presses that
 did not become answers need not have been lost. A POST on a kept-alive

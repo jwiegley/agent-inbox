@@ -905,6 +905,13 @@ export function answerWaitingToSend(said: string, title: string): string {
   return "Waiting to send \u00B7 " + said + " \u00B7 " + title + " \u00B7 Undo";
 }
 
+// Own (the lead's ruling of 2026-12-05). An answer pressed while hera is not heard and the page is on its way to her, for as long as its press
+// waits for the page's arrival (app/arrival.ts, 5 s at the most): in the hold's form, with the strip's Undo, which ends the wait with nothing
+// sent. The screen has gone on from the item at the press, and the strip stood empty meanwhile.
+export function answerWaitingForHera(said: string, title: string): string {
+  return "Waiting for hera \u00B7 " + said + " \u00B7 " + title + " \u00B7 Undo";
+}
+
 // Own. The strip's one control beside such a line, which opens the answer's item again.
 export const openItsItem = "Open";
 

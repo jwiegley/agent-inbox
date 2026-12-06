@@ -2948,12 +2948,38 @@ describe("the item's screen while the page is on its way to hera", () => {
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     const m = await opened(POLL);
     const answering = m.tapOption("1");
-    // At the press: the item is on its way, and the screen is on the next item of the pass; nothing is on the strip, and nothing was sent.
-    expect([[...session.local.get().sending], m.view.get().id, session.flow.strip.get(), posts()]).toEqual([[POLL], PERMISSION, null, []]);
+    // At the press: the item is on its way, and the screen is on the next item of the pass; nothing was sent, and the strip says that the
+    // answer waits for hera, with its Undo (the lead's ruling of 2026-12-05).
+    const waits = session.flow.strip.get();
+    expect([[...session.local.get().sending], m.view.get().id, waits?.text, waits?.undoable, waits?.target, posts()])
+      .toEqual([[POLL], PERMISSION, "Waiting for hera \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 Undo", true, POLL, []]);
     live = true;
     session.connectionChanged("live", CONNECTION);
     expect(await answering).toEqual({ type: "held", holdId: H });
     expect([posts().map((request) => request.path), session.flow.strip.get()?.undoable, m.view.get().id]).toEqual([[ANSWER], true, PERMISSION]);
+    m.close();
+  });
+
+  // His Undo of an answer that waits so ends the wait with nothing sent, and the screen comes back to the item, his to answer again.
+  it("theUndoOfAnAnswerThatWaitsForHeraBringsTheScreenBackToItsItemWithNothingSent", async () => {
+    setOut();
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const m = await opened(POLL);
+    const answering = m.tapOption("1");
+    expect([m.view.get().id, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, true]);
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect((await answering)?.type).toBe("refused");
+    await settle();
+    expect([m.view.get().id, m.view.get().screen?.bar.type, [...session.local.get().sending], session.flow.strip.get(), posts(), m.view.get().earlier])
+      .toEqual([POLL, "options", [], null, [], null]);
+    // hera is heard: nothing of the answer he took back goes, and his next answer to the item is sent as any.
+    live = true;
+    session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect(posts()).toEqual([]);
+    await clock.advance(10 * SETTLE_MS);
+    expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
+    expect(posts().map((request) => request.path)).toEqual([ANSWER]);
     m.close();
   });
 });
