@@ -102,6 +102,22 @@ export class RowWrites {
     this.still.note(placesOf(screen, movesOf, (row) => offeredWrites(row.actions), (row) => blocksOf(row, rowButtons(row.actions).options)), this.#now(), placesIn(screen));
   }
 
+  // The screen drew no row: the idle cover stands in the list's place
+  // (the ruling of 2026-12-01 under J91). No row has an item for a press,
+  // and the list's stillness holds no row at any place, so that every row
+  // of the list he lifts the cover to comes to its place then and waits its
+  // settle time from then, as any row that comes under his pointer by his
+  // own act does (J139). Until 2026-12-05 the covered drawing told the
+  // stillness of the rows the list's model held, as if they stood drawn:
+  // each kept the time it had come at, long past, and at the lift its
+  // buttons took a press at once, in the drawing that brought them under
+  // the pointer that had pressed the cover (the browser run of that day: an
+  // answer pressed with no time passed since the lift was sent).
+  drewNone(): void {
+    this.#rows = new Map<string, DrawnRow>();
+    this.still.note([], this.#now(), 0);
+  }
+
   // The item the row of `id` was last drawn from; null for an item with no
   // row in the last drawing, as one in a group that is shut, and one whose
   // row is kept after it left.

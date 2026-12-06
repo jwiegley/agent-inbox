@@ -23,15 +23,16 @@
 // own menu, and no question of dev-prose's or dev-positron's open.
 import type { Locator, Page, Route } from "@playwright/test";
 import * as L from "../src/core/lines";
-import { expect, test } from "./fixtures";
+import { IDLE_PURGE_MS } from "../src/core/positron/purge";
+import { expect, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
-  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, middleOf, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf,
-  standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, listedIds, live, middleOf, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
+  rowButton, rowOf, standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // How long the notice's `Copied` has to go by itself: a success lapses after four seconds (core/notice.ts).
@@ -568,6 +569,82 @@ test("anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew", async ({ fresh 
     await rowOf(page, id).hover();
     await rowButton(rowOf(page, id), "answer:1").click();
     await paneHolds("dev-menu", STRICT_TAKEN);
+  } finally {
+    settleMenu();
+  }
+});
+
+// The rows that come as the cover lifts (J139; the browser run of 2026-12-05). They come under his pointer by his own press on the cover, and so
+// take no press for their settle time: each control of the list that starts a write is drawn as ready and waits, a press on dev-menu's option at
+// the lift and 150 ms on reads `Not taken. Press again.` and sends nothing, and once the settle time is over each is his to press. Until that day
+// the covered drawing told the list's stillness of the rows its model held, as if they stood drawn: at the lift each kept the time it had come at,
+// long past, and an answer pressed with no time passed since the lift was sent. The case above did not meet it: the clock it sets back makes the
+// first drawing after it stamp every row anew, which a real idle spell never does. Here the page's clock is stopped and stays ten minutes ahead
+// until the settle time has been read, so that each press falls where it is meant to; hera refuses what the page asks of her meanwhile, its clock
+// being off by more than her minute, and those lines of the console are this case's own; so his press past the settle time is seen to be
+// taken by the answer the page sends, which she refuses too.
+test("theRowsThatComeAsTheIdleCoverLiftsTakeNoPressForTheirSettleTime", async ({ fresh, guard }, info) => {
+  test.setTimeout(STABLE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  await fresh.clock.install();
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  try {
+    await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+    const { page, seen } = await ownDevice(fresh, 0);
+    const menu = question(page, "dev-menu"), cover = page.getByTestId("stream-cover"), notice = page.getByTestId("stream-line");
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = (await menu.getAttribute("data-item")) ?? "";
+    await expect(rowButton(menu, "answer:1")).toBeEnabled();
+    // Each control of the list's rows that starts a write: whether it is disabled, and whether it is marked as waiting its settle time.
+    const writes = (): Promise<boolean[][]> => page.locator('[data-testid="row"][data-item] [data-testid="row-action"]:not([data-action="open"])')
+      .evaluateAll((all) => all.map((one) => [(one as HTMLButtonElement).disabled, one.getAttribute("data-settling") !== null]));
+    const press = async (x: number, y: number): Promise<void> => {
+      if (phone) return page.touchscreen.tap(x, y);
+      await page.mouse.move(x, y, { steps: 2 });
+      await page.mouse.down();
+      await page.mouse.up();
+    };
+    // Ten idle minutes by the page's clock, stopped: the cover comes, and stands a while.
+    await stopClock(page);
+    await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + IDLE_PURGE_MS);
+    for (let passed = 0; passed <= 4_000 && (await cover.count()) === 0; passed += 100) await letPass(page, 100);
+    await expect(cover).toBeVisible();
+    await letPass(page, 5_000);
+    await expect(page.getByTestId("row"), "no row stands under the cover").toHaveCount(0);
+    // His press on the cover, and no time passes: the list is drawn, and each control that starts a write waits, drawn as ready.
+    const lifts = await middleOf(cover);
+    await press(lifts.x, lifts.y);
+    await expect(cover, "the press lifted the cover").toHaveCount(0);
+    const again = rowOf(page, id);
+    await expect(again, "the list is drawn anew, dev-menu's question in it").toBeVisible();
+    const drawnWaiting = await writes();
+    expect(drawnWaiting.length, "the list's rows have controls that start a write").toBeGreaterThan(1);
+    expect(drawnWaiting.filter(([disabled, settling]) => !(disabled === true && settling === true)), "each waits its settle time from the lift").toEqual([]);
+    // A press on dev-menu's option at once, and another 150 ms on: told so, and nothing is sent or opened.
+    const aimed = await middleOf(rowButton(again, "answer:1"));
+    await press(aimed.x, aimed.y);
+    await expect(notice).toHaveText(L.notTaken);
+    await letPass(page, 150);
+    await press(aimed.x, aimed.y);
+    await expect(notice).toHaveText(L.notTaken);
+    expect((await writes()).every(([disabled]) => disabled === true), "150 ms on each waits still").toBe(true);
+    expect(seen.bodies("POST", "/answer"), "the presses answered nothing").toEqual([]);
+    await expect(page.getByTestId("item"), "and opened no item").toHaveCount(0);
+    // The settle time over: each is his to press.
+    await letPass(page, LIST_SETTLE_MS);
+    await expect.poll(async () => (await writes()).filter(([disabled, settling]) => disabled === true || settling === true), "each takes a press once its settle time is over").toEqual([]);
+    // And the same press is taken: the page sends his answer, once. hera refuses it, as she refuses all the page asks while its clock stands ten
+    // minutes ahead of hers, which is this case's own doing: nothing reaches the pane.
+    await press(aimed.x, aimed.y);
+    await letPass(page, 50);
+    await expect.poll(() => seen.bodies("POST", "/answer").length, "his press past the settle time is taken").toBe(1);
+    // The clock the machine's again, and the page live: hera's refusals meanwhile are this case's own lines.
+    await page.clock.setSystemTime(new Date());
+    await page.clock.resume();
+    await live(page);
+    expect(paneText("dev-menu"), "nothing reached the pane").not.toContain(STRICT_TAKEN);
+    takeLines(guard, UNAUTHORIZED_LINE);
   } finally {
     settleMenu();
   }

@@ -6010,6 +6010,20 @@ at what he remembers.
   row is under the pointer while it is down. A key of the list's does the
   same, and nothing else. What comes is a fresh open as any (above): the
   list gathers hera's word and its rows' text, and is drawn sorted.
+- **The rows that come at the lift wait their settle time** (J139; the
+  browser run of 2026-12-05). They come under his pointer by his own
+  press, and each control of theirs that starts a write is drawn as ready
+  and takes no press for `LIST_SETTLE_MS` from the lift; a press on one
+  meanwhile reads `Not taken. Press again.` and sends nothing. The covered
+  drawing tells the rows' writes that no row is drawn (`drewNone` of
+  `src/core/stream/rowWrites.ts`), so that the list's stillness holds no
+  row and every row of the lift is one that has just come. Until that day
+  the covered drawing told the stillness of the rows the list's model
+  held, as if they stood drawn: at the lift each kept the time it had come
+  at, long past, and an answer pressed with no time passed since the lift
+  was sent. The first case below did not meet it: it sets the page's clock
+  back to the time it is, and the first drawing after that stamps every
+  row anew, which a real idle spell never does.
 - **Only the list is covered.** The heading with its count, the freshness
   line, the navigation and, from 700, the item beside the list stand as
   they stood; a press there ends the idle spell for the session and
@@ -6018,9 +6032,18 @@ at what he remembers.
   of `e2e/stable.spec.ts` in all four projects, which moves the page's
   clock on ten idle minutes, reads the cover and no row, presses the
   point where an option of dev-menu's row stood, and reads the list drawn
-  anew with nothing answered and nothing opened; and by
-  `theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed` of
-  `test/ui/stream.test.ts`, which holds the screen's code to the rule.
+  anew with nothing answered and nothing opened; by
+  `theRowsThatComeAsTheIdleCoverLiftsTakeNoPressForTheirSettleTime` of
+  the same file, whose page's clock is stopped and stays ten minutes
+  ahead while the settle time is read: at the lift each control that
+  starts a write waits, a press at once and one 150 ms on are told `Not
+  taken. Press again.` and send nothing, and past the settle time the
+  press is taken; by `theRowsThatComeAsTheIdleCoverLiftsWaitTheirSettleTimeFromTheLift`
+  of `test/core/stream/rowWrites.test.ts`; and by
+  `theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed` and
+  `theRowThatCameUpUnderAStillPointerAnswersByWhoseHandMovedIt` of
+  `test/ui/stream.test.ts`, which hold the screen's code to the rule, the
+  second to its word of the covered drawing.
 
 ### An item's screen goes on at his act, since J104
 

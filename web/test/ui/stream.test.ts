@@ -538,6 +538,10 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // passing notice, anew each time, and nothing else.
     const screen = readText("src/ui/stream/StreamScreen.tsx");
     expect(screen).toContain("  writes.still.marked(new Set([...local.sending, ...local.queued]));\n  writes.drew(screen, (id) => stable.nthOf(id));");
+    // And under the idle cover it tells the rows that none is drawn, after the drawing's own word and before anything is drawn of it: the rows the
+    // cover lifts to wait their settle time from the lift (rowWrites.ts, `drewNone`; the browser run of 2026-12-05).
+    expect(screen).toContain("  if (covered) writes.drewNone();\n");
+    expect(screen.indexOf("  if (covered) writes.drewNone();")).toBeGreaterThan(screen.indexOf("  writes.drew(screen, (id) => stable.nthOf(id));"));
     expect(screen).toContain("useEffect(() => writes.still.refused.subscribe(() => {\n    session.line.set(null);\n    session.line.set(L.listMoved);\n  }), [writes, session]);");
     expect(L.listMoved).toBe("The list moved. Press again.");
   });

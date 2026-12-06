@@ -881,6 +881,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // settle time and no longer (stream/stillness.ts, `marked`).
   writes.still.marked(new Set([...local.sending, ...local.queued]));
   writes.drew(screen, (id) => stable.nthOf(id));
+  // Under the idle cover no row is drawn, whatever the list's model holds: the rows he lifts the cover to come to their places then, and wait
+  // their settle time from his press on it (the rows' `drewNone`).
+  if (covered) writes.drewNone();
   // And the session is told the order of what the list draws, which the pass
   // of an item's screen goes on through (J104; the session's `listed`): of a
   // list that has drawn, and as it was last drawn while the list gathers. It
