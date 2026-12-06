@@ -5334,7 +5334,17 @@ comes back (`#lateAtTheEnd` of `src/core/stream/stable.ts`; until the next
 commit's README this paragraph said `where it stood`, which is true only of
 a row that was the list's last), so that its return moves no row under a
 pointer; and it takes no press from a pointer at rest for its settle and
-rest times, as any row that another hand brought (J117, J139). Not changed: a refusal at the tap, where
+rest times, as any row that another hand brought (J117, J139). And so for a press that waited for the
+page's arrival (`src/core/app/arrival.ts`: the page shown again while hera
+is not heard, 5 s at the most), its item marked meanwhile as a write's is,
+so that the screen went on from it: where the wait ends with hera still
+not heard and the answer may not wait, the device's own refusal, `Offline:
+answer it when hera is reachable.`, is the line's why
+(`notSentAfterItsWait`), and the row says `Not sent`
+(`aConfirmPressedWhileHeraIsNotHeardAndRefusedAfterItsWaitIsSaidPlainlyAndItsRowMarked`
+of `e2e/goal-draft.spec.ts`; measured before: the strip empty for the 5 s,
+then that line for 2 s of no item, under the item that followed). Not
+changed: a refusal at the tap, where
 the screen stays on the item and the strip's line is of what he looks at;
 the refusal of a Mark read or a Not a question; and the flow's results,
 which carry hera's reason alone. Held by `the line that says an answer did

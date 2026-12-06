@@ -40,7 +40,7 @@ import { endGoalDraft, goalDraft, paneKeys, paneText, times } from "./support/fl
 import { uniqueName } from "./support/gateway";
 import {
   backToTheStream, FRAMES_MS, letPass, listedIds, LIST_SETTLE_MS, live, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
-  SETTLE_MS, stopClock, takeCutLines, watch,
+  setVisibility, SETTLE_MS, stopClock, takeCutLines, watch,
 } from "./support/page";
 
 const GOAL = "dev-goal";
@@ -77,6 +77,10 @@ const CLOCK_OFF = "Request refused: this device's clock is off by more than a mi
 const NOT_SENT = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 " + CLOCK_OFF;
 // What the strip says while a Confirm that hera's door refused for its rate waits the second she named, with its Undo (`answerWaitingToSend`).
 const WAITING_TO_SEND = "Waiting to send \u00B7 " + SAID[0] + " \u00B7 " + GOAL;
+// The device's own refusal of an answer that may not wait while hera is not heard (C11.1's `risky_outbox` line), and the strip's line of a Confirm
+// refused so once its press had waited for the page's arrival.
+const OFFLINE_RISKY = "Offline: answer it when hera is reachable.";
+const NOT_SENT_OFFLINE = "Not sent \u00B7 " + SAID[0] + " \u00B7 " + GOAL + " \u00B7 " + OFFLINE_RISKY;
 // The page's line for a press on a control that waits its settle time (src/core/lines.ts, `notTaken`).
 const NOT_TAKEN = "Not taken. Press again.";
 // The list's line for a press that a pointer at rest made on a row another hand brought there (src/core/lines.ts, `listMoved`).
@@ -632,6 +636,61 @@ test("theRowOfAnAnswerThatDidNotGoComesBackAtTheEndSayingNotSentUntilHeOpensIt",
     expect(statuses()).toEqual([401, 202]);
     expect(takeLines(guard, UNAUTHORIZED_LINE)).toBeLessThanOrEqual(1);
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+});
+
+// The last way found for a press to look taken and come to nothing (the browser run of 2026-12-05): the page shown again while hera cannot be
+// reached. A press made then waits for the page's arrival, 5 s at the most (src/core/app/arrival.ts), with its item marked as a write's is, so the
+// screen goes on from it at the press; where hera is still not heard then, an answer that may not wait is refused by the device itself. That
+// refusal read `Offline: answer it when hera is reachable.` for 2 s, of no item, five seconds after the press and under the item that followed.
+// It is said now as any answer that did not go: the line names the answer and its session and stands, with the control that opens the item, and
+// the draft's row says `Not sent`. Nothing was sent. hera heard again, the draft is opened from the strip and answered.
+test("aConfirmPressedWhileHeraIsNotHeardAndRefusedAfterItsWaitIsSaidPlainlyAndItsRowMarked", async ({ fresh }, info) => {
+  test.setTimeout(GOAL_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  const sent = (): number => seen.paths("POST").filter((path) => path.endsWith("/answer")).length;
+  const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line"), opens = page.getByTestId("strip-open");
+  let hear: () => void = () => undefined;
+  try {
+    goalDraft();
+    const id = await draftScreen(page, await draftRow(page), NEW_DRAFT);
+    // Put away and shown again, and hera does not answer the sync a shown page asks: the page is on its way to her for as long as the test holds it.
+    await setVisibility(page, "hidden");
+    const heard = new Promise<void>((go) => { hear = go; });
+    await page.route("**/v1/sync*", async (route) => {
+      await heard;
+      await route.continue();
+    });
+    await setVisibility(page, "visible");
+    await expect(page.getByTestId("cover")).toBeHidden();
+    await expect(option(page, "1")).toBeEnabled();
+    await option(page, "1").click();
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen goes on from the draft at his press").toHaveCount(0);
+    // Its wait over, hera still not heard: said plainly, and it stands.
+    await expect(line).toHaveText(NOT_SENT_OFFLINE, { timeout: 15_000 });
+    await expect(strip).toHaveAttribute("data-tone", "danger");
+    await expect(page.getByTestId("strip-undo")).toHaveCount(0);
+    expect([sent(), paneText(GOAL).includes(PANE_DIALOG)], "nothing was sent, and the dialog stands").toEqual([0, true]);
+    await page.waitForTimeout(4_000);
+    await expect(line).toHaveText(NOT_SENT_OFFLINE);
+    // Beside the item, the list shows the draft's row again, with its word.
+    if (!phone) await expect(goalRows(page).getByTestId("row-not-sent")).toHaveText("Not sent");
+    // hera is heard again; the strip's control opens the draft, and there the answer is his to give.
+    hear();
+    await live(page);
+    await expect(opens).toBeEnabled();
+    await opens.click();
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
+    await expect(line).toHaveCount(0);
+    await answeredBy(page, 1, CREATED, PANE_CREATED);
+    expect(sent()).toBe(1);
+  } finally {
+    hear();
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await ended(page);
   }

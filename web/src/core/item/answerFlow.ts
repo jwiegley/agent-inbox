@@ -900,6 +900,14 @@ function sameStrip(a: Strip | null, b: Strip | null): boolean {
 // as they read once Positron text is purged, null where they stand (C1.6).
 interface Named { said: string; title: string; withheld: { said: string; title: string } | null }
 
+// What the answer `key` to `item` is named by, as its held line names it: the option by its label as the strip says it, its key where it has
+// none, and the item's title; and both as they read of the item withheld, for a Positron item whose text the device holds.
+function namedOf(item: Item, key: string): Named {
+  const said = (of: Item): string => L.optionSaid(key, of.options?.find((option) => option.key === key)?.label ?? null);
+  return { said: said(item), title: stripTitle(item),
+    withheld: item.positron && !item.withheld ? { said: said(withheldForm(item)), title: stripTitle(withheldForm(item)) } : null };
+}
+
 // A line that says an answer did not go, which waits for the strip: what it reads of the names it is given, and the answer's item and names.
 interface NotSent { target: string; named: Named; compose: (said: string, title: string) => string }
 
@@ -1134,7 +1142,15 @@ export class AnswerFlow {
   async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string): Promise<FlowResult> {
     // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
     let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true));
-    if (tap.type === "waits") tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false));
+    if (tap.type === "waits") {
+      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false));
+      // The press waited for the page's arrival, its item marked as a write's is, and the screen went on from it meanwhile: a refusal that
+      // ends the wait, as of an answer that may not wait while hera is still not heard, is said as any answer that did not go.
+      if (tap.type === "done" && tap.result.type === "refused") {
+        const line = tap.result.line;
+        this.#changing(() => this.#notSentAfterItsWait(shown.item, key, line));
+      }
+    }
     if (tap.type === "done") return tap.result;
     if (tap.type === "entering") return tap.entered;
     const { write, covered, parts } = tap;
@@ -2479,8 +2495,7 @@ export class AnswerFlow {
     // hera's held line names the option by its key: the device's line stands through the hold where it names a label, as a form's step's does.
     write.ownLine = (form !== null && (!form.review || submits)) || said(item) !== key;
     write.withheldLine = withheldLineOf(item, line);
-    write.named = { said: said(item), title: stripTitle(item),
-      withheld: item.positron && !item.withheld ? { said: said(withheldForm(item)), title: stripTitle(withheldForm(item)) } : null };
+    write.named = namedOf(item, key);
     this.#begin(write, line(item));
     return { type: "begun", write, covered, parts };
   }
@@ -3757,6 +3772,22 @@ export class AnswerFlow {
     if (this.#stripOwner === write) this.#clearStrip();
     this.#letGoNotSent(write.target);
     this.#owed.push({ target: write.target, named, compose });
+    this.#showOwed();
+  }
+
+  // An answer to `item` that was refused with `line` once its press had
+  // waited for the page's arrival (`answer`): where the tap's refusal put
+  // that line on the strip, for its 2 s, the line that says the answer did
+  // not go takes its place, and the item's row says so (`returned`). A
+  // refusal that the tap said on no strip, of an item that another write
+  // has, is left as it is.
+  #notSentAfterItsWait(item: Item, key: string, line: string): void {
+    const shown = this.#shown;
+    if (shown === null || shown.text !== line || shown.undoable || shown.opens !== undefined || this.#stripOwner !== null) return;
+    this.#clearStrip();
+    this.#returned.add(item.id);
+    this.#letGoNotSent(item.id);
+    this.#owed.push({ target: item.id, named: namedOf(item, key), compose: (said, title) => L.answerNotSent(said, title, line) });
     this.#showOwed();
   }
 

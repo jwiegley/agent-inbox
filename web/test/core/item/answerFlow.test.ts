@@ -2886,7 +2886,10 @@ describe("the answer flow: a tap made while the page is on its way to hera", () 
     expect(sending(w)).toEqual([YESNO]);
     w.arrive(false);
     expect(await refusedOne).toEqual({ type: "refused", line: RISKY_OFFLINE });
-    expect([sending(w), queued(w), w.f.requests, w.flow.strip.get()]).toEqual([[], [], [], outcome(w, RISKY_OFFLINE, YESNO)]);
+    // The screen went on from the item while the press waited, so it is said as any answer that did not go (the lead's ruling of 2026-12-05):
+    // the line names the answer and its session and stands, and the item's row says `Not sent`. Until that day the line passed in 2 s, of no item.
+    expect([sending(w), queued(w), w.f.requests, w.flow.strip.get(), [...w.flow.marks.get().returned]])
+      .toEqual([[], [], [], standing(w, notSentLine(sample(YESNO), "1", RISKY_OFFLINE), YESNO), [YESNO]]);
     // A routine one waits in the outbox, under the Queued strip.
     const v = await onItsWay();
     const kept = v.flow.answer(show(sample(POLL)), "2", null, "screen");
@@ -2894,6 +2897,24 @@ describe("the answer flow: a tap made while the page is on its way to hera", () 
     expect(await kept).toEqual({ type: "queued" });
     expect([sending(v), queued(v), v.f.requests, v.flow.strip.get()]).toEqual([[], [POLL], [], queuedStrip(v, POLL)]);
     expect((await v.outbox.all()).map((entry) => [entry.target, entry.key])).toEqual([[POLL, "2"]]);
+  });
+
+  // A refusal after the wait that the tap says on no strip, of an item that another write has by then, is left so: nothing is said of an
+  // answer that did not go, and no row is marked.
+  it("aRefusalAfterTheWaitThatIsSaidOnNoStripMarksNothing", async () => {
+    const w = await onItsWay();
+    const waiting = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await settle();
+    // Meanwhile hera is heard by another way and a Mark read of the item goes: its write has the item when the arrival ends.
+    w.knobs.offline = false;
+    const read = gate(w.f, "POST", "/v1/items/" + YESNO + "/read", accepted(H2, { op: "read", target: YESNO }));
+    const marking = w.flow.write({ type: "read" }, show(sample(YESNO)));
+    await arrived(w.f, 1);
+    w.arrive(true);
+    expect((await waiting).type).toBe("refused");
+    expect([w.flow.strip.get()?.opens, [...w.flow.marks.get().returned]]).toEqual([undefined, []]);
+    read.open();
+    await marking;
   });
 
   it("aSecondTapOnTheItemMeanwhileIsRefusedWithTheFirstOnesLineAndNoStrip", async () => {
