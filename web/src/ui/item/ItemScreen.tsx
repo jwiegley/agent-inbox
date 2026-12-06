@@ -840,7 +840,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
-      data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
+      data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} data-waits={flag(view?.away === true)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={view?.hasPrevious === true ? () => current?.previous() : null} onNext={shownId === null ? null : () => current?.skip()}
         ended={ended}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />

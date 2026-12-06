@@ -65,6 +65,22 @@ describe("a press on a control that waits its settle time", () => {
     expect(readText("src/ui/look/Button.tsx")).toContain('attributes["data-settling"] = props.busy === "settling" && props.disabled !== true ? "true" : undefined;');
   });
 
+  // The ground of a screen whose controls are away (ItemScreen.tsx, `data-waits`; the model's `away`): what waits is the ground, for a press that
+  // lands on no control of its own; a control that stands on it, the screen's Back, takes its own press and is no press of what is away.
+  it("theGroundOfAScreenWhoseControlsAreAwayWaitsForAPressThatIsOnNoControl", () => {
+    const ground = { isConnected: true }, gone = { isConnected: false }, back = { isConnected: true };
+    const CONTROLS = 'button, a, input, select, textarea, summary, [role="button"], [contenteditable]';
+    const target = (found: Record<string, unknown>): EventTarget => ({ closest: (selector: string): unknown => found[selector] ?? null }) as unknown as EventTarget;
+    expect(waitingControl(target({ '[data-waits="true"]': ground })), "a press on the ground").toBe(ground);
+    expect(waitingControl(target({ '[data-waits="true"]': ground, [CONTROLS]: back })), "a press on a control that stands on it").toBeNull();
+    expect(waitingControl(target({ '[data-waits="true"]': gone })), "a ground that has left the page").toBeNull();
+    // A control that waits is found before the ground it stands on.
+    const settling = { isConnected: true };
+    expect(waitingControl(target({ 'button[data-settling="true"]': settling, '[data-waits="true"]': ground, [CONTROLS]: settling }))).toBe(settling);
+    // The item's screen marks its ground by what its model says, and by nothing else.
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("data-waits={flag(view?.away === true)}");
+  });
+
   // The root hears each pointer on the document, before any control, and says the line anew at each such press, as the list's rest rule says its own.
   it("theRootHandsEachPointerOnAndSaysTheLineInTheNoticesPlace", () => {
     const shell = readText("src/ui/App.tsx");

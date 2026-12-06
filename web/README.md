@@ -5452,6 +5452,27 @@ mouse's press, and on the phone a finger's tap, is told, sends nothing and
 leaves Confirm as it was drawn; the tap that opened the screen said
 nothing; and the same control takes his press once its time is over.
 
+And where the controls are away altogether: a hidden page drops a Positron
+item's text, and its options with it (C1.6), and at his return the item's
+screen reads `Positron item` until the read that brings the text back has
+come, some 60 ms on the fixture and as long as hera's Positron host takes
+in use. No control stood where an option had, so a press there, as his
+first click back in the window is, found nothing that waits. The screen's
+model says when options it drew for the item shown are away so (`ItemView.away`:
+the bar reads `loading`, hera has not refused the read, and this screen has
+drawn the item's options; not at a first opening, where no option was his
+to aim at), the screen marks its ground `data-waits`, and `waitingControl`
+takes that ground for what waits where the press is on no control of its
+own: its Back and its menu take their own presses. Held by
+`aPositronItemsOptionsAreAwayWhileItsTextIsReadBackAndNotAtItsFirstOpening`
+of `test/core/item/screenModel.test.ts`, the ground's case in
+`test/core/app/waitingPress.test.ts`, and in a browser by
+`aPressWhereAPositronItemsOptionStoodWhileItsTextIsReadBackIsToldNotTaken`
+of `e2e/positron.spec.ts`, which holds the read back so that the press
+falls in the gap. A row of the list has no such gap to cover: a Positron
+row whose text is away draws no button, and a press where one stood is on
+the row's own control, which opens the item.
+
 **The outbox** (`src/core/store/outbox.ts`; 7.5). A routine answer of a
 personal item, given out of hera's reach, waits on the device with the
 digest of the version shown. Nothing risky or protected, no Reply, no held

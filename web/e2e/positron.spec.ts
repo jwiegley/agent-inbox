@@ -483,6 +483,57 @@ test("hidingThePageCoversItAndDropsTheText", async ({ page, profile }) => {
   await answeredOnScreen(page, seen, id);
 });
 
+// The lead's ruling of 2026-12-05, on what the browser runs of that day measured at his return to the window: a hidden page drops a Positron
+// item's text, and its options with it; shown again, the item's screen reads `Positron item` until the read that brings the text back has come,
+// some 60 ms on the fixture and as long as hera's Positron host takes in use. No control stands where an option stood meanwhile, so a press there,
+// as his first click back in the window is, gave no click and found nothing that waits: nothing was sent, and nothing said. The screen now marks
+// its ground as waiting while options it drew are away, and the page says `Not taken. Press again.` for that press. The read is held back here,
+// so that the press falls in the gap; let go, the options are back, and his press on one is his answer.
+test("aPressWhereAPositronItemsOptionStoodWhileItsTextIsReadBackIsToldNotTaken", async ({ page, profile }, info) => {
+  test.setTimeout(POSITRON_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const seen = watch(profile.context);
+  const id = ask();
+  await openStream(page);
+  const row = rowOf(page, id), item = page.getByTestId("item"), first = option(page, "A"), notice = page.getByTestId("stream-line");
+  await onScreen(row);
+  await textHasCome(page, row);
+  await open(page, row);
+  await expect(first).toBeEnabled();
+  expect(await item.getAttribute("data-waits"), "an item whose options stand has nothing away").toBeNull();
+  const box = await first.boundingBox();
+  if (box === null) throw new Error("the first option is not drawn");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  if (!phone) await page.mouse.move(x, y);
+
+  // Hidden, the text goes; shown, the read that brings it back waits with the test.
+  const whole = await holdBack(page, wholeReadsOf(id));
+  await setVisibility(page, "hidden");
+  await expect(item).toHaveAttribute("data-bar", "loading");
+  await setVisibility(page, "visible");
+  await expect(page.getByTestId("cover")).toBeHidden();
+  await expect.poll(whole.asked, { message: "the screen asks for its item's text again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+  await expect(item).toHaveAttribute("data-bar", "loading");
+  await expect(item, "the screen's ground waits while its options are away").toHaveAttribute("data-waits", "true");
+  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(notice).toHaveText("");
+
+  // His press where the option stood: told, and nothing sent.
+  if (phone) await page.touchscreen.tap(x, y);
+  else {
+    await page.mouse.down();
+    await page.mouse.up();
+  }
+  await expect(notice).toHaveText("Not taken. Press again.");
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+
+  // The text back, the options stand and the ground waits no more: his press on one is his answer.
+  whole.letGo();
+  await expect(first).toBeEnabled({ timeout: TEXT_WAIT_MS });
+  expect(await item.getAttribute("data-waits")).toBeNull();
+  await answeredOnScreen(page, seen, id);
+});
+
 test("offlineAPositronItemTakesNoAnswerAndNoSwipe", async ({ page, profile, guard }, info) => {
   test.setTimeout(POSITRON_TEST_MS);
   const seen = watch(profile.context);

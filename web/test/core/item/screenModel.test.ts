@@ -1691,6 +1691,34 @@ describe("the item screen's model: the wait once what can be answered has change
     expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
   });
 
+  // The lead's ruling of 2026-12-05 (the browser run of that day: for some 60 ms at his return no control stood where a Positron item's option
+  // had, and a press there said nothing). The view says that the item's options are away, `away`, once this screen has drawn them and they went
+  // with the item's text, for as long as the text is read back; not at a first opening, where no option was his to aim at; and not once the
+  // options stand again, when the wait is theirs (`waits`).
+  it("aPositronItemsOptionsAreAwayWhileItsTextIsReadBackAndNotAtItsFirstOpening", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    let comes: (answer: Scripted) => void = () => undefined;
+    f.on("GET", wholeOf(POSITRON), () => new Promise<Scripted>((resolve) => { comes = resolve; }));
+    const served = whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } });
+    session.setVisible(true);
+    const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().away], "a first opening: nothing of it was drawn yet").toEqual(["loading", false]);
+    comes(served);
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().away]).toEqual(["options", false]);
+    // The purge takes the text, and the options with it: they are away until the read that brings them back has come.
+    session.purge(); m.refresh();
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().away, m.view.get().kept, readsOf(POSITRON)]).toEqual(["loading", true, null, 2]);
+    comes(served);
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().away, m.view.get().waits]).toEqual(["options", false, true]);
+    m.close();
+  });
+
   // A loading bar that turns into options: a Positron item's text has just come.
   it("aPositronItemsOptionsWaitFromTheMomentItsTextComes", async () => {
     await synced([item("c17-positron")]);

@@ -215,6 +215,12 @@ export interface ItemView {
   positron: boolean;
   // Whether the controls that start a write wait: what can be answered here changed less than SETTLE_MS ago, and the model takes no write meanwhile.
   waits: boolean;
+  // Whether the item's options are away: this screen drew them for the item it shows, and they went with its Positron text, at a purge, which is
+  // read back now (the bar reads `loading`, and hera has not refused the read). No control stands where they stood meanwhile, so a press there
+  // gives no click and finds no control that waits: the screen marks its ground as waiting, and the page says that the press was not taken
+  // (app/waitingPress.ts; the lead's ruling of 2026-12-05). False for an item whose options this screen has not drawn: a first opening has no
+  // place he could have aimed at.
+  away: boolean;
   // Whether the pass ended at an act of John's that closed the item it showed (J104): a screen that is the page's one
   // pane then gives way to the list. False while an item shows, and for a pass that ended by a move of his or of the stream's.
   closedOut: boolean;
@@ -262,7 +268,7 @@ export interface ScreenDeps {
 }
 
 const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, hasPrevious: false, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false, waits: false, closedOut: false, unasked: false, kept: null };
+  endLine: null, positron: false, waits: false, away: false, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -326,6 +332,8 @@ export class ItemScreenModel {
   readonly #copies = new ItemCopies();
   // The answer a key has armed on a risky or protected item; null while none is.
   #armed: Armed | null = null;
+  // The id of the item shown whose options this screen has drawn; null for one it has drawn none of (`ItemView.away`).
+  #offered: string | null = null;
   // The count of purges the copies were last cleared at.
   #purges: number;
   // What each item drawn was last asked whole under (`#asking`), by id: it is not asked again under the same.
@@ -532,6 +540,10 @@ export class ItemScreenModel {
     if (armed === null) this.#armed = null;
     const counts = this.#session.counts;
     const bar = screen?.bar.type;
+    // The item whose options this screen has drawn, by its id alone, for as long as it is the item shown (`ItemView.away`).
+    if (this.#offered !== id) this.#offered = null;
+    if (id !== null && bar === "options") this.#offered = id;
+    const away = id !== null && this.#offered === id && screen?.bar.type === "loading" && screen.bar.refused === undefined;
     // The item whose write he undid is the one he acted on no longer once its bar is no line: once hera's word that it is his to answer again has come.
     if (this.#undone !== null && (this.#undone !== id || (bar !== "settled" && bar !== "resolved"))) {
       if (this.#stood === this.#undone) this.#stood = null;
@@ -560,7 +572,7 @@ export class ItemScreenModel {
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
-      positron: item?.positron === true, waits, closedOut: id === null && this.#closedOut,
+      positron: item?.positron === true, waits, away, closedOut: id === null && this.#closedOut,
       unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
     });
     // The item shown is free once it is drawn with no write of this device's out to it, and for as long.
