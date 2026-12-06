@@ -7219,8 +7219,9 @@ actually 'need' me. Don't show them in the status list."
   status (hera serves the field since 6af0cb84; C3.7, C8.26, CC-142). `since` is the record's
   own time of its last change. *A pause or a resume by John's own hand
   is not written to that record,* so the line can lag those; nothing on
-  the page mends it. The Fleet's own list does not read the goal: its
-  row keeps it (`FleetRow.goal`) and draws the status as before.
+  the page mends it. Where a goal decides is one rule
+  (`decidingGoal` of `src/core/side/goal.ts`), which the Fleet's own rows
+  read too, and mark by (below, "A session's goal on the Fleet").
 - **Where it stands,** once: in one column under the line of an empty
   Inbox, in the list (`StreamScreen`); beside a detail, in two columns
   and in three, in the detail's pane, which the page clears once the
@@ -7266,6 +7267,86 @@ actually 'need' me. Don't show them in the status list."
 
 Held by `e2e/glance.spec.ts` ("The fleet at a glance, in the browser",
 above), `test/core/stream/glance.test.ts` and `test/ui/glance.test.ts`.
+
+### A session's goal on the Fleet
+
+John's word of 2026-12-06, a box he answered: "Goal state on the Fleet
+screen: show a goal's Blocked or Paused state on the Fleet screen's rows
+too. Today only the summary under an empty Inbox shows it."
+
+- **One rule, in core** (`src/core/side/goal.ts`). `decidingGoal` says
+  where a session's goal decides how the session reads: a goal that reads
+  `blocked` always; one that is `paused` or `budget_limited` unless the
+  session's status is `error`, the worse news; and no other state, nor a
+  session with no goal. The summary under an empty Inbox takes it from
+  there (`src/core/stream/glance.ts`, which keeps no copy of the rule or
+  of the words), and so does the Fleet's row. The words are one function
+  of the lines (`goalWord`): `Active`, `Paused`, `Blocked`, `Budget
+  limited`, `Complete`, and a state this build does not know as hera
+  sent it.
+- **On a row** (`FleetRow.goalMark`; `session-goal` of
+  `src/ui/side/SessionRow.tsx`). Where the goal decides, the row bears
+  the goal's word as a mark, the look's tag in the goal's tone: `Blocked`
+  in the danger's, `Paused` and `Budget limited` in the attention's. The
+  status's own word stands in its cell as it stood, since the Fleet is
+  where he reads the status itself; the summary puts the goal's word in
+  the status's place, and the Fleet does not. The mark is the last part
+  of the name's line, after the title and a role's mark: the status's
+  column is one width on every row (7.25rem), in which a second tag
+  would wrap under the first and make the row taller. The one component
+  draws the row at every width, so the narrow list and the wide one are
+  the same. A session in error whose goal only waits has no mark, as its
+  line of the summary stays red and says Error.
+- **Its coming and going moves nothing** (J117). The mark is the row's
+  words, inside the row's one control, whose name says it after the
+  status's word (`goal Blocked`); it is no control and no stop of the
+  keyboard, and a press on it is a press on its row (J123). On its line
+  the title gives way to it, and what stood before it stands where it
+  stood. Set on the name's baseline the tag reached a pixel under the
+  name's own line and made the row 133.5 px tall for 132.4, so that every
+  row under it moved as it came or went (the browser run of 2026-12-06,
+  before the first commit): its margins take it out of the line's height
+  (`.fleet-name > .fleet-goal` of `src/styles/side.css`). The browser
+  case measures it: with each mark taken out of its row for a moment,
+  the row, its status's word, its control, its title, its reason, its
+  host and its age stand where they stood with it, on every row.
+- **In the detail and the inspector** (`FleetRow.goalLine`;
+  `GoalLineDrawn`, `detail-goal` and `inspector-goal`). One line under
+  the status's word and reason: `Goal: `, the state's word in the look's
+  tag, in the state's tone where it has one, and since when as the look's
+  time, `since 14:02` on the day of the device's clock and `since 5 Dec
+  14:02` before it (`dated`), with the exact form in its title. Every
+  state is said, `active`, `complete` and an unknown one among them, and
+  whatever the status: a session in error whose goal is paused has no
+  mark on its row and says the goal here. A session with no goal has no
+  such line, and a record that names no moment no `since`. The line
+  stands over the detail's open items, whose controls start writes, so
+  it is a part of the key of what stands over them (`aboveOpenItems` of
+  `src/core/side/detailScreens.ts`): when it comes, changes or goes,
+  those controls wait their settle time, as for any line that moves them.
+- **What is not there.** No session of the fixture fleet has a goal, so
+  the browser case stands the field in on the page's own read of the
+  fleet, in the wire's form, as the summary's case does. A row whose
+  status reads `Paused` and whose goal is paused says `Paused` twice,
+  once as its status and once as the mark; the mark does not say whose
+  word it is, as the summary's does not.
+- **Held by** `test/core/side/goal.test.ts` (the rule under every status
+  and state; that the summary and the row read the one rule; the mark;
+  the line for every state, an unknown one and none, and since when by
+  the day and the zone), `a session's goal on its row of the Fleet` of
+  `test/core/side/rows.test.ts`, the key's case of
+  `test/core/side/detailScreens.test.ts`, three cases of
+  `test/ui/side.test.ts` (the row's mark, the head's line, the
+  inspector's) and the words' in `test/core/lines.test.ts`; and in a
+  browser by
+  `aGoalThatDecidesIsMarkedOnItsSessionsRowOfTheFleetBesideTheStatusAndSaidInItsDetail`
+  of `e2e/fleet-goal.spec.ts`, in chromium-desktop, webkit-phone and
+  Firefox: the marks come with hera's next answer, on the rows whose goal
+  decides and on no other, each in its tone's colour, inside its row's
+  control and the window; nothing stands elsewhere without them; a press
+  on a mark opens its session; the detail says each state; a session
+  with no goal has no line; from 1,100 wide the inspector says it of the
+  session that asks the selected item; and the marks go again.
 
 ### Read's decision log, since J172
 
