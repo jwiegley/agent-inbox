@@ -11,7 +11,7 @@
 // "\u00B7" and the Stopped group's mark "\u203A".
 import { describe, expect, it } from "vitest";
 import type { Connection } from "../../../src/core/net/sync";
-import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FleetPlace, FLEET_NAV, keyChat, keyPane, navSection, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
+import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FleetPlace, FLEET_NAV, keyChat, keyPane, navSection, rowToBringBack, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
 import type { FleetSection } from "../../../src/core/side/fleetScreen";
 import { FLEET_SORTS } from "../../../src/core/side/sections";
 import type { FleetRowTarget } from "../../../src/core/side/sections";
@@ -399,5 +399,33 @@ describe("the parity pass: the list's place is kept across a purge (Task 26)", (
       expect(anew.step({ ...held, selected }), String(selected?.type)).toEqual(selected === null ? { type: "none" } : { type: "arrive", target: NIX, focus: true });
       expect(anew.step({ ...held, selected }), String(selected?.type)).toEqual({ type: "none" });
     }
+  });
+});
+
+// One pane over both columns (the README's section of that name): alone the
+// Fleet's list ends over the foot band, and beside a detail it runs to the
+// window's foot, so a row that stood at the list's foot beside its detail is
+// out of the scroller's box once John steps back. The selected row is then
+// brought back, in the one drawing that follows the pane's change, and only
+// where it is not seen; no other drawing brings anything, whatever is seen.
+describe("the selected row is brought back when the list's pane changes its box", () => {
+  const session: FleetRowTarget = { type: "session", id: "s-1" }, steward: FleetRowTarget = { type: "steward", name: "nix-steward" };
+  it("theSelectedRowThatIsOutOfSightIsBroughtBackOnlyInTheDrawingThatChangedThePane", () => {
+    const asked: FleetRowTarget[] = [];
+    const sight = (seen: boolean) => (target: FleetRowTarget): boolean => {
+      asked.push(target);
+      return seen;
+    };
+    for (const selected of [session, steward]) {
+      expect(rowToBringBack(true, selected, sight(false)), selected.type).toEqual(selected);
+      expect(rowToBringBack(true, selected, sight(true)), selected.type).toBeNull();
+      // A drawing that changed nothing brings nothing, the row out of sight or not: hera's drawings never move the list.
+      expect([rowToBringBack(false, selected, sight(false)), rowToBringBack(false, selected, sight(true))], selected.type).toEqual([null, null]);
+    }
+    // The page is asked what is seen only of the selected row, and only in a drawing that changed the pane.
+    expect(asked).toEqual([session, session, steward, steward]);
+    // With no row selected nothing is brought, and nothing is asked.
+    expect([rowToBringBack(true, null, sight(false)), rowToBringBack(false, null, sight(false))]).toEqual([null, null]);
+    expect(asked).toHaveLength(4);
   });
 });

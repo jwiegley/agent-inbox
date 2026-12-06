@@ -49,11 +49,12 @@ import type { RefObject, VNode } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
+import { fullPane } from "../../core/app/layout";
 import type { Layout } from "../../core/app/layout";
 import { pushedOver } from "../../core/app/routes";
 import type { HistoryState, Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { detailBeside, fleetScreen, keyChat, keyPane, sectionKey } from "../../core/side/fleetScreen";
+import { detailBeside, fleetScreen, keyChat, keyPane, rowToBringBack, sectionKey } from "../../core/side/fleetScreen";
 import type { FleetKept, FleetScreenModel, FleetSection } from "../../core/side/fleetScreen";
 import { detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../core/side/keys";
 import { openFleetChat, screenOf, sideScreenOf, stateFor, topKey } from "../../core/side/screens";
@@ -317,6 +318,18 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
     const box = clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom));
     return rowsOf(target).some((row) => rowInView(row.getBoundingClientRect(), box));
   };
+  // The list's pane changes its box when a screen comes beside it or goes
+  // (core/app/layout.ts, `fullPane`), by John's own act alone. Core says
+  // which row is then brought back into the scroller's box, the selected
+  // one where it is no longer seen (rowToBringBack), and here it is brought
+  // by the least scroll, before the browser paints.
+  const alone = fullPane(layout, "fleet", side !== null) === "list";
+  const wasAlone = useRef(alone);
+  useLayoutEffect(() => {
+    const back = rowToBringBack(wasAlone.current !== alone, kept.selection.selected.get(), seen);
+    wasAlone.current = alone;
+    if (back !== null) rowsOf(back)[0]?.scrollIntoView({ block: "nearest" });
+  });
   // The place John comes back to (section 8). This list was made anew, and
   // its scroller stands at its top: core is told so, and after each drawing
   // it says what becomes of the place the selected row is owed

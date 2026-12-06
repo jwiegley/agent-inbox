@@ -6954,6 +6954,111 @@ real estate."
   again; with `onAPhoneTheNavigationStandsAtTheFootAndHasNoSuchControl` in
   the two phone projects.
 
+### One pane over both columns, since 2026-12-06
+
+John, 2026-12-06: "It looks like only the "Inbox" pane utilizes both
+vertical columns. Neither Read, Fleet, Health nor Settings seem to use it
+at all, so all of those should be able to use the full area without
+splitting the screen into two columns."
+
+- **What stood before.** From 700 every root had the list's column and
+  the detail's, and four of the five left one empty. Read and the Fleet
+  had their list in the first and nothing in the second, the Fleet until
+  a row was opened; a row of Read opens on the item's route, which is the
+  Inbox's root. Health and Settings were the other way about: their
+  screen stood in the second column, and the first held their heading and
+  the freshness line over nothing.
+- **One rule, in core** (`fullPane` of `src/core/app/layout.ts`). It
+  answers which pane stands alone: `list` for Read always, and for the
+  Fleet while no screen stands over its list; `detail` for Health and
+  Settings, the router review over Health with them; and nothing for the
+  Inbox, an item's route, the Fleet with a session's detail, a steward's,
+  a topic or the pane open, and for one column. The app's root says it as
+  `data-full`.
+- **It turns only on his own act** (J117). The route changes by a root
+  he chooses or a row he opens; a screen over the Fleet is the history
+  entry's (`sideScreenOf`), which he writes by opening one and leaves by
+  going back. Nothing hera sends changes either, so no pane changes its
+  width at an arrival. The navigation's column is the same on every
+  root, to the pixel.
+- **The sheet places what the frame draws** (`base.css`, `data-full`).
+  The frame draws the list and the detail as it did, with every test id
+  and pinned part where it was, and no pane is made anew when a detail
+  comes or goes. The first form had the frame draw one pane instead; it
+  turned 22 unit cases of the frame and moved the test ids under every
+  desktop spec, and was dropped. Under `data-full` the two panes stand
+  one over the other across both columns. For `list`: the list, and
+  under it of the detail the foot band alone, on the list's ground; the
+  detail's empty bar and scroller are not drawn. For `detail`: the list's
+  bar and the freshness line as one head, on the detail's ground, and the
+  detail under it; the detail's own bar, empty there, is not drawn.
+- **The head's row is as tall as its two lines.** At three columns the
+  navigation stands beside the head's row and the row under it, and a
+  grid shares what such a part's height asks among the rows it stands in:
+  written as two `auto` rows, the head was stretched by half of what the
+  navigation's height lacked. The head's row is `minmax(min-content,
+  0px)`: its least is its content's and its most is nothing, so the
+  share goes to the second row alone. The list's scroller, which holds
+  nothing on Health and Settings, has a row of no height there, and a
+  failed pairing's line, which the list lays over its scroller's top, so
+  lies over the top of what stands under the head, as it lies over the
+  scroller in one column.
+- **The reading measure.** A full list's parts keep to `--w-full`, 72rem
+  (1,152 px), at the pane's start, and the ground runs on: the whole pane
+  at 1,280 wide, and all but some 400 px at 1,728. A row is a line of
+  cells, which reads across more than prose does: the Fleet's rows keep
+  their form, the status, the host and the age on the first line and the
+  title under it, so the age stands at the cap's end; the decision log's
+  columns take the room by their shares. Health and Settings keep to
+  `--measure`, 36rem, as they did, and the rest of their pane is bare.
+  No row's form was changed for the width: that is John's to judge.
+- **A detail that comes under the pointer.** Pressed far along a wide
+  row, the Fleet's list goes back to its column and the session's detail
+  comes where the pointer is. Every control of a detail that starts a
+  write waits its settle time from the detail's first drawing (the
+  detail's one clock, `src/core/side/panels.ts`), so a second press there
+  writes nothing; the detail's own Back, Terminal view and Chat go to
+  another screen and write nothing, as on a phone, where a detail has
+  always come under the finger.
+- **The row he opened stays in his sight.** Alone, the list ends over
+  the foot band; beside a detail it runs to the window's foot. So a row
+  that stood in the list's last 67 px beside its detail is under the
+  band's place once he steps back, and `P` or `C` on it would first only
+  bring it back, since a key acts on a row that is seen. When the list's
+  pane changes its box, by either of his two acts, the selected row is
+  brought into the scroller's box by the least scroll, if it is out of
+  it; a row that is in sight moves nothing, and no drawing of hera's
+  brings one. The rule is core's (`rowToBringBack` of
+  `src/core/side/fleetScreen.ts`), and the screen does what it says
+  (`FleetScreen`, `alone`).
+  `copyGivesTheAttachCommand` of `e2e/pane.spec.ts` holds it: a session
+  of the other host, low in the list, is opened and left, and `P` opens
+  its pane at the first press, which it did not before this.
+- **With the navigation hidden** (J102) the same two rows have the whole
+  window.
+- **A phone is as it was:** under 700 the root never says `data-full`.
+- **Held by** `oneRootsPaneTakesBothColumnsFrom700WhereItStandsAlone` of
+  `test/core/app/routes.test.ts`;
+  `theSelectedRowThatIsOutOfSightIsBroughtBackOnlyInTheDrawingThatChangedThePane`
+  of `test/core/side/fleetScreen.test.ts`;
+  `onePaneOverBothColumnsStacksTheListAndTheDetailFrom700` of
+  `test/policy/sheets.test.ts`, which holds every rule whole; and in a
+  browser by `e2e/full-width.spec.ts`, in chromium-desktop,
+  webkit-desktop and Firefox, the last case in webkit-phone. One pin of
+  another spec was turned for it:
+  `aRowsLabelStandsBesideItsValueOnlyWhereTheDetailHasTheWidth` of
+  `e2e/health.spec.ts` held that Health's pane is under 28rem in a window
+  of 700, where a label stands over its value; the pane has both columns
+  there now, 39rem, and the case holds the narrow form on a phone alone.
+
+| Test | Holds |
+|---|---|
+| `readTheFleetHealthAndSettingsTakeBothColumnsAndTheInboxKeepsItsTwo` | at 1,000, 1,280 and 1,728 wide: the Inbox's list and detail side by side; the Fleet's list and Read's from the navigation's end to the window's, over the band alone, the band at the window's foot; a session opened on the Fleet in the detail's column, the list as wide as the Inbox's, and the list alone again after Back, every part where it stood; Health and Settings under a head as tall as its two lines, to the window's foot; the navigation's column and the sidebar where they stood on every root; nothing scrolling sideways |
+| `withTheNavigationHiddenTheOnePaneHasTheWholeWindow` | at 1,280 and 1,728 wide, the navigation hidden on each root in turn by the list's own control: the Inbox's two panes share the window; the Fleet's list and Read's, and Health's and Settings' head and detail, have it whole; the navigation is left shown |
+| `whatHeraSendsChangesNoPanesWidth` | at 1,728 wide: a session of the fixture fleet begins a turn with the Fleet's list alone, and with a detail open the fleet is put back; each time the row says so and every pane, the band and the navigation stand where they stood; Back, and the list stands alone as before |
+| `theDetailThatAPressOnAWideRowBringsUnderThePointerWaitsItsSettleTime` | at 1,728 wide, on a device and a clock of the test's own: the row of a session that asks is pressed four fifths along it; its detail comes under that point; each option of its open question is drawn waiting, and a press at each one's point and a second at the first's write nothing; once the settle time is let pass each takes a press |
+| `aPhoneHasItsOnePaneAsBefore` | the phone projects: one pane of the window's width on every root and on a session's detail, and the root says nothing of a full pane |
+
 ### An item's page on a phone, since J116
 
 John's ruling J116 (2026-12-02; the polish wave's audit 3, row 4, which

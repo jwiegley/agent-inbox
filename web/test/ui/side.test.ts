@@ -1148,7 +1148,14 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
       + "    return rowsOf(target).some((row) => rowInView(row.getBoundingClientRect(), box));");
     expect(screenText).toContain("pushed: pushedOver(state), seen,");
     // The one hand that gives a row the focus and brings it into view is the key's `select`: a key that came to it asked hera for nothing.
-    expect(screenText.match(/scrollIntoView\(\{ block: "nearest" \}\)/g)).toHaveLength(1);
+    // One more row is brought into view by the least scroll, and takes no focus: the selected one, where core says that the list's pane
+    // changed its box and left it out of sight (rowToBringBack; the README's "One pane over both columns"). So two since 2026-12-06, one until then.
+    expect(screenText.match(/scrollIntoView\(\{ block: "nearest" \}\)/g)).toHaveLength(2);
+    expect(screenText).toContain("drawn?.scrollIntoView({ block: \"nearest\" });");
+    expect(screenText).toContain("const back = rowToBringBack(wasAlone.current !== alone, kept.selection.selected.get(), seen);\n"
+      + "    wasAlone.current = alone;\n"
+      + "    if (back !== null) rowsOf(back)[0]?.scrollIntoView({ block: \"nearest\" });");
+    expect(screenText).toContain('const alone = fullPane(layout, "fleet", side !== null) === "list";');
   });
 
   // X8 of W4's fix wave: a list made anew returns John to the selected row,
@@ -1164,7 +1171,9 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain("const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });");
     expect(screenText).toContain('if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });');
     expect(screenText).toContain('row?.scrollIntoView({ block: "center" });');
-    expect([screenText.match(/kept\.place\./g)?.length, screenText.match(/scrollIntoView\(/g)?.length]).toEqual([3, 2]);
+    // Three scrolls into view in the file since 2026-12-06, two until then: the place's, the key's `select`, and the row brought back when
+    // the list's pane changes its box (aRowThatTakesTheFocusTakesTheSelectionAndTheKeysAreToldWhatJohnSees, above).
+    expect([screenText.match(/kept\.place\./g)?.length, screenText.match(/scrollIntoView\(/g)?.length]).toEqual([3, 3]);
     // The mount is told before the first drawing's step is asked: the effects run in the order they are written.
     expect(screenText.indexOf("kept.place.made()")).toBeLessThan(screenText.indexOf("kept.place.step("));
     expect(screenText).toContain("kept.selection.follow(screen.keyRows, detailBeside(layout, side), screen.held);");

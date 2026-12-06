@@ -258,11 +258,15 @@ test("healthDrawsTheSnapshotAsHeraServedIt", async ({ page, profile }) => {
 
 // The Agenda look's plan, stage 3: Health stands in the detail's pane, and
 // its rows are laid out by that pane's own width, which is not the
-// window's. Beside the list at a window of 700 the detail is 19rem,
+// window's. Beside the list at a window of 700 the detail was 19rem,
 // narrower than a phone, and while the window's width decided, a label's
 // column of 8rem and more left the value some 36 px there. Now a label
 // stands beside its value where the pane has 28rem, and over it where it
 // has not, at every width of the window; and the value has room either way.
+// Since 2026-12-06 Health's pane has the list's column too from 700 (the
+// README's "One pane over both columns"), so in a desktop's window it has
+// the 28rem at every width here, a window of 700 among them; the rule that
+// puts a value under its label is told apart on a phone.
 test("aRowsLabelStandsBesideItsValueOnlyWhereTheDetailHasTheWidth", async ({ page }, info) => {
   const whole = page.viewportSize();
   if (whole === null) throw new Error("the project gives no viewport");
@@ -293,9 +297,9 @@ test("aRowsLabelStandsBesideItsValueOnlyWhereTheDetailHasTheWidth", async ({ pag
       expect(found.rows.map((row) => row.under), at + ": each value under its label").toEqual(found.rows.map(() => !wide));
       // Whichever way, a value has at least 9rem to stand in, which is what a detail of exactly 28rem leaves it beside the widest label's column.
       for (const row of found.rows) expect(row.room, at + ": the room a value has, in rem").toBeGreaterThanOrEqual(9);
-      // The widths that tell the two rules apart: a window of 700 has the list beside a detail under 28rem, and one of 900 a detail of 28rem and more.
-      if (width === 700) expect(wide, at).toBe(false);
-      if (width === 900 || width === 1440) expect(wide, at).toBe(true);
+      // The widths that tell the two rules apart: a phone's window has a pane under 28rem, and a desktop's one of 28rem and more at each of these,
+      // the window of 700 among them, whose detail stood under 28rem while the list had a column beside it.
+      expect(wide, at).toBe(!phone);
     }
   } finally {
     await page.setViewportSize(whole);

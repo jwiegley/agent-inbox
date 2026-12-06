@@ -265,6 +265,22 @@ export type FleetPlaceStep = { type: "arrive"; target: FleetRowTarget; focus: bo
 // word hera served. The first drawing of a snapshot after one of none gives
 // it back. No row is brought anywhere then: this list was not made anew.
 //
+// The row that is brought back into the list's box once the list's pane has
+// changed that box (core/app/layout.ts, `fullPane`): alone the list has
+// both columns and ends over the foot band, and beside a detail it has its
+// own column to the window's foot. `changed` says that this drawing is the
+// first since the pane went from the one to the other, which only John's
+// own act does, a row opened or a step back. The selected row, where it is
+// no longer seen, as after a step back for a row that stood where the band
+// now is; null where no row is selected, where the selected one is in
+// sight, and in every drawing that changed nothing, so that no drawing of
+// hera's moves the list. A key acts only on a row that is seen
+// (fleetKeyEffect): without this the first `P` or `C` after such a step
+// back would only bring the row back.
+export function rowToBringBack(changed: boolean, selected: FleetRowTarget | null, seen: (target: FleetRowTarget) => boolean): FleetRowTarget | null {
+  return changed && selected !== null && !seen(selected) ? selected : null;
+}
+
 // The list is drawn again at every snapshot and at every tick of the
 // fleet's clock, so a place is spent here, in the step that gives it,
 // before anything moves: no later drawing pulls the scroller back from

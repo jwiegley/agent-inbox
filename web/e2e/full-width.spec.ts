@@ -5,20 +5,32 @@
 // screen into two columns."; src/core/app/layout.ts, `fullPane`; base.css,
 // `data-full`).
 //
-// Against the fixture fleet, on the worker's device, in windows of 1,000,
-// 1,280 and 1,728 wide: the desktop projects, since a phone has one column
-// and nothing here changes it.
+// Against the fixture fleet, on the worker's device but where a case says
+// otherwise, in windows of 1,000, 1,280 and 1,728 wide: the desktop
+// projects, since a phone has one column, which the last case shows as it
+// was.
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { openHealth, openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { openFleet, openSession } from "./support/fleetPage";
+import { openForm } from "./support/fleet";
+import { openFleet, openSession, restoreFleet, sessionRow, setFleet } from "./support/fleetPage";
+import { ACT_WAIT_MS, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, SETTLE_MS, stopClock } from "./support/page";
 
 const DESKTOP_ONLY = "a phone has one column, which nothing here changes";
 // How far an edge may stand from the edge it is held to, in CSS pixels.
 const EDGE_PX = 1;
 // The session whose detail is opened beside the Fleet's list.
 const OPENED = "dev-running";
+// The session the fleet is told to begin a turn of, and what its row then says.
+const TURNED = "dev-idle";
+// The session whose question stands open, with its options in its detail.
+const ASKS = "dev-menu";
+// How long a case on a device of its own may take.
+const OWN_DEVICE_MS = 240_000;
+// How long nothing is to be written after a press that is to write nothing.
+const NOTHING_SENT_MS = 2_000;
 
 // A box by its edges: left, right, top, bottom, in whole CSS pixels; null for a part that is not drawn.
 type Box = [number, number, number, number] | null;
@@ -39,6 +51,14 @@ function panesOf(page: Page): Promise<Panes> {
       freshness: box(document.querySelector('[data-testid="list"] > [data-testid="freshness"]')), detailBar: box(detail?.querySelector(":scope > .bar") ?? null),
       detailScroll: box(detail?.querySelector(":scope > .scroll") ?? null), over: document.documentElement.scrollWidth - document.documentElement.clientWidth };
   });
+}
+
+// What the page's database keeps of the navigation's choice (J102), in its store `settings`: the record's value, and undefined where there is none.
+async function navKept(page: Page): Promise<unknown> {
+  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), "settings");
+  const list: unknown[] = Array.isArray(records) ? records : [];
+  const found = list.find((one) => member(one, "key") === "nav-hidden");
+  return found === undefined ? undefined : member(found, "value");
 }
 
 const near = (a: number | undefined, b: number | undefined): boolean => a !== undefined && b !== undefined && Math.abs(a - b) <= EDGE_PX;
@@ -110,4 +130,173 @@ test("readTheFleetHealthAndSettingsTakeBothColumnsAndTheInboxKeepsItsTwo", async
   }
   // Settings was drawn once in each window.
   await takeSettingsReports(guard, browserName, WINDOWS.length);
+});
+
+// With the navigation hidden (J102) the one pane has the whole window, on
+// each of the four roots, and the two of the Inbox share it as they did. The
+// control is the list's bar's on every root, and each root is reached with
+// the navigation shown; the case leaves it shown.
+test("withTheNavigationHiddenTheOnePaneHasTheWholeWindow", async ({ page, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), DESKTOP_ONLY);
+  const WINDOWS = [[1280, 900], [1728, 1000]] as const;
+  const app = page.getByTestId("app"), toggle = page.getByTestId("nav-toggle");
+  const hide = async (): Promise<Panes> => {
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect(app).toHaveAttribute("data-nav", "hidden");
+    await expect.poll(() => navKept(page), "the device's record of the choice").toBe(true);
+    return panesOf(page);
+  };
+  // The device keeps no record of a navigation that is shown: the next page of the worker's profile is drawn with it.
+  const show = async (): Promise<void> => {
+    await toggle.click();
+    await expect(app).not.toHaveAttribute("data-nav", "hidden");
+    await expect.poll(() => navKept(page), "the device keeps no record of a navigation that is shown").toBeUndefined();
+  };
+  try {
+    for (const [width, height] of WINDOWS) {
+      await page.setViewportSize({ width, height });
+      const at = String(width) + ": ";
+      await openFleet(page);
+      // The Inbox, hidden: its list from the window's start, its detail to the window's end.
+      await toTheStream(page);
+      const inbox = await hide();
+      expect([inbox.full, inbox.nav, inbox.side, inbox.list?.[0], near(inbox.list?.[1], inbox.detail?.[0]), near(inbox.detail?.[1], width)], at + "the Inbox with no navigation").toEqual([null, null, null, 0, true, true]);
+      await show();
+      // The Fleet and Read: the list across the whole window, over the band.
+      for (const [name, open] of [["the Fleet", () => page.getByTestId("nav-fleet").click()], ["Read", () => openHistory(page)]] as const) {
+        await open();
+        await expect(app, at + name).toHaveAttribute("data-full", "list");
+        const seen = await hide();
+        expect([seen.full, seen.nav, seen.side, seen.over, seen.list?.[0], near(seen.list?.[1], width), seen.list?.[2], near(seen.list?.[3], seen.detail?.[2]), seen.detail?.[0], near(seen.detail?.[1], width), near(seen.detail?.[3], height), seen.band],
+          at + name + " with no navigation: " + JSON.stringify(seen)).toEqual(["list", null, null, 0, 0, true, 0, true, 0, true, true, seen.detail]);
+        await show();
+      }
+      // Health and Settings: the head and the detail across the whole window.
+      for (const [name, open] of [["Health", openHealth], ["Settings", openSettings]] as const) {
+        await open(page);
+        const seen = await hide();
+        expect([seen.full, seen.nav, seen.side, seen.over, seen.list?.[0], near(seen.list?.[1], width), seen.list?.[2], near(seen.list?.[3], seen.freshness?.[3]), seen.detail?.[0], near(seen.detail?.[1], width), near(seen.detail?.[2], seen.list?.[3]),
+          near(seen.detail?.[3], height)], at + name + " with no navigation: " + JSON.stringify(seen)).toEqual(["detail", null, null, 0, 0, true, 0, true, 0, true, true, true]);
+        await show();
+      }
+      await toTheStream(page);
+    }
+  } finally {
+    if ((await toggle.count()) === 1 && (await toggle.getAttribute("aria-pressed")) === "false") await toggle.click();
+  }
+  await takeSettingsReports(guard, browserName, WINDOWS.length);
+});
+
+// What hera sends changes no pane's width (J117). With the Fleet's list
+// across both columns, a session of the fixture fleet begins a turn: its row
+// says so, and the list, the band and the navigation stand where they
+// stood. With a session's detail open beside the list, the fleet is put back:
+// the row says so, and the list and the detail stand where they stood. Only
+// his opening and his going back changed a width.
+test("whatHeraSendsChangesNoPanesWidth", async ({ page }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), DESKTOP_ONLY);
+  await page.setViewportSize({ width: 1728, height: 1000 });
+  restoreFleet();
+  try {
+    await openFleet(page);
+    const word = sessionRow(page, TURNED).getByTestId("session-word");
+    await expect(word).toHaveText("Idle", { timeout: LIVE_WAIT_MS });
+    const alone = await panesOf(page);
+    expect(alone.full).toBe("list");
+    setFleet([TURNED, "status=running", "substate=running"]);
+    await expect(word, "hera's word of the session's turn").toHaveText("Working", { timeout: LIVE_WAIT_MS });
+    expect(await panesOf(page), "the panes, the session at work").toEqual(alone);
+
+    await openSession(page, OPENED);
+    const beside = await panesOf(page);
+    expect([beside.full, near(beside.list?.[1], beside.detail?.[0])]).toEqual([null, true]);
+    restoreFleet();
+    await expect(word, "hera's word of the session at rest").toHaveText("Idle", { timeout: LIVE_WAIT_MS });
+    expect(await panesOf(page), "the panes beside a detail, the session at rest again").toEqual(beside);
+    await page.goBack();
+    await expect(page.getByTestId("session-detail")).toHaveCount(0);
+    expect(await panesOf(page), "back, the list alone as it stood").toEqual(alone);
+  } finally {
+    restoreFleet();
+  }
+});
+
+// The detail that his press on a wide row brings under his pointer takes no
+// second press (J117; the detail's one clock, src/core/side/panels.ts). At
+// 1,728 wide the Fleet's row of a session that asks is pressed at a point
+// four fifths along it, which lies in the detail's column: the session's
+// detail comes there, under the pointer, with the options of its open
+// question; under the page's stopped clock each is drawn waiting, and a
+// press at each one's own point writes nothing; once the settle time was
+// let pass each takes a press, and none was made. On a device of the test's
+// own, whose clock is the test's.
+test("theDetailThatAPressOnAWideRowBringsUnderThePointerWaitsItsSettleTime", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), DESKTOP_ONLY);
+  test.setTimeout(OWN_DEVICE_MS);
+  await fresh.clock.install();
+  openForm(ASKS);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await page.setViewportSize({ width: 1728, height: 1000 });
+  await openFleet(page, HOLD_S);
+  const control = sessionRow(page, ASKS).getByTestId("row-open");
+  await expect(control).toBeVisible();
+  await control.scrollIntoViewIfNeeded();
+  const row = await control.boundingBox();
+  if (row === null) throw new Error("the row's control is not drawn");
+  const at = { x: row.x + row.width * 0.8, y: row.y + row.height / 2 };
+  await stopClock(page);
+  await page.mouse.click(at.x, at.y);
+  await letPass(page, FRAMES_MS);
+  const detail = page.getByTestId("session-detail"), options = detail.locator('[data-testid="detail-panel"] [data-testid="option"]');
+  await expect(detail).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(options.first()).toBeVisible({ timeout: ACT_WAIT_MS });
+  // The point he pressed lies in the detail's pane now, and no longer in the list's.
+  const pane = await page.getByTestId("detail").boundingBox(), list = await page.getByTestId("list").boundingBox();
+  expect([pane !== null && at.x > pane.x && at.x < pane.x + pane.width, list !== null && at.x > list.x + list.width], "the pointer stands in the detail's column, past the list's").toEqual([true, true]);
+  const count = await options.count();
+  expect(count, "the options of the open question").toBeGreaterThan(0);
+  for (let i = 0; i < count; i += 1) {
+    await expect(options.nth(i), "option " + String(i) + ", inside the wait").toBeDisabled();
+    await expect(options.nth(i), "option " + String(i) + ", inside the wait").toHaveAttribute("aria-busy", "true");
+    const middle = await middleOf(options.nth(i));
+    await page.mouse.click(middle.x, middle.y);
+  }
+  // And a second press where the first was made.
+  await page.mouse.click(at.x, at.y);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "the presses inside the wait of the detail's coming").toEqual([]);
+  await expect(detail, "the detail stands").toBeVisible();
+  await letPass(page, SETTLE_MS);
+  for (let i = 0; i < count; i += 1) await expect(options.nth(i), "option " + String(i) + ", the wait over").toBeEnabled();
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// A phone is as it was: one pane, the window's width, on every root and on
+// a session's detail, and the root says nothing of a full pane.
+test("aPhoneHasItsOnePaneAsBefore", async ({ page, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
+  const panes = (): Promise<{ full: string | null; layout: string | null; cols: [string, number, number][]; window: number }> => page.evaluate(() => ({
+    full: document.querySelector('[data-testid="app"]')?.getAttribute("data-full") ?? null, layout: document.querySelector('[data-testid="app"]')?.getAttribute("data-layout") ?? null,
+    cols: [...document.querySelectorAll(".app > .col")].map((col): [string, number, number] => [col.getAttribute("data-testid") ?? "", Math.round(col.getBoundingClientRect().left), Math.round(col.getBoundingClientRect().right)]),
+    window: document.documentElement.clientWidth }));
+  const one = async (name: string, which: string): Promise<void> => {
+    const seen = await panes();
+    expect(seen, name).toEqual({ full: null, layout: "one", cols: [[which, 0, seen.window]], window: seen.window });
+  };
+  await openFleet(page);
+  await one("the Fleet", "list");
+  await openSession(page, OPENED);
+  await one("a session's detail", "detail");
+  await page.getByTestId("detail-back").click();
+  await toTheStream(page);
+  await one("the Inbox", "list");
+  await openHistory(page);
+  await one("Read", "list");
+  await openHealth(page);
+  await one("Health", "detail");
+  await openSettings(page);
+  await one("Settings", "detail");
+  await toTheStream(page);
+  await takeSettingsReports(guard, browserName, 1);
 });
