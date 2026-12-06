@@ -1,0 +1,296 @@
+{
+ "about": [
+  "pi-goal-x 0.35.6 in Pi 1.8.0 with its codemode tool on, a scratch session under tests/fixtures/goal_state_faux.ts (no model), captured 2026-12-06 in a pane of 120x50: a codemode script calls set_goal_tasks. `screen` is the pane while the task list's dialog stands, `waiting` the record's last three messages then (the codemode call has no result, and no entry names set_goal_tasks), `after` the codemode call's result once Keep current tasks was taken at the terminal. Every word of a task and a goal is made up; the line of Pi's foot that names the scratch directory was replaced.",
+  "`ask_user`: the record of a codemode script that calls tools.ask_user, with pi-ask-user 0.17.2 loaded, captured the same day: the call and its result, which Pi writes at once. pi-ask-user registers its tool for the model alone, so a script cannot reach it and no dialog opens."
+ ],
+ "screen": [
+  "",
+  " \u2580\u2580\u2588  v1.8.0",
+  " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+  " Press ctrl+o to show full startup help and loaded resources.",
+  "",
+  " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+  "",
+  "[Extensions]",
+  "  codemode, goal_state_faux.ts, goal.ts",
+  "",
+  " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+  " restart pi.",
+  "",
+  " \u25cf Goal running",
+  " \u251c\u2500 \u27e1 Tidy the fixture notes into one page",
+  " \u2514\u2500 auto-continue on",
+  " Budget: none",
+  "",
+  "                  \u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510",
+  " codemode         \u2502  Task list confirmation                                      \u2502",
+  " return ALL_TOOLS.\u251c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2524",
+  "                  \u2502  Proposed task list:                                         \u2502",
+  " [\"read\",\"bash\",\"e\u2502                                                              \u2502                    sk\",\"goal_questio",
+  " nnaire\",\"propose_\u2502  [ ] t1: Write the index page                                \u2502",
+  "                  \u2502  [ ] t2: Run the checks                                      \u2502",
+  " Took 0.1s        \u251c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2524",
+  "                  \u2502  \u25b8 Confirm task list                                         \u2502",
+  "                  \u2502      Replace the current task list with this structure.      \u2502",
+  "                  \u2502    Keep current tasks                                        \u2502",
+  " codemode         \u251c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2524",
+  " const r = await t\u2502  Enter to select  \u00b7  \u2191\u2193 to navigate  \u00b7  Esc = keep current t\u2026\u2502                    itle: \"Run the",
+  " checks\"}]});     \u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518",
+  " return r;",
+  "",
+  " \u2026 set_goal_tasks {\"tasks\":[{\"id\":\"t1\",\"title\":\"Write the index page\"},{\"id\":\"t2\",\"title\":\"Run ...",
+  "",
+  " Elapsed 7.0s",
+  "",
+  "",
+  "",
+  "",
+  "\u256d\u2500 pi-goal-x \u2500 Tidy the fixture notes into one page\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+  "\u2502 goal: running [7s 15]                                                                                                \u2502",
+  "\u2502 File     .pi/goals/active_goal_2026120614570066_mxcfyeij-lyvuzz.md                                                   \u2502",
+  "\u2570\u2500 Ctrl+Shift+T: expand tasks\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 Ctrl+Shift+A: toggle auditor \u25cf \u2500\u256f",
+  "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+  "",
+  "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+  "/Users/dev/scratch/proj",
+  "\u219357 R4.1k W4.1k CH98.3% 2.1%/200k (auto)                                                                          faux-1"
+ ],
+ "waiting": [
+  {
+   "type": "message",
+   "id": "16b473bb",
+   "parentId": "f93b1ad7",
+   "timestamp": "2026-12-06T22:57:00.817Z",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "tool:1796597820810:blqrd8nt8dk",
+      "name": "codemode",
+      "arguments": {
+       "code": "return ALL_TOOLS.map(t => t.name ?? t);"
+      }
+     }
+    ],
+    "api": "faux:1796597816351:hmwhh1fxz8c",
+    "provider": "faux",
+    "model": "faux-1",
+    "usage": {
+     "input": 0,
+     "output": 15,
+     "cacheRead": 0,
+     "cacheWrite": 4056,
+     "totalTokens": 4071,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1796597820810,
+    "durationMs": 1,
+    "thinkingLevel": "off"
+   }
+  },
+  {
+   "type": "message",
+   "id": "0b3d6a31",
+   "parentId": "16b473bb",
+   "timestamp": "2026-12-06T22:57:00.896Z",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "tool:1796597820810:blqrd8nt8dk",
+    "toolName": "codemode",
+    "content": [
+     {
+      "type": "text",
+      "text": "Script completed\nWall time 0.0 seconds\nOutput:\n"
+     },
+     {
+      "type": "text",
+      "text": "[\"read\",\"bash\",\"edit\",\"write\",\"get_goal\",\"create_goal\",\"update_goal\",\"set_goal_tasks\",\"update_goal_task\",\"goal_questionnaire\",\"propose_goal_draft\"]"
+     }
+    ],
+    "details": {
+     "calls": []
+    },
+    "isError": false,
+    "durationMs": 56,
+    "timestamp": 1796597820895
+   }
+  },
+  {
+   "type": "message",
+   "id": "5a76ff8c",
+   "parentId": "0b3d6a31",
+   "timestamp": "2026-12-06T22:57:00.921Z",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "tool:1796597820920:r274cx9kf3a",
+      "name": "codemode",
+      "arguments": {
+       "code": "const r = await tools.set_goal_tasks({tasks: [{id: \"t1\", title: \"Write the index page\"}, {id: \"t2\", title: \"Run the checks\"}]});\nreturn r;"
+      }
+     }
+    ],
+    "api": "faux:1796597816351:hmwhh1fxz8c",
+    "provider": "faux",
+    "model": "faux-1",
+    "usage": {
+     "input": 0,
+     "output": 42,
+     "cacheRead": 4056,
+     "cacheWrite": 72,
+     "totalTokens": 4170,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1796597820920,
+    "durationMs": 1,
+    "thinkingLevel": "off"
+   }
+  }
+ ],
+ "after": [
+  {
+   "type": "message",
+   "id": "26a76213",
+   "parentId": "5a76ff8c",
+   "timestamp": "2026-12-06T22:57:09.515Z",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "tool:1796597820920:r274cx9kf3a",
+    "toolName": "codemode",
+    "content": [
+     {
+      "type": "text",
+      "text": "Script completed\nWall time 8.6 seconds\nOutput:\n"
+     },
+     {
+      "type": "text",
+      "text": "Task list kept unchanged."
+     }
+    ],
+    "details": {
+     "calls": [
+      {
+       "id": "tool:1796597820920:r274cx9kf3a/1",
+       "name": "set_goal_tasks",
+       "args": "{\"tasks\":[{\"id\":\"t1\",\"title\":\"Write the index page\"},{\"id\":\"t2\",\"title\":\"Run the checks\"}]}",
+       "status": "ok",
+       "durationMs": 8556.003874999999
+      }
+     ]
+    },
+    "isError": false,
+    "durationMs": 8585,
+    "timestamp": 1796597829515,
+    "nestedCalls": {
+     "calls": [
+      {
+       "id": "tool:1796597820920:r274cx9kf3a/1",
+       "name": "set_goal_tasks",
+       "status": "ok",
+       "arguments": {
+        "tasks": [
+         {
+          "id": "t1",
+          "title": "Write the index page"
+         },
+         {
+          "id": "t2",
+          "title": "Run the checks"
+         }
+        ]
+       },
+       "durationMs": 8556
+      }
+     ],
+     "complete": true
+    }
+   }
+  }
+ ],
+ "ask_user": [
+  {
+   "type": "message",
+   "id": "54a0a8a1",
+   "parentId": "1c2cc727",
+   "timestamp": "2026-12-06T22:54:09.053Z",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "tool:1796597649052:7ng18q6muyu",
+      "name": "codemode",
+      "arguments": {
+       "code": "const a = await tools.ask_user({question: \"Which fixture store should the notes go to?\", context: \"The notes are three made-up pages.\", options: [{title: \"The scratch store\", description: \"Where drafts go\"}, {title: \"The archive store\"}]});\nreturn a;"
+      }
+     }
+    ],
+    "api": "faux:1796597644799:bi56w64tpje",
+    "provider": "faux",
+    "model": "faux-1",
+    "usage": {
+     "input": 0,
+     "output": 71,
+     "cacheRead": 2923,
+     "cacheWrite": 43,
+     "totalTokens": 3037,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1796597649052,
+    "durationMs": 1,
+    "thinkingLevel": "off"
+   }
+  },
+  {
+   "type": "message",
+   "id": "859e3b23",
+   "parentId": "54a0a8a1",
+   "timestamp": "2026-12-06T22:54:09.091Z",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "tool:1796597649052:7ng18q6muyu",
+    "toolName": "codemode",
+    "content": [
+     {
+      "type": "text",
+      "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"
+     },
+     {
+      "type": "text",
+      "text": "Script error:\nTypeError: tools.ask_user does not exist. Available: read, bash, edit, write. ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"ask_user\" in tools.\n    at <anonymous> (codemode.js:1:31)\n\nNo tool calls were made."
+     }
+    ],
+    "details": {
+     "calls": []
+    },
+    "isError": true,
+    "durationMs": 28,
+    "timestamp": 1796597649091
+   }
+  }
+ ]
+}

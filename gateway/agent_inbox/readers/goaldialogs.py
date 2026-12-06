@@ -29,6 +29,16 @@ The editor of his own answer is the dialog too, and no question that a tap can a
 is not whole (the reader's own cause), and one whose words are no waiting call's (`match`). Each makes its
 session one of Health's unread sessions as pi-warden's does (`readers.wardenscreen`).
 
+**A dialog that a script opened** (CC-161). Pi's own tool `codemode` runs a script that may call other tools,
+and pi-goal-x's are among those it reaches: the tool's own dialog then stands while the record shows the
+script's call with no result, and no call of the tool itself. The script's arguments are in its source, not in
+the record's form, so the dialog cannot be tied to its call word for word, and is no question here. But it is
+not silent: under a waiting `codemode` call, either dialog whole, or the proposal dialog of a goal draft
+(`executors.goalbox`), is `unknown`, `screen-unfit`, by the cause `script`, and so Health's. Only a dialog whole:
+a script's own output can draw a border or a rule, and that is no alarm. (`ask_user` is not among the tools a
+script reaches: pi-ask-user registers it for the model alone, and Pi answers such a script at once with an
+error; read from pi-ask-user 0.17.2's source and captured, `tests/fixtures/goal_script_dialog.json`.)
+
 **What a question is here.** For the questionnaire, the tab that the dialog shows now: a call of several
 questions is several questions one after another, each with an id of its own, and then its review. The session's
 own record says nothing of which tab stands, so nothing is kept of it: the screen says it at every look.
@@ -36,7 +46,7 @@ own record says nothing of which tab stands, so nothing is kept of it: the scree
 import dataclasses
 from typing import TYPE_CHECKING
 
-from agent_inbox.executors import questbox, tasksbox
+from agent_inbox.executors import goalbox, questbox, tasksbox
 from agent_inbox.executors.questbox import squeezed
 
 if TYPE_CHECKING:  # the reader's own module imports this one inside a function
@@ -47,6 +57,7 @@ QUEST_CALL, TASKS_CALL = "pi-goal-question:", "pi-goal-tasks:"  # the heads of t
 STEP = "#"  # between a questionnaire's call and the number of the tab, in the id of a tab's question
 NO_DIALOG = "no-dialog"  # the cause of a look that found neither dialog (`readers.wardenscreen.NO_DIALOG`)
 TASKS_MOST = 50  # pi-goal-x's MAX_TASKS
+SCRIPT_TOOL = "codemode"  # Pi's own tool that runs a script, which may call pi-goal-x's tools
 
 
 @dataclasses.dataclass(frozen=True)
@@ -196,7 +207,9 @@ def _tasks(call_id: str, at: float | None, arguments: object, box: tasksbox.Box)
 def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", str | None]:
     """What `lines`, a look at the session's pane, give of the waiting calls of `reading` that are pi-goal-x's
     two (the module's docstring): the reading to keep and why it is no question, None where it is one; and no
-    reading, by NO_DIALOG, where the pane shows neither dialog or no such call waits."""
+    reading, by NO_DIALOG, where the pane shows neither dialog or no such call waits. And for a dialog whole
+    under a waiting script's call, `unknown` by the cause `script` (the module's "A dialog that a script
+    opened")."""
     from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
     calls = [(call_id, tool, arguments) for call_id, tool, arguments in reading.waiting
              if tool in (QUEST_TOOL, TASKS_TOOL) and isinstance(call_id, str)]
@@ -224,4 +237,8 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
             if box.kind == questbox.REVIEW and not box.ready:
                 return unfit, "unanswered"
             return Reading("pending", found[0]), None
+    if any(tool == SCRIPT_TOOL for _, tool, _ in reading.waiting) and (
+            isinstance(tasksbox.read(lines), tasksbox.Box) or isinstance(questbox.read(lines), questbox.Box)
+            or goalbox.read_box(lines) is not None):
+        return unfit, "script"  # a dialog of pi-goal-x's that a script opened: no call of the record's says whose
     return None, NO_DIALOG
