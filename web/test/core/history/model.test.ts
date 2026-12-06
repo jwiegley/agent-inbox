@@ -27,6 +27,7 @@ import { describe, expect, it, vi } from "vitest";
 import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, HistoryRows, historyPlaces } from "../../../src/core/history/model";
 import type { HistoryView } from "../../../src/core/history/model";
 import { historyActions } from "../../../src/core/history/days";
+import { decisionDays } from "../../../src/core/history/decisions";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import * as L from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -233,6 +234,32 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect(ids(b)).not.toContain("page:8899aabbccddeeff0011223344556677");
     expect(ids(b)).toEqual(["qna:00000000000f", ANSWERED, DECISION]);
     expect(b.f.requests.length).toBe(before);
+  });
+
+  // The decision log (J172; history/decisions.ts) is made of the model's view and reads nothing by itself: it lists the answered items of the
+  // pages held, of a search's results while one is on, of Recently Answered's, and of the pages again once the search has ended; and it
+  // follows the view as Read's rows do, an item that rejoins the stream leaving it.
+  it("theDecisionLogListsWhatTheViewHoldsOfThePagesAndOfASearchsResults", async () => {
+    const b = await shown();
+    const logged = (): string[] => decisionDays(view(b), T0, LA).flatMap((day) => day.lines.map((line) => line.id));
+    expect([ids(b), logged()]).toEqual([[ANSWERED, DECISION, READ], [ANSWERED, DECISION]]);
+    const before = b.f.requests.length;
+    expect([logged(), b.f.requests.length - before], "the log asks hera for nothing").toEqual([[ANSWERED, DECISION], 0]);
+    // A search: its results are the view's, and the log's lines are those of them that left by an answer.
+    b.f.on("GET", HISTORY, page([raw("history-read"), raw("history-decision")], null));
+    b.model.typed("director");
+    expect(logged(), "while the search is asked for the view holds no day").toEqual([]);
+    await b.clock.advance(400);
+    expect([view(b).search?.type, ids(b), logged()]).toEqual(["found", [DECISION, READ], [DECISION]]);
+    // The search ended: the pages' again. Recently Answered: his own answers, which the log lists the same.
+    b.model.typed("");
+    expect(logged()).toEqual([ANSWERED, DECISION]);
+    b.model.setRecent(true);
+    expect([ids(b), logged()]).toEqual([[ANSWERED, DECISION], [ANSWERED, DECISION]]);
+    b.model.setRecent(false);
+    // An item that rejoins the stream leaves the view, and the log with it.
+    b.model.departed([{ ...sample("answered"), stream: "run", state: "open", reason: null, answer: null }]);
+    expect([ids(b), logged()]).toEqual([[DECISION, READ], [DECISION]]);
   });
 
   // The fix wave's X10 (m5): Mark unread's snapshot puts the item back in

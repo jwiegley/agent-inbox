@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import { historyDays } from "../../src/core/history/days";
+import { decisionDays } from "../../src/core/history/decisions";
 import type { HistoryView } from "../../src/core/history/model";
 import { historyRow, historyScreen } from "../../src/core/history/screen";
 import type { HistoryRowAction, UndoQuestion } from "../../src/core/history/screen";
@@ -29,6 +30,7 @@ import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { ConfirmDialog, Confirmation } from "../../src/ui/chat/ConfirmDialog";
+import { DecisionLog } from "../../src/ui/history/DecisionLog";
 import { HistoryRow } from "../../src/ui/history/HistoryRow";
 import { HistoryList } from "../../src/ui/history/HistoryScreen";
 import type { HistoryListProps } from "../../src/ui/history/HistoryScreen";
@@ -292,6 +294,119 @@ describe("the History's list (S5.4; section 8)", () => {
 // decision's undo. The question is the look's one sheet, of the kind
 // `confirm`, which opens with the focus on Cancel; its act is drawn waiting
 // while core says so (F12).
+// The decision log (John's word of 2026-12-05, J172): Read's view of what was answered, one line each, in the rows' place while its button is
+// pressed. What a line says is core's (test/core/history/decisions.test.ts); here, how it is drawn, that nothing in it takes a press, and how
+// the list and the screen place it.
+describe("the decision log (J172)", () => {
+  // hera's own approval, made of the sample `answered`: its option 1 by `policy`, a minute after his own answer.
+  const approved = (): Item => {
+    const one = sample("answered", { id: "qna:0000000000a1", reason: { code: "answered", text: "Auto-approved 1 \u00B7 13:41", at: "2026-11-07T21:41:00.000Z" } });
+    one.answer = { ...one.answer!, answer_id: null, by: "policy", device_id: null, via: null, path: null, choice: "1" };
+    return one;
+  };
+  const FIVE = (): Item[] => [approved(), ...FOUR()];
+  // Whatever of `nodes` could take a press, the focus or a key.
+  const controls = (nodes: Node[]): El[] => all(nodes, (el) => ["button", "a", "input", "select", "textarea", "summary", "details"].includes(el.tag) || "tabindex" in el.props
+    || "role" in el.props || Object.keys(el.props).some((name) => /^on[A-Z]/.test(name)));
+
+  it("aDayIsASectionUnderItsHeadingAndALineSaysItsFivePartsInOrder", () => {
+    const nodes = expand(DecisionLog({ days: decisionDays(viewOf(FIVE()), T0, LA), timeZone: LA, quiet: false })) as El[];
+    const [root] = nodes;
+    expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "decisions", "decision-log"]);
+    // Three items left by an answer, all today; the notices have no line, and yesterday no heading.
+    const days = withId(nodes, "decision-day");
+    expect(days.map((day) => [day.tag, day.children.map((child) => (child as El).tag)])).toEqual([["section", ["h2", "ul"]]]);
+    const [time] = all(days, (el) => el.tag === "time");
+    expect([time!.props.datetime, textOf(time!), (days[0]!.children[0] as El).props.class]).toEqual(["2026-11-07T08:00:00.000Z", "Today", "run-head label"]);
+    const lines = withId(nodes, "decision-line");
+    expect(lines.map((line) => [line.tag, line.props.class, line.props["data-auto"]])).toEqual([["li", "decision", "true"], ["li", "decision", undefined], ["li", "decision", undefined]]);
+    // Each line: when, who, what was asked, what was answered; and the mark last, on hera's own approval alone.
+    expect(lines.map((line) => line.children.filter((child): child is El => typeof child !== "string").map((part) => [part.props.class, textOf(part)]))).toEqual([
+      [["decision-time", "13:41"], ["decision-title", "mail-dev"], ["decision-ask", "Run the full test suite, or only the changed tests?"], ["decision-answer", "Auto-approved: Full suite"], ["tag", "auto"]],
+      [["decision-time", "13:40"], ["decision-title", "mail-dev"], ["decision-ask", "Run the full test suite, or only the changed tests?"], ["decision-answer", "Changed tests only"]],
+      [["decision-time", "13:30"], ["decision-title", "nix-steward"], ["decision-ask", "pin nixpkgs to 24.11 or follow unstable?"], ["decision-answer", "pin"]],
+    ]);
+  });
+
+  it("theMarkIsTheLooksTagForTheEyeAndTheWordsBeforeTheAnswerForAReader", () => {
+    const nodes = expand(DecisionLog({ days: decisionDays(viewOf(FIVE()), T0, LA), timeZone: LA, quiet: false })) as El[];
+    const marks = withId(nodes, "decision-auto");
+    expect(marks.map((mark) => [mark.tag, mark.props.class, mark.props["data-tone"], mark.props["aria-hidden"], textOf(mark)])).toEqual([["span", "tag", "attention", "true", "auto"]]);
+    // What a reader's software hears stands in the answer, unseen, on that line alone.
+    const spoken = all(nodes, (el) => el.props.class === "vh");
+    expect(spoken.map((one) => textOf(one))).toEqual(["Auto-approved: "]);
+    const [auto] = withId(nodes, "decision-line");
+    expect(all([auto!], (el) => el === spoken[0] || el === marks[0])).toHaveLength(2);
+  });
+
+  it("nothingOfTheLogTakesAPressTheFocusOrAKey", () => {
+    const nodes = expand(DecisionLog({ days: decisionDays(viewOf(FIVE()), T0, LA), timeZone: LA, quiet: false })) as El[];
+    expect(controls(nodes)).toEqual([]);
+    expect(controls(expand(DecisionLog({ days: [], timeZone: LA, quiet: false })) as El[])).toEqual([]);
+  });
+
+  it("aLogWithNoLineSaysSoUnlessMoreOfTheHistoryIsOnItsWayOrToBeAskedFor", () => {
+    const said = expand(DecisionLog({ days: [], timeZone: LA, quiet: false })) as El[];
+    const none = byTestId(said, "decision-none");
+    expect([none.tag, none.props.class, textOf(none), withId(said, "decision-day")]).toEqual(["p", "empty", "No decisions in what is read so far.", []]);
+    expect(ids(expand(DecisionLog({ days: [], timeZone: LA, quiet: true })) as El[])).toEqual(["decision-log"]);
+    // Over lines it is never said.
+    expect(withId(expand(DecisionLog({ days: decisionDays(viewOf(FIVE()), T0, LA), timeZone: LA, quiet: false })) as El[], "decision-none")).toEqual([]);
+  });
+
+  it("theListDrawsTheLogInTheRowsPlaceAndNoRowUnderIt", () => {
+    const today = "Today: 3 handled \u00B7 2 answered (median 9.0 s) \u00B7 0 elsewhere \u00B7 1 read";
+    const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
+    const view = viewOf(FIVE(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 });
+    const { nodes, noted } = listOf(view, { decisions: decisionDays(view, T0, LA), onLog: () => undefined });
+    // The search and the two filters, the lines, the log where the days stood, and under it the control for the page after and the footer.
+    expect(ids(nodes).filter((id) => !["decision-day", "decision-line", "decision-auto"].includes(id))).toEqual([
+      "history", "history-search", "history-recent", "history-log", "history-today", "history-line", "history-unreadable", "decision-log", "history-more", "history-footer",
+    ]);
+    expect([withId(nodes, "history-day"), withId(nodes, "history-row"), withId(nodes, "row-open"), withId(nodes, "history-action")]).toEqual([[], [], [], []]);
+    expect(withId(nodes, "decision-line")).toHaveLength(3);
+    // Every control of the list with the log on: the field, the two filters and the page after. None is a row's.
+    expect(controls(nodes).filter((el) => ["button", "input"].includes(el.tag)).map((el) => el.props["data-testid"])).toEqual(["history-search", "history-recent", "history-log", "history-more"]);
+    (byTestId(nodes, "history-more").props.onClick as (event: unknown) => void)({});
+    expect(noted.more).toBe(1);
+    // While a page is on its way, or one is to be asked for, a log with no line says nothing of it.
+    const waiting = viewOf([sample("history-read")], { hasMore: true });
+    expect(withId(listOf(waiting, { decisions: decisionDays(waiting, T0, LA), onLog: () => undefined }).nodes, "decision-none")).toEqual([]);
+    const through = viewOf([sample("history-read")], { today });
+    expect(textOf(byTestId(listOf(through, { decisions: decisionDays(through, T0, LA), onLog: () => undefined }).nodes, "decision-none"))).toBe("No decisions in what is read so far.");
+  });
+
+  it("theLogsButtonStandsBesideRecentlyAnsweredPressedWhileTheLogIsDrawn", () => {
+    const pressed: boolean[] = [];
+    const off = listOf(viewOf(FOUR()), { onLog: (on) => void pressed.push(on) });
+    const [seg] = all(off.nodes, (el) => el.props.class === "seg");
+    expect(seg!.children.map((child) => [(child as El).props["data-testid"], textOf(child as El), (child as El).props["aria-pressed"]]))
+      .toEqual([["history-recent", "Recently Answered", "false"], ["history-log", "Decision log", "false"]]);
+    expect(withId(off.nodes, "decision-log")).toEqual([]);
+    (byTestId(off.nodes, "history-log").props.onClick as (event: unknown) => void)({});
+    const view = viewOf(FOUR());
+    const on = listOf(view, { decisions: decisionDays(view, T0, LA), onLog: (now) => void pressed.push(now) });
+    expect([byTestId(on.nodes, "history-log").props["aria-pressed"], byTestId(on.nodes, "history-recent").props["aria-pressed"]]).toEqual(["true", "false"]);
+    (byTestId(on.nodes, "history-log").props.onClick as (event: unknown) => void)({});
+    expect(pressed).toEqual([true, false]);
+    // A list that is handed no way to turn the log on draws no button for it.
+    expect(withId(listOf(viewOf(FOUR())).nodes, "history-log")).toEqual([]);
+  });
+
+  // The screen keeps effects, and is read as text: the two filters are never on together, the page keeps which was shown, and no key selects or
+  // opens a row that is not drawn.
+  it("theScreenTurnsEachOfTheTwoOffAtTheOthersPressAndKeepsTheLogForThePagesLife", () => {
+    const screen = readText("src/ui/history/HistoryScreen.tsx");
+    expect(screen).toContain("const kept = { log: false };");
+    expect(screen).toContain("const [log, setLog] = useState(kept.log);");
+    expect(screen).toContain("  const showLog = (on: boolean): void => {\n    kept.log = on;\n    setLog(on);\n    if (on && view.recent) history.setRecent(false);\n  };");
+    expect(screen).toContain("onRecent={(on) => { if (on) showLog(false); history.setRecent(on); }}");
+    expect(screen).toContain("decisions={decisions} onLog={showLog}");
+    expect(screen).toContain("const decisions = useMemo(() => (log ? decisionDays(view, now(), timeZone, copies) : null), [log, view, now, timeZone, copies]);");
+    expect(screen).toContain('if (log && effect !== null && (effect.type === "select" || effect.type === "open")) return false;');
+  });
+});
+
 describe("the question before `D-n undo` (S5.4, C11.6; the pre-flight's F12 and F13)", () => {
   const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
   const asked = (more: Partial<UndoQuestion<HTMLElement>> = {}): UndoQuestion<HTMLElement> =>
