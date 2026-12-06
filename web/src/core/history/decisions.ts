@@ -60,6 +60,12 @@ function lineOf(item: Item, nowMs: number, timeZone: string): DecisionLine {
     answer: answerOf(item), auto: autoApproved(item) };
 }
 
+// How many lines `days` hold, and how many of them hera approved by herself: the log's head (`L.decisionSummary`).
+export function decisionCounts(days: readonly DecisionDay[]): { answers: number; auto: number } {
+  const lines = days.flatMap((day) => day.lines);
+  return { answers: lines.length, auto: lines.filter((line) => line.auto).length };
+}
+
 // The log of `view`: its days that hold an answered item, each with those
 // items' lines. `copies` are the session's Positron copies with their text,
 // as Read's own rows are drawn from them (historyScreen).

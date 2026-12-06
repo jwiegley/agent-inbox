@@ -359,9 +359,9 @@ describe("the decision log (J172)", () => {
     const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
     const view = viewOf(FIVE(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 });
     const { nodes, noted } = listOf(view, { decisions: decisionDays(view, T0, LA), onLog: () => undefined });
-    // The search and the two filters, the lines, the log where the days stood, and under it the control for the page after and the footer.
+    // The search and the two filters, the lines, the log where the days stood with its head's count, and under it the control for the page after and the footer.
     expect(ids(nodes).filter((id) => !["decision-day", "decision-line", "decision-auto"].includes(id))).toEqual([
-      "history", "history-search", "history-recent", "history-log", "history-today", "history-line", "history-unreadable", "decision-log", "history-more", "history-footer",
+      "history", "history-search", "history-recent", "history-log", "history-today", "history-line", "history-unreadable", "decision-log", "decision-count", "history-more", "history-footer",
     ]);
     expect([withId(nodes, "history-day"), withId(nodes, "history-row"), withId(nodes, "row-open"), withId(nodes, "history-action")]).toEqual([[], [], [], []]);
     expect(withId(nodes, "decision-line")).toHaveLength(3);

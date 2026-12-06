@@ -7,6 +7,7 @@
 // fit is cut by the sheet (history.css). A function of its props, which
 // calls no hook.
 import type { VNode } from "preact";
+import { decisionCounts } from "../../core/history/decisions";
 import type { DecisionDay } from "../../core/history/decisions";
 import * as L from "../../core/lines";
 import { Time } from "../look/Time";
@@ -21,8 +22,10 @@ export interface DecisionLogProps {
 }
 
 export function DecisionLog({ days, timeZone, quiet }: DecisionLogProps): VNode {
+  const counts = decisionCounts(days);
   return (
     <div class="decisions" data-testid="decision-log">
+      {counts.answers > 0 && <p class="decision-count" data-testid="decision-count" data-auto={flag(counts.auto > 0)}>{L.decisionSummary(counts.auto, counts.answers)}</p>}
       {days.length === 0 && !quiet && <p class="empty" data-testid="decision-none">{L.noDecisionsYet}</p>}
       {days.map((day) => (
         <section key={day.startMs} data-testid="decision-day">

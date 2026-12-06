@@ -1493,6 +1493,14 @@ export const decisionAuto = "auto";
 // What a screen reader says before that mark's line, where the eye has the mark.
 export const decisionAutoSpoken = "Auto-approved: ";
 
+// The decision log's head (John's word of 2026-12-06: "I didn't see any 'auto-accept' entries. Can you make those more
+// visible? And have there been any?"): how many of the answers the log lists hera approved by herself, said where there
+// is none as well, so that a log with no mark reads as none and not as a mark he missed.
+export function decisionSummary(auto: number, answers: number): string {
+  const read = answers === 1 ? "the 1 answer read so far" : "the " + String(answers) + " answers read so far";
+  return auto === 0 ? "No auto-approvals among " + read : String(auto) + " auto-approved among " + read;
+}
+
 // The decision log over pages that hold no answer yet.
 export const noDecisionsYet = "No decisions in what is read so far.";
 
