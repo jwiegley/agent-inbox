@@ -265,6 +265,9 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
     if (on && view.recent) history.setRecent(false);
   };
   writes.drew(view);
+  // Under the decision log no row is drawn, whatever the view holds: the rows that come as he turns the log off wait their settle time from that
+  // press (the rows' `drewNone`). Until 2026-12-06 they were told of as drawn all the while, and took a press in the drawing that brought them.
+  if (log) writes.drewNone();
   // A row's write that begins or ends draws the screen again, as an open or a close of the question does.
   void signalOf(writes.busy).value;
   void signalOf(undo.changes).value;

@@ -471,6 +471,35 @@ describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => 
     expect([writes.settles(READ), writes.waits(READ), press(), made]).toEqual([false, false, true, [READ]]);
   });
 
+  // The decision log (J172) stands in the rows' place while it is on, and no row is drawn under it: the screen says so in each drawing
+  // (`drewNone`). The rows that come as he turns the log off come by his own press, and wait their settle time from it (J139), however long
+  // the view has held them. Until 2026-12-06 the screen told the record of the view's rows as drawn all the while the log stood, and each took
+  // a press in the drawing that brought it.
+  it("theRowsThatComeAsTheDecisionLogIsTurnedOffWaitTheirSettleTimeFromThen", () => {
+    const { writes, clock, view } = drew(FOUR());
+    const made: string[] = [];
+    const press = (): boolean => writes.run(READ, { by: "button", clicks: 0 }, (item) => {
+      made.push(item.id);
+      return Promise.resolve();
+    });
+    clock.advance(LIST_SETTLE_MS);
+    expect(writes.waits(READ)).toBe(false);
+    // The log on, a long while: each drawing is of the view, and of no row.
+    for (let drawn = 0; drawn < 3; drawn += 1) {
+      clock.advance(60_000);
+      writes.drew(view);
+      writes.drewNone();
+      expect([writes.waits(READ), writes.settles(READ), press(), made], "under the log").toEqual([true, true, false, []]);
+    }
+    // The log off: the rows are drawn, each where it stood before, and wait from now.
+    writes.drew(view);
+    expect([writes.waits(READ), writes.settles(READ), press()]).toEqual([true, true, false]);
+    clock.advance(LIST_SETTLE_MS - 1);
+    expect([writes.waits(READ), press(), made]).toEqual([true, false, []]);
+    clock.advance(1);
+    expect([writes.waits(READ), press(), made]).toEqual([false, true, [READ]]);
+  });
+
   it("aPointersClickInsideTheRestTimeIsRefusedAndThePressAfterItIsTaken", () => {
     const { writes, clock } = drew(FOUR());
     clock.advance(LIST_SETTLE_MS);

@@ -427,6 +427,11 @@ describe("the decision log (J172)", () => {
     expect(screen).toContain("decisions={decisions} onLog={showLog}");
     expect(screen).toContain("const decisions = useMemo(() => (log ? decisionDays(view, now(), timeZone, copies) : null), [log, view, now, timeZone, copies]);");
     expect(screen).toContain('if (log && effect !== null && (effect.type === "select" || effect.type === "open")) return false;');
+    // And the rows' record is told that none is drawn, after the drawing's own word of the view: the rows that come as the log is turned off
+    // wait their settle time from that press (core's `drewNone`).
+    expect(screen).toContain("  writes.drew(view);\n");
+    expect(screen).toContain("  if (log) writes.drewNone();\n");
+    expect(screen.indexOf("  if (log) writes.drewNone();")).toBeGreaterThan(screen.indexOf("  writes.drew(view);"));
   });
 });
 

@@ -909,6 +909,16 @@ export class HistoryRows {
     this.still.note(rows, this.#now(), places);
   }
 
+  // The screen drew no row, now: the decision log stands in the rows' place
+  // (history/decisions.ts). No row has an item for a press, and the list's
+  // stillness holds none at any place: the rows he turns the log off to
+  // come to their places then, by his own press, and wait their settle
+  // time from it (J139), as the rows that Recently Answered brings back do.
+  drewNone(): void {
+    this.#items = new Map<string, Item>();
+    this.still.note([], this.#now(), 0);
+  }
+
   // The item `id` as its row was last drawn; null for one that is not drawn.
   item(id: string): Item | null {
     return this.#items.get(id) ?? null;

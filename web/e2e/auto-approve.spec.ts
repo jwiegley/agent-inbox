@@ -565,7 +565,9 @@ test("theDecisionLogListsHisAnswerAndHerasApprovalInOneFlowAndMarksHers", async 
       const wide = document.documentElement.clientWidth;
       return { page: document.documentElement.scrollWidth - wide, lines: [...root.querySelectorAll('[data-testid="decision-line"]')].map((line) => {
         const box = line.getBoundingClientRect(), tops = [...line.children].filter((part) => !part.classList.contains("vh")).map((part) => part.getBoundingClientRect());
-        return { past: Math.max(0, ...tops.map((part) => part.right - wide), box.right - wide), tall: box.height, rows: new Set(tops.map((part) => Math.round(part.bottom / 8))).size };
+        // The parts stand in one row where each overlaps every other from top to bottom: the latest top lies above the earliest bottom.
+        return { past: Math.max(0, ...tops.map((part) => part.right - wide), box.right - wide), tall: box.height,
+          rows: Math.max(...tops.map((part) => part.top)) < Math.min(...tops.map((part) => part.bottom)) ? 1 : 2 };
       }) };
     });
     expect(laid.page, "the document is no wider than the window").toBeLessThanOrEqual(0);
@@ -724,4 +726,76 @@ test("aDecisionLogWithNoLineSaysSoOnlyOverRowsOfWhichNoneWasAnswered", async ({ 
   // The browser's own lines for the calls that were cut as the page was put away.
   takeCutLines(guard);
   await takeSettingsReports(guard, browserName, 1);
+});
+
+// The rows that come as the log is turned off (J139; the browser run of 2026-12-06). They come by his own press on the log's button, and take
+// no press for their settle time: a row's Mark unread is drawn as ready and waits, a press on it at once and one 150 ms on read `Not taken. Press
+// again.` and send nothing, and past the settle time it is his to press. Until that day the screen told the rows' record of Read's rows as drawn
+// all the while the log stood in their place, so each kept the time it had come at and took a press in the drawing that brought it back. The row
+// is a notice he marked read, the test's own, joined to hera's page on its way: she holds none such, and nothing is sent for it. The page's clock
+// is stopped from before the press that turns the log off, so that each press falls where it is meant to.
+test("theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime", async ({ fresh }, info) => {
+  test.setTimeout(OWN_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  await fresh.clock.install();
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("auto"));
+  await openStream(page);
+  const sample = objectOf(JSON.parse(fixture("history-read")));
+  const number = (OLDER_FROM + 0x200).toString(16);
+  const read = { ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"), native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") },
+    reason: { ...objectOf(sample["reason"]), at: new Date(Date.now() - 60_000).toISOString() } };
+  const joined = { ...read, display_digest: await digestOf({ item: read }) };
+  await page.route((url) => url.pathname === "/v1/history" && !url.searchParams.has("q"), async (route) => {
+    const response = await route.fetch();
+    const heras = objectOf(await response.json()), items: unknown = heras["items"];
+    const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
+    await route.fulfill({ status: response.status(), headers, body: JSON.stringify({ ...heras, items: [joined, ...(Array.isArray(items) ? items : [])] }) });
+  });
+  const press = async (at: { x: number; y: number }): Promise<void> => {
+    if (phone) return page.touchscreen.tap(at.x, at.y);
+    await page.mouse.move(at.x, at.y, { steps: 2 });
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+  const middle = async (of: Locator): Promise<{ x: number; y: number }> => {
+    const box = await of.boundingBox();
+    if (box === null) throw new Error("a control whose middle is asked for is not drawn");
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  try {
+    await openHistory(page);
+    const row = page.locator('[data-testid="history-row"][data-item="' + read.id + '"]'), unread = row.getByTestId("history-action");
+    const button = page.getByTestId("history-log"), log = page.getByTestId("decision-log"), notice = page.getByTestId("stream-line");
+    await expect(unread, "the notice's Mark unread, his to press").toBeEnabled({ timeout: LIVE_WAIT_MS });
+    await expect(unread).toHaveText("Mark unread");
+    await button.click();
+    await expect(log).toBeVisible();
+    await expect(page.getByTestId("history-row")).toHaveCount(0);
+    // The log stands a while, by the page's clock, which is the test's from here.
+    await page.clock.pauseAt(Math.max(Date.now(), await page.evaluate(() => Date.now())) + 1_000);
+    await page.clock.runFor(5_000);
+    const wrote = seen.paths("POST").length;
+    // He turns the log off, and no time passes: the rows are drawn, and Mark unread waits, drawn as ready.
+    await press(await middle(button));
+    await expect(log).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    const waits = (): Promise<(boolean | string | null)[]> => unread.evaluate((control) => [(control as HTMLButtonElement).disabled, control.getAttribute("data-settling")]);
+    expect(await waits(), "Mark unread at the drawing that brought its row").toEqual([true, "true"]);
+    // A press on it at once, and another 150 ms on: told so, and nothing is sent.
+    const aimed = await middle(unread);
+    await press(aimed);
+    await expect(notice).toHaveText("Not taken. Press again.");
+    await page.clock.runFor(150);
+    await press(aimed);
+    await expect(notice).toHaveText("Not taken. Press again.");
+    expect(await waits(), "150 ms on").toEqual([true, "true"]);
+    expect(seen.paths("POST").slice(wrote), "the presses wrote nothing").toEqual([]);
+    // Its settle time over: it is his to press.
+    await page.clock.runFor(300);
+    await expect.poll(waits, "past the settle time").toEqual([false, null]);
+  } finally {
+    await page.clock.resume();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 });

@@ -315,6 +315,11 @@ export class HistoryWrites {
     this.rows.drew(view);
   }
 
+  // The screen drew no row, now: the decision log stands in their place (the rows' `drewNone`).
+  drewNone(): void {
+    this.rows.drewNone();
+  }
+
   // A pointer was seen over the list, moving or coming down, over the row
   // of the item `id` or over none. The list's stillness is told, by which a
   // click on a row's button acts at once only if the pointer has really
