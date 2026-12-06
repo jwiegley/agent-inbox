@@ -257,6 +257,37 @@ CSS in the two engines; its file keeps the number it was first called by, and
 it is not the design's S5, which is the link of a Home Assistant notification
 on John's iPhone (below, "Spikes", where each has its row).
 
+**Reading a whole run.** A whole run of one project is some 620 cases on
+the one worker, 2.4 hours in `chromium-desktop` (2026-12-05), against one
+fixture fleet and one gateway that no case resets. The cases share what
+that fleet holds, and a case that fails, or that uses a shared thing up,
+leaves it so for the cases after it. So a whole run shows failures that
+no file shows by itself. In the run of 2026-12-05 four shared things
+were met, as its failures read; the cause of each was not chased further:
+
+- dev-prose's chat, whose row cases of `parity.spec.ts`, `still.spec.ts`
+  and `typed.spec.ts` wait for, and which was no row of the list by the
+  time they ran;
+- the seeded chats (`chat:de0e0002` among them), whose row was gone from
+  the list under a case of `stable.spec.ts` and one of `still.spec.ts`
+  that hold every row to its place;
+- dev-positron's declared ask, which a case of `stable.spec.ts` that
+  failed midway left standing: a row more for the cases of
+  `states.spec.ts` and `still.spec.ts` after it, and a list of one row
+  more or fewer than they count on for a case of `stream.spec.ts` and one
+  of `look.spec.ts`;
+- the request rate of the worker's own profile, the one device most
+  cases use: hera refused reads of an item whole with 429 `rate_limited`
+  under a case of `dialog.spec.ts` and one of `item.spec.ts`, some 180
+  requests having gone in the minute before.
+
+That run failed 17 cases of 618. 12 of them passed when the 17 were run
+together by `-g`, and the other five passed when their four files were
+each run alone; the same 17 run together on the tree of two commits
+before failed the same five. Before a failure of a whole run is read as
+a fault, its case is run in its own file's run: a case that passes there
+failed for what an earlier case left.
+
 **The two router copies.** `AGENT_INBOX_DIALOG_COMMIT` names one of two
 commits of the conductor's repository, and the suite is right for either:
 `abe264a777681d92969d10dae91ef60ae1f66f46`, against which every spec was
