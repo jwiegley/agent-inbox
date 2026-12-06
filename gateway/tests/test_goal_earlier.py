@@ -274,7 +274,7 @@ def test_a_record_that_grew_by_more_than_a_tail_between_two_reads_is_looked_thro
     asked, real = [], pinative.read_local
 
     def reading(*args, **more):
-        asked.append(more)
+        asked.append({key: value for key, value in more.items() if key != "far"})   # the step back apart (CC-157)
         return real(*args, **more)
     monkeypatch.setattr(pinative, "read_local", reading)
     run(reader.refresh_local())
@@ -310,7 +310,7 @@ def test_a_record_that_could_not_be_opened_is_looked_through_from_further_back_o
     asked, real = [], pinative.read_local
 
     def reading(*args, **more):
-        asked.append(more)
+        asked.append({key: value for key, value in more.items() if key != "far"})   # the step back apart (CC-157)
         return real(*args, **more)
     monkeypatch.setattr(pinative, "read_local", reading)
     run(reader.refresh_local())
@@ -326,7 +326,7 @@ def test_the_reader_looks_further_back_at_the_first_read_of_a_record_and_not_at_
     asked, real = [], pinative.read_local
 
     def reading(*args, **more):
-        asked.append(more)
+        asked.append({key: value for key, value in more.items() if key != "far"})   # the step back apart (CC-157)
         return real(*args, **more)
     monkeypatch.setattr(pinative, "read_local", reading)
     run(reader.refresh_local())

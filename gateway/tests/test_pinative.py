@@ -163,7 +163,8 @@ def test_a_tail_proves_nothing_until_it_shows_an_assistants_or_a_users_message()
 
 
 def test_an_over_long_line_and_a_malformed_one_hold_something_unknown_until_the_next_turn():
-    long_line = json.dumps(entry({"role": "toolResult", "toolCallId": "call_1", "content": "x" * LINE_MOST})).encode()
+    # A long line that says nothing of what it is, too: one that begins as a `message` is read (CC-157, `tests.test_pi_far`)
+    long_line = b'{"id": "a1", "content": "' + b"x" * LINE_MOST + b'"}'
     for bad in (long_line, b"{not json", b"[1, 2]", b"7", b'{"type": "message"}', b"\xff\xfe"):
         after = judge([*lines(assistant(ask())), bad], whole=True)
         assert after == Reading("unknown", None, "bad-line"), bad[:20]
@@ -216,7 +217,8 @@ def test_a_tail_that_begins_mid_line_is_read_from_its_first_whole_line(tmp_path)
     assert local(tmp_path).asked.call_id == "call_9"
     # A tail that holds no turn's message proves nothing, whatever stands before it.
     write(tmp_path, entries=[header(), assistant(ask("old")), *filler])
-    assert local(tmp_path) == Reading("unknown", None, "no-message")
+    assert read_local((tmp_path,), SID, far=False)[0] == Reading("unknown", None, "no-message")
+    assert local(tmp_path).asked.call_id == "old"                   # so it is read from further back (CC-157)
 
 
 def test_a_line_still_being_written_is_not_read(tmp_path):
