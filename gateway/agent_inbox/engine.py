@@ -124,6 +124,10 @@ from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_se
                                     is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
+# A reader that reads a question wakes the engine (`Engine.wake`; CC-155), whose next tick then comes at once
+# instead of TICK_S after the one before, but no sooner than this after that one began: many wakes together
+# cost one tick, and a question read while a tick runs waits for that tick and this at the most.
+WAKE_GAP_S = 1.0
 # How long after a steward's question closed on its delivered answer the steward's own word is still read for it,
 # its `applied` line or the line of DECISIONS.md that recorded it (`Engine._delivered_questions`).
 RECORDED_WITHIN_S = 86400.0
@@ -275,24 +279,54 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # The keys of the last pass's pages that were the director's local-only notice (J148), each said in the log
         # once while the passes go on paging it.
         self._local_only: set[str] = set()
+        # Set by a wake while the engine runs (`wake`), and cleared as each tick begins; None while it does not run.
+        self._woken: asyncio.Event | None = None
 
     async def run(self, stop: asyncio.Event) -> None:
         """A tick every 5 s until `stop` is set, each starting 5 s after the one before it started, or at once when that
-        one ran longer. A tick that fails is logged, and the next one tries again. At the stop, the model's reading
-        that is under way, if any, is cancelled and waited for (`asksmodel.AsksReader.aclose`)."""
+        one ran longer; and sooner after a wake (`wake`, `_rest`). A tick that fails is logged, and the next one tries
+        again. At the stop, the model's reading that is under way, if any, is cancelled and waited for
+        (`asksmodel.AsksReader.aclose`)."""
         loop = asyncio.get_running_loop()
+        self._woken = woken = asyncio.Event()
         try:
             while not stop.is_set():
                 started = loop.time()
+                woken.clear()  # before the tick takes its readings: a wake from here on is the next tick's
                 try:
                     await self.tick()
                 except Exception as error:
                     log_event("engine.tick_failed", error=type(error).__name__.lower())
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
+                await self._rest(stop, woken, started)
         finally:
+            self._woken = None
             if self.ctx.asks is not None:  # the model's reading under way, which only the ticks ask for
                 await self.ctx.asks.aclose()
+
+    def wake(self) -> None:
+        """Bring the next tick now, not TICK_S after the one before (CC-155): a reader's word that it has read a
+        question, which the tick makes its item of. Called in the engine's own loop. The tick comes no sooner than
+        WAKE_GAP_S after the one before began, and after a tick that runs; many wakes bring one. An engine that does
+        not run takes none: its first tick reads all there is."""
+        if self._woken is not None:
+            self._woken.set()
+
+    @staticmethod
+    async def _rest(stop: asyncio.Event, woken: asyncio.Event, started: float) -> None:
+        """Wait between two ticks, the first begun at `started` on the loop's clock: until TICK_S after it, or until
+        `stop`; or, where `woken` is set by then or meanwhile, until WAKE_GAP_S after it, or until `stop`."""
+        loop = asyncio.get_running_loop()
+        waits = [asyncio.ensure_future(stop.wait()), asyncio.ensure_future(woken.wait())]
+        try:
+            await asyncio.wait(waits, timeout=max(0.0, TICK_S - (loop.time() - started)),
+                               return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for one in waits:
+                one.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+        if woken.is_set() and not stop.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), max(0.0, WAKE_GAP_S - (loop.time() - started)))
 
     async def tick(self) -> TickReport:
         """One tick (`_tick`), and then, when it appended any event to the log, a word on the bus (Task 27), so that the

@@ -406,6 +406,7 @@ class Terminal:
 
     def __init__(self, ctx: Context, session: Session, destination: str | None) -> None:
         self._ctx, self._name, self._destination = ctx, session.tmux_session, destination
+        self._session = session
         self._pane: str | None = None
         self.digits = 0
         self.arrows = 0
@@ -502,8 +503,20 @@ class Terminal:
             return False
         if self._destination is not None:
             result = await self._remote("enter")
+            self._expect()
             return isinstance(result, dict) and result.get("state") == "sent"
         return await self._local(key_argv(self._pane, "Enter")) is not None
+
+    def _expect(self) -> None:
+        """Tell the sessions' reader that an Enter was sent into this pane, another host's, whether or not its
+        command succeeded, since one that failed may have sent its key: the session goes on to something, which
+        the reader then reads sooner than its host's next round (`readers.pinative.PiNative.expect`; CC-155). A
+        reader that fails at it costs the Enter nothing."""
+        try:
+            if self._ctx.pinative is not None:
+                self._ctx.pinative.expect(self._session)
+        except Exception as error:
+            log_event("native.expect_failed", session=self._session.id, error=type(error).__name__.lower())
 
     async def _local(self, argv: list[str]) -> str | None:
         cfg = self._ctx.cfg
