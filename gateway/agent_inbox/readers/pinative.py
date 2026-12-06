@@ -91,6 +91,7 @@ from agent_inbox.store import meta_get, meta_set, txn
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.config import Config
     from agent_inbox.context import Context
+    from agent_inbox.readers import claudegoal  # which imports this module
     from agent_inbox.readers.piheld import HeldRecords  # which imports this module
 
 # Each session's directory is under one of these, by agent-deck's id: the two places that the director's own reader
@@ -1489,6 +1490,9 @@ class PiNative:
         # By Pi session id: which file that state was read of, on hera its device and inode and on another host
         # its name, so that what stood ends when another file becomes the session's record
         self._goal_file: dict[str, object] = {}
+        # And of each of hera's Claude sessions, by session id: the Claude session that its listing named when
+        # its transcript was read for its own goal, and what that read left (`readers.claudegoal.Kept`; CC-154)
+        self._claude_goals: dict[str, tuple[object, "claudegoal.Kept"]] = {}
         # The step back (CC-157; `Reading.short`). By the id of a Pi session of hera's: the identity of its
         # record as it stood when a step back through it left its lines short still, so that it is not stepped
         # through again while it is as it was. By the id of one of another host's: how long a tail its next
@@ -1543,8 +1547,12 @@ class PiNative:
         """The state of each Pi session's goal, by session id, as its record last said it: the newest word that
         any read of the session has given, kept through the reads that tell nothing of a goal, which a tail that
         holds no entry of it does, and a record that could not be read. No entry for a session whose record
-        says that it has none, or of which nothing was witnessed since this process began."""
-        return dict(self._goals)
+        says that it has none, or of which nothing was witnessed since this process began. And with them the
+        state of the own goal of each of hera's Claude sessions, as its transcript's entries last said it
+        (`_read_claude_goals`; CC-154), under the same rule: no entry for a session that has none."""
+        claude = {session_id: kept.goal for session_id, (_, kept) in self._claude_goals.items()
+                  if kept.goal is not None}
+        return {**self._goals, **claude}
 
     def _note_goal(self, session_id: str, reading: Reading, file: object | None) -> None:
         """Keep what stands of the goal of the session `session_id` after `reading`, a read of its record
@@ -1650,7 +1658,8 @@ class PiNative:
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
-                     self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent):
+                     self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
+                     self._claude_goals):
             for gone in kept.keys() - named:
                 del kept[gone]
         self._second &= named
@@ -1717,6 +1726,7 @@ class PiNative:
             else:
                 self._local[session.id] = identity
         self._note_unread(listed.get(HERA, []))
+        await self._read_claude_goals(listed.get(HERA, []))
 
     def _note_worked(self) -> None:
         """Note which Pi sessions the catalog shows at work now, a turn running (`shape.fleet.busy`): that is the
@@ -1740,6 +1750,31 @@ class PiNative:
                 self._remember(tuple(self._worked))
             except Exception as error:  # kept in memory all the same; the next that is new tells them all again
                 log_event("pinative.remember_failed", error=type(error).__name__.lower())
+
+    async def _read_claude_goals(self, sessions: list[Session]) -> None:
+        """Read what stands of the own goal of each Claude session of `sessions`, this host's
+        (`readers.claudegoal`; CC-154), each in a thread, after the round's readings are kept: a transcript's
+        first read looks through the whole file, which no question waits for. What the last read left is given
+        to the next, which then takes only what is new, and nothing of a file as it was; it is forgotten when
+        the listing names another Claude session, whose transcript is another file, at once and whether or not
+        that file is there yet. A read that fails leaves what stood, and the log names the session and the
+        error's kind, never a word of either."""
+        from agent_inbox.readers import claudegoal  # which imports this module
+        for session in sessions:
+            if session.tool != "claude":
+                continue
+            named, before = self._claude_goals.get(session.id, (None, None))
+            if before is not None and named != session.claude_session_id:
+                before = None
+                del self._claude_goals[session.id]
+            try:
+                kept = await asyncio.to_thread(claudegoal.read_local, session.transcript_path, self._claude_roots,
+                                               session.claude_session_id, before)
+            except Exception as error:
+                log_event("pinative.claude_goal_failed", session=session.id, error=type(error).__name__.lower())
+                continue
+            if kept is not None:
+                self._claude_goals[session.id] = (session.claude_session_id, kept)
 
     def _note_unread(self, sessions: list[Session]) -> None:
         """Note, after a round that read `sessions`, which of its Pi sessions the reader proves nothing of: one

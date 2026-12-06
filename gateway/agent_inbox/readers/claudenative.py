@@ -62,7 +62,7 @@ import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.readers.pinative import NONE, Reading, _entry_of, tail_lines, unknown
@@ -556,9 +556,10 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
     return tail if isinstance(tail, Reading) else judge(tail[0], whole=tail[1])
 
 
-def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Reading:
-    """The complete lines of the last TAIL_BYTES of the transcript at `path`, and whether they are the whole of
-    the file; or the `unknown` reading that says why it was not read (`read_file`)."""
+def opened(path: Path, listed: os.stat_result) -> tuple[BinaryIO, os.stat_result] | Reading:
+    """The transcript at `path`, which `listed` is the status of, opened for reading without following a link
+    and without blocking, and its status as opened; or the `unknown` reading that says why it is not read:
+    only the file that was listed is, a regular file of this user's. Whoever gets the file closes it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -566,9 +567,9 @@ def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Read
     try:
         # Checked on the descriptor itself, before any file object is made of it (`os.fdopen` refuses a directory
         # and leaves the descriptor open).
-        opened = os.fstat(fd)
-        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
-                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
+        status = os.fstat(fd)
+        same = (stat.S_ISREG(status.st_mode) and status.st_uid == os.getuid()
+                and (status.st_dev, status.st_ino) == (listed.st_dev, listed.st_ino))
         file = os.fdopen(fd, "rb") if same else None
     except BaseException as error:
         os.close(fd)
@@ -578,9 +579,18 @@ def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Read
     if file is None:
         os.close(fd)
         return unknown("file-changed")
+    return file, status
+
+
+def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Reading:
+    """The complete lines of the last TAIL_BYTES of the transcript at `path`, and whether they are the whole of
+    the file; or the `unknown` reading that says why it was not read (`read_file`, `opened`)."""
+    got = opened(path, listed)
+    if isinstance(got, Reading):
+        return got
     try:
-        with file:
-            start = max(0, opened.st_size - TAIL_BYTES)
+        with got[0] as file:
+            start = max(0, got[1].st_size - TAIL_BYTES)
             file.seek(start)
             data = file.read(TAIL_BYTES)
     except OSError:
