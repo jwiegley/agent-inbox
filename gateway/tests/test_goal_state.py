@@ -238,10 +238,10 @@ def test_the_reading_is_what_it_was_and_the_goal_is_no_part_of_what_a_reading_is
 def test_nothing_of_the_goals_words_is_kept():
     for runs, name in ((RUNS, "blocked"), (RUNS, "paused-by-hand"), (OFF, "second-paused")):
         goal = goal_of(upto(runs, name))
-        assert [field.name for field in dataclasses.fields(goal)] == ["state", "since", "goal_id"]
+        assert [field.name for field in dataclasses.fields(goal)] == ["state", "since", "goal_id", "wait"]
         kept = json.dumps([goal.state, goal.since, goal.goal_id, goal.served(ts)])
         assert not any(word in kept for word in WORDS)
-        assert list(goal.served(ts)) == ["state", "since"]
+        assert list(goal.served(ts)) == ["state", "since", "wait"] and goal.wait is None   # CC-152: no wait here
     assert any(word in json.dumps(upto(RUNS, "blocked")) for word in WORDS)   # which the record does hold
 
 
@@ -363,7 +363,7 @@ def test_the_row_serves_the_state_and_its_time_and_the_revision_moves_when_eithe
     first = ctx.fleet.refresh(ctx.clock.now())["fleet_rev"]
     at = parse_ts("2026-11-12T22:01:00.000Z")
     ctx.pinative = Goals(**{LISTED_PI: Goal("blocked", at, GOAL)})
-    assert row(ctx)["goal"] == {"state": "blocked", "since": "2026-11-12T22:01:00.000Z"}
+    assert row(ctx)["goal"] == {"state": "blocked", "since": "2026-11-12T22:01:00.000Z", "wait": None}
     assert ctx.fleet.refresh(ctx.clock.now())["fleet_rev"] == first + 1
     assert ctx.fleet.refresh(ctx.clock.now())["fleet_rev"] == first + 1          # a build that changes nothing: none
     ctx.pinative.now[LISTED_PI] = Goal("blocked", at, "another-id")  # the id is served nowhere, and moves nothing
@@ -371,7 +371,7 @@ def test_the_row_serves_the_state_and_its_time_and_the_revision_moves_when_eithe
     ctx.pinative.now[LISTED_PI] = Goal("paused", at, GOAL)
     assert row(ctx)["goal"]["state"] == "paused" and ctx.fleet.refresh(ctx.clock.now())["fleet_rev"] == first + 2
     ctx.pinative.now[LISTED_PI] = Goal("paused", None, GOAL)
-    assert row(ctx)["goal"] == {"state": "paused", "since": None}
+    assert row(ctx)["goal"] == {"state": "paused", "since": None, "wait": None}
     assert ctx.fleet.refresh(ctx.clock.now())["fleet_rev"] == first + 3
     del ctx.pinative.now[LISTED_PI]
     assert row(ctx)["goal"] is None and ctx.fleet.refresh(ctx.clock.now())["fleet_rev"] == first + 4
@@ -381,7 +381,7 @@ def test_the_row_serves_the_state_and_its_time_and_the_revision_moves_when_eithe
 def test_a_time_that_c0_3_cannot_carry_is_served_as_none(tmp_path):
     ctx = example_fleet(tmp_path).ctx
     ctx.pinative = Goals(**{LISTED_PI: Goal("blocked", float("inf"), GOAL)})
-    assert row(ctx)["goal"] == {"state": "blocked", "since": None}
+    assert row(ctx)["goal"] == {"state": "blocked", "since": None, "wait": None}
 
 
 def test_the_sessions_detail_serves_the_same_row_and_no_word_of_the_goal(tmp_path):
@@ -396,5 +396,6 @@ def test_the_sessions_detail_serves_the_same_row_and_no_word_of_the_goal(tmp_pat
             return await (await get("/v1/fleet")).json(), await (await get(f"/v1/sessions/{LISTED_PI}")).json()
     fleet, detail = run(go())
     served = next(one for one in fleet["sessions"] if one["id"] == LISTED_PI)
-    assert served["goal"] == {"state": "blocked", "since": "2026-12-05T03:34:01.399Z"} == detail["session"]["goal"]
+    assert served["goal"] == {"state": "blocked", "since": "2026-12-05T03:34:01.399Z", "wait": None} \
+        == detail["session"]["goal"]
     assert not any(word in json.dumps([fleet, detail]) for word in (*WORDS, GOAL))

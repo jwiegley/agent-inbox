@@ -13,6 +13,7 @@ word is ever a state.
 **What says the state**, each an entry of the record, the newest in the tail deciding:
 
 - **the result of one of pi-goal-x's own tools** (TOOLS), whose `details` are `{"version": 3, "goal": {...}}`,
+  or hold a `goal` and no `version` at all, as the result that saves a scheduling decision does (below),
   the goal as the tool left it: its `status`, and for a state that is not `active` its `updatedAt`, which is
   when the tool set it. So `update_goal({status: "blocked"})`, which is how an agent says that it is blocked,
   leaves `blocked` as the record's last word for as long as the goal stays so: that result ends its turn. A
@@ -30,6 +31,20 @@ word is ever a state.
 
 A line of the record that cannot be read, and that names one of these as its own member (`may_tell`), may be
 the goal's newest word, so after one nothing is known until the next. One that names none is none of them.
+
+**A scheduled wait** (CC-152; John's word of 2026-12-06: "Scheduled wait shows yellow"). An agent may stop until
+a time: `update_goal({continuation: {kind: "wait", reason, deadline, polling?}})`. The goal stays `active`, and
+its `scheduler` says the rest: `phase` `waiting`, `decision.kind` `wait`, and `wait`, whose `deadline` and, for a
+wait that is checked meanwhile, `nextCheckAt` are counts of milliseconds. Every tool's result carries the goal
+with its scheduler; the result of the declaring call itself has no `version` beside it (pi-goal-x's
+`goal-scheduler.ts`, `declare`), which is why a result with none is read. So a goal's word has a wait beside its
+state (`Goal.wait`, `Wait`), from a tool's result alone, and the newest word of the goal says whether it waits:
+a continuation event, which is how a wake, a due check and a resume all show, a result whose scheduler is in
+another phase, and the head of the state as it was told to the model each say that it does not. The state
+block's own line `Waiting: ...` is not read. At its deadline pi-goal-x pauses the goal and writes nothing, so a
+wait whose time has passed stands as it was witnessed, and whoever shows it says that it is over: no `paused`
+is made up here. Read from pi-goal-x 0.35.6's source and from the key names of the one saved wait in hera's
+records (2026-12-06, by structure alone); no capture holds one.
 
 **What the record does not say.** `/goal-pause` and `/goal-resume` write nothing to the record by themselves;
 a resume shows at once by its continuation event, a pause by hand only as above.
@@ -50,9 +65,9 @@ that is not `active`; else the time of the first entry that says the state after
 else of a goal. A state that the lines show only as standing has no time, and keeps the one that an earlier
 read knew it to have begun at.
 
-Only the state and its time leave this module (`Goal`); the goal's id is kept beside them to tell one goal from
-the next, and is served nowhere. The goal's words, its objective, its reasons and its tasks are never read into
-anything that is kept."""
+Only the state, its time and a wait's two times leave this module (`Goal`); the goal's id is kept beside them
+to tell one goal from the next, and is served nowhere. The goal's words, its objective, its reasons, its tasks
+and a wait's reason are never read into anything that is kept."""
 import dataclasses
 import re
 
@@ -84,15 +99,30 @@ def may_tell(line: bytes | str) -> bool:
 
 
 @dataclasses.dataclass(frozen=True)
+class Wait:
+    """A scheduled wait that a goal is in (the module's "A scheduled wait"): `until`, its deadline, and
+    `next_check`, when it is next looked at meanwhile, None for a wait that is not checked. Two times, and no
+    word of the wait's: its reason, its id and its token are never read into anything that is kept."""
+    until: float
+    next_check: float | None
+
+
+@dataclasses.dataclass(frozen=True)
 class Goal:
-    """The state of a session's goal, in pi-goal-x's word, and when it began, where the record shows that."""
+    """The state of a session's goal, in pi-goal-x's word, and when it began, where the record shows that; and
+    the scheduled wait that its newest word says it is in, None where that word is of no wait."""
     state: str
     since: float | None
     goal_id: str = dataclasses.field(default="", compare=False)
+    wait: Wait | None = None
 
     def served(self, stamp) -> dict:
-        """C3.7's `goal` of a session's row: the state and its time as `stamp` writes one, or null."""
-        return {"state": self.state, "since": None if self.since is None else stamp(self.since)}
+        """C3.7's `goal` of a session's row: the state and its time as `stamp` writes one, or null; and `wait`,
+        the wait's two times so written, null for no wait and for one whose deadline `stamp` cannot write."""
+        until = None if self.wait is None else stamp(self.wait.until)
+        wait = None if until is None else {
+            "until": until, "next_check": None if self.wait.next_check is None else stamp(self.wait.next_check)}
+        return {"state": self.state, "since": None if self.since is None else stamp(self.since), "wait": wait}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -108,7 +138,8 @@ def kept(before: Goal | None, told: Told | None) -> Goal | None:
     """What stands of a session's goal after a read whose lines told `told`, where the reads before it left
     `before`. Lines that told nothing leave it. A focus on the goal that stood, with nothing said of its state,
     leaves it too, and on another leaves none. A state that the read shows only as standing, the same goal's,
-    or a completion whose focus entry names none, is the one that stood, with the time it was known to begin."""
+    or a completion whose focus entry names none, is the one that stood, with the time it was known to begin,
+    and in the wait that this read's lines say of it, or in none where they say none (`Goal.wait`)."""
     if told is None:
         return before
     now = told.goal
@@ -117,7 +148,7 @@ def kept(before: Goal | None, told: Told | None) -> Goal | None:
     if now is None:
         return before if told.focus == before.goal_id else None
     if now.since is None and now.state == before.state and now.goal_id in (before.goal_id, ""):
-        return before
+        return before if now.wait == before.wait else dataclasses.replace(before, wait=now.wait)  # as it now says
     return now
 
 
@@ -128,6 +159,20 @@ def _time(value: object) -> float | None:
         return carried(parse_ts(value)) if isinstance(value, str) else None
     except (ValueError, OverflowError):
         return None
+
+
+def _wait(scheduler: object) -> Wait | None:
+    """The scheduled wait that a goal's `scheduler` says it is in (pi-goal-x's GoalSchedulerState): its phase
+    `waiting`, its decision's kind `wait`, and its `wait` an object whose `deadline` is a count of milliseconds
+    that C0.3 can carry; with the wait's `nextCheckAt`, where that is such a count too. None for a scheduler
+    in any other phase, a wait kept while a check of it runs among them, and for one out of that form."""
+    if not isinstance(scheduler, dict) or scheduler.get("phase") != "waiting":
+        return None
+    decision, wait = scheduler.get("decision"), scheduler.get("wait")
+    if not isinstance(decision, dict) or decision.get("kind") != "wait" or not isinstance(wait, dict):
+        return None
+    until = _millis(wait.get("deadline"))
+    return None if until is None else Wait(until, _millis(wait.get("nextCheckAt")))
 
 
 def _millis(value: object) -> float | None:
@@ -169,7 +214,9 @@ class Tracker:
             message = entry.get("message")
             if isinstance(message, dict) and message.get("role") == "toolResult" and message.get("toolName") in TOOLS:
                 details = message.get("details")
-                if isinstance(details, dict) and details.get("version") == 3 and "goal" in details:
+                # Of version 3, or of none: the result that saves a scheduling decision, a wait's among them,
+                # carries the goal with no `version` beside it (pi-goal-x's scheduler, `declare`)
+                if isinstance(details, dict) and details.get("version", 3) == 3 and "goal" in details:
                     self._told(details["goal"], _time(entry.get("timestamp")))
         elif kind == "custom_message" and entry.get("customType") == EVENT:
             details = entry.get("details")
@@ -194,11 +241,14 @@ class Tracker:
         elif isinstance(goal, dict):
             status = goal.get("status")
             self._state(goal.get("id"), status, at if status == "active" else _time(goal.get("updatedAt")),
-                        its_own=status != "active")
+                        its_own=status != "active", wait=_wait(goal.get("scheduler")))
 
-    def _state(self, goal_id: object, state: object, at: float | None, *, its_own: bool = False) -> None:
+    def _state(self, goal_id: object, state: object, at: float | None, *, its_own: bool = False,
+               wait: Wait | None = None) -> None:
         """The goal `goal_id` is said to be in `state` by an entry of the time `at`; `its_own` where that time is
-        the state's own beginning whatever came before."""
+        the state's own beginning whatever came before. `wait` is the scheduled wait that the entry says the
+        goal is in, None for an entry that says none, which every entry but a tool's result is: the newest word
+        of the goal says whether it waits."""
         if not (isinstance(goal_id, str) and GOAL_ID.fullmatch(goal_id) and isinstance(state, str)
                 and STATE.fullmatch(state)):
             self._goal, self._said, self._focus = None, True, None  # a word of a goal that cannot be read as one
@@ -206,9 +256,11 @@ class Tracker:
             return
         kept = self._goal
         if kept is None or (kept.goal_id, kept.state) != (goal_id, state):
-            self._goal = Goal(state, at if its_own or self._said else None, goal_id)
+            self._goal = Goal(state, at if its_own or self._said else None, goal_id, wait)
         elif kept.since is None and its_own:
-            self._goal = Goal(state, at, goal_id)
+            self._goal = Goal(state, at, goal_id, wait)
+        elif kept.wait != wait:
+            self._goal = dataclasses.replace(kept, wait=wait)
         self._said = True
         self._seen[goal_id] = self._goal
 
