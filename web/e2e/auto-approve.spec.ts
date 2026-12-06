@@ -38,11 +38,13 @@
 // there, of the third's question and the fourth's second, so that neither
 // stands for the tests that follow.
 import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
+import { decisionSummary } from "../src/core/lines";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
 import { digestOf, objectOf } from "./support/digest";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
+import { ratioOf } from "./support/look";
 import { uniqueName } from "./support/gateway";
 import { alter, goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, setVisibility, takeCutLines, watch, WRITE_ID } from "./support/page";
 import type { Watched } from "./support/page";
@@ -798,4 +800,166 @@ test("theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime", 
     await page.clock.resume();
     await page.unrouteAll({ behavior: "ignoreErrors" });
   }
+});
+
+// hera's own approvals made plain (John's word of 2026-12-06: "When I looked at it, I didn't see any 'auto-accept' entries. Can you make those
+// more visible? And have there been any?"). With an approval of hera's and an answer of his in the log, its head counts her approvals among the
+// answers it lists, in the attention's colour and heavier, as the log's first line; it goes with the log under Recently Answered and is the same
+// when the log is back; and over a search whose one result is an answer of his own it says that there is none, of one answer, quietly. Her line
+// has its mark first after the time, solid, and a tint with a bar at its start; it is one line still, inside the window; and no other line is
+// set in or moved by it: every line begins at the same place, and every time and every unmarked title at its own. In the light scheme and in
+// the dark, the mark's word against its fill and her line's title and answer against the line's tint meet the floor of a text, and the mark's fill
+// stands off the tint as a boundary does. And the tint is the line's own: a pointer over it changes nothing.
+const TEXT_FLOOR = 4.5, BOUNDARY_FLOOR = 3;
+
+// In the page: the computed colour of `text`, and the background it is drawn on, the nearest up from it that is not clear; both opaque.
+function coloursOf(text: Element): { colour: string; background: string } {
+  const CLEAR = "rgba(0, 0, 0, 0)";
+  const lets = (colour: string): boolean => colour.startsWith("rgba(") || colour.includes("/");
+  const colour = getComputedStyle(text).color;
+  if (lets(colour)) throw new Error("a text colour that lets what is under it through: " + colour);
+  for (let at: Element | null = text; at !== null; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (style.backgroundImage !== "none") throw new Error("a background that is no plain colour: " + style.backgroundImage);
+    if (style.backgroundColor === CLEAR) continue;
+    if (lets(style.backgroundColor)) throw new Error("a background that lets what is under it through: " + style.backgroundColor);
+    return { colour, background: style.backgroundColor };
+  }
+  throw new Error("the text is drawn on no background");
+}
+
+// In the page: the computed value of the token `name` as a colour.
+function tokenColour(name: string): string {
+  const probe = document.createElement("span");
+  probe.style.color = "var(" + name + ")";
+  document.body.append(probe);
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}
+
+test("theLogsHeadCountsHerasApprovalsAndHerLineIsPlainInTheLightSchemeAndInTheDark", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(OWN_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const page = await atTheStream(fresh);
+  try {
+    // Ticked: hera approves the first by herself. Unticked: the second is his, and he approves it.
+    await setTo(page, true);
+    ownCall();
+    await expect.poll(() => paneText(OWN), { message: "hera approves the first in the pane", timeout: OWN_WAIT_MS }).toContain(APPROVED);
+    await setTo(page, false);
+    ownCall();
+    const row = ownRows(page);
+    await expect(row, "hera reads the second call, and its item is a row").toHaveCount(1, { timeout: OWN_WAIT_MS });
+    await page.waitForTimeout(ROW_RESTS_MS);
+    await row.hover();
+    await rowButton(row, "answer:1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+
+    await openHistory(page);
+    const log = page.getByTestId("decision-log"), button = page.getByTestId("history-log"), recent = page.getByTestId("history-recent"), head = page.getByTestId("decision-count");
+    const lines = log.getByTestId("decision-line"), marks = log.getByTestId("decision-auto");
+    // A mark, as a line holds one: for the lines that have it, and those that have none.
+    const aMark = page.getByTestId("decision-auto");
+    await expect(head, "no head while the rows stand").toHaveCount(0);
+    await button.click();
+    await expect.poll(async () => (await lines.locator(".decision-title").allTextContents()).slice(0, 2), "the log's two newest lines").toEqual([OWN, OWN]);
+
+    // The head: her approvals among the answers the log lists, the log's first line, in the attention's colour and heavier.
+    const counted = async (): Promise<string> => decisionSummary(await marks.count(), await lines.count());
+    expect(await marks.count(), "the fixture's log holds an approval of hera's").toBeGreaterThan(0);
+    expect(await lines.count()).toBeGreaterThan(await marks.count());
+    const said = await counted();
+    expect(said).toMatch(/^[1-9]\d* auto-approved among the \d+ answers read so far$/);
+    await expect(head).toHaveText(said);
+    await expect(head).toHaveAttribute("data-auto", "true");
+    expect(await head.evaluate((line) => line.parentElement?.firstElementChild === line && line.parentElement.getAttribute("data-testid") === "decision-log"), "the head is the log's first line").toBe(true);
+    expect(await head.evaluate((line) => [getComputedStyle(line).color, getComputedStyle(line).fontWeight])).toEqual([await page.evaluate(tokenColour, "--attention"), "600"]);
+    // Under Recently Answered the log is off, and its head with it; back, the head says what it said.
+    await recent.click();
+    await expect(log).toHaveCount(0);
+    await expect(head).toHaveCount(0);
+    await button.click();
+    await expect(head).toHaveText(said);
+    await expect(head).toHaveAttribute("data-auto", "true");
+
+    // Her line: the mark first after the time, visible; one line, inside the window; and no line set in or moved by it.
+    const hers = lines.filter({ has: aMark }).first();
+    await hers.scrollIntoViewIfNeeded();
+    await expect(hers.getByTestId("decision-auto")).toBeVisible();
+    await expect(hers.getByTestId("decision-auto")).toHaveText("auto");
+    const laid = await log.evaluate((root) => {
+      const wide = document.documentElement.clientWidth;
+      return { page: document.documentElement.scrollWidth - wide, lines: [...root.querySelectorAll('[data-testid="decision-line"]')].map((line) => {
+        const part = (name: string): DOMRect | null => line.querySelector(name)?.getBoundingClientRect() ?? null;
+        const parts = [...line.children].filter((one) => !one.classList.contains("vh")).map((one) => one.getBoundingClientRect()).filter((box) => box.width > 0);
+        const box = line.getBoundingClientRect(), time = part(".decision-time"), mark = part('[data-testid="decision-auto"]'), title = part(".decision-title");
+        return { marked: mark !== null, left: box.left, wide: box.width, tall: box.height, past: Math.max(0, ...parts.map((one) => one.right - wide), box.right - wide),
+          rows: Math.max(...parts.map((one) => one.top)) < Math.min(...parts.map((one) => one.bottom)) ? 1 : 2,
+          time: time?.left ?? -1, timeEnd: time?.right ?? -1, mark: mark === null ? null : [mark.left, mark.right, mark.width], title: title?.left ?? -1 };
+      }) };
+    });
+    const says = "of " + JSON.stringify(laid.lines);
+    expect(laid.page, "the document is no wider than the window").toBeLessThanOrEqual(0);
+    expect(laid.lines.filter((line) => line.past > 0.5 || line.tall > 40 || line.rows > 1), "the lines that reach past the window or are more than one line, " + says).toEqual([]);
+    const marked = laid.lines.filter((line) => line.marked), plain = laid.lines.filter((line) => !line.marked);
+    expect([marked.length, plain.length].every((n) => n > 0)).toBe(true);
+    for (const line of marked) {
+      const [from = 0, to = 0, width = 0] = line.mark ?? [];
+      expect([from >= line.timeEnd, to <= line.title, width > 8], "the mark stands between the time and the title, " + says).toEqual([true, true, true]);
+    }
+    const spread = (values: number[]): number => Math.max(...values) - Math.min(...values);
+    expect([spread(laid.lines.map((line) => line.left)), spread(laid.lines.map((line) => line.wide)), spread(laid.lines.map((line) => line.time)), spread(plain.map((line) => line.title - line.timeEnd))]
+      .map((px) => px <= 0.5), "every line begins at one place and is as wide; every time at one place; every unmarked title as far from its time, " + says).toEqual([true, true, true, true]);
+
+    // In the light scheme and in the dark: the mark's word on its fill, each word of her line on the line's tint, and the fill off the tint.
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const mark = await hers.getByTestId("decision-auto").evaluate(coloursOf);
+      const [attention, surface] = [await page.evaluate(tokenColour, "--attention"), await page.evaluate(tokenColour, "--surface")];
+      expect([mark.background, mark.colour], colorScheme + ": the mark is solid, the surface's colour on the attention's").toEqual([attention, surface]);
+      expect(await ratioOf(page, mark.colour, mark.background), colorScheme + ": the mark's word, " + mark.colour + " on " + mark.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      const tint = await hers.evaluate((line) => getComputedStyle(line).backgroundColor);
+      expect(tint, colorScheme + ": her line has a tint of its own").not.toBe((await lines.filter({ hasNot: aMark }).first().evaluate(coloursOf)).background);
+      for (const part of [".decision-title", ".decision-answer"]) {
+        const read = await hers.locator(part).evaluate(coloursOf);
+        expect(read.background, colorScheme + ": " + part + " is drawn on the line's tint").toBe(tint);
+        expect(await ratioOf(page, read.colour, read.background), colorScheme + ": " + part + ", " + read.colour + " on " + read.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      }
+      expect(await ratioOf(page, mark.background, tint), colorScheme + ": the mark's fill " + mark.background + " off the tint " + tint).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
+      const count = await head.evaluate(coloursOf);
+      expect(await ratioOf(page, count.colour, count.background), colorScheme + ": the head, " + count.colour + " on " + count.background).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      // The tint is the line's own: a pointer over it, and one over a line of his, change neither.
+      if (!phone) {
+        const his = lines.filter({ hasNot: aMark }).first(), before = await his.evaluate((line) => getComputedStyle(line).backgroundColor);
+        await his.hover();
+        await hers.hover();
+        expect([await hers.evaluate((line) => getComputedStyle(line).backgroundColor), await his.evaluate((line) => getComputedStyle(line).backgroundColor)], colorScheme + ": under a pointer").toEqual([tint, before]);
+        await button.hover();
+      }
+    }
+    await page.emulateMedia({ colorScheme: null });
+
+    // Over a search whose one result is an answer of his own, the test's: none, of one answer, quietly.
+    const sample = objectOf(JSON.parse(fixture("answered")));
+    const number = (OLDER_FROM + 0x300).toString(16);
+    const item = { ...sample, id: "qna:" + number.padStart(12, "0"), tag: number.padStart(16, "0") };
+    const one = { ...item, display_digest: await digestOf({ item }) };
+    const unjoin = await alter(page, SEARCHES, (answer) => ({ ...objectOf(answer), items: [one] }));
+    await page.getByTestId("history-search").fill("zzzz an answer of the test");
+    await expect(head).toHaveText("No auto-approvals among the 1 answer read so far", { timeout: LIVE_WAIT_MS });
+    await expect(head).not.toHaveAttribute("data-auto", "true");
+    await expect(marks).toHaveCount(0);
+    expect(await head.evaluate((line) => [getComputedStyle(line).color, getComputedStyle(line).fontWeight])).toEqual([await page.evaluate(tokenColour, "--text-muted"), "400"]);
+    await unjoin();
+    await page.getByTestId("history-search").fill("");
+    await expect(head).toHaveText(said, { timeout: LIVE_WAIT_MS });
+    await button.click();
+    await expect(log).toHaveCount(0);
+  } finally {
+    await page.emulateMedia({ colorScheme: null });
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await ended(page);
+  }
+  await takeSettingsReports(guard, browserName, 3);
 });
