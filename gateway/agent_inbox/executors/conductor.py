@@ -183,6 +183,7 @@ from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again, level_of
+from agent_inbox.readers import forward
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -557,7 +558,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         log_event("conductor.one_writer", send=send_id, op=attempt.op, cause=writer)
         return _settle(ctx, send_id, attempt, "refused", _ONE_WRITER, ctx.clock.now())
     # The session's own record first: where the gateway reads it, the reply is known from it (`_own_poll`), by the
-    # line that it ended with before the send. Else agent-deck's reading of the last response, as before.
+    # line that it ended with before the send, and read on from where it ended (`_FROM`). Else agent-deck's
+    # reading of the last response, as before.
     read = await _record_read(ctx, current)
     if current.tool == "pi" and _mid_call(read):
         # A call with no result: a command at work, or one that pi-warden holds in its dialog, where the Enter
@@ -574,6 +576,11 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     else:
         typed = await asyncio.to_thread(prompts_of, recorded, current.tool, text)
         stood = {"at": None, "version": None, _AFTER: record_mark(recorded)}
+        # And where the record ends now, the file and its size: what it gains from here on is what came of the
+        # send, however much that is (CC-158; `readers.forward`). Where that cannot be had, the mark alone.
+        ended = await forward.read(ctx, current, None)
+        if ended is not None:
+            stood[_FROM] = forward.place(ended)
     terminal, idle = _pi_terminal(ctx, current), None
     if terminal is not None:
         # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
@@ -597,13 +604,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
     if typed is not None and (state == "uncertain" or (answer and state == "sent")):
-        if await _typed_since(ctx, current, text, typed):
+        if await _typed_since(ctx, current, text, typed, stood.get(_FROM)):
             log_event("conductor.own_confirmed", send=send_id)
             state, code = "sent", None
         elif answer:
             # Typed, and the record does not show it yet: a session in mid-turn reads a queued line later. Not a
             # doubt, and not sent again: the record is read for it at each tick, up to WATCH_S (`watch_typed`).
-            _watch(ctx, send_id, typed, ctx.clock.now())
+            _watch(ctx, send_id, typed, ctx.clock.now(), stood.get(_FROM))
             log_event("conductor.own_watched", send=send_id)
             state, code = "sent", UNSEEN
     unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
@@ -653,6 +660,9 @@ async def _idle_enter(terminal: "Terminal", send_id: str) -> bool:
 
 
 _AFTER = "after"  # the key of an own way's baseline state that holds the record's mark (`record_mark`)
+# And of the place where the record ended at the send, `{"file", "at"}`, which each poll moves on to where it has
+# read (CC-158; `readers.forward`); and of what the polls have made of the reply so far (`Reply.kept`).
+_FROM, _REPLY = "from", "reply"
 # How a Claude message says that it ended (`stop_reason`): the turn's last, and one that a tool's result follows.
 _CLAUDE_ENDED = ("end_turn", "stop_sequence", "max_tokens", "refusal")
 _CLAUDE_GOES_ON = ("tool_use", "pause_turn")
@@ -700,53 +710,89 @@ def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tup
     A Claude message's blocks are a line each under one `message.id`: their words are one message's. A
     sidechain's lines, and every line that is neither a prompt, a message of the assistant's nor a tool's
     result, say nothing; a line that is no JSON is passed over."""
-    wanted = text.strip()
     marks = [_line_mark(line) for line in lines] if after is not None else []
     start = max((index + 1 for index, mark in enumerate(marks) if mark == after), default=0)
-    asked, said, over, last_id = False, None, False, None
-    for line in lines[start:]:
-        try:
-            entry = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        kind = entry.get("type")
-        if asked and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
-            over = True
-            continue
-        if tool == "claude" and kind == "attachment":
-            # A line given to a turn in progress is that turn's prompt from there on: what the turn says after it
-            # answers it. One that comes after the prompt is found begins no turn, and ends none.
-            asked = asked or _queued(entry) == wanted
-            continue
-        message = entry.get("message")
-        if not isinstance(message, dict) or kind != ("message" if tool == "pi" else message.get("role")) \
-                or (tool == "claude" and (entry.get("isSidechain") is True or entry.get("isMeta") is True)):
-            continue
-        role, content = message.get("role"), message.get("content")
-        result = role == "toolResult" or (role == "user" and isinstance(content, list) and any(
-            isinstance(block, dict) and block.get("type") == "tool_result" for block in content))
-        if role == "user" and not result:
-            if asked:
-                return said, True  # the next prompt: the turn that answered this one is over
-            asked = _said(content).strip() == wanted
-        elif not asked:
-            continue
-        elif result:
-            over = False
-        elif role == "assistant":
-            words = _said(content)
-            if words.strip():
-                same = tool == "claude" and last_id is not None and message.get("id") == last_id
-                said = (said or "") + words if same and said is not None else words
-            last_id = message.get("id") if tool == "claude" and words.strip() else last_id
-            stopped = message.get("stopReason" if tool == "pi" else "stop_reason")
-            if tool == "pi":
-                over = None if not isinstance(stopped, str) else stopped != "toolUse"
-            else:
-                over = True if stopped in _CLAUDE_ENDED else False if stopped in _CLAUDE_GOES_ON else None
-    return (said, over) if asked else None
+    reply = Reply()
+    reply.feed(lines[start:], tool, text)
+    return reply.found()
+
+
+class Reply:
+    """What a session's own record has said so far in answer to John's text, read a piece at a time (CC-158;
+    `reply_of` says the rule): `feed` it the record's lines in their order, whatever the pieces, and `found` is
+    what `reply_of` gives of them all. `kept` is what a send's baseline carries of it between two polls, and `of`
+    takes that up again: whether the prompt was found, the words of the last message that said anything, whether
+    the turn has ended, the message that those words are of (a Claude message's blocks are a line each), and
+    whether the next prompt was reached, after which nothing more is read."""
+
+    def __init__(self) -> None:
+        self.asked, self.said, self.over, self.last, self.done = False, None, False, None, False
+
+    @classmethod
+    def of(cls, kept: object) -> "Reply":
+        """The reply that `kept` carries (`kept`); a new one for anything that is not in that form."""
+        reply = cls()
+        if isinstance(kept, dict) and type(kept.get("asked")) is bool and type(kept.get("done")) is bool \
+                and isinstance(kept.get("said"), (str, type(None))) and isinstance(kept.get("last"), (str, type(None))) \
+                and (kept.get("over") is None or type(kept.get("over")) is bool):
+            reply.asked, reply.said, reply.over = kept["asked"], kept["said"], kept["over"]
+            reply.last, reply.done = kept["last"], kept["done"]
+        return reply
+
+    def kept(self) -> dict:
+        return {"asked": self.asked, "said": self.said, "over": self.over, "last": self.last, "done": self.done}
+
+    def found(self) -> tuple[str | None, bool | None] | None:
+        """`reply_of`'s answer of the lines fed so far."""
+        return (self.said, self.over) if self.asked else None
+
+    def feed(self, lines: list, tool: str | None, text: str) -> None:
+        wanted = text.strip()
+        for line in lines:
+            if self.done:
+                return
+            try:
+                entry = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            kind = entry.get("type")
+            if self.asked and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
+                self.over = True
+                continue
+            if tool == "claude" and kind == "attachment":
+                # A line given to a turn in progress is that turn's prompt from there on: what the turn says
+                # after it answers it. One that comes after the prompt is found begins no turn, and ends none.
+                self.asked = self.asked or _queued(entry) == wanted
+                continue
+            message = entry.get("message")
+            if not isinstance(message, dict) or kind != ("message" if tool == "pi" else message.get("role")) \
+                    or (tool == "claude" and (entry.get("isSidechain") is True or entry.get("isMeta") is True)):
+                continue
+            role, content = message.get("role"), message.get("content")
+            result = role == "toolResult" or (role == "user" and isinstance(content, list) and any(
+                isinstance(block, dict) and block.get("type") == "tool_result" for block in content))
+            if role == "user" and not result:
+                if self.asked:
+                    self.over = self.done = True  # the next prompt: the turn that answered this one is over
+                    return
+                self.asked = _said(content).strip() == wanted
+            elif not self.asked:
+                continue
+            elif result:
+                self.over = False
+            elif role == "assistant":
+                words = _said(content)
+                if words.strip():
+                    same = tool == "claude" and self.last is not None and message.get("id") == self.last
+                    self.said = (self.said or "") + words if same and self.said is not None else words
+                self.last = message.get("id") if tool == "claude" and words.strip() else self.last
+                stopped = message.get("stopReason" if tool == "pi" else "stop_reason")
+                if tool == "pi":
+                    self.over = None if not isinstance(stopped, str) else stopped != "toolUse"
+                else:
+                    self.over = True if stopped in _CLAUDE_ENDED else False if stopped in _CLAUDE_GOES_ON else None
 
 
 def _queued(entry: dict) -> str | None:
@@ -838,9 +884,12 @@ async def _prompts(ctx: Context, session: Session, text: str) -> int | None:
     return None if lines is None else await asyncio.to_thread(prompts_of, lines, session.tool, text)
 
 
-async def _typed_since(ctx: Context, session: Session, text: str, before: int) -> bool:
+async def _typed_since(ctx: Context, session: Session, text: str, before: int, place: dict | None = None) -> bool:
     """Whether the session's own record comes to hold more prompts of `text` than the `before` that it held before
-    the send, within OWN_CONFIRM_S, read every OWN_CONFIRM_EVERY_S, OWN_CONFIRM_READS_MOST times at the most."""
+    the send, within OWN_CONFIRM_S, read every OWN_CONFIRM_EVERY_S, OWN_CONFIRM_READS_MOST times at the most.
+    With `place`, where the record ended before the send (`_FROM`): whether it holds a prompt of `text` after
+    that place (`_typed_after`), which an earlier prompt of the same words that has left the tail since cannot
+    hide; and by the count where the record cannot be read from the place."""
     loop = asyncio.get_running_loop()
     began = loop.time()
     for read in range(OWN_CONFIRM_READS_MOST):
@@ -848,18 +897,36 @@ async def _typed_since(ctx: Context, session: Session, text: str, before: int) -
             if loop.time() - began >= OWN_CONFIRM_S:
                 break
             await asyncio.sleep(OWN_CONFIRM_EVERY_S)
+        after = None if place is None else await _typed_after(ctx, session, text, place)
+        if after is not None:
+            if after[0]:
+                return True
+            place = after[1]  # read on from where this read ended
+            continue
         now = await _prompts(ctx, session, text)
         if now is not None and now > before:
             return True
     return False
 
 
-def _watch(ctx: Context, send_id: str, typed: int, now: float) -> None:
+async def _typed_after(ctx: Context, session: Session, text: str, place: dict) -> tuple[bool, dict] | None:
+    """Whether the session's record holds a prompt of `text` in what it gained after `place` (`readers.forward`,
+    one read), and the place after what was read; None where the record cannot be read from that place."""
+    got = await forward.read(ctx, session, place)
+    if got is None:
+        return None
+    found = await asyncio.to_thread(prompts_of, got.lines, session.tool, text)
+    return found > 0, forward.place(got)
+
+
+def _watch(ctx: Context, send_id: str, typed: int, now: float, place: dict | None = None) -> None:
     """Keep on the send's baseline that its text was typed and is not in the session's record yet: `typed`, the
-    prompts of it that the record held before the send, and the time until which the record is read for one more."""
+    prompts of it that the record held before the send, and the time until which the record is read for one more;
+    and `place`, where the record ended before the send, from which it is read on (`_FROM`), where that was had."""
+    watch = {"typed": typed, "until": now + WATCH_S, "seen": None, **({} if place is None else {_FROM: place})}
     with txn(ctx.db):
         ctx.db.execute("UPDATE conductor_sends SET baseline = json_set(baseline, '$.' || ?, json(?)) WHERE send_id = ?",
-                       (WATCH, json.dumps({"typed": typed, "until": now + WATCH_S, "seen": None}), send_id))
+                       (WATCH, json.dumps(watch), send_id))
 
 
 def watched(baseline: str | None) -> dict | None:
@@ -888,7 +955,15 @@ async def watch_typed(ctx: Context, now: float) -> int:
             continue
         try:
             session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
-            shown = None if session is None else await _prompts(ctx, session, row["prompt"])
+            place = watch.get(_FROM) if isinstance(watch.get(_FROM), dict) else None
+            after = None if session is None or place is None else await _typed_after(ctx, session, row["prompt"], place)
+            if after is not None:  # read on from its place: found there, or the place moved on for the next tick
+                shown = watch["typed"] + after[0]
+                with txn(ctx.db):
+                    ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.{WATCH}.{_FROM}', "
+                                   "json(?)) WHERE send_id = ? AND state = 'sent'", (json.dumps(after[1]), row["send_id"]))
+            else:
+                shown = None if session is None else await _prompts(ctx, session, row["prompt"])
             with txn(ctx.db):
                 if shown is not None and shown > watch["typed"]:
                     ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.{WATCH}.seen', ?) "
@@ -938,10 +1013,22 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     if session is None:
         return dict(LAUNCHER_FAILED)
     if _AFTER in state:
-        lines = await _record_lines(ctx, session)
-        if lines is None:
-            return dict(LAUNCHER_FAILED)
-        found = await asyncio.to_thread(reply_of, lines, session.tool, row["prompt"], state[_AFTER])
+        # From where the record ended at the send, what it has gained since the last poll (CC-158): the reply
+        # is found however much the session wrote after John's prompt. By the tail, as before, where the record
+        # cannot be read from that place: it is another file now, or the place was never had.
+        got = await forward.read(ctx, session, state[_FROM]) if isinstance(state.get(_FROM), dict) else None
+        if got is not None:
+            reply = Reply.of(state.get(_REPLY))
+            await asyncio.to_thread(reply.feed, got.lines, session.tool, row["prompt"])
+            state = {**state, _FROM: forward.place(got), _REPLY: reply.kept()}
+            found = reply.found()
+            if found is not None and got.next < got.size and not reply.done:
+                found = (found[0], False)  # more of the record is to be read: the next poll's
+        else:
+            lines = await _record_lines(ctx, session)
+            if lines is None:
+                return dict(LAUNCHER_FAILED)
+            found = await asyncio.to_thread(reply_of, lines, session.tool, row["prompt"], state[_AFTER])
         content, over = (None, False) if found is None else found
         if not (content or "").strip() or over is False:
             return {"outcome": "pending", "state": {**state, "seen": None}}

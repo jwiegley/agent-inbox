@@ -1006,6 +1006,14 @@ def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newes
 # more than 8388608, of seven digits at the most, and anything else there is the tail as ever. The part then
 # says `"tailed"`, that number, by which the gateway knows how much of the file its lines are.
 #
+# `+<from>` in the size's place, for a session of either tool, as `<session id>:+123` and
+# `<session id>:+123:<path>`, asks for the record from that place on in place of its tail (CC-158;
+# `readers.forward`): the part is `{"file", "state": "from", "size", "next", "lines"}`, the lines that are whole
+# between the place and the file's size as it then is, 4194304 bytes of them at the most, every line of them
+# whatever it holds, and `next` the place after the last of them. `+` alone is the file's end, with no line. A
+# place that is no whole number of fifteen digits at the most is `{"state": "refused"}`. A piece of that many
+# bytes that holds no line's end is passed over whole. The file is chosen as for a tail, the look among it.
+#
 # An argument `<session id>:<size>:=<tmux session>`, the size empty for a file not read before, asks for the look
 # besides (CC-141; `readers.piheld`, which says the rule): which record the session's own Pi process holds open
 # on that host. The script holds the name to its form whatever it is given, and looks once for all its arguments,
@@ -1055,6 +1063,23 @@ tells="\"toolName\"[[:space:]]*:[[:space:]]*\"($tools)\"|\"customType\"[[:space:
 goal() { tail -c 8388608 "$newest" | sed 1d | grep -a -E "$tells" | tail -n 8; }
 draft() {
   tail -c 8388608 "$newest" | sed 1d | grep -a -E '"customType"[[:space:]]*:[[:space:]]*"pi-goal-draft"' | tail -n 4
+}
+piece() { tail -c +"$((from + 1))" "$path" | head -c "$n"; }
+forward() {
+  case "$from" in *[!0-9]*) printf '""],"state":"refused"}'; return ;; esac
+  if [ "${#from}" -gt 15 ]; then printf '""],"state":"refused"}'; return; fi
+  if [ -z "$from" ]; then from=$size; fi
+  n=0
+  if [ "$from" -lt "$size" ]; then n=$((size - from)); fi
+  if [ "$n" -gt 4194304 ]; then n=4194304; fi
+  whole=$n
+  if [ "$n" -gt 0 ] && [ "$(piece | tail -c 1 | wc -l | tr -d ' ')" != 1 ]; then
+    whole=$((n - $(piece | tail -n 1 | wc -c | tr -d ' ')))
+    if [ "$whole" = 0 ] && [ "$n" = 4194304 ]; then whole=$n; fi
+  fi
+  printf '""],"state":"from","size":%s,"next":%s,"lines":[' "$size" "$((from + whole))"
+  if [ "$whole" -gt 0 ]; then piece | head -c "$whole" | quote; fi
+  printf '""]%s}' "$more"
 }
 h='[0-9a-f]'; h4="$h$h$h$h"; h8="$h4$h4"; h12="$h8$h4"
 tab=$(printf '\t')
@@ -1172,6 +1197,7 @@ for arg in "$@"; do
     size=$(wc -c < "$path" | tr -d ' ')
     printf '{"file":['
     printf '%s\n' "${path##*/}" | quote
+    case "$known" in +*) from=${known#+}; more=''; forward; continue ;; esac
     if [ "$size" = "$known" ]; then printf '""],"state":"unchanged","size":%s}' "$size"; continue; fi
     if [ "$size" -gt 4194304 ]; then from=$((size - 4194303)); else from=1; fi
     if [ "$(window | wc -c | tr -d ' ')" -gt 1048576 ]; then cut=1; else cut=0; fi
@@ -1181,7 +1207,8 @@ for arg in "$@"; do
     continue ;;
   esac
   case "$arg" in *:*) known=${arg#*:} ;; *) known='' ;; esac
-  want=262144; asked=''
+  want=262144; asked=''; fwd=0
+  case "$known" in +*) fwd=1; from=${known#+}; known='' ;; esac
   case "$known" in *~*)
     w=${known#*~}; known=${known%%~*}
     case "$w" in ''|*[!0-9]*) ;; *)
@@ -1255,6 +1282,7 @@ AGENT_INBOX_HELD
   size=$(wc -c < "$newest" | tr -d ' ')
   printf '{"file":['
   printf '%s\n' "$shown" | quote
+  if [ "$fwd" = 1 ]; then path=$newest; forward; continue; fi
   if [ "$size" = "$known" ]; then printf '""],"state":"unchanged","size":%s%s}' "$size" "$more"; continue; fi
   printf '""],"state":"read","size":%s,"head":[' "$size"
   head -c 65536 "$newest" | head -n 1 | quote
@@ -1276,7 +1304,8 @@ printf '}\n'
 
 def remote_argv(destination: str, wanted: dict[str, int | None],
                 claude: dict[str, tuple[int | None, str]] | None = None,
-                names: dict[str, object] | None = None, *, tails: dict[str, object] | None = None) -> list[str] | None:
+                names: dict[str, object] | None = None, *, tails: dict[str, object] | None = None,
+                froms: dict[str, object] | None = None) -> list[str] | None:
     """The command that reads, on the host that ssh reaches as `destination`, the Pi sessions `wanted`, each
     session id with the size of its file as last read, or None for one to read in full; and the Claude sessions
     `claude`, each with that size and what names its transcript, its path or `@` and its Claude session's id. None
@@ -1286,7 +1315,10 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
     form that tmux may be given (`ids.TMUX_NAME`), is asked about without the look. `tails` gives, for a Pi
     session whose last tail was short (`Reading.short`; CC-157), how long a tail the far side is to send in its
     place, a whole number of bytes above TAIL_BYTES and no more than STEP_MOST, written after the size as
-    `~<bytes>`; anything else there asks for the tail as ever."""
+    `~<bytes>`; anything else there asks for the tail as ever. `froms` asks, for a session of either tool, for
+    its record from a place on in place of its tail (CC-158; `readers.forward`): the place, a whole number of
+    bytes that is not negative, written in the size's place as `+<from>`, or None for where the record ends
+    now, `+` alone; a place in any other form is no command at all."""
     from agent_inbox.readers.claudenative import remote_locator_ok  # which imports this module
     claude = claude or {}
     if not DESTINATION.fullmatch(destination) or not all(
@@ -1296,14 +1328,23 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
         return None
     names = {session_id: name for session_id, name in (names or {}).items()
              if isinstance(name, str) and TMUX_NAME.fullmatch(name)}
+    froms = froms or {}
+    if not all(place is None or (type(place) is int and place >= 0) for place in froms.values()):
+        return None
     words = []
     for session_id, size in wanted.items():
         known, tail = "" if size is None else str(size), (tails or {}).get(session_id)
-        if type(tail) is int and TAIL_BYTES < tail <= STEP_MOST:
+        if session_id in froms:
+            known = "+" if froms[session_id] is None else f"+{froms[session_id]}"
+        elif type(tail) is int and TAIL_BYTES < tail <= STEP_MOST:
             known += f"~{tail}"
         words.append(f"{session_id}:{known}:={names[session_id]}" if session_id in names
                      else f"{session_id}:{known}" if known else session_id)
-    words += [f"{session_id}:{'' if size is None else size}:{path}" for session_id, (size, path) in claude.items()]
+    for session_id, (size, path) in claude.items():
+        known = "" if size is None else str(size)
+        if session_id in froms:
+            known = "+" if froms[session_id] is None else f"+{froms[session_id]}"
+        words.append(f"{session_id}:{known}:{path}")
     return [SSH, *SSH_OPTIONS, destination, "sh", "-s", "--", *words]
 
 
@@ -1608,6 +1649,17 @@ class PiNative:
         if seen is not None and seen.setdefault(session.id, source) != source:
             return unknown("record-moved"), []
         return await asyncio.to_thread(read_record, self._roots, session.id, lambda roots, session_id: found)
+
+    async def record_file(self, session: Session) -> tuple[Path, os.stat_result] | Reading:
+        """The file that `record_now` would read of `session`, a Pi session of this host, with its status as
+        listed, after a look of its own where the reader has one; or the `unknown` reading that says why there
+        is none. For whoever reads the record otherwise than by its tail (`readers.forward`)."""
+        if not SESSION_ID.fullmatch(session.id):
+            return unknown("not-a-session-id")
+        if self._held is None:
+            return await asyncio.to_thread(newest_file, self._roots, session.id)
+        await self._held.look(self._ctx, [session])
+        return await asyncio.to_thread(self._held.find, self._roots, session.id)
 
     async def _far_now(self, session: Session, seen: dict | None, destination: str) -> tuple[Reading, list[str]]:
         """`record_now` for a session of another host: its record read in full by the reader's one command
