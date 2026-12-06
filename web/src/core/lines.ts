@@ -1189,12 +1189,27 @@ export function goalWord(state: string): string {
     case "blocked": return "Blocked";
     case "budget_limited": return "Budget limited";
     case "complete": return "Complete";
+    case "failed": return "Failed";
+    // No state of the wire's: what the summary says of an active goal that waits by its own schedule (core/side/goal.ts, `goalReading`; CC-153).
+    case "waiting": return "Waiting";
     default: return state;
   }
 }
 
 // Own. What stands before a goal's word in a session's detail, `Goal: Blocked`.
 export const goalLabel = "Goal: ";
+
+// Own (John's choice of 2026-12-06, "Scheduled wait shows yellow"; CC-153). What a session's detail says after the word of an active goal that
+// has a wait scheduled: until when, while that moment is to come, and that the wait has ended, once it has and hera still serves it. `time` is
+// the {time} of C11.0, with its day and month before it where that is not the device's own day (`dated`). The comma that joins it to the word
+// is `goalThen`, which the line says to a reader's software and to a copy of it and does not draw: `Goal: Active, waiting until 15:00`.
+export function goalWaitingUntil(time: string): string {
+  return "waiting until " + time;
+}
+export function goalWaitEnded(time: string): string {
+  return "wait ended " + time;
+}
+export const goalThen = ",";
 
 // Own. A part of a line that stands after a word of it in an element of its own, where the sheet's gap draws the room between the two: the
 // part with the text's own space before it, so that a reader's software and a copy of the line have `Blocked since 14:02` and not the two run
@@ -1213,6 +1228,8 @@ export function goalMarkWord(state: string): string {
     case "blocked": return "Goal blocked";
     case "paused": return "Goal paused";
     case "budget_limited": return "Goal over budget";
+    case "failed": return "Goal failed";
+    case "waiting": return "Goal waiting";
     default: return "Goal " + state;
   }
 }

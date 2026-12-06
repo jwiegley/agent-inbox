@@ -413,10 +413,20 @@ describe("FleetWireContractTests.swift", () => {
     })).sessions;
     expect(older.map((one) => [one.id === "" ? null : "kept", one.goal])).toEqual(Array.from({ length: 6 }, () => ["kept", null]));
     // The state as sent, a word this build does not know among them; and the record's own time, null where none is sent or it is no time.
-    expect(withGoal('{"state":"blocked","since":"2026-12-04T19:27:00.000Z"}').goal).toEqual({ state: "blocked", since: "2026-12-04T19:27:00.000Z" });
-    expect(withGoal('{"state":"budget_limited","since":null}').goal).toEqual({ state: "budget_limited", since: null });
-    expect(withGoal('{"state":"something-new"}').goal).toEqual({ state: "something-new", since: null });
-    expect(withGoal('{"state":"paused","since":"yesterday"}').goal).toEqual({ state: "paused", since: null });
+    expect(withGoal('{"state":"blocked","since":"2026-12-04T19:27:00.000Z"}').goal).toEqual({ state: "blocked", since: "2026-12-04T19:27:00.000Z", wait: null });
+    expect(withGoal('{"state":"budget_limited","since":null}').goal).toEqual({ state: "budget_limited", since: null, wait: null });
+    expect(withGoal('{"state":"something-new"}').goal).toEqual({ state: "something-new", since: null, wait: null });
+    expect(withGoal('{"state":"paused","since":"yesterday"}').goal).toEqual({ state: "paused", since: null, wait: null });
+    // A wait the goal's own program scheduled (C8.26; CC-153): until when, and when it next looks, null where it has not said. A gateway older
+    // than the field sends none, and a null is none; one out of its form reads as none, and the goal's state and time are kept.
+    const UNTIL = "2026-12-06T23:00:00.000Z", CHECK = "2026-12-06T22:30:00.000Z";
+    expect(withGoal('{"state":"active","since":null,"wait":{"until":"' + UNTIL + '","next_check":"' + CHECK + '"}}').goal).toEqual({ state: "active", since: null, wait: { until: UNTIL, next_check: CHECK } });
+    expect(withGoal('{"state":"active","since":null,"wait":{"until":"' + UNTIL + '","next_check":null}}').goal?.wait).toEqual({ until: UNTIL, next_check: null });
+    expect(withGoal('{"state":"active","since":null,"wait":{"until":"' + UNTIL + '"}}').goal?.wait).toEqual({ until: UNTIL, next_check: null });
+    expect(withGoal('{"state":"active","since":null,"wait":{"until":"' + UNTIL + '","next_check":"soon"}}').goal?.wait).toEqual({ until: UNTIL, next_check: null });
+    expect(withGoal('{"state":"active","since":null,"wait":null}').goal).toEqual({ state: "active", since: null, wait: null });
+    for (const bad of ['"soon"', '{"until":"at three"}', '{"next_check":"' + CHECK + '"}', "[]", "7"])
+      expect(withGoal('{"state":"active","since":"2026-12-04T19:27:00.000Z","wait":' + bad + "}").goal, bad).toEqual({ state: "active", since: "2026-12-04T19:27:00.000Z", wait: null });
     // Out of its form it reads as none, and the session is kept with everything else of it.
     for (const bad of ['"blocked"', '{"since":null}', '{"state":7}', "[]"]) {
       const kept = withGoal(bad);
@@ -444,14 +454,20 @@ describe("FleetWireContractTests.swift", () => {
     // Every key a session has but the two ages is content, so that a key added later is not passed over; and the open items in their order.
     for (const key of Object.keys(s)) {
       const other = { ...s, [key]: key === "positron" ? true : key === "reason" ? { code: "x", text: "x" } : key === "open_items" ? ["x"]
-        : key === "goal" ? { state: "x", since: null } : "x" };
+        : key === "goal" ? { state: "x", since: null, wait: null } : "x" };
       expect(sameContent(other, s), key).toBe(key === "as_of" || key === "last_activity_at");
     }
     // A goal's state and its time are content too, its coming and its going among them.
-    const blocked: FleetSession = { ...s, goal: { state: "blocked", since: "2026-12-04T19:27:00.000Z" } };
-    expect([sameContent(blocked, { ...blocked, goal: { state: "blocked", since: "2026-12-04T19:27:00.000Z" } }), sameContent(blocked, s), sameContent(s, blocked),
-      sameContent(blocked, { ...blocked, goal: { state: "paused", since: "2026-12-04T19:27:00.000Z" } }), sameContent(blocked, { ...blocked, goal: { state: "blocked", since: null } })])
+    const blocked: FleetSession = { ...s, goal: { state: "blocked", since: "2026-12-04T19:27:00.000Z", wait: null } };
+    expect([sameContent(blocked, { ...blocked, goal: { state: "blocked", since: "2026-12-04T19:27:00.000Z", wait: null } }), sameContent(blocked, s), sameContent(s, blocked),
+      sameContent(blocked, { ...blocked, goal: { state: "paused", since: "2026-12-04T19:27:00.000Z", wait: null } }), sameContent(blocked, { ...blocked, goal: { state: "blocked", since: null, wait: null } })])
       .toEqual([true, false, false, false, false]);
+    // And so is its wait: its coming, its going, until when and when it next looks.
+    const wait = { until: "2026-12-06T23:00:00.000Z", next_check: "2026-12-06T22:30:00.000Z" };
+    const waiting: FleetSession = { ...s, goal: { state: "active", since: null, wait } };
+    expect([sameContent(waiting, { ...waiting, goal: { state: "active", since: null, wait: { ...wait } } }), sameContent(waiting, { ...waiting, goal: { state: "active", since: null, wait: null } }),
+      sameContent({ ...waiting, goal: { state: "active", since: null, wait: null } }, waiting), sameContent(waiting, { ...waiting, goal: { state: "active", since: null, wait: { ...wait, until: "2026-12-06T23:30:00.000Z" } } }),
+      sameContent(waiting, { ...waiting, goal: { state: "active", since: null, wait: { ...wait, next_check: null } } })]).toEqual([true, false, false, false, false]);
     const two = fleetWords().sessions.find((x) => x.open_items.length === 2)!;
     expect(sameContent(two, { ...two, open_items: [...two.open_items].reverse() })).toBe(false);
     expect(sameContent(two, { ...two, open_items: [...two.open_items] })).toBe(true);
