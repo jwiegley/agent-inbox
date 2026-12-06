@@ -7307,12 +7307,35 @@ and what its cases found.
   withheld reads `Positron item`, no question and the answer's key; where
   the session holds its copy with its text, as for a row on screen, the
   line is the copy's, as the row is, until the next purge takes the copy.
-- **hera's own approval is marked** (`autoApproved`: its answer `by`
-  `policy`, and no form): the look's tag in the attention's tone, `auto`,
-  at the line's end (`decision-auto`), and for a reader's software the
-  words `Auto-approved: ` before the answer, the tag itself unsaid. The
-  review of a form that the gateway submits is `by` `policy` too and is
-  his: it has no mark.
+- **hera's own approval is made plain** (`autoApproved`: its answer `by`
+  `policy`, and no form; John's word of 2026-12-06: "When I looked at it,
+  I didn't see any 'auto-accept' entries. Can you make those more
+  visible? And have there been any?"). Its line has the look's tag,
+  `auto` (`decision-auto`), solid, the surface's colour on the
+  attention's, standing first after the time; the line has the
+  attention's 18 % tint and a bar of that colour at its start
+  (`data-auto` of the line; `src/styles/history.css`). The mark is first
+  by the sheet's order alone: in the document it is the line's last
+  part, unsaid to a reader's software, which hears the words
+  `Auto-approved: ` before the answer. Every line has the same room at
+  its sides, so none is set in by the bar. On her line the time and the
+  question, the muted colour on every other line, take the text's own:
+  the muted one on the tint is 4.3 to 1 in the dark scheme, under the
+  4.5 of a text, by the colours the browser computed (the run of
+  2026-12-06); by the tokens it is 4.7 in the light scheme, and the
+  mark's word on its fill 6.9 in the light and 9.0 in the dark. The
+  review of a form that the gateway submits is `by` `policy`
+  too and is his: it has no mark, and counts as an answer of his.
+- **The head counts them** (`decision-count`; `decisionCounts` of
+  `src/core/history/decisions.ts`, `decisionSummary` of
+  `src/core/lines.ts`). Over a log with a line, its first line says how
+  many of the answers it lists hera approved by herself: `3 auto-approved
+  among the 44 answers read so far`, in the attention's colour and
+  heavier, or `No auto-approvals among the 44 answers read so far`,
+  quietly, so that a log with no mark reads as none and not as a mark he
+  missed; `the 1 answer` of one. It counts the lines the log draws, so
+  the pages read so far, and a search's results while one is on. A log
+  with no line has no head.
 - **Lines only.** Nothing in the log takes a press, the focus or a key:
   it draws no control, Tab goes past it, and while it stands a key that
   would select or open a row of Read is not taken, since none is drawn.
@@ -7323,16 +7346,19 @@ and what its cases found.
 - **One line each.** The time and the mark keep their width; the title
   gives way from 40 % of the line and the answer from 45 %, each to a
   point; the question takes what is left and is cut first
-  (`src/styles/history.css`). Measured on the fixture, 2026-12-06, at the
-  phone's width, with the desktop's in brackets, the log standing in the
-  list's column at both: beside a short title and answer (`dev-approve`,
-  `Approve`) the question has 183 px (208) of the 299 that its ten words
-  need; beside an answer of the strip's full length (`Confirm \u2014
-  create this goal\u2026`) it has 81 px (94); and beside a title of 29
-  characters, that answer and the mark it has none, the title is cut to
-  145 px (158) of its 210, and the answer to 134 (146) of its 194.
-  Whether the question is worth its column there is John's to judge;
-  nothing of the form was changed.
+  (`src/styles/history.css`). Measured on 2026-12-06, with the mark
+  first and the lines' own room at their sides, on six lines of the
+  test's making, at the phone's width with the desktop's in brackets
+  (the log stands in the list's column at both, 390 and 415 px): beside a
+  short title and answer (`dev-approve`, `Approve`) the question has 167
+  px (192) of the 299 that its ten words need, and 120 (145) on a marked
+  line; beside an answer of the strip's full length (`Confirm \u2014
+  create this goal\u2026`) it has 72 px (86), and 25 (39) on a marked
+  line, the answer itself cut to 168 px (180) of its 194; and beside a
+  title of 29 characters and that answer it has none, the title cut to
+  150 px (160) of its 210 and the answer to 160 (175), or on a marked
+  line to 136 (149) and 126 (138). Whether the question is worth its
+  column there is John's to judge; nothing of the form was changed.
 - **A log with no line** says `No decisions in what is read so far.`
   (`decision-none`) over a Read that lists rows of which none left by an
   answer, once no page is on its way and none is to be asked for, and
@@ -7363,9 +7389,9 @@ and what its cases found.
   `test/ui/history.test.ts` (the log as drawn, nothing in it a control,
   the list's one word, the screen's wiring),
   `theRowsThatComeAsTheDecisionLogIsTurnedOffWaitTheirSettleTimeFromThen`
-  of `test/core/history/screen.test.ts`, and in a browser by three cases
+  of `test/core/history/screen.test.ts`, and in a browser by four cases
   of `e2e/auto-approve.spec.ts`, in chromium-desktop, webkit-phone and
-  Firefox, the first two on the fleet's own call, dev-approve:
+  Firefox, three of them on the fleet's own call, dev-approve:
   `theDecisionLogListsHisAnswerAndHerasApprovalInOneFlowAndMarksHers`
   (hera approves one question by herself and he the next; the two are
   the log's newest lines, hers marked; no row under the log; no press,
@@ -7373,8 +7399,20 @@ and what its cases found.
   at his return from an item of the Inbox; one line each and nothing past
   the window's edge; the control for the page after, whose page is the
   test's own),
-  `aDecisionLogWithNoLineSaysSoOnlyOverRowsOfWhichNoneWasAnswered` and
-  `theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime`.
+  `aDecisionLogWithNoLineSaysSoOnlyOverRowsOfWhichNoneWasAnswered`,
+  `theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime`
+  and
+  `theLogsHeadCountsHerasApprovalsAndHerLineIsPlainInTheLightSchemeAndInTheDark`
+  (the head's count and tone, gone and back with Recently Answered, and
+  `No auto-approvals` of one answer over a search; the mark between the
+  time and the title, seen; one line each, nothing set in or moved; in
+  the light scheme and in the dark the mark's word on its fill, each
+  word of her line on the tint and the fill off the tint, by the
+  computed colours; and no change of either ground under a pointer).
+  The head's counts and words are held by `the decision log's head: how
+  many hera approved by herself` of `test/core/history/decisions.test.ts`
+  and the head as drawn, with the sheet's order and tokens, by
+  `test/ui/history.test.ts`.
 
 ## W3: what is built
 
