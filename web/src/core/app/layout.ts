@@ -11,8 +11,48 @@
 // when an answer changes: script and sheet cannot differ, at any size of
 // type, and nothing is read at every pixel of a resize.
 
+import type { Route } from "./routes";
+
 // One column; the list and the detail; or the sidebar, the list and the detail.
 export type Layout = "one" | "two" | "three";
+
+// The pane that takes the list's column and the detail's both, from 700
+// (John's word of 2026-12-06: "It looks like only the "Inbox" pane utilizes
+// both vertical columns. Neither Read, Fleet, Health nor Settings seem to use
+// it at all, so all of those should be able to use the full area without
+// splitting the screen into two columns."). Until then each of the four
+// roots left one of its two columns empty: Read and the Fleet the detail's,
+// Health and Settings the list's, which held their heading alone.
+export type FullPane = "list" | "detail";
+
+// Which pane stands alone on the route named `route`, and so takes both
+// columns; null where two stand, and in one column, where there is one pane
+// anyway. Read's list always: a row opened there goes to the item's route,
+// which is the Inbox's. The Fleet's list while no screen stands over it
+// (`over`: a session's detail, a steward's, a topic or the pane), and its
+// own column again while one does. Health and Settings, whose screen is the
+// detail's, and the router review over Health with them. The Inbox and an
+// item's route keep their two columns.
+//
+// What it turns on changes only by John's own act: the route by a root he
+// chooses or a row he opens, and a screen over the Fleet by the history's
+// entry, which he writes by opening one and leaves by going back. Nothing
+// that hera sends changes it, so no pane changes its width at an arrival
+// (J117).
+export function fullPane(layout: Layout, route: Route["name"], over: boolean): FullPane | null {
+  if (layout === "one") return null;
+  switch (route) {
+    case "history":
+      return "list";
+    case "fleet":
+      return over ? null : "list";
+    case "health":
+    case "settings":
+      return "detail";
+    default:
+      return null;
+  }
+}
 
 // The least width, in em, at which the list and the detail stand side by side: 700 CSS pixels at 16 an em.
 export const TWO_FROM_EM = 43.75;

@@ -267,8 +267,10 @@ describe("base.css", () => {
     expectDecls(base, ".col--detail", { "--ground": "var(--surface)", "background-color": "var(--ground)" });
     expect(rules(base).filter((one) => "--ground" in one.decls).map((one) => [one.selector, one.media, one.decls["--ground"]])).toEqual([
       [".app", null, "var(--bg)"], [".col--detail", null, "var(--surface)"], [".sheet", null, "var(--raised)"], [".menu", null, "var(--raised)"],
+      // One pane over both columns (onePaneOverBothColumnsStacksTheListAndTheDetailFrom700, below): the band under a full list on the list's ground, and the head over a full detail on the detail's.
+      ['.app[data-full="list"] > .col--detail', "(min-width: 43.75em)", "var(--bg)"], ['.app[data-full="detail"] > .col--list', "(min-width: 43.75em)", "var(--surface)"],
     ]);
-    expect(rules(base).filter((one) => one.decls["background-color"] === "var(--ground)").map((one) => one.selector)).toEqual([
+    expect(rules(base).filter((one) => one.decls["background-color"] === "var(--ground)").map((one) => one.selector).filter((selector) => !selector.includes("data-full"))).toEqual([
       ".col--detail", ".freshness-room > .freshness", ".laid-over > .failed", ".bar", ".foot-band", ".foot-band > .notice", ".run-head", ".table th",
     ]);
     expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--bg)", "border-inline-end": "1px solid var(--line)" }, THREE);
@@ -1140,6 +1142,9 @@ describe("base.css", () => {
       ['.app[data-nav="hidden"] > .nav', TWO, { "display": "none" }],
       ['.app[data-nav="hidden"] > .col--side', TWO, { "display": "none" }],
       ['.app[data-nav="hidden"][data-inspector="true"]', THREE, { "grid-template": '"list detail inspector" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr) var(--w-inspector)' }],
+      // And one pane over both columns with the navigation hidden (onePaneOverBothColumnsStacksTheListAndTheDetailFrom700, below): its two rows, with no column for the navigation.
+      ['.app[data-full="list"][data-nav="hidden"]', TWO, { "grid-template": '"list list" minmax(0, 1fr) "detail detail" auto / var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-full="detail"][data-nav="hidden"]', TWO, { "grid-template": '"list list" auto "detail detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr)' }],
     ]);
     // The list is as wide as it is with the navigation shown: the same token in both grids.
     expect(decl(base, ".app", "grid-template", TWO)).toContain("var(--w-list) minmax(0, 1fr)");
@@ -1195,6 +1200,51 @@ describe("base.css", () => {
   // the attribute. The pane says its own place in the grid, in the Fleet's
   // sheet, which holds its layout alone: the scroller keeps off the pane's
   // edges and leaves the bottom inset to the base, and the part that holds
+  // One pane over the list's column and the detail's both (John's word of
+  // 2026-12-06; core/app/layout.ts, `fullPane`): from 700 the root that says
+  // so stacks the list and the detail across both columns, the navigation's
+  // column as it was. Under a full list, of the detail the foot band alone;
+  // over a full detail, the list's bar and the freshness line, in a row as
+  // tall as they are, the detail's empty bar not drawn. The widths of the
+  // columns are the grid's own in every form, so the navigation stands where
+  // it stood; and nothing under 700 reads the attribute.
+  it("onePaneOverBothColumnsStacksTheListAndTheDetailFrom700", () => {
+    const TWO = "(min-width: 43.75em)", THREE = "(min-width: 68.75em)";
+    const full = rules(base).filter((rule) => rule.selector.includes("data-full"));
+    expect(full.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      ['.app[data-full="list"]', TWO, { "grid-template": '"nav list list" minmax(0, 1fr) "nav detail detail" auto / var(--w-rail) var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-full="detail"]', TWO, { "grid-template": '"nav list list" auto "nav detail detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-full] > .col--list', TWO, { "border-inline-end": "0", "--inset-b": "0px" }],
+      ['.app[data-full="list"] > .col--list > .scroll > *', TWO, { "max-inline-size": "var(--w-full)" }],
+      ['.app[data-full="list"] > .col--detail', TWO, { "--ground": "var(--bg)" }],
+      ['.app[data-full="list"] > .col--detail > .bar', TWO, { "display": "none" }],
+      ['.app[data-full="list"] > .col--detail > .scroll', TWO, { "display": "none" }],
+      ['.app[data-full="detail"] > .col--detail > .bar:empty', TWO, { "display": "none" }],
+      ['.app[data-full="detail"] > .col--list', TWO, { "grid-template-rows": "auto auto 0 auto", "--ground": "var(--surface)", "background-color": "var(--ground)", "z-index": "var(--z-bar)" }],
+      ['.app[data-full="detail"] > .col--list > .failed', TWO, { "background-color": "var(--ground)" }],
+      ['.app[data-full="list"]', THREE, { "grid-template": '"nav list list" auto "side list list" minmax(0, 1fr) "side detail detail" auto / var(--w-side) var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-full="detail"]', THREE,
+        { "grid-template": '"nav list list" minmax(min-content, 0px) "nav detail detail" auto "side detail detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-full="list"][data-nav="hidden"]', TWO, { "grid-template": '"list list" minmax(0, 1fr) "detail detail" auto / var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-full="detail"][data-nav="hidden"]', TWO, { "grid-template": '"list list" auto "detail detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr)' }],
+    ]);
+    // The columns are the grid's own in each form: what follows the slash is what the root has from 700, from 1,100, and with the navigation hidden.
+    const columns = (template: string | null): string => String(template).split(" / ")[1] ?? "";
+    for (const which of ["list", "detail"]) {
+      expect(columns(decl(base, '.app[data-full="' + which + '"]', "grid-template", TWO)), which).toBe(columns(decl(base, ".app", "grid-template", TWO)));
+      expect(columns(decl(base, '.app[data-full="' + which + '"]', "grid-template", THREE)), which).toBe(columns(decl(base, ".app", "grid-template", THREE)));
+      expect(columns(decl(base, '.app[data-full="' + which + '"][data-nav="hidden"]', "grid-template", TWO)), which).toBe(columns(decl(base, '.app[data-nav="hidden"]', "grid-template", TWO)));
+    }
+    // The rules stand after the grid's own of 700 and of 1,100, and those of the hidden navigation after its own, whose selectors weigh less.
+    const order = rules(base).map((rule) => rule.selector + "@" + String(rule.media));
+    expect(order.indexOf('.app[data-full="list"]@' + TWO)).toBeGreaterThan(order.indexOf('.app[data-inspector="true"]@' + THREE));
+    expect(order.indexOf('.app[data-full="list"][data-nav="hidden"]@' + TWO)).toBeGreaterThan(order.indexOf('.app[data-nav="hidden"]@' + TWO));
+    // The root says it by the one rule of core, of the route the frame draws and of whether a screen stands over the Fleet's list.
+    expect(readText("src/ui/App.tsx")).toContain('data-full={(framed ? fullPane(layout.value, route.value.name, typeof side === "function") : null) ?? undefined}');
+    // The measure a full list's rows keep to is a token.
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--w-full")).toBe("72rem");
+  });
+
   // a session's pane, the inspector's last, is a column the look's wrap
   // fills, and adds it.
   it("theInspectorIsAFourthColumnOfTheRootsGridAndItsSheetHoldsLayoutAlone", () => {

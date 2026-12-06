@@ -7,7 +7,7 @@
 // of three layouts. The words planted in the second test are what a session or
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
-import { layoutOf, THREE_FROM_EM, THREE_QUERY, TWO_FROM_EM, TWO_QUERY } from "../../../src/core/app/layout";
+import { fullPane, layoutOf, THREE_FROM_EM, THREE_QUERY, TWO_FROM_EM, TWO_QUERY } from "../../../src/core/app/layout";
 import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, pushedOver, replaceWhenPaired,
   replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
@@ -747,6 +747,25 @@ describe("the layout", () => {
     expect([layoutOf(false, false), layoutOf(true, false), layoutOf(true, true)]).toEqual(["one", "two", "three"]);
     // The wider question holds only where the narrower does; were a browser to say otherwise, the wider is believed.
     expect(layoutOf(false, true)).toBe("three");
+  });
+
+  // One pane over the list's column and the detail's both (John's word of
+  // 2026-12-06: "Neither Read, Fleet, Health nor Settings seem to use it at
+  // all, so all of those should be able to use the full area without
+  // splitting the screen into two columns."): Read's list always; the Fleet's
+  // while no screen stands over it, and its own column again while one does;
+  // the detail's pane on Health and on Settings, the router review over
+  // Health with it. The Inbox, an item's route and the pairing's keep what
+  // they had; and one column has one pane anyway.
+  it("oneRootsPaneTakesBothColumnsFrom700WhereItStandsAlone", () => {
+    for (const layout of ["two", "three"] as const) {
+      expect([fullPane(layout, "history", false), fullPane(layout, "history", true)], layout).toEqual(["list", "list"]);
+      expect([fullPane(layout, "fleet", false), fullPane(layout, "fleet", true)], layout).toEqual(["list", null]);
+      for (const route of ["health", "settings"] as const) expect([fullPane(layout, route, false), fullPane(layout, route, true)], layout + " " + route).toEqual(["detail", "detail"]);
+      for (const route of ["stream", "item", "pair"] as const) expect([fullPane(layout, route, false), fullPane(layout, route, true)], layout + " " + route).toEqual([null, null]);
+    }
+    for (const route of ["stream", "item", "history", "fleet", "health", "settings", "pair"] as const)
+      expect([fullPane("one", route, false), fullPane("one", route, true)], route).toEqual([null, null]);
   });
 
   it("the two widths are the design's 700 and 1,100 at 16 CSS pixels an em, and are asked in em", () => {

@@ -67,7 +67,7 @@ import { KeyReader } from "../core/app/keyMap";
 import { TypingWatch } from "../core/app/typing";
 import { WaitingPress } from "../core/app/waitingPress";
 import type { KeyAction } from "../core/app/keyMap";
-import { layoutOf, THREE_QUERY, TWO_QUERY } from "../core/app/layout";
+import { fullPane, layoutOf, THREE_QUERY, TWO_QUERY } from "../core/app/layout";
 import { notTaken } from "../core/lines";
 import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
 import type { NavPane } from "../core/app/navPane";
@@ -1038,7 +1038,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const navToggle = framed && navChoiceOffered(layout.value)
     && <NavToggle shown={!navHidden} onToggle={turnNav} />;
   return (
-    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined} data-pushed={pushed ? "true" : undefined}>
+    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined} data-full={(framed ? fullPane(layout.value, route.value.name, typeof side === "function") : null) ?? undefined} data-pushed={pushed ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={session === null ? badges(counts, signalOf(app.alarms).value.length) : { ...badges(counts, signalOf(app.alarms).value.length), stream: streamListed ?? 0 }} onGo={go} />}
       {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}

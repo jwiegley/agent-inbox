@@ -853,6 +853,86 @@ time {
   }
 }
 
+/* One pane over the list's column and the detail's both, which the root
+   says from 700 on the roots that have one pane to show (John's word of
+   2026-12-06; core/app/layout.ts, `fullPane`). The frame draws the list
+   and the detail as it draws them side by side, and here the two stand
+   one over the other across both columns, the navigation's column as it
+   was; of the pane that has nothing to show only what it pins is drawn.
+
+   `list`, Read's and the Fleet's while nothing is open beside it: the list
+   over both columns, and under it the detail's foot band alone, on the
+   list's ground, the detail's empty bar and scroller not drawn. The list
+   ends over the band, as the one pane under 700 does, and keeps no inset
+   of its own there.
+
+   `detail`, Health's and Settings', and the router review over Health:
+   the list's bar and the freshness line as one head across both columns,
+   on the detail's ground, and under them the detail. The head's row is as
+   tall as its two lines and no taller, whatever the navigation beside it
+   measures: its least is its content's and its most is nothing, so that
+   what the navigation's height asks of the two rows it stands in is given
+   to the second alone. The list's scroller, which holds nothing there,
+   has a row of no height, and a failed pairing's line, which is laid over
+   that scroller's top, lies over the top of what stands under the head.
+   The detail's own bar, which holds nothing there, is not drawn.
+
+   What a full list holds does not grow with it past what is read with
+   ease: the parts of its scroller keep to --w-full, at the pane's start,
+   and the pane's ground runs on. A row there is a line of cells, a
+   status, a title, a host, an age, which reads across a greater width
+   than prose does; Health and Settings keep to --measure as they did
+   (health.css, settings.css). */
+@media (min-width: 43.75em) {
+  .app[data-full="list"] {
+    grid-template: "nav list list" minmax(0, 1fr) "nav detail detail" auto / var(--w-rail) var(--w-list) minmax(0, 1fr);
+  }
+
+  .app[data-full="detail"] {
+    grid-template: "nav list list" auto "nav detail detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
+  }
+
+  .app[data-full] > .col--list {
+    border-inline-end: 0;
+    --inset-b: 0px;
+  }
+
+  .app[data-full="list"] > .col--list > .scroll > * {
+    max-inline-size: var(--w-full);
+  }
+
+  .app[data-full="list"] > .col--detail {
+    --ground: var(--bg);
+  }
+
+  .app[data-full="list"] > .col--detail > .bar,
+  .app[data-full="list"] > .col--detail > .scroll,
+  .app[data-full="detail"] > .col--detail > .bar:empty {
+    display: none;
+  }
+
+  .app[data-full="detail"] > .col--list {
+    grid-template-rows: auto auto 0 auto;
+    --ground: var(--surface);
+    background-color: var(--ground);
+    z-index: var(--z-bar);
+  }
+
+  .app[data-full="detail"] > .col--list > .failed {
+    background-color: var(--ground);
+  }
+}
+
+@media (min-width: 68.75em) {
+  .app[data-full="list"] {
+    grid-template: "nav list list" auto "side list list" minmax(0, 1fr) "side detail detail" auto / var(--w-side) var(--w-list) minmax(0, 1fr);
+  }
+
+  .app[data-full="detail"] {
+    grid-template: "nav list list" minmax(min-content, 0px) "nav detail detail" auto "side detail detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr);
+  }
+}
+
 /* The navigation hidden (J102), which the root says from 700 where John
    chose so: its column goes to the list and the detail, and neither the
    navigation, rail or sidebar's head, nor the pane under it is drawn. The
@@ -872,6 +952,18 @@ time {
 @media (min-width: 68.75em) {
   .app[data-nav="hidden"][data-inspector="true"] {
     grid-template: "list detail inspector" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr) var(--w-inspector);
+  }
+}
+
+/* And one pane over both columns (`data-full`, above) with the navigation
+   hidden: the same two rows, with no column for the navigation. */
+@media (min-width: 43.75em) {
+  .app[data-full="list"][data-nav="hidden"] {
+    grid-template: "list list" minmax(0, 1fr) "detail detail" auto / var(--w-list) minmax(0, 1fr);
+  }
+
+  .app[data-full="detail"][data-nav="hidden"] {
+    grid-template: "list list" auto "detail detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr);
   }
 }
 
