@@ -10,10 +10,11 @@
 // Every character outside ASCII is written as its escape: the middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { autoApproved, decided, historyDays } from "../../../src/core/history/days";
-import { decisionDays, quietLog } from "../../../src/core/history/decisions";
+import { decisionCounts, decisionDays, quietLog } from "../../../src/core/history/decisions";
 import type { DecisionLine } from "../../../src/core/history/decisions";
 import type { HistoryView } from "../../../src/core/history/model";
 import { historyRow, historyScreen } from "../../../src/core/history/screen";
+import * as L from "../../../src/core/lines";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Answer, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -166,6 +167,42 @@ describe("the decision log: what it lists (J172)", () => {
     const view = viewOf(items), before = JSON.stringify(view);
     expect(decisionDays(view, T0, LA)).toEqual(decisionDays(view, T0, LA));
     expect(JSON.stringify(view)).toBe(before);
+  });
+});
+
+// The log's head (John's word of 2026-12-06: "I didn't see any 'auto-accept' entries. Can you make those more visible? And have there been
+// any?"): how many of the answers the log lists hera approved by herself, said where there is none as well, so that a log with no mark reads as
+// none and not as a mark he missed. `decisionCounts` counts the lines and the marked ones; `decisionSummary` says them.
+describe("the decision log's head: how many hera approved by herself", () => {
+  const approved = (n: number): Item => answered("qna:0000000000" + n.toString(16).padStart(2, "0"), (one, answer) => { answer.choice = "1"; byPolicy(one, answer); });
+  const his = (n: number, iso: string = LEFT_AT): Item => answered("qna:0000000001" + n.toString(16).padStart(2, "0"), (one) => { one.reason = { ...one.reason!, at: iso }; });
+  const counts = (items: Item[]): { answers: number; auto: number } => decisionCounts(decisionDays(viewOf(items), T0, LA));
+
+  it("theCountsAreOfTheLogsLinesAndOfTheMarkedOnesAmongThem", () => {
+    expect([decisionCounts([]), counts([]), counts([sample("history-read")])]).toEqual([{ answers: 0, auto: 0 }, { answers: 0, auto: 0 }, { answers: 0, auto: 0 }]);
+    expect([counts([sample("answered")]), counts([approved(1)])]).toEqual([{ answers: 1, auto: 0 }, { answers: 1, auto: 1 }]);
+    // Over several days, with what left by no answer between them: every line counts once, and each marked line once more.
+    const mixed = [approved(1), approved(2), his(1), sample("history-decision"), sample("history-read"), sample("history-noise"), his(2, "2026-11-05T19:00:00.000Z"),
+      answered("qna:0000000002aa", (one, answer) => { byPolicy(one, answer); one.reason = { ...one.reason!, at: "2026-11-05T18:00:00.000Z" }; })];
+    const days = decisionDays(viewOf(mixed), T0, LA);
+    expect([days.length, decisionCounts(days)]).toEqual([2, { answers: 6, auto: 3 }]);
+    expect(decisionCounts(days)).toEqual({ answers: days.flatMap((day) => day.lines).length, auto: days.flatMap((day) => day.lines).filter((line) => line.auto).length });
+    // A form's review that the gateway submits is his, and counts as an answer and no approval.
+    const submitted = answered("qna:0000000003aa", (one, answer) => { byPolicy(one, answer); one.form = { step: 3, steps: 3, review: true }; });
+    expect(counts([submitted, his(1)])).toEqual({ answers: 2, auto: 0 });
+  });
+
+  it("theHeadSaysNoneWhereThereIsNoneAndTheNumberWhereThereIsOneOrSeveral", () => {
+    expect(L.decisionSummary(0, 1)).toBe("No auto-approvals among the 1 answer read so far");
+    expect(L.decisionSummary(0, 18)).toBe("No auto-approvals among the 18 answers read so far");
+    expect(L.decisionSummary(1, 1)).toBe("1 auto-approved among the 1 answer read so far");
+    expect(L.decisionSummary(1, 44)).toBe("1 auto-approved among the 44 answers read so far");
+    expect(L.decisionSummary(3, 44)).toBe("3 auto-approved among the 44 answers read so far");
+    expect(L.decisionSummary(44, 44)).toBe("44 auto-approved among the 44 answers read so far");
+    // The words of the log as it counts itself.
+    const said = (items: Item[]): string => { const { auto, answers } = counts(items); return L.decisionSummary(auto, answers); };
+    expect([said([sample("answered")]), said([approved(1), sample("answered"), sample("history-decision")])])
+      .toEqual(["No auto-approvals among the 1 answer read so far", "1 auto-approved among the 3 answers read so far"]);
   });
 });
 

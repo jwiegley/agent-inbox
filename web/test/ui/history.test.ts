@@ -37,6 +37,7 @@ import type { HistoryListProps } from "../../src/ui/history/HistoryScreen";
 import { UndoConfirm } from "../../src/ui/history/UndoConfirm";
 import { Sheet } from "../../src/ui/item/Sheet";
 import { TestClock } from "../support/clock";
+import { rules } from "../support/css";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
 import { drawnInOrder } from "../support/parsed";
@@ -326,6 +327,38 @@ describe("the decision log (J172)", () => {
       [["decision-time", "13:40"], ["decision-title", "mail-dev"], ["decision-ask", "Run the full test suite, or only the changed tests?"], ["decision-answer", "Changed tests only"]],
       [["decision-time", "13:30"], ["decision-title", "nix-steward"], ["decision-ask", "pin nixpkgs to 24.11 or follow unstable?"], ["decision-answer", "pin"]],
     ]);
+  });
+
+  // John's word of 2026-12-06: "I didn't see any 'auto-accept' entries ... And have there been any?" The log's head counts hera's own approvals
+  // among the answers it lists, and says none where there is none; it is drawn over a log with lines, first, and over no other.
+  it("theHeadCountsHerasApprovalsOverALogWithLinesAndIsNotDrawnOverNone", () => {
+    const drawn = (items: Item[], quiet: boolean = false): El[] => expand(DecisionLog({ days: decisionDays(viewOf(items), T0, LA), timeZone: LA, quiet })) as El[];
+    const some = drawn(FIVE()), head = byTestId(some, "decision-count");
+    expect([head.tag, head.props.class, head.props["data-auto"], textOf(head)]).toEqual(["p", "decision-count", "true", "1 auto-approved among the 3 answers read so far"]);
+    // The first thing of the log, over its days.
+    expect((some[0]!.children as El[]).map((child) => child.props["data-testid"])).toEqual(["decision-count", "decision-day"]);
+    const none = byTestId(drawn(FOUR()), "decision-count");
+    expect([none.props["data-auto"], textOf(none)]).toEqual([undefined, "No auto-approvals among the 2 answers read so far"]);
+    expect(textOf(byTestId(drawn([sample("answered")]), "decision-count"))).toBe("No auto-approvals among the 1 answer read so far");
+    expect([byTestId(drawn([approved()]), "decision-count").props["data-auto"], textOf(byTestId(drawn([approved()]), "decision-count"))]).toEqual(["true", "1 auto-approved among the 1 answer read so far"]);
+    // Over a log with no line: none, whether the log says that it holds no decision or says nothing.
+    for (const quiet of [false, true]) expect(withId(drawn([sample("history-read")], quiet), "decision-count"), String(quiet)).toEqual([]);
+    expect(ids(drawn([sample("history-read")]))).toEqual(["decision-log", "decision-none"]);
+    // It is words alone, as the rest of the log.
+    expect(controls([head])).toEqual([]);
+  });
+
+  // The sheet's part of it: the mark stands first after the time by its order alone, the document's order being a reader's; a marked line and
+  // the head that counts one are told apart by `data-auto`; and every colour of the log is a token's, none written out.
+  it("theSheetOrdersTheMarkAfterTheTimeAndTakesItsColoursFromTheTokens", () => {
+    const sheet = rules(readText("src/styles/history.css")).filter((rule) => rule.selector.includes(".decision"));
+    const declared = (selector: string, property: string): string | undefined => sheet.filter((rule) => rule.selector === selector && rule.media === null).map((rule) => rule.decls[property]).filter((value) => value !== undefined).at(-1);
+    expect([declared(".decision-time", "order"), declared(".decision > .tag", "order")]).toEqual(["-2", "-1"]);
+    expect([declared(".decision > .tag", "color"), declared(".decision > .tag", "background-color")]).toEqual(["var(--surface)", "var(--attention)"]);
+    expect(sheet.map((rule) => rule.selector).filter((selector) => selector.includes("data-auto"))).toEqual(['.decision[data-auto="true"]', '.decision-count[data-auto="true"]']);
+    const colours = sheet.flatMap((rule) => Object.entries(rule.decls).filter(([property]) => /color|shadow|background/.test(property)).map(([, value]) => value));
+    expect(colours.length).toBeGreaterThan(4);
+    expect(colours.filter((value) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(/i.test(value)), "the colours written out").toEqual([]);
   });
 
   it("theMarkIsTheLooksTagForTheEyeAndTheWordsBeforeTheAnswerForAReader", () => {
