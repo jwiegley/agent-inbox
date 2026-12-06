@@ -150,14 +150,6 @@ class Asked:
 
 
 LIMIT_ERROR = "rate_limit"  # the `error` of the record that Claude Code writes for a request refused at the usage limit
-# The types of a transcript's records that are no part of the conversation, and that stand after a limit's notice
-# without ending it (C8.24): the program's own bookkeeping, as Claude Code 2.1.333 writes it, and of its `system`
-# records those of these subtypes. Any other record after the notice ends it: a line of the conversation, a type
-# that this list does not hold, and a line that cannot be read.
-LIMIT_SKIPPED = ("artifact-autoreact-ledger", "last-prompt", "mode", "permission-mode", "repl-mode",
-                 "session-owner", "atis-latch", "tools-used", "attachment", "file-history-snapshot", "api-request",
-                 "api-request-shape", "api-request-blob")
-LIMIT_SKIPPED_SYSTEM = ("stop_hook_summary", "turn_duration", "api_retry")
 
 
 @dataclass(frozen=True)
@@ -208,15 +200,6 @@ def _limit_of(entry: dict) -> Limit | None:
     return Limit(record_id, zoned_seconds(at) if isinstance(at, str) else None, said)
 
 
-def _beside_limit(entry: dict | None) -> bool:
-    """Whether `entry`, a line that is no line of the conversation, may stand after a limit's notice without
-    ending it (LIMIT_SKIPPED, LIMIT_SKIPPED_SYSTEM); false for a line that could not be read."""
-    if entry is None:
-        return False
-    kind = entry.get("type")
-    return kind in LIMIT_SKIPPED or (kind == "system" and entry.get("subtype") in LIMIT_SKIPPED_SYSTEM)
-
-
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
     """Where the gateway of `cfg` reads transcripts: Claude's own two trees in production (CLAUDE_ROOTS); in
     development one directory of the development fleet's under the state directory, so that no gateway but
@@ -257,11 +240,15 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     And the usage limit (C8.24): an assistant's line that is the program's notice of the limit (`_limit_of`) ends
     its turn by itself, as a message that ended by itself does, whether or not it carries a `message.id`, and is
     kept as the reading's `limit` for as long as nothing of the conversation follows it: an assistant's or a
-    user's line that is no sidechain's ends it, and so does any other record but the program's own bookkeeping
-    (`_beside_limit`), a line that cannot be read among them: one that could be a line of the conversation
-    leaves the reading `unknown`, with no limit, as it does any reading. The notice ends a script that asked,
-    too: no dispatch stands beside a limit. A session of another host sends only the lines of
-    the conversation, so there only those end it."""
+    user's line that is no sidechain's ends it, and so does a line that says the session went on in another
+    file. NOTHING ELSE DOES (CC-156): every other record is the program's own, whatever its type, one that this
+    build has never seen among them, and so is a line that holds none of SPOKEN, read or not. Claude Code
+    writes its bookkeeping after a turn's end, a notice's too, and a list of the types that may stand there was
+    wrong as soon as a session had a title, a frame or a bridge: the menu's item was then never made. A line
+    that could be the conversation's and cannot be read leaves the reading `unknown`, with no limit, as it does
+    any reading. The notice ends a script that asked, too: no dispatch stands beside a limit. A session of
+    another host sends only the lines of the conversation, and is read by the same rule. That the menu stands
+    open is the screen's to say (`readers.pinative.PiNative._limit_screened`), which is the second witness."""
     turn: str | None = None  # the newest turn's `message.id`
     asked: dict[str, Asked] = {}
     results: set[str] = set()
@@ -274,9 +261,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     limit: Limit | None = None  # the limit's notice that nothing of the conversation has followed
     for line in lines:
         if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
-            if limit is not None and not _beside_limit(_entry_of(line, LINE_MOST)):
-                limit = None
-            continue
+            continue  # the program's own: it ends nothing, a limit's notice among what it does not end
         entry = _entry_of(line, LINE_MOST)
         if entry is None:
             doubt, since_bad = True, 0
@@ -284,9 +269,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         kind = entry.get("type")
         if kind not in ("assistant", "user"):
             if isinstance(entry.get("continuedInSessionId"), str):
-                left, asked, doubt = True, {}, False
-            if not _beside_limit(entry):
-                limit = None
+                left, asked, doubt, limit = True, {}, False, None
             continue
         if entry.get("isSidechain") is True:
             continue

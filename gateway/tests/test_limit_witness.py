@@ -6,7 +6,7 @@ import pytest
 
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.readers import claudenative
-from agent_inbox.readers.claudenative import LIMIT_SKIPPED, Limit, judge
+from agent_inbox.readers.claudenative import Limit, judge
 from tests.test_claudenative import AT, CLAUDE_ID, ask, asst, blob, judged, lines, noise, prompt, result, text
 
 SAID = "You've hit your Fable limit \u00b7 resets Dec 8 at 6pm (America/Los_Angeles)"
@@ -52,24 +52,75 @@ def test_a_record_of_the_conversation_after_it_ends_the_witness(after):
     assert judged(prompt(), limit(), after).limit is None
 
 
-@pytest.mark.parametrize("kind", LIMIT_SKIPPED)
-def test_the_programs_own_records_after_it_do_not(kind):
+# What stands after the notice (CC-156). Until then a fixed list of thirteen record types and three `system`
+# subtypes said which records were the program's own, and any other ended the witness: Claude Code's own
+# bookkeeping after a turn's end, in a session that has a title, a bridge or a frame, holds types that the list
+# did not, and so does a line that is queued while the session waits. Measured on hera's four transcripts on
+# 2026-12-06, read-only and by record types alone: of 38 notices of an API error, the same record as a limit's
+# under another `error`, 11 were followed by such a type before the next line of the conversation, 7 of them
+# by the block below within the same second. Now only the conversation ends it.
+BLOCK = ("last-prompt", "custom-title", "agent-name", "mode", "permission-mode", "session-owner", "isolation-latch",
+         "atis-latch", "frame-link", "bridge-session")              # the bookkeeping block, in the order it was seen
+SEEN = (*BLOCK, "queue-operation", "cost-state", "file-history-snapshot", "file-history-delta", "attachment",
+        "api-request", "api-request-shape", "api-request-blob", "artifact-autoreact-ledger", "repl-mode",
+        "tools-used", "artifact-comment-monitor")                   # every type of those transcripts but the two
+
+
+def system(subtype=None, **more):
+    made = {"type": "system", "sessionId": CLAUDE_ID, "isSidechain": False, "uuid": "s-1", "timestamp": LATER,
+            "content": "Session renamed.", "level": "info", **more}
+    return {**made, "subtype": subtype} if subtype is not None else made
+
+
+@pytest.mark.parametrize("kind", SEEN)
+def test_the_programs_own_records_after_it_do_not_end_it(kind):
     assert judged(prompt(), limit(), noise(kind), ledger()).limit == WITNESS
 
 
-def test_the_records_that_do_not_count_are_a_fixed_list_and_any_other_ends_the_witness():
-    assert LIMIT_SKIPPED == ("artifact-autoreact-ledger", "last-prompt", "mode", "permission-mode", "repl-mode",
-                             "session-owner", "atis-latch", "tools-used", "attachment", "file-history-snapshot",
-                             "api-request", "api-request-shape", "api-request-blob")
-    assert judged(prompt(), limit(), noise("a-kind-not-listed")).limit is None
-    assert judged(prompt(), limit(), blob(text("a copy"))).limit == WITNESS
-    for subtype in claudenative.LIMIT_SKIPPED_SYSTEM:
-        assert judged(prompt(), limit(), {"type": "system", "subtype": subtype}).limit == WITNESS, subtype
-    assert claudenative.LIMIT_SKIPPED_SYSTEM == ("stop_hook_summary", "turn_duration", "api_retry")
-    assert judged(prompt(), limit(), {"type": "system", "subtype": "local_command"}).limit is None
-    assert judged(prompt(), limit(), {"type": "system"}).limit is None
-    assert judge([*lines(prompt(), limit()), b'{"type":"mode" not json'], whole=True).limit is None
-    assert judge([*lines(prompt(), limit()), b"[1, 2]"], whole=True).limit is None
+@pytest.mark.parametrize("subtype", ["stop_hook_summary", "turn_duration", "api_retry", "informational",
+                                     "local_command", "compact_boundary", "model_refusal_no_fallback", None])
+def test_a_system_record_after_it_does_not_end_it(subtype):
+    assert judged(prompt(), limit(), system(subtype)).limit == WITNESS
+
+
+def test_the_bookkeeping_block_and_what_was_seen_after_it_leave_the_witness_standing():
+    # As after a notice in a session with a title, a frame and a bridge; then a line that was queued 87 s later
+    queued = [noise("queue-operation", operation="enqueue", content="Go on."), noise("queue-operation", operation="dequeue")]
+    after = [noise("file-history-snapshot"), *(noise(kind) for kind in BLOCK), *queued, system("local_command"),
+             blob(text("a copy")), noise("api-request"), noise("attachment")]
+    reading = judged(prompt(), limit(), *after)
+    assert (reading.state, reading.cause, reading.limit) == ("none", None, WITNESS)
+    for upto in range(len(after) + 1):                               # at whatever line the read came
+        assert judged(prompt(), limit(), *after[:upto]).limit == WITNESS, upto
+
+
+def test_a_type_that_this_build_does_not_know_does_not_end_it_and_neither_does_a_line_that_is_no_record():
+    assert judged(prompt(), limit(), noise("a-kind-not-listed")).limit == WITNESS
+    assert judged(prompt(), limit(), {"kind": "no type at all"}).limit == WITNESS
+    assert judge([*lines(prompt(), limit()), b'{"type":"mode" not json'], whole=True).limit == WITNESS
+    assert judge([*lines(prompt(), limit()), b"[1, 2]"], whole=True).limit == WITNESS
+    assert not hasattr(claudenative, "LIMIT_SKIPPED") and not hasattr(claudenative, "LIMIT_SKIPPED_SYSTEM")
+
+
+def test_a_line_that_may_be_the_conversations_and_cannot_be_read_leaves_nothing_known():
+    for bad in (b'{"type":"user" not json', b'{"type": "assistant", "message": 7}'):
+        reading = judge([*lines(prompt(), limit()), bad], whole=True)
+        assert (reading.state, reading.cause, reading.limit) == ("unknown", "bad-line", None), bad
+
+
+def test_a_session_that_went_on_in_another_file_is_at_no_limit_here():
+    left = {"type": "continued-in", "sessionId": CLAUDE_ID, "continuedInSessionId": "0a0a0a0a-0000-4000-8000-000000000009"}
+    assert judged(prompt(), limit(), left).limit is None
+    assert judged(prompt(), limit(), noise("mode", continuedInSessionId=7)).limit == WITNESS   # no such word of it
+
+
+def test_a_remote_which_sends_the_conversations_lines_alone_reads_the_same_witness():
+    whole = lines(prompt(), limit(), *(noise(kind) for kind in BLOCK), noise("queue-operation"), system("informational"))
+    sent = [line for line in whole if claudenative._SPOKEN[bytes].search(line)]
+    assert len(sent) == 2 and judge(sent, whole=False).limit == judge(whole, whole=True).limit == WITNESS
+    ended = lines(prompt(), limit(), noise("custom-title"), prompt("Go on."))
+    assert judge(ended, whole=True).limit is None
+    assert judge([line for line in ended if claudenative._SPOKEN[bytes].search(line)], whole=False).limit is None
 
 
 def test_a_sidechains_notice_is_none_and_a_sidechains_line_after_it_ends_nothing():
