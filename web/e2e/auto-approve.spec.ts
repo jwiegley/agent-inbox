@@ -37,9 +37,11 @@
 // fourth's first question; and a Reject at the terminal, by the test as John
 // there, of the third's question and the fourth's second, so that neither
 // stands for the tests that follow.
-import type { BrowserContext, Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
+import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import { digestOf, objectOf } from "./support/digest";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, takeCutLines, watch, WRITE_ID } from "./support/page";
@@ -452,6 +454,185 @@ test("untickedTheNextSuchQuestionIsARowAgain", async ({ fresh, guard, browserNam
     expect(paneText(OWN), "the pane of the second question").toContain(PLAN);
     await rejectedInThePane(page);
   } finally {
+    await ended(page);
+  }
+  await takeSettingsReports(guard, browserName, 3);
+});
+
+// The decision log (John's word of 2026-12-05, J172: "very simple, line-by-line, session names, abbreviated titles, and the abbreviated answer I
+// gave. If it was auto-approved, I want that indicated ... it's useful to see when they happen within the flow of my other answers"). hera
+// approves a question of dev-approve's by herself, and he approves the next himself. Read's second filter, `Decision log`, then puts the log in
+// the rows' place: the two lines of dev-approve's are its newest, his own first, each with its time, the session's title, the question and
+// `Approve`, and the mark `auto` on hera's alone, with the words a reader's software hears before her answer. No row of Read is drawn under it,
+// and nothing in it takes a press, the focus or a key. Recently Answered and the log are never on together. The log is still on when he comes
+// back to Read from an item of the Inbox. At the phone's width a line is one line and nothing reaches past the window's edge.
+//
+// And the control for the page after stands under the log and brings lines as it brings rows. hera's history here is one short page, so the
+// page after is staged on its way to the page: her own first page is given a last item that left the stream days ago, at which a showing reads
+// no further by itself, and a cursor; the page that cursor asks for is the test's own, three answered items of older days, held until the test
+// has seen the control. hera holds none of the four, and nothing opens them.
+const STAGED_CURSOR = "the-decision-logs-staged-page";
+// How long a row that hera brought is left to stand before his press on it: the list's rest time, twice over and more.
+const ROW_RESTS_MS = 1_500;
+const OLDER_FROM = 0x5a00_0000;
+
+// An answered item that hera never held: the wire sample `answered` under an id, a tag and a digest of its own, as having left the stream `days` days ago.
+async function olderAnswered(place: number, days: number): Promise<Record<string, unknown>> {
+  const sample = objectOf(JSON.parse(fixture("answered")));
+  const number = (OLDER_FROM + place).toString(16);
+  const item = { ...sample, id: "qna:" + number.padStart(12, "0"), tag: number.padStart(16, "0"),
+    reason: { ...objectOf(sample["reason"]), at: new Date(Date.now() - days * 86_400_000 - place * 60_000).toISOString() } };
+  return { ...item, display_digest: await digestOf({ item }) };
+}
+
+test("theDecisionLogListsHisAnswerAndHerasApprovalInOneFlowAndMarksHers", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(OWN_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const page = await atTheStream(fresh);
+  let release: () => void = () => undefined;
+  try {
+    // Ticked: hera approves the first by herself. Unticked: the second is his, and he approves it.
+    await setTo(page, true);
+    ownCall();
+    await expect.poll(() => paneText(OWN), { message: "hera approves the first in the pane", timeout: OWN_WAIT_MS }).toContain(APPROVED);
+    await expect(ownRows(page)).toHaveCount(0);
+    await setTo(page, false);
+    ownCall();
+    const row = ownRows(page);
+    await expect(row, "hera reads the second call, and its item is a row").toHaveCount(1, { timeout: OWN_WAIT_MS });
+    await expect(answersOf(row)).toHaveText(["Approve", "Reject"]);
+    // The row came by another hand: it takes his press once it has stood its rest time, under a pointer that came to it.
+    await page.waitForTimeout(ROW_RESTS_MS);
+    expect(paneText(OWN), "the pane of the second question, which nobody has answered").not.toContain(APPROVED);
+    await row.hover();
+    await rowButton(row, "answer:1").click();
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered Approve \u00B7 " + OWN);
+    await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+    await expect.poll(() => paneText(OWN), "the pane takes his Approve too").toContain(APPROVED);
+
+    // The page after, staged: hera's first page with one older item and a cursor, and the page of that cursor held until `release`.
+    const last = await olderAnswered(0, 3), after = await Promise.all([1, 2, 3].map((place) => olderAnswered(place, 4)));
+    const held = new Promise<void>((go) => { release = go; });
+    let askedAfter = 0;
+    const staged = async (route: Route): Promise<void> => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.has("q")) return route.continue();
+      if (url.searchParams.get("cursor") === STAGED_CURSOR) {
+        askedAfter += 1;
+        await held;
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: after, next_cursor: null, head: 0 }) });
+      }
+      const response = await route.fetch();
+      const heras = objectOf(await response.json()), items: unknown = heras["items"];
+      const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
+      return route.fulfill({ status: response.status(), headers, body: JSON.stringify({ ...heras, items: [...(Array.isArray(items) ? items : []), last], next_cursor: STAGED_CURSOR }) });
+    };
+    await page.route("**/v1/history*", staged);
+
+    // Read, and its rows: no log until he asks for it.
+    await openHistory(page);
+    const log = page.getByTestId("decision-log"), button = page.getByTestId("history-log"), recent = page.getByTestId("history-recent");
+    await expect(page.getByTestId("history-row").first()).toBeVisible({ timeout: LIVE_WAIT_MS });
+    await expect(log).toHaveCount(0);
+    await expect(button).toHaveText("Decision log");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await button.click();
+    await expect(log).toBeVisible();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(recent).toHaveAttribute("aria-pressed", "false");
+    for (const rows of ["history-row", "history-day", "row-open", "history-action"]) await expect(page.getByTestId(rows), rows + " under the log").toHaveCount(0);
+
+    // dev-approve's two lines are the log's newest: his own answer, and under it hera's approval, marked.
+    const lines = log.getByTestId("decision-line");
+    const mine = lines.filter({ has: page.locator(".decision-title").and(page.getByText(OWN, { exact: true })) });
+    await expect.poll(async () => (await lines.locator(".decision-title").allTextContents()).slice(0, 2), "the log's two newest lines").toEqual([OWN, OWN]);
+    const his = mine.nth(0), hers = mine.nth(1);
+    for (const line of [his, hers]) {
+      await expect(line.locator(".decision-time")).toHaveText(/^\d{2}:\d{2}$/);
+      await expect(line.locator(".decision-ask")).toHaveText(PLAN);
+    }
+    await expect(his.locator(".decision-answer")).toHaveText("Approve");
+    await expect(his.getByTestId("decision-auto"), "no mark on his own answer").toHaveCount(0);
+    await expect(his).not.toHaveAttribute("data-auto", "true");
+    await expect(hers).toHaveAttribute("data-auto", "true");
+    await expect(hers.getByTestId("decision-auto")).toHaveText("auto");
+    await expect(hers.getByTestId("decision-auto")).toBeVisible();
+    await expect(hers.locator(".decision-answer"), "what a reader's software hears of her line").toHaveText("Auto-approved: Approve");
+    expect(await log.getByTestId("decision-auto").count(), "the marks of the log, of " + String(await lines.count()) + " lines").toBeLessThan(await lines.count());
+
+    // A line is one line, and nothing reaches past the window's edge: at the phone's width above all.
+    const laid = await log.evaluate((root) => {
+      const wide = document.documentElement.clientWidth;
+      return { page: document.documentElement.scrollWidth - wide, lines: [...root.querySelectorAll('[data-testid="decision-line"]')].map((line) => {
+        const box = line.getBoundingClientRect(), tops = [...line.children].filter((part) => !part.classList.contains("vh")).map((part) => part.getBoundingClientRect());
+        return { past: Math.max(0, ...tops.map((part) => part.right - wide), box.right - wide), tall: box.height, rows: new Set(tops.map((part) => Math.round(part.bottom / 8))).size };
+      }) };
+    });
+    expect(laid.page, "the document is no wider than the window").toBeLessThanOrEqual(0);
+    expect(laid.lines.filter((line) => line.past > 0.5 || line.tall > 40 || line.rows > 1), "the lines that reach past the window or stand taller than one line, of " + JSON.stringify(laid.lines)).toEqual([]);
+
+    // The control for the page after stands under the log, and brings its lines.
+    const more = page.getByTestId("history-more"), older = lines.filter({ has: page.locator(".decision-title").and(page.getByText("mail-dev", { exact: true })) });
+    await expect(more).toBeVisible();
+    await expect(older, "the one older item of the first page").toHaveCount(1);
+    await more.scrollIntoViewIfNeeded();
+    await expect.poll(() => askedAfter, "the page after is asked for by its control").toBeGreaterThan(0);
+    release();
+    await expect(older, "the lines of the page after").toHaveCount(4);
+    await expect(more, "hera has no page after that").toHaveCount(0);
+
+    // Nothing of the log takes a press, the focus or a key.
+    expect(await log.locator('button, a, input, select, textarea, summary, [tabindex], [role], [contenteditable]').count(), "the log's controls").toBe(0);
+    const here = page.url();
+    await hers.scrollIntoViewIfNeeded();
+    await hers.click();
+    await hers.locator(".decision-answer").click();
+    await expect(page.getByTestId("item")).toHaveCount(0);
+    if (!phone) {
+      for (const key of ["j", "k", "Enter", "o"]) await page.keyboard.press(key);
+      await expect(page.getByTestId("item")).toHaveCount(0);
+      // Tab from the log's own button goes on past the log: nothing in it is a stop.
+      await button.focus();
+      for (let stops = 0; stops < 3; stops += 1) {
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => (document.activeElement?.closest('[data-testid="decision-log"]') ?? null) !== null), "the focus is in the log after Tab " + String(stops + 1)).toBe(false);
+      }
+    }
+    expect(page.url(), "no press and no key on the log went anywhere").toBe(here);
+    await expect(log).toBeVisible();
+
+    // Recently Answered and the log are never on together: each turns the other off. Recently Answered lists none of hera's approvals.
+    await recent.click();
+    await expect(log).toHaveCount(0);
+    await expect(recent).toHaveAttribute("aria-pressed", "true");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    const listed = page.getByTestId("history-row").filter({ has: page.getByTestId("history-row-title").and(page.getByText(OWN, { exact: true })) });
+    await expect(listed.first()).toBeVisible();
+    expect((await listed.getByTestId("history-reason").allTextContents()).filter((reason) => reason.startsWith("Auto-approved")), "hera's approvals under Recently Answered").toEqual([]);
+    await button.click();
+    await expect(log).toBeVisible();
+    await expect(recent).toHaveAttribute("aria-pressed", "false");
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(hers.getByTestId("decision-auto"), "hera's line again, with Recently Answered off").toHaveText("auto");
+
+    // He opens an item of the Inbox and comes back to Read: the log is on still, by no press.
+    await toTheStream(page);
+    const any = page.locator('[data-testid="row"][data-item]').first();
+    await expect(any).toBeVisible({ timeout: LIVE_WAIT_MS });
+    await any.getByTestId("row-open").click({ position: { x: 8, y: 8 } });
+    await expect(page.getByTestId("item").or(page.getByTestId("chat"))).toBeVisible();
+    await openHistory(page);
+    await expect(log).toBeVisible();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("history-row")).toHaveCount(0);
+    await expect.poll(async () => (await lines.locator(".decision-title").allTextContents()).slice(0, 2)).toEqual([OWN, OWN]);
+    // And off again, for the cases that follow on this page's like: the log is the page's own, and goes with it.
+    await button.click();
+    await expect(log).toHaveCount(0);
+    await expect(page.getByTestId("history-row").first()).toBeVisible();
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await ended(page);
   }
   await takeSettingsReports(guard, browserName, 3);
