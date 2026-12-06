@@ -226,6 +226,36 @@ describe("the Fleet's list (S10.1)", () => {
     expect(all(drawn, (el) => el.tag === "a" || el.tag === "img" || el.props.href !== undefined)).toEqual([]);
   });
 
+  // John's word of 2026-12-06: "show a goal's Blocked or Paused state on the Fleet screen's rows too." Where the goal decides how the session
+  // reads, the row bears its word as a mark, the look's tag in the goal's tone, the last part of the name's line; the status's own word stands
+  // in its cell as it stood. The mark is the row's words, in the row's one control, whose name says it; and it is no control itself.
+  it("aRowBearsItsGoalsMarkAfterItsNameAndKeepsItsStatussWord", async () => {
+    const { screen } = await fleetOf("fleet-full", [IDS.positron]);
+    const [hera] = screen().sections.flatMap((section) => (section.type === "host" ? [section] : []));
+    const row: FleetRow = hera!.rows[0]!;
+    const drawnOf = (more: Partial<FleetRow>): El => (expand(SessionRow({ row: { ...row, ...more }, selected: false, timeZone: LA, onOpen: () => undefined })) as [El])[0];
+    const plain = drawnOf({}), name = (of: El): El => all([of], (el) => el.props.class === "fleet-name")[0]!;
+    expect([row.goalMark, withId(plain, "session-goal"), (name(plain).children as El[]).map((child) => child.props["data-testid"])]).toEqual([null, [], ["session-title"]]);
+    const blocked = drawnOf({ goalMark: { state: "blocked", word: "Blocked", tone: "danger" }, roleMark: "steward", accessibilityLabel: "Needs you, goal Blocked, ares-pipeline" });
+    const mark = byTestId([blocked], "session-goal");
+    expect([mark.tag, mark.props.class, mark.props["data-tone"], mark.props["data-goal"], textOf(mark)]).toEqual(["span", "tag fleet-goal", "danger", "blocked", "Blocked"]);
+    // The last part of the name's line, after the title and the role's mark: what stood before it stands where it stood.
+    expect((name(blocked).children as El[]).map((child) => child.props["data-testid"])).toEqual(["session-title", "session-mark", "session-goal"]);
+    // The status's word is in its own cell, as on the row with no mark; and every other part of the row is the same.
+    expect([part(blocked, "session-word"), part(plain, "session-word"), blocked.props["data-status"]]).toEqual([row.word, row.word, row.status]);
+    expect((blocked.children as El[]).map((cell) => cell.props.class)).toEqual((plain.children as El[]).map((cell) => cell.props.class));
+    const waits = byTestId([drawnOf({ goalMark: { state: "budget_limited", word: "Budget limited", tone: "attention" } })], "session-goal");
+    expect([waits.props["data-tone"], waits.props["data-goal"], textOf(waits)]).toEqual(["attention", "budget_limited", "Budget limited"]);
+    // The mark stands inside the row's one control, whose name says it, and takes no press of its own.
+    const control = byTestId([blocked], "row-open");
+    expect([all([control], (el) => el === mark).length, control.props["aria-label"]]).toEqual([1, "Needs you, goal Blocked, ares-pipeline"]);
+    expect(all([blocked], (el) => el.tag === "button").length).toBe(1);
+    expect(["tabindex" in mark.props, "role" in mark.props, Object.keys(mark.props).some((prop) => /^on[A-Z]/.test(prop))]).toEqual([false, false, false]);
+    // The sheet: the mark keeps its width and its one line, as a role's mark keeps its width, and the name gives way; and its margins take it out
+    // of the line's height, which it would else make a pixel taller, moving every row under it (the browser's measure is e2e/fleet-goal.spec.ts).
+    expect(readText("src/styles/side.css")).toContain(".fleet-name > .fleet-goal {\n  flex: none;\n  white-space: nowrap;\n  margin-block: calc(-1 * var(--s-1));\n}");
+  });
+
   it("aLastLineThatIsGreyByItsOwnReadSaysWhenUnderIt", async () => {
     const { screen } = await fleetOf("fleet-full", [IDS.positron]);
     const [hera] = screen().sections.flatMap((section) => (section.type === "host" ? [section] : []));
@@ -604,6 +634,33 @@ describe("a session's detail (S10.6)", () => {
     expect(withId(drawn, "detail-line")).toEqual([]);
     // A role's mark stands in the head of a session that has one.
     expect(part(byTestId(sessionDetail(model, IDS.steward), "detail-head"), "detail-mark")).toBe("steward");
+  });
+
+  // John's word of 2026-12-06: a session's goal in its detail, one line under the word and the reason: `Goal: `, the state's word in the look's
+  // tag, in the state's tone where it has one, and since when as the look's time. For every state the wire may send, and one this build does
+  // not know as sent; and nothing where the session has no goal. Words alone: no part of it is a control.
+  it("theHeadSaysTheSessionsGoalUnderItsStatusAndNothingWhereItHasNone", async () => {
+    const model = await detailsOf("fleet-full", [IDS.andoria]);
+    const row = detailRow(model, IDS.andoria, T0, LA)!;
+    const SINCE = "2026-11-07T21:02:00.000Z";
+    const headOf = (line: FleetRow["goalLine"]): El => byTestId(sessionDetail(model, IDS.andoria, T0, { row: { ...row, goalLine: line } }), "detail-head");
+    // No goal: the head as it always was.
+    expect([row.goalLine, withId(headOf(null), "detail-goal"), partsOf(headOf(null))]).toEqual([null, [], ["side-status", "side-marks row-mark"]]);
+    const blocked = headOf({ state: "blocked", word: "Blocked", tone: "danger", since: SINCE, sinceText: "since 13:02" });
+    expect(partsOf(blocked)).toEqual(["side-status", "side-goal row-mark", "side-marks row-mark"]);
+    const goal = byTestId([blocked], "detail-goal"), word = byTestId([blocked], "detail-goal-word"), since = byTestId([blocked], "detail-goal-since");
+    expect([goal.tag, goal.props["data-goal"], textOf(goal)]).toEqual(["p", "blocked", "Goal: Blocked since 13:02"]);
+    expect([word.tag, word.props.class, word.props["data-tone"], textOf(word)]).toEqual(["span", "tag", "danger", "Blocked"]);
+    expect([since.tag, since.props.datetime, since.props.title, textOf(since)]).toEqual(["time", SINCE, "Saturday 7 November 2026, 13:02:00", " since 13:02"]);
+    // Each state by its word and its tone; a state with no tone is a tag of none.
+    const drawn = (state: string, wordOf: string, tone: "danger" | "attention" | null): unknown[] => {
+      const head = headOf({ state, word: wordOf, tone, since: null, sinceText: null });
+      return [textOf(byTestId([head], "detail-goal")), byTestId([head], "detail-goal-word").props["data-tone"], withId(head, "detail-goal-since").length];
+    };
+    expect([drawn("active", "Active", null), drawn("paused", "Paused", "attention"), drawn("budget_limited", "Budget limited", "attention"), drawn("complete", "Complete", null),
+      drawn("something-new", "something-new", null)]).toEqual([["Goal: Active", undefined, 0], ["Goal: Paused", "attention", 0], ["Goal: Budget limited", "attention", 0],
+      ["Goal: Complete", undefined, 0], ["Goal: something-new", undefined, 0]]);
+    expect(all([goal], (el) => ["button", "a", "input"].includes(el.tag) || "tabindex" in el.props || Object.keys(el.props).some((name) => /^on[A-Z]/.test(name)))).toEqual([]);
   });
 
   it("aGreyDetailSaysWhenInItsHeadUnderDoingAndOverItsLastResponse", async () => {
@@ -1724,7 +1781,7 @@ function inspectorOf(model: FleetModel, of: Item | null, rested: boolean, nowMs:
   const read = inspected(of, nowMs, LA), id = rested ? read.sessionId : null;
   return expand(InspectorDrawn({ sessionId: read.sessionId, statusLine: read.statusLine, row: id === null ? null : detailRow(model, id, nowMs, LA),
     line: id === null ? null : shownLine(model, { type: "session", id }), response: id === null ? null : lastResponseView(model, id, nowMs, LA),
-    origin: "http://127.0.0.1:7444", pane: null, ...more })) as El[];
+    origin: "http://127.0.0.1:7444", pane: null, timeZone: LA, ...more })) as El[];
 }
 
 // The sample poll, as the session `sessionId` on `host` asks it.
@@ -1813,6 +1870,21 @@ describe("the inspector (S11; the design, section 8)", () => {
     const napping = inspectorOf(words, askedBy(WORDS.napping), true);
     expect([withId(napping, "inspector-word"), textOf(byTestId(napping, "inspector-reason")), all(napping, (el) => String(el.props.class).split(" ").includes("tag"))])
       .toEqual([[], "napping until 15:00", []]);
+  });
+
+  // The inspector's head says the session's goal as a detail's does, under its own ids, and nothing where the session has none.
+  it("theInspectorsHeadSaysTheSessionsGoalAsADetailsDoes", async () => {
+    const model = await detailsOf("fleet-full", [IDS.ares]);
+    const item = askedBy(IDS.ares), row = detailRow(model, IDS.ares, T0, LA)!;
+    expect(withId(inspectorOf(model, item, true), "inspector-goal")).toEqual([]);
+    const SINCE = "2026-11-05T19:30:00.000Z";
+    const drawn = inspectorOf(model, item, true, T0, { row: { ...row, goalLine: { state: "paused", word: "Paused", tone: "attention", since: SINCE, sinceText: "since 5 Nov 11:30" } } });
+    const goal = byTestId(drawn, "inspector-goal"), word = byTestId(drawn, "inspector-goal-word"), since = byTestId(drawn, "inspector-goal-since");
+    expect([goal.props.class, goal.props["data-goal"], textOf(goal), word.props.class, word.props["data-tone"], since.tag, since.props.datetime])
+      .toEqual(["side-goal row-mark", "paused", "Goal: Paused since 5 Nov 11:30", "tag", "attention", "time", SINCE]);
+    // Under the word and the reason, in the head.
+    const head = all(drawn, (el) => el.props.class === "side-head")[0]!;
+    expect((head.children as El[]).map((child) => child.props.class)).toEqual(["side-status", "side-goal row-mark"]);
   });
 
   it("theLastResponseIsDrawnAsADetailsIsUnderTheInspectorsOwnNames", async () => {

@@ -21,6 +21,8 @@
 // mark is the row's reading of the wire's `role`, which C3.7 reads as none
 // where it is outside the three: a role this build does not know has its
 // line, as it has its row in the Fleet.
+import * as L from "../lines";
+import { decidingGoal } from "../side/goal";
 import type { FleetRow } from "../side/rows";
 
 export type GlanceColour = "green" | "yellow" | "red" | "grey";
@@ -46,22 +48,13 @@ function statusColour(status: string): GlanceColour {
 // What a goal's state says over the status, where it says anything (John,
 // 2026-12-04: "I can see very clearly that tron-dsv41f is blocked (the
 // pi-goal-x status reports it as such). Why is it showing up with a green
-// icon and Working?"). The states are the record's own, in lower case:
-// `blocked`, `paused` and `budget_limited` decide; `active`, `complete` and
-// a state this build does not know decide nothing.
+// icon and Working?"). Where the goal decides is the Fleet's own rule
+// (`decidingGoal` of side/goal.ts, which the Fleet's rows mark by too): a
+// goal that reads blocked always, and one that is paused or out of its
+// budget unless the status is an error's, since an error is the worse news
+// and red already. `active`, `complete` and a state this build does not
+// know decide nothing.
 const BLOCKED = "blocked";
-const GOAL_WAITS: readonly string[] = ["paused", "budget_limited"];
-// The word of a line whose goal decided its colour, in the Fleet's own case.
-const GOAL_WORD: Readonly<Record<string, string>> = { blocked: "Blocked", paused: "Paused", budget_limited: "Budget limited" };
-
-// The state of `row`'s goal where it decides the line, null where the status
-// does: a goal that reads blocked always; one that is paused or out of its
-// budget unless the status is red already, since an error is the worse news.
-function decidingGoal(row: Pick<FleetRow, "status" | "goal">): string | null {
-  const state = row.goal?.state ?? null;
-  if (state === BLOCKED) return state;
-  return state !== null && GOAL_WAITS.includes(state) && statusColour(row.status) !== "red" ? state : null;
-}
 
 // The colour of a session's line: red where its goal reads blocked,
 // whatever its status says; yellow where its goal is paused or out of its
@@ -79,7 +72,7 @@ export function glanceColour(row: Pick<FleetRow, "status" | "goal">): GlanceColo
 // for its status, null for a status with none.
 export function glanceWord(row: Pick<FleetRow, "status" | "goal" | "word">): string | null {
   const state = decidingGoal(row);
-  return state === null ? row.word : GOAL_WORD[state] ?? row.word;
+  return state === null ? row.word : L.goalWord(state);
 }
 
 export interface GlanceLine {

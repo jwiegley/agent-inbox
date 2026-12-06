@@ -61,13 +61,54 @@ const SCAN = "2026-11-07T22:19:25.000Z";
 const SAID = 'said 14:08 "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index."';
 const STEWARD_LINE = "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 19m ago";
 
+// A session's goal on its row (John's word of 2026-12-06: "show a goal's Blocked or Paused state on the Fleet screen's rows too"): the row keeps
+// its status's own word, and where the goal decides how the session reads (side/goal.ts) carries the goal's word and tone as a mark, which its
+// control says after its word; and the goal's state for its detail, whatever it is, with since when.
+describe("a session's goal on its row of the Fleet", () => {
+  const SINCE = "2026-11-07T21:02:00.000Z";
+  const with_ = (index: number, state: string | null, edit: Partial<FleetSession> = {}): FleetRow => rowOf(index, { edit: { goal: state === null ? null : { state, since: SINCE }, ...edit } });
+
+  it("theRowKeepsItsStatussWordAndBearsTheGoalsMarkWhereTheGoalDecides", () => {
+    const blocked = with_(4, "blocked");
+    expect([blocked.status, blocked.word, blocked.dot, blocked.goalMark]).toEqual(["working", "Working", rowOf(4).dot, { state: "blocked", word: "Blocked", tone: "danger" }]);
+    expect([with_(4, "paused").goalMark, with_(4, "budget_limited").goalMark]).toEqual([{ state: "paused", word: "Paused", tone: "attention" }, { state: "budget_limited", word: "Budget limited", tone: "attention" }]);
+    // A goal that does not decide leaves no mark: active, complete, a state this build does not know, and none at all.
+    expect(["active", "complete", "something-new", null].map((state) => with_(4, state).goalMark)).toEqual([null, null, null, null]);
+    // A session in error: a blocked goal is marked still, and one that only waits is not.
+    expect([with_(4, "blocked", { status: "error" }).goalMark?.word, with_(4, "paused", { status: "error" }).goalMark, with_(4, "budget_limited", { status: "error" }).goalMark]).toEqual(["Blocked", null, null]);
+    // Nothing else of the row is another for its goal.
+    const plain = rowOf(4), marked = with_(4, "blocked");
+    expect({ ...marked, goal: null, goalMark: null, goalLine: null, accessibilityLabel: "" }).toEqual({ ...plain, accessibilityLabel: "" });
+  });
+
+  it("theRowsControlSaysTheGoalsMarkAfterItsWordAndNothingOfAGoalThatDoesNotDecide", () => {
+    expect(rowOf(4).accessibilityLabel).toBe("Working, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
+    expect(with_(4, "blocked").accessibilityLabel).toBe("Working, goal Blocked, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
+    expect(with_(4, "budget_limited").accessibilityLabel).toBe("Working, goal Budget limited, ledger-semantics, on andoria-08, background workflow running, 1 minute ago");
+    expect(with_(4, "active").accessibilityLabel).toBe(rowOf(4).accessibilityLabel);
+  });
+
+  it("theRowCarriesItsGoalsLineForTheDetailWhateverTheStateAndNoneForNoGoal", () => {
+    expect(with_(4, "blocked").goalLine).toEqual({ state: "blocked", word: "Blocked", tone: "danger", since: SINCE, sinceText: "since 13:02" });
+    expect(["active", "paused", "budget_limited", "complete", "something-new"].map((state) => { const line = with_(4, state).goalLine; return [line?.word, line?.tone]; }))
+      .toEqual([["Active", null], ["Paused", "attention"], ["Budget limited", "attention"], ["Complete", null], ["something-new", null]]);
+    expect([with_(4, null).goalLine, rowOf(4).goalLine]).toEqual([null, null]);
+    // The line is the goal's own, whatever the status: a session in error whose goal is paused has no mark, and its detail says the goal.
+    expect([with_(4, "paused", { status: "error" }).goalMark, with_(4, "paused", { status: "error" }).goalLine?.word]).toEqual([null, "Paused"]);
+    // Since when is read by the device's clock, in the screen's zone: of an earlier day with its date.
+    const earlier = rowOf(4, { edit: { goal: { state: "blocked", since: "2026-11-05T19:30:00.000Z" } } }).goalLine;
+    expect([earlier?.since, earlier?.sinceText]).toEqual(["2026-11-05T19:30:00.000Z", "since 5 Nov 11:30"]);
+    expect(rowOf(4, { edit: { goal: { state: "blocked", since: null } } }).goalLine).toEqual({ state: "blocked", word: "Blocked", tone: "danger", since: null, sinceText: null });
+  });
+});
+
 describe("FleetPresentationTests.swift", () => {
   // The plan's lines, with the dot and the wire time that the coordinator's
   // ruling E6 adds to a row, then the Swift's.
   it("aRowShowsItsWordReasonAgeAndLastLine", () => {
     const s = fleetFull();
     expect(sessionRow({ session: s.sessions[0]!, host: s.hosts[0]!, read: read(IDS.ares), readAt: AT, clock: now, timeZone: LA })).toEqual({
-      id: IDS.ares, status: "needs_you", goal: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
+      id: IDS.ares, status: "needs_you", goal: null, goalMark: null, goalLine: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
       lastGrey: false, lastAsOf: null, age: "11m", lastActivityAt: "2026-11-07T22:08:10.000Z", asOf: null, grey: false, positron: false,
       accessibilityLabel: "Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. " + SAID });
     const working = sessionRow({ session: s.sessions[4]!, host: s.hosts[1]!, read: read(IDS.andoria), readAt: AT, clock: now, timeZone: LA });

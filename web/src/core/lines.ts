@@ -1179,6 +1179,35 @@ export function fleetWord(status: string): string | null {
   }
 }
 
+// Own (John's words of 2026-12-04 and 2026-12-06; core/side/goal.ts). The word of a session's goal by its state (C8.26), in the Fleet's own
+// case: on its row of the Fleet as a mark, in its detail, and in the summary under an empty Inbox. A state this build does not know is said as
+// hera sent it.
+export function goalWord(state: string): string {
+  switch (state) {
+    case "active": return "Active";
+    case "paused": return "Paused";
+    case "blocked": return "Blocked";
+    case "budget_limited": return "Budget limited";
+    case "complete": return "Complete";
+    default: return state;
+  }
+}
+
+// Own. What stands before a goal's word in a session's detail, `Goal: Blocked`.
+export const goalLabel = "Goal: ";
+
+// Own. A part of a line that stands after a word of it in an element of its own, where the sheet's gap draws the room between the two: the
+// part with the text's own space before it, so that a reader's software and a copy of the line have `Blocked since 14:02` and not the two run
+// together. The space is the first of its element's line, and is not drawn.
+export function afterAWord(part: string): string {
+  return " " + part;
+}
+
+// Own. A goal's word as a row's control says it to a reader's software, among the row's parts: `goal Blocked`.
+export function goalSpoken(word: string): string {
+  return "goal " + word;
+}
+
 // C11.10; Lines.swift. A session's role mark (C3.7); null for a role outside the three.
 export function roleMark(role: string): string | null {
   switch (role) {
@@ -1417,9 +1446,9 @@ function spoken(parts: readonly (string | null)[], after: readonly (string | nul
   return [present(parts).join(", "), ...present(after)].join(". ");
 }
 
-// Lines.swift. A session's row: its word, title, host, reason, role mark and age, a part the row lacks left out, then each of `after`: the row's last line and the `as of` of what is grey. `age` is ageSpokenSeconds'.
-export function fleetRowSpoken(word: string | null, title: string, host: string, reason: string, role: string | null, age: string | null, after: readonly string[]): string {
-  return spoken([word, title, "on " + host, reason, role, age], after);
+// Lines.swift. A session's row: its word, its goal's mark as `goalSpoken` says it, title, host, reason, role mark and age, a part the row lacks left out, then each of `after`: the row's last line and the `as of` of what is grey. `age` is ageSpokenSeconds'.
+export function fleetRowSpoken(word: string | null, title: string, host: string, reason: string, role: string | null, age: string | null, after: readonly string[], goal: string | null = null): string {
+  return spoken([word, goal, title, "on " + host, reason, role, age], after);
 }
 
 // Lines.swift. A conductor's row: its name, its topic as `plus` gives it, its word and its reason, a part the row lacks left out, then its line and, while the row is grey, its `asOf`.

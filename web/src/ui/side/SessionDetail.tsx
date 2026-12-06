@@ -51,14 +51,15 @@ import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useHead
 import type { SideProps } from "./DetailParts";
 import { OpenItems, useOpenItems } from "./OpenItems";
 import type { PanelHands } from "./OpenItems";
-import { flag, WordTag } from "./SessionRow";
+import { flag, GoalLineDrawn, WordTag } from "./SessionRow";
 
 // The head of a session's detail: its row's parts as the Fleet's list draws
 // them, less the title, which is the screen's heading, and the last line,
 // which stands under Doing. The word in the look's tag, none for a status
-// this build does not know, and hera's reason as it stands; the host, the
-// role's mark and the age, as the look's time; and `as of` while the row is
-// grey.
+// this build does not know, and hera's reason as it stands; the session's
+// goal, where hera serves one, its state whatever it is and since when; the
+// host, the role's mark and the age, as the look's time; and `as of` while
+// the row is grey.
 export function SessionHead({ row, timeZone }: { row: FleetRow; timeZone: string }): VNode {
   return (
     <div class="side-head" data-testid="detail-head" data-status={row.status} data-grey={flag(row.grey)}>
@@ -66,6 +67,7 @@ export function SessionHead({ row, timeZone }: { row: FleetRow; timeZone: string
         {row.word !== null && <WordTag word={row.word} dot={row.dot} testid="detail-word" />}
         <span data-testid="detail-reason">{row.reason}</span>
       </p>
+      {row.goalLine !== null && <GoalLineDrawn line={row.goalLine} timeZone={timeZone} testid="detail-goal" />}
       <p class="side-marks row-mark">
         <span data-testid="detail-host">{row.host}</span>
         {row.roleMark !== null && <span data-testid="detail-mark">{row.roleMark}</span>}

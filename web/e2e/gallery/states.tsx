@@ -613,7 +613,7 @@ const FIXTURE_TOPIC = "dev-fleet";
 
 // The session's row as the fleet's model gives it: its word with its dot, hera's reason, its host and its age.
 const SESSION_ROW: FleetRow = {
-  id: FIXTURE_SESSION_ID, status: "needs_you", goal: null, word: "Needs you", dot: "waiting", title: FIXTURE_SESSION, host: "hera", reason: "Waiting at a menu",
+  id: FIXTURE_SESSION_ID, status: "needs_you", goal: null, goalMark: null, goalLine: null, word: "Needs you", dot: "waiting", title: FIXTURE_SESSION, host: "hera", reason: "Waiting at a menu",
   roleMark: null, last: null, lastGrey: false, lastAsOf: null, age: "4m", lastActivityAt: FIXTURE_AT, asOf: null, grey: false, positron: false,
   accessibilityLabel: "Needs you, dev-menu, hera, Waiting at a menu, 4m",
 };
@@ -702,7 +702,7 @@ function inspectorShown(): VNode {
     <div class="app gallery-inspector" data-inspector="true">
       <Nav current="stream" badges={NO_BADGES} onGo={stay} />
       <InspectorDrawn sessionId={FIXTURE_SESSION_ID} statusLine={L.waitingAt("menu", "4 min") + " \u00B7 " + L.toolName("claude")} row={SESSION_ROW} line={null}
-        response={LAST_RESPONSE} origin={FIXTURE_ORIGIN} pane={paneWrap(false)} />
+        response={LAST_RESPONSE} origin={FIXTURE_ORIGIN} pane={paneWrap(false)} timeZone={FIXTURE_ZONE} />
     </div>
   );
 }

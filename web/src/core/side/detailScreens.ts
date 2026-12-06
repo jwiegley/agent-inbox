@@ -535,7 +535,7 @@ export function keyTargetOf(fleet: FleetModel, what: FleetShown): FleetKeyTarget
 //   such control.
 export interface AboveOpenItems {
   line: string | null;
-  row: Pick<FleetRow, "word" | "reason" | "asOf"> | Pick<ConductorRow, "word" | "reason" | "asOf"> | null;
+  row: (Pick<FleetRow, "word" | "reason" | "asOf"> & Partial<Pick<FleetRow, "goalLine">>) | Pick<ConductorRow, "word" | "reason" | "asOf"> | null;
   doing: DetailDoing | null;
   statusLine: string | null;
   purpose: string | null;
@@ -567,7 +567,9 @@ function sumOf(text: string): string {
 // that a tap meant for what stood under the finger a moment ago starts
 // nothing on what took its place.
 //
-// It reads the detail's line, the row's word, reason and `as of`, the doing
+// It reads the detail's line, the row's word, reason and `as of`, its
+// goal's line, the word and since when, which comes, changes and goes with
+// the session's goal (side/goal.ts), the doing
 // line and its `as of`, a steward's STATUS line in its still form and its
 // purpose, and the lines of the lists given. It reads no age and no grey: a
 // drawing that only counts the ages on moves nothing, and a colour takes no
@@ -579,7 +581,9 @@ function sumOf(text: string): string {
 // purge (C1.6).
 export function aboveOpenItems(p: AboveOpenItems): string {
   const { line, row, doing, statusLine, purpose } = p;
-  return sumOf(JSON.stringify([line, row === null ? null : [row.word, row.reason, row.asOf], doing === null ? null : [doing.text, doing.asOf], statusLine, purpose,
+  // A session's goal line, where its row has one: a conductor's row has none, and a session with no goal none either.
+  const goal = row !== null && "goalLine" in row ? row.goalLine ?? null : null;
+  return sumOf(JSON.stringify([line, row === null ? null : [row.word, row.reason, row.asOf, ...(goal === null ? [] : [[goal.word, goal.sinceText]])], doing === null ? null : [doing.text, doing.asOf], statusLine, purpose,
     p.lists ?? null]));
 }
 

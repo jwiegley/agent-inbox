@@ -150,6 +150,20 @@
   flex: none;
 }
 
+/* The mark of a session's goal, the last part of its name's line
+   (SessionRow.tsx): the look's tag in the goal's tone. It keeps its width as
+   a role's mark does, and the name gives way. Set on the name's baseline,
+   the tag reaches a pixel under the name's own line and would make the line
+   that much taller (measured: 133.5 px for 132.4), so that every row under
+   it moved as the mark came or went. Its margins take it out of the line's
+   height by more than that, and the row is as tall with the mark as
+   without; the tag is drawn whole, inside the row's own gap. */
+.fleet-name > .fleet-goal {
+  flex: none;
+  white-space: nowrap;
+  margin-block: calc(-1 * var(--s-1));
+}
+
 /* A conductor's word and the reason after it, which wraps under it where it must. */
 .fleet-status {
   display: flex;
@@ -313,6 +327,17 @@
 
 /* A word and the reason after it, which wraps under it where it must. */
 .side-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-3);
+  min-width: 0;
+}
+
+/* A session's goal in its detail and in the inspector: `Goal: `, the state's
+   word in the look's tag, and since when, which wraps under them where it
+   must. */
+.side-goal {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

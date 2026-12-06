@@ -4,8 +4,9 @@
 // look's tag with the dot core gives its status, and no tag for a status
 // this build does not know; the title with its role's mark; hera's reason as
 // it stands; what the session does or last said; each `as of`; the host; and
-// the age, as the look's time. It is a function of its props and keeps
-// nothing.
+// the age, as the look's time; and, where the session's goal decides how it
+// reads, the goal's word as a mark after the title, the status's own word
+// standing as it stood. It is a function of its props and keeps nothing.
 //
 // The row's control is the cell that holds its title and its lines, a row
 // button of the look written out as a tag, since it says of itself that its
@@ -16,6 +17,8 @@
 // last line each by their attribute, which the sheet draws muted, and by the
 // words of when they were read.
 import type { VNode } from "preact";
+import * as L from "../../core/lines";
+import type { GoalLine } from "../../core/side/goal";
 import type { FleetRow, StatusDot } from "../../core/side/rows";
 import type { FleetRowTarget } from "../../core/side/sections";
 import { shownKey } from "../../core/side/shown";
@@ -38,6 +41,24 @@ export function WordTag({ word, dot, testid }: { word: string; dot: StatusDot | 
       <span class="tag-dot" aria-hidden="true" />
       {word}
     </span>
+  );
+}
+
+// A session's goal in its detail and in the inspector (John's word of
+// 2026-12-06; core/side/goal.ts): one line, `Goal: ` and the state's word in
+// the look's tag, in the state's tone where it has one, and since when, as
+// the look's time, where the record says. Words alone: nothing of it takes
+// a press. Its parts' test ids are `testid` and that with `-word` and
+// `-since`.
+export function GoalLineDrawn({ line, timeZone, testid }: { line: GoalLine; timeZone: string; testid: string }): VNode {
+  return (
+    <p class="side-goal row-mark" data-testid={testid} data-goal={line.state}>
+      <span>{L.goalLabel}</span>
+      <span class="tag" data-tone={line.tone ?? undefined} data-testid={testid + "-word"}>{line.word}</span>
+      {/* The time's text begins with a space of its own (core's `afterAWord`): the sheet's gap draws the room, and the space is for a reader's
+          software and for a copy of the line, in which the word and the time would else run together. */}
+      {line.since !== null && line.sinceText !== null && <Time at={line.since} text={L.afterAWord(line.sinceText)} timeZone={timeZone} testid={testid + "-since"} />}
+    </p>
   );
 }
 
@@ -71,6 +92,10 @@ export function SessionRow({ row, selected, timeZone, onOpen }: SessionRowProps)
             <span class="fleet-name">
               <span class="row-name" data-testid="session-title">{row.title}</span>
               {row.roleMark !== null && <span class="row-mark" data-testid="session-mark">{row.roleMark}</span>}
+              {/* The goal's word where the goal decides how the session reads (core's goalMark), the last part of the name's line: it comes and goes
+                  with the goal, and what stood before it on the line stands where it stood, the title giving way; the line is as tall with it as
+                  without (side.css). It is the row's words, in the row's one control, and a control of nothing itself. */}
+              {row.goalMark !== null && <span class="tag fleet-goal" data-tone={row.goalMark.tone} data-testid="session-goal" data-goal={row.goalMark.state}>{row.goalMark.word}</span>}
             </span>
             <span class="row-line" data-testid="session-reason">{row.reason}</span>
             {/* The room of the last line is the row's always, two lines of it, with the line or without: the line comes with the on-screen read's

@@ -188,6 +188,8 @@ const constants: [string, string][] = [
   ["noLastResponse", "No last response"],
   ["lastResponseCut", "Last response cut at 64 KB"],
   ["doingHeading", "Doing"],
+  // John's word of 2026-12-06: what stands before a goal's word in a session's detail.
+  ["goalLabel", "Goal: "],
   ["openItems", "Open items"],
   ["membersHeading", "Members"],
   ["openQuestions", "Open questions"],
@@ -545,6 +547,14 @@ describe("the lines this client composes", () => {
     expect(["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped", "napping", "", "Idle"].map(L.fleetWord))
       .toEqual(["Unreachable", "Needs you", "Error", "Limited", "Paused", "Stale", "Working", "Idle", "Stopped", null, null, null]);
     expect(["director", "steward", "conductor", "boss"].map(L.roleMark)).toEqual(["director", "steward", "conductor", null]);
+    // A goal's word by its state (C8.26): pi-goal-x's five, and a state this build does not know as hera sent it.
+    expect(["active", "paused", "blocked", "budget_limited", "complete", "napping", "Blocked", ""].map(L.goalWord))
+      .toEqual(["Active", "Paused", "Blocked", "Budget limited", "Complete", "napping", "Blocked", ""]);
+    expect([L.goalSpoken("Blocked"), L.goalSpoken("Budget limited")]).toEqual(["goal Blocked", "goal Budget limited"]);
+    expect(L.goalLabel + "Blocked" + L.afterAWord(L.since("14:02"))).toBe("Goal: Blocked since 14:02");
+    // A row's control says the goal's mark after its word, and nothing of it where the row has none.
+    expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [], L.goalSpoken("Blocked"))).toBe("Working, goal Blocked, tron, on hera, turn running, 1 minute ago");
+    expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [])).toBe("Working, tron, on hera, turn running, 1 minute ago");
   });
 
   it("the fleet's header, sections and rows", () => {

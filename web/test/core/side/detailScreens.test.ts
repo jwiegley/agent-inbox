@@ -705,6 +705,17 @@ describe("the plan's own cases", () => {
     expect(aboveOpenItems({ ...base, line: "" })).not.toBe(key);
     expect(aboveOpenItems({ ...base, row: { ...row, reason: "a", asOf: "b" } })).not.toBe(aboveOpenItems({ ...base, row: { ...row, reason: "ab", asOf: null } }));
 
+    // A session's goal line (John's word of 2026-12-06; side/goal.ts) stands in the head over the open items: its coming, a change of its word or
+    // of since when, and its going each move them, and hold their controls for a moment. A row with no goal is keyed as it always was.
+    const blocked = { state: "blocked", word: "Blocked", tone: "danger" as const, since: "2026-11-07T21:02:00.000Z", sinceText: "since 13:02" };
+    const withGoal = (line: typeof row.goalLine): string => aboveOpenItems({ ...base, row: { ...row, goalLine: line } });
+    expect(row.goalLine).toBeNull();
+    expect([withGoal(null), aboveOpenItems({ ...base, row: { word: row.word, reason: row.reason, asOf: row.asOf } })]).toEqual([key, key]);
+    const goalKeys = [withGoal(blocked), withGoal({ ...blocked, word: "Paused" }), withGoal({ ...blocked, sinceText: "since 5 Nov 13:02" }), withGoal({ ...blocked, sinceText: null })];
+    expect(new Set([key, ...keys, ...goalKeys]).size).toBe(changed.length + 1 + goalKeys.length);
+    // Its tone and the wire time behind its words take no room, and move nothing.
+    expect([withGoal({ ...blocked, tone: null }), withGoal({ ...blocked, since: "2026-11-07T21:02:30.000Z" }), withGoal({ ...blocked, state: "another" })].map((one) => one === goalKeys[0])).toEqual([true, true, true]);
+
     // A steward's: its row's word, reason and `as of`, its STATUS line and its purpose.
     const s = await fleetFixture(); scriptFleet(s.f);
     await s.model.show(NIX);

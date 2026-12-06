@@ -50,7 +50,7 @@ import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import { DetailLine, LastResponse } from "./DetailParts";
 import { PaneBody } from "./PaneScreen";
-import { flag, WordTag } from "./SessionRow";
+import { flag, GoalLineDrawn, WordTag } from "./SessionRow";
 
 // How often the status line's age is read again: an age is in whole minutes at its finest.
 const AGE_TICK_MS = 60_000;
@@ -85,6 +85,8 @@ export interface InspectorDrawnProps {
   origin: string;
   // The pane's body; null while the inspector draws no pane.
   pane: VNode | null;
+  // The zone the exact form of the goal's `since` is read in.
+  timeZone: string;
 }
 
 // The inspector as it stands, of what core gave: a function of its props,
@@ -95,8 +97,9 @@ export interface InspectorDrawnProps {
 // whose name the page tells the inspector's pane from a pane's screen beside
 // it. The scroller is the pane's last part while no pane is drawn. The head
 // is a row's parts: the word in the look's tag, none for a status this build
-// does not know, hera's reason as it stands, and `as of` while the row is
-// grey, which the head says by its attribute and the muted words too.
+// does not know, hera's reason as it stands, the session's goal where hera
+// serves one, and `as of` while the row is grey, which the head says by its
+// attribute and the muted words too.
 export function InspectorDrawn(props: InspectorDrawnProps): VNode {
   const { row } = props;
   // An accessible name is a line of core's, handed to its attribute as a variable.
@@ -114,6 +117,7 @@ export function InspectorDrawn(props: InspectorDrawnProps): VNode {
               {row.word !== null && <WordTag word={row.word} dot={row.dot} testid="inspector-word" />}
               <span data-testid="inspector-reason">{row.reason}</span>
             </p>
+            {row.goalLine !== null && <GoalLineDrawn line={row.goalLine} timeZone={props.timeZone} testid="inspector-goal" />}
             {row.asOf !== null && <p class="row-mark" data-testid="inspector-as-of">{row.asOf}</p>}
           </div>
         )}
@@ -194,5 +198,5 @@ export function Inspector({ session, item, top, now, timeZone }: InspectorProps)
   // The detail's line. That the page is idle it says only while the inspector draws no pane: the pane's body says it in its own line otherwise, under this one's place, and the one pane says it once.
   const line = detailed === null ? null : shownLine(fleet, { type: "session", id: detailed }, idle && pane === null);
 
-  return <InspectorDrawn sessionId={selected} statusLine={of.statusLine} row={row} line={line} response={response} origin={location.origin} pane={pane} />;
+  return <InspectorDrawn sessionId={selected} statusLine={of.statusLine} row={row} line={line} response={response} origin={location.origin} pane={pane} timeZone={timeZone} />;
 }

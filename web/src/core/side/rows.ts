@@ -19,6 +19,8 @@ import type { Conductor, FleetHost, FleetSession, FleetSources, FleetTopic, Sess
 import { formatWireTime, parseWireTime } from "../wire/time";
 import { clockOld, heldIsGrey, hostIsDown, readIsGrey, readingWith, secondsSince, sessionReading, sourceReading } from "./clock";
 import type { FleetClock } from "./clock";
+import { goalLine, goalMark } from "./goal";
+import type { GoalLine, GoalMark } from "./goal";
 
 // What joins the parts of a row's or a host's line: a middle dot between spaces, as the freshness line's segments are joined.
 const JOINT = " \u00B7 ";
@@ -88,9 +90,13 @@ export interface FleetRow {
   id: string;
   // The served status, kept for the row's `data-status`. No rule reads it.
   status: string;
-  // The session's goal as served, null where hera knows none. No rule of the Fleet's own list reads it: the summary
-  // under an empty Inbox does (stream/glance.ts).
+  // The session's goal as served, null where hera knows none: what the summary under an empty Inbox reads (stream/glance.ts).
   goal: SessionGoal | null;
+  // The goal's word and tone where the goal decides how the session reads (side/goal.ts), a mark beside the title on the row, which keeps the
+  // status's own word; null where the status alone does, and for a session with no goal.
+  goalMark: GoalMark | null;
+  // The goal's state for the session's detail and the inspector, whatever it is, and since when; null for a session with no goal.
+  goalLine: GoalLine | null;
   // The session's word; null for a status this build does not know, which shows its reason alone (C3.7).
   word: string | null;
   // The dot of the tag that holds the word; null with no word.
@@ -188,12 +194,14 @@ export function sessionRow(p: { session: FleetSession; host: FleetHost | null; r
   const lastTime = timeOf(last.asOf, timeZone);
   const ownAsOf = lastTime === null ? null : L.asOf(lastTime);
   const lastAsOf = ownAsOf === listing.asOf ? null : ownAsOf;
+  const mark = goalMark(session);
   return {
-    id: session.id, status: session.status, goal: session.goal, word, dot: statusDot(session.status), title, host: session.host,
+    id: session.id, status: session.status, goal: session.goal, goalMark: mark, goalLine: goalLine(session.goal, clock.nowMs, timeZone), word,
+    dot: statusDot(session.status), title, host: session.host,
     reason: session.reason.text, roleMark, last: last.text, lastGrey: last.grey, lastAsOf, age: idle === null ? null : ageShortSeconds(idle),
     lastActivityAt: session.last_activity_at, asOf: listing.asOf, grey: listing.grey, positron: session.positron,
     accessibilityLabel: L.fleetRowSpoken(word, title, session.host, session.reason.text, roleMark, idle === null ? null : ageSpokenSeconds(idle),
-      present([last.text, lastAsOf, listing.asOf])),
+      present([last.text, lastAsOf, listing.asOf]), mark === null ? null : L.goalSpoken(mark.word)),
   };
 }
 
