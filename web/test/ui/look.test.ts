@@ -908,7 +908,7 @@ describe("what the screens share, each written once", () => {
     for (const [file, told] of [["health/HealthScreen.tsx", "acks.drew("], ["history/HistoryScreen.tsx", "writes.drew(view);"],
       ["history/HistoryScreen.tsx", "undo.drawn(hidden);"], ["settings/SettingsScreen.tsx", "editor.drawn(settings.quick_replies);"],
       ["health/ReviewScreen.tsx", "asked.drawn(hidden);"], ["health/Reload.tsx", "asked.drawn(hidden);"],
-      ["item/Strip.tsx", "const heldMs = stripHeldMs(place.current, read);"]] as const) {
+      ["item/Strip.tsx", "const heldMs = stripHeldMs(place.current, read);"], ["side/FleetScreen.tsx", "const turned = turn.drew(alone, now());"]] as const) {
       const text = textOfFile(file);
       expect(text.indexOf(told), file + " " + told).toBeGreaterThan(-1);
       expect(text.indexOf(told), file + " " + told).toBeLessThan(text.indexOf("useSettled("));
@@ -922,6 +922,8 @@ describe("what the screens share, each written once", () => {
         + "    return lefts.length === 0 ? null : Math.min(...lefts);\n  });"],
       ["item/Strip.tsx", "useSettled(() => (waitMs > 0 ? waitMs : null));"],
       ["settings/SettingsScreen.tsx", "useSettled(() => (editor === null ? null : editor.waitsFor()));"],
+      // The Fleet's rows, since 2026-12-06: they wait once the list's pane has turned between its two boxes (core's ListTurn; the README's "One pane over both columns").
+      ["side/FleetScreen.tsx", "useSettled(() => turn.left(now()));"],
       ["side/PaneScreen.tsx", "useSettled(() => said.saysFor());"],
     ];
     for (const [file, call] of callers) {

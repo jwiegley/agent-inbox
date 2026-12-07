@@ -16,7 +16,7 @@ import type { VNode } from "preact";
 import type { ConductorRow as ConductorRowShown } from "../../core/side/rows";
 import type { FleetRowTarget } from "../../core/side/sections";
 import { shownKey } from "../../core/side/shown";
-import { flag, WordTag } from "./SessionRow";
+import { flag, waitsOpen, WordTag } from "./SessionRow";
 
 export interface ConductorRowProps {
   row: ConductorRowShown;
@@ -25,9 +25,12 @@ export interface ConductorRowProps {
   // The row is the selected one, which the keys act on.
   selected: boolean;
   onOpen: (target: FleetRowTarget) => void;
+  // The list's rows wait their settle time: the row's control takes no press, but the selected row's (SessionRow's `waitsOpen`).
+  settling?: boolean;
 }
 
-export function ConductorRow({ row, target, selected, onOpen }: ConductorRowProps): VNode {
+export function ConductorRow({ row, target, selected, onOpen, settling }: ConductorRowProps): VNode {
+  const waits = waitsOpen(settling, selected);
   const lines = (
     <span class="btn-label fleet-lines">
       <span class="fleet-name">
@@ -54,7 +57,8 @@ export function ConductorRow({ row, target, selected, onOpen }: ConductorRowProp
     >
       <td class="fleet-cell--session">
         {target === null ? <div class="fleet-plain">{lines}</div> : (
-          <button type="button" class="btn btn--row" data-testid="row-open" aria-label={row.accessibilityLabel} aria-current={flag(selected)} onClick={() => onOpen(target)}>
+          <button type="button" class="btn btn--row" data-testid="row-open" aria-label={row.accessibilityLabel} aria-current={flag(selected)} disabled={waits ? true : undefined} aria-busy={flag(waits)}
+            data-settling={flag(waits)} onClick={() => onOpen(target)}>
             {lines}
           </button>
         )}

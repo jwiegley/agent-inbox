@@ -41,12 +41,14 @@ export interface SessionsTableProps {
   // Opens the stopped group of a host, or closes it.
   onToggleGroup: (host: string) => void;
   onOpen: (target: FleetRowTarget) => void;
+  // The list's rows wait their settle time (FleetList's `settling`).
+  settling?: boolean;
 }
 
-export function SessionsTable({ sections, sort, sortOffered, selected, timeZone, onSort, onToggleGroup, onOpen }: SessionsTableProps): VNode {
+export function SessionsTable({ sections, sort, sortOffered, selected, timeZone, onSort, onToggleGroup, onOpen, settling }: SessionsTableProps): VNode {
   const columns = FLEET_COLUMNS.length;
   const rowsOf = (rows: readonly FleetRow[]): VNode[] => rows.map((row) => (
-    <SessionRow key={row.id} row={row} selected={sameTarget({ type: "session", id: row.id }, selected)} timeZone={timeZone} onOpen={onOpen} />
+    <SessionRow key={row.id} row={row} selected={sameTarget({ type: "session", id: row.id }, selected)} timeZone={timeZone} onOpen={onOpen} settling={settling} />
   ));
   return (
     <table class="table fleet-table">

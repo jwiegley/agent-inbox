@@ -10,13 +10,13 @@
 // projects, since a phone has one column, which the last case shows as it
 // was.
 import type { Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { openHealth, openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
 import { openFleet, openSession, restoreFleet, sessionRow, setFleet } from "./support/fleetPage";
-import { ACT_WAIT_MS, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, SETTLE_MS, stopClock } from "./support/page";
+import { ACT_WAIT_MS, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, SETTLE_MS, stopClock } from "./support/page";
 
 const DESKTOP_ONLY = "a phone has one column, which nothing here changes";
 // How far an edge may stand from the edge it is held to, in CSS pixels.
@@ -31,6 +31,10 @@ const ASKS = "dev-menu";
 const OWN_DEVICE_MS = 240_000;
 // How long nothing is to be written after a press that is to write nothing.
 const NOTHING_SENT_MS = 2_000;
+// The page's line for a press on a control that waits its settle time (src/core/lines.ts, `notTaken`), and how long the page's clock is let pass for a notice to go.
+const NOT_TAKEN = "Not taken. Press again.", NOTICE_GONE_MS = 5_000;
+// The line of a link that is no pairing link, opened in a paired page.
+const NOT_A_PAIRING_LINK = "Not a pairing link.";
 
 // A box by its edges: left, right, top, bottom, in whole CSS pixels; null for a part that is not drawn.
 type Box = [number, number, number, number] | null;
@@ -270,6 +274,142 @@ test("theDetailThatAPressOnAWideRowBringsUnderThePointerWaitsItsSettleTime", asy
   await letPass(page, SETTLE_MS);
   for (let i = 0; i < count; i += 1) await expect(options.nth(i), "option " + String(i) + ", the wait over").toBeEnabled();
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// The Fleet's rows wait their settle time once the list's pane has turned
+// between its two boxes (J117, J139; core's ListTurn): his own act brought
+// them to their places, and they take no press for 300 ms all the same. At
+// 1,728 wide, under the page's stopped clock, on a device of the test's own.
+// A row is opened: the list goes to its own column, and every other row's
+// control bears the mark of a control that waits, the opened row's none; a
+// press on another row opens nothing, and the page says that it was not
+// taken; once the settle time was let pass the same press opens that row,
+// which turns nothing and begins no wait. Two steps back: the list has both
+// columns again, its rows wait anew, and a press far along a row, where the
+// detail stood, opens nothing and is told; the settle time let pass, it
+// opens the row.
+test("theFleetsRowsWaitTheirSettleTimeOnceTheListsPaneHasTurned", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), DESKTOP_ONLY);
+  test.setTimeout(OWN_DEVICE_MS);
+  await fresh.clock.install();
+  const { page } = await ownDevice(fresh, HOLD_S);
+  await page.setViewportSize({ width: 1728, height: 1000 });
+  await openFleet(page, HOLD_S);
+  const first = sessionRow(page, OPENED).getByTestId("row-open"), other = sessionRow(page, TURNED).getByTestId("row-open");
+  const detail = page.getByTestId("session-detail"), notice = page.getByTestId("stream-line"), app = page.getByTestId("app");
+  await expect(first).toBeVisible();
+  await expect(other).toBeVisible();
+  const firstId = (await sessionRow(page, OPENED).getAttribute("data-session")) ?? "", otherId = (await sessionRow(page, TURNED).getAttribute("data-session")) ?? "";
+  // No row waits while the list stands as it stood.
+  await expect(page.locator('[data-testid="row-open"][data-settling="true"]')).toHaveCount(0);
+
+  await stopClock(page);
+  await first.click();
+  await letPass(page, FRAMES_MS);
+  await expect(detail).toHaveAttribute("data-session", firstId, { timeout: ACT_WAIT_MS });
+  await expect(app).not.toHaveAttribute("data-full", "list");
+  // Inside the wait: every row's control but the opened row's bears the mark and is disabled, as the look's button is while it waits.
+  await expect(other).toHaveAttribute("data-settling", "true");
+  await expect(first).not.toHaveAttribute("data-settling", "true");
+  expect(await page.locator('[data-testid="row-open"]').evaluateAll((all) => [all.filter((one) => one.getAttribute("data-settling") !== "true").length,
+    all.filter((one) => !(one as HTMLButtonElement).disabled).length, all.length > 5]), "the controls that do not wait, and those that are not disabled").toEqual([1, 1, true]);
+  await other.scrollIntoViewIfNeeded();
+  const at = await middleOf(other);
+  await page.mouse.click(at.x, at.y);
+  await expect(notice, "a press on a row that waits").toHaveText(NOT_TAKEN);
+  await expect(detail, "the detail that stands").toHaveAttribute("data-session", firstId);
+  // The settle time over: no row waits, and the same press opens the row, which turns nothing: no row waits after it.
+  await letPass(page, SETTLE_MS);
+  await expect(page.locator('[data-testid="row-open"][data-settling="true"]')).toHaveCount(0);
+  await page.mouse.click(at.x, at.y);
+  await letPass(page, FRAMES_MS);
+  await expect(detail).toHaveAttribute("data-session", otherId, { timeout: ACT_WAIT_MS });
+  await expect(page.locator('[data-testid="row-open"][data-settling="true"]'), "a detail opened beside the list turns nothing").toHaveCount(0);
+
+  // The notice has its time; then two steps back, and the list has both columns again.
+  await letPass(page, NOTICE_GONE_MS);
+  await expect(notice).toHaveText("");
+  await page.goBack();
+  await letPass(page, SETTLE_MS + FRAMES_MS);
+  await expect(detail).toHaveAttribute("data-session", firstId, { timeout: ACT_WAIT_MS });
+  await page.goBack();
+  await letPass(page, FRAMES_MS);
+  await expect(detail).toHaveCount(0);
+  await expect(app).toHaveAttribute("data-full", "list");
+  // Its rows wait anew; a press far along a row that is not the selected one, where the detail stood, opens nothing and is told.
+  await first.scrollIntoViewIfNeeded();
+  const wide = await first.boundingBox();
+  if (wide === null) throw new Error("the row's control is not drawn");
+  const far = { x: wide.x + wide.width * 0.8, y: wide.y + wide.height / 2 };
+  const selected = await page.locator('[data-testid="session-row"][data-selected="true"]').getAttribute("data-session");
+  expect(selected, "the selected row is not the one pressed").not.toBe(firstId);
+  await expect(first).toHaveAttribute("data-settling", "true");
+  await page.mouse.click(far.x, far.y);
+  await expect(notice, "a press on a row that waits, the list alone again").toHaveText(NOT_TAKEN);
+  await expect(detail).toHaveCount(0);
+  await letPass(page, SETTLE_MS);
+  await expect(first).not.toHaveAttribute("data-settling", "true");
+  await page.mouse.click(far.x, far.y);
+  await letPass(page, FRAMES_MS);
+  await expect(detail).toHaveAttribute("data-session", firstId, { timeout: ACT_WAIT_MS });
+});
+
+// A failed pairing's line on Health and on Settings lies over the top of
+// what stands under the head, and moves nothing. The list lays that line
+// over its scroller's top, and on these two roots the list is the head
+// across both columns, whose scroller has a row of no height: so the line
+// begins at the head's foot, which is the detail's top, inside the window,
+// the head as tall as it was, the detail where it stood, and every control
+// of the screen where it stood without the line. At 1,280 wide; the line is
+// that of a link that is no pairing link, opened in the paired page, and
+// goes with the next load.
+test("aFailedPairingsLineLiesOverTheTopOfHealthAndSettingsAndMovesNothing", async ({ page, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), DESKTOP_ONLY);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // Where the panes and every control of the detail stand, and the failed pairing's line, null for none.
+  const read = (): Promise<{ panes: Panes; controls: number[][]; failed: Box; inList: boolean }> => page.evaluate(() => {
+    const box = (el: Element | null): [number, number, number, number] | null => {
+      if (el === null) return null;
+      const at = el.getBoundingClientRect();
+      return at.width === 0 && at.height === 0 ? null : [Math.round(at.left), Math.round(at.right), Math.round(at.top), Math.round(at.bottom)];
+    };
+    const detail = document.querySelector('[data-testid="detail"]'), failed = document.querySelector('[data-testid="pair-failed"]');
+    return { controls: [...(detail?.querySelectorAll("button, input, select, a") ?? [])].map((control) => box(control) ?? []), failed: box(failed),
+      inList: failed !== null && failed.closest('[data-testid="list"]') !== null };
+  }).then(async (seen) => ({ ...seen, panes: await panesOf(page) }));
+  await openFleet(page);
+  await openHealth(page);
+  await live(page);
+  const health = await read();
+  await openSettings(page);
+  await live(page);
+  const settings = await read();
+  expect([health.failed, settings.failed, health.controls.length > 0, settings.controls.length > 3]).toEqual([null, null, true, true]);
+
+  await paced(page);
+  await page.goto("/pair#nonsense");
+  await expect(page.getByTestId("pair-failed")).toHaveText(NOT_A_PAIRING_LINK, { timeout: LIVE_WAIT_MS });
+  for (const [name, open, plain] of [["Settings", openSettings, settings], ["Health", openHealth, health]] as const) {
+    await open(page);
+    await live(page);
+    await expect(page.getByTestId("pair-failed"), name).toHaveText(NOT_A_PAIRING_LINK);
+    const under = await read();
+    // The line is the list's own part, begins at the head's foot, across the detail, and has its height.
+    expect([under.inList, under.failed !== null && under.failed[3] > under.failed[2], near(under.failed?.[2], under.panes.detail?.[2]), near(under.failed?.[0], under.panes.detail?.[0]), near(under.failed?.[1], under.panes.detail?.[1])],
+      name + ": the line over the detail's top, of " + JSON.stringify([under.failed, under.panes.detail])).toEqual([true, true, true, true, true]);
+    // The head, the detail, the band and the navigation stand where they stood, and so does every control of the screen.
+    expect(under.panes, name + ": the panes under the line").toEqual(plain.panes);
+    expect(under.controls, name + ": the controls under the line").toEqual(plain.controls);
+  }
+  // The line goes with the next load.
+  await paced(page);
+  await page.reload();
+  await live(page);
+  await expect(page.getByTestId("pair-failed")).toHaveCount(0);
+  expect((await read()).panes, "the panes once the line has gone").toEqual(health.panes);
+  await toTheStream(page);
+  // Settings was drawn twice: plain, and under the line.
+  await takeSettingsReports(guard, browserName, 2);
 });
 
 // A phone is as it was: one pane, the window's width, on every root and on

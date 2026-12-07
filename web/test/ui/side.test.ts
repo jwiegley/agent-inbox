@@ -111,9 +111,9 @@ async function fleetOf(name: "fleet-full" | "fleet-every-word" = "fleet-full", o
 interface Asked { done: string[] }
 
 // The list drawn of `screen`, with `selected` selected and `query` sought, its hands noting what they are asked.
-function list(screen: FleetScreenModel, asked: Asked = { done: [] }, selected: FleetRowTarget | null = null, query: string = ""): El[] {
+function list(screen: FleetScreenModel, asked: Asked = { done: [] }, selected: FleetRowTarget | null = null, query: string = "", settling: boolean = false): El[] {
   return expand(FleetList({
-    screen, query, selected, timeZone: LA,
+    screen, query, selected, timeZone: LA, settling,
     onQuery: (words: string) => void asked.done.push("query:" + words),
     onSort: (sort: FleetSort) => void asked.done.push("sort:" + sort),
     onToggleGroup: (host: string) => void asked.done.push("group:" + host),
@@ -403,6 +403,39 @@ describe("the Fleet's list (S10.1)", () => {
     }
     // The steward's session under Needs you is another row than the steward's own.
     expect(marked(list(screen(), { done: [] }, { type: "session", id: IDS.steward }))).toEqual(["session:" + IDS.steward]);
+  });
+
+  // The rows' wait (J117, J139; core's ListTurn; the README's "One pane over
+  // both columns"): while the list says that its rows wait their settle time,
+  // the list's pane having just turned between its two boxes, each row's
+  // open control but the selected row's is as the look's button is while it
+  // waits: disabled, so that a press gives no click and opens nothing,
+  // saying that it is busy, and bearing the mark by which the sheet draws it
+  // as ready and the page's root says of a press that it was not taken. The
+  // selected row's control is as ever, and opens what it names. With no wait
+  // no control bears the mark or is disabled, and each opens.
+  it("whileTheRowsWaitEachOpenControlButTheSelectedRowsTakesNoPressAndSaysSo", async () => {
+    const { screen } = await fleetOf();
+    const selected: FleetRowTarget = { type: "session", id: IDS.andoria };
+    const controls = (drawn: El[]): El[] => all(drawn, (el) => el.props["data-testid"] === "row-open");
+    const asked: Asked = { done: [] };
+    const waiting = controls(list(screen(), asked, selected, "", true));
+    expect(waiting.length, "the rows' open controls").toBeGreaterThan(5);
+    const owns = waiting.filter((control) => control.props["aria-current"] === "true"), others = waiting.filter((control) => control.props["aria-current"] !== "true");
+    expect(owns).toHaveLength(1);
+    const [own] = owns;
+    expect([own!.props["data-settling"], own!.props.disabled, own!.props["aria-busy"], typeof own!.props.onClick]).toEqual([undefined, undefined, undefined, "function"]);
+    for (const control of others) expect([control.props["data-settling"], control.props.disabled, control.props["aria-busy"], control.tag], String(control.props["aria-label"])).toEqual(["true", true, "true", "button"]);
+    // A session's row, a conductor's and a topic's are all among those that wait.
+    const kinds = new Set(all(list(screen(), asked, selected, "", true), (el) => typeof el.props["data-row"] === "string"
+      && all([el], (inner) => inner.props["data-settling"] === "true").length === 1).map((row) => String(row.props["data-row"]).split(":")[0]));
+    expect([...kinds].sort()).toEqual(["session", "steward", "topic"]);
+    (own!.props.onClick as () => void)();
+    expect(asked.done).toEqual(["open:" + JSON.stringify(selected)]);
+    // With no wait: no mark, and every control opens what it names.
+    for (const drawn of [list(screen(), { done: [] }, selected), list(screen(), { done: [] }, selected, "", false)])
+      expect(controls(drawn).map((control) => [control.props["data-settling"], control.props.disabled, control.props["aria-busy"], typeof control.props.onClick]))
+        .toEqual(controls(drawn).map(() => [undefined, undefined, undefined, "function"]));
   });
 
   // X7 of W4's fix wave (S10; Q4 of W2's screens): a row that takes the
@@ -1152,10 +1185,15 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     // changed its box and left it out of sight (rowToBringBack; the README's "One pane over both columns"). So two since 2026-12-06, one until then.
     expect(screenText.match(/scrollIntoView\(\{ block: "nearest" \}\)/g)).toHaveLength(2);
     expect(screenText).toContain("drawn?.scrollIntoView({ block: \"nearest\" });");
-    expect(screenText).toContain("const back = rowToBringBack(wasAlone.current !== alone, kept.selection.selected.get(), seen);\n"
-      + "    wasAlone.current = alone;\n"
+    expect(screenText).toContain("const back = rowToBringBack(turned, kept.selection.selected.get(), seen);\n"
       + "    if (back !== null) rowsOf(back)[0]?.scrollIntoView({ block: \"nearest\" });");
-    expect(screenText).toContain('const alone = fullPane(layout, "fleet", side !== null) === "list";');
+    // Whether the pane has turned, and for how long its rows then wait, are core's (ListTurn), told of each drawing by the page's clock.
+    expect(screenText).toContain('const alone = fullPane(layout, "fleet", side !== null) === "list";\n'
+      + "  const turn = useMemo(() => new ListTurn(), []);\n"
+      + "  const turned = turn.drew(alone, now());\n"
+      + "  const settling = turn.left(now()) !== null;\n"
+      + "  useSettled(() => turn.left(now()));");
+    expect(screenText).toContain("settling={settling} onOpen={open} onFocusIn={focusTaken} />");
   });
 
   // X8 of W4's fix wave: a list made anew returns John to the selected row,

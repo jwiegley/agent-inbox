@@ -54,7 +54,7 @@ import type { Layout } from "../../core/app/layout";
 import { pushedOver } from "../../core/app/routes";
 import type { HistoryState, Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { detailBeside, fleetScreen, keyChat, keyPane, rowToBringBack, sectionKey } from "../../core/side/fleetScreen";
+import { detailBeside, fleetScreen, keyChat, keyPane, ListTurn, rowToBringBack, sectionKey } from "../../core/side/fleetScreen";
 import type { FleetKept, FleetScreenModel, FleetSection } from "../../core/side/fleetScreen";
 import { detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../core/side/keys";
 import { openFleetChat, screenOf, sideScreenOf, stateFor, topKey } from "../../core/side/screens";
@@ -70,6 +70,7 @@ import { fleetKey, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { ConductorRow } from "./ConductorRow";
 import { FleetHeader } from "./FleetHeader";
+import { useSettled } from "../look/useSettled";
 import { flag, SessionRow } from "./SessionRow";
 import { SessionsTable } from "./SessionsTable";
 import { TopicRow } from "./TopicRow";
@@ -97,6 +98,11 @@ export interface FleetListProps {
   onToggleGroup: (host: string) => void;
   // Opens a row: its session's detail, its steward's or its topic.
   onOpen: (target: FleetRowTarget) => void;
+  // The rows' open controls wait their settle time, the list's pane having
+  // just turned between its two boxes (core's ListTurn): each but the
+  // selected row's, which is the one his press opened or the one he stepped
+  // back from, takes no press and says so (SessionRow's `settling`).
+  settling?: boolean;
   // A control of the list took the focus: the screen's to read which row it stands in, if any.
   onFocusIn: (event: FocusEvent) => void;
 }
@@ -118,7 +124,7 @@ function Section({ section, title, children }: { section: FleetSection; title: s
 // in core's order, the hosts' and the run as the one table of sessions after
 // the others. Its root hears a focus that comes into the list, from any row's
 // control. A function of its props, which calls no hook.
-export function FleetList({ screen, query, selected, timeZone, root, onQuery, onSort, onToggleGroup, onOpen, onFocusIn }: FleetListProps): VNode {
+export function FleetList({ screen, query, selected, timeZone, root, onQuery, onSort, onToggleGroup, onOpen, onFocusIn, settling = false }: FleetListProps): VNode {
   const hosts = screen.sections.flatMap((section) => (section.type === "host" || section.type === "run" ? [section] : []));
   return (
     <div class="fleet" data-testid="fleet" data-sort={screen.sort} data-old={flag(screen.old)} ref={root} onFocusIn={onFocusIn}>
@@ -129,7 +135,7 @@ export function FleetList({ screen, query, selected, timeZone, root, onQuery, on
             return (
               <Section key={section.type} section={section} title={section.title}>
                 {section.rows.map((row) => (
-                  <SessionRow key={row.id} row={row} selected={sameTarget({ type: "session", id: row.id }, selected)} timeZone={timeZone} onOpen={onOpen} />
+                  <SessionRow key={row.id} row={row} selected={sameTarget({ type: "session", id: row.id }, selected)} timeZone={timeZone} onOpen={onOpen} settling={settling} />
                 ))}
               </Section>
             );
@@ -137,7 +143,7 @@ export function FleetList({ screen, query, selected, timeZone, root, onQuery, on
             return (
               <Section key={section.type} section={section} title={section.title}>
                 {section.rows.map(({ row, target }) => (
-                  <ConductorRow key={row.id} row={row} target={target} selected={target !== null && sameTarget(target, selected)} onOpen={onOpen} />
+                  <ConductorRow key={row.id} row={row} target={target} selected={target !== null && sameTarget(target, selected)} onOpen={onOpen} settling={settling} />
                 ))}
               </Section>
             );
@@ -146,7 +152,7 @@ export function FleetList({ screen, query, selected, timeZone, root, onQuery, on
               <Section key={section.type} section={section} title={section.title}>
                 {[
                   ...section.rows.map((row) => (
-                    <TopicRow key={row.id} row={row} selected={sameTarget({ type: "topic", channel: row.id }, selected)} onOpen={onOpen} />
+                    <TopicRow key={row.id} row={row} selected={sameTarget({ type: "topic", channel: row.id }, selected)} onOpen={onOpen} settling={settling} />
                   )),
                   ...(section.cut === null ? [] : [(
                     <tr key="cut">
@@ -166,7 +172,7 @@ export function FleetList({ screen, query, selected, timeZone, root, onQuery, on
       })}
       {hosts.length > 0 && (
         <SessionsTable sections={hosts} sort={screen.sort} sortOffered={screen.sortOffered} selected={selected} timeZone={timeZone} onSort={onSort}
-          onToggleGroup={onToggleGroup} onOpen={onOpen} />
+          onToggleGroup={onToggleGroup} onOpen={onOpen} settling={settling} />
       )}
     </div>
   );
@@ -323,11 +329,16 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // which row is then brought back into the scroller's box, the selected
   // one where it is no longer seen (rowToBringBack), and here it is brought
   // by the least scroll, before the browser paints.
+  // And from that drawing the rows' open controls wait their settle time,
+  // by the page's clock, which core keeps (ListTurn); the screen is drawn
+  // once more when it is over.
   const alone = fullPane(layout, "fleet", side !== null) === "list";
-  const wasAlone = useRef(alone);
+  const turn = useMemo(() => new ListTurn(), []);
+  const turned = turn.drew(alone, now());
+  const settling = turn.left(now()) !== null;
+  useSettled(() => turn.left(now()));
   useLayoutEffect(() => {
-    const back = rowToBringBack(wasAlone.current !== alone, kept.selection.selected.get(), seen);
-    wasAlone.current = alone;
+    const back = rowToBringBack(turned, kept.selection.selected.get(), seen);
     if (back !== null) rowsOf(back)[0]?.scrollIntoView({ block: "nearest" });
   });
   // The place John comes back to (section 8). This list was made anew, and
@@ -444,6 +455,6 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
 
   return (
     <FleetList screen={screen} query={query} selected={selected} timeZone={timeZone} root={list}
-      onQuery={(words) => kept.query.set(words)} onSort={(sort) => kept.sort.set(sort)} onToggleGroup={(host) => kept.toggleGroup(host)} onOpen={open} onFocusIn={focusTaken} />
+      onQuery={(words) => kept.query.set(words)} onSort={(sort) => kept.sort.set(sort)} onToggleGroup={(host) => kept.toggleGroup(host)} settling={settling} onOpen={open} onFocusIn={focusTaken} />
   );
 }

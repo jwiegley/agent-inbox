@@ -11,7 +11,7 @@
 // "\u00B7" and the Stopped group's mark "\u203A".
 import { describe, expect, it } from "vitest";
 import type { Connection } from "../../../src/core/net/sync";
-import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FleetPlace, FLEET_NAV, keyChat, keyPane, navSection, rowToBringBack, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
+import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FleetPlace, FLEET_NAV, keyChat, keyPane, ListTurn, navSection, rowToBringBack, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
 import type { FleetSection } from "../../../src/core/side/fleetScreen";
 import { FLEET_SORTS } from "../../../src/core/side/sections";
 import type { FleetRowTarget } from "../../../src/core/side/sections";
@@ -427,5 +427,27 @@ describe("the selected row is brought back when the list's pane changes its box"
     // With no row selected nothing is brought, and nothing is asked.
     expect([rowToBringBack(true, null, sight(false)), rowToBringBack(false, null, sight(false))]).toEqual([null, null]);
     expect(asked).toHaveLength(4);
+  });
+
+  // The list's pane turns between its two boxes only by John's own act, and
+  // its rows then wait the settle time (J117, J139): the first drawing is no
+  // turn; a drawing that leaves the pane as it stood, hera's, is none and
+  // begins no wait; a turn says so once, and the wait is SETTLE_MS of the
+  // page's clock from that drawing, to the last millisecond; a turn back
+  // inside the wait begins it anew; and a clock set back ends it.
+  it("theRowsWaitTheirSettleTimeFromTheDrawingInWhichTheListsPaneTurned", () => {
+    const turn = new ListTurn();
+    expect([turn.left(1_000), turn.drew(true, 1_000), turn.left(1_000)]).toEqual([null, false, null]);
+    expect([turn.drew(true, 5_000), turn.left(5_000)]).toEqual([false, null]);
+    // A row opened: the list goes to its own column.
+    expect([turn.drew(false, 10_000), turn.left(10_000), turn.left(10_001), turn.left(10_299)]).toEqual([true, 300, 299, 1]);
+    // hera's drawings meanwhile are no turn and move no wait.
+    expect([turn.drew(false, 10_100), turn.left(10_100)]).toEqual([false, 200]);
+    expect([turn.left(10_300), turn.left(10_100)]).toEqual([null, null]);
+    // A step back: both columns again; and a row opened inside that wait begins it anew.
+    expect([turn.drew(true, 20_000), turn.left(20_250)]).toEqual([true, 50]);
+    expect([turn.drew(false, 20_250), turn.left(20_250), turn.left(20_549), turn.left(20_550)]).toEqual([true, 300, 1, null]);
+    // A clock set back inside a wait ends it: no control waits for longer than the settle time.
+    expect([turn.drew(true, 30_000), turn.left(29_000), turn.left(30_100)]).toEqual([true, null, null]);
   });
 });

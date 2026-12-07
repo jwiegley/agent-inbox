@@ -75,10 +75,30 @@ export interface SessionRowProps {
   timeZone: string;
   // Opens the row: its session's detail.
   onOpen: (target: FleetRowTarget) => void;
+  // The list's rows wait their settle time (FleetList's `settling`): the row's control takes no press, but the selected row's (`waitsOpen`).
+  settling?: boolean;
 }
 
-export function SessionRow({ row, selected, timeZone, onOpen }: SessionRowProps): VNode {
+// Whether a row's open control waits its settle time: the list's rows do
+// (`settling`), the list's pane having just turned between its two boxes,
+// and the row is not the selected one, whose control his own press was made
+// on, or whose detail he has just stepped back from: a second press there
+// opens what the first opened. A control that waits is as the look's button
+// is while it waits (ui/look/Button.tsx): disabled, so that a press gives no
+// click, saying that it is busy, and bearing `data-settling`, by which the
+// sheet draws it as it draws it ready, since nothing dims, and the page's
+// root says of a press on it that it was not taken
+// (core/app/waitingPress.ts). The first form left it enabled with no
+// handler, to keep a focus it might have: its click, which a disabled
+// control does not give, was the page's next act and took the line away as
+// it was said (the browser run of 2026-12-06).
+export function waitsOpen(settling: boolean | undefined, selected: boolean): boolean {
+  return settling === true && !selected;
+}
+
+export function SessionRow({ row, selected, timeZone, onOpen, settling }: SessionRowProps): VNode {
   const target: FleetRowTarget = { type: "session", id: row.id };
+  const waits = waitsOpen(settling, selected);
   const open = (): void => onOpen(target);
   return (
     <tr
@@ -92,7 +112,8 @@ export function SessionRow({ row, selected, timeZone, onOpen }: SessionRowProps)
     >
       <td class="fleet-cell--status">{row.word !== null && <WordTag word={row.word} dot={row.dot} testid="session-word" />}</td>
       <td class="fleet-cell--session">
-        <button type="button" class="btn btn--row" data-testid="row-open" aria-label={row.accessibilityLabel} aria-current={flag(selected)} onClick={open}>
+        <button type="button" class="btn btn--row" data-testid="row-open" aria-label={row.accessibilityLabel} aria-current={flag(selected)} disabled={waits ? true : undefined} aria-busy={flag(waits)}
+          data-settling={flag(waits)} onClick={open}>
           <span class="btn-label fleet-lines">
             <span class="fleet-name">
               <span class="row-name" data-testid="session-title">{row.title}</span>

@@ -19,6 +19,7 @@
 // hera's text, and none of it goes to a URL, an entry of the history or a
 // store.
 import type { Layout } from "../app/layout";
+import { SETTLE_MS } from "../settle";
 import * as L from "../lines";
 import type { Connection, SyncState } from "../net/sync";
 import { Cell } from "../observe";
@@ -279,6 +280,40 @@ export type FleetPlaceStep = { type: "arrive"; target: FleetRowTarget; focus: bo
 // back would only bring the row back.
 export function rowToBringBack(changed: boolean, selected: FleetRowTarget | null, seen: (target: FleetRowTarget) => boolean): FleetRowTarget | null {
   return changed && selected !== null && !seen(selected) ? selected : null;
+}
+
+// The list's pane turning between its two boxes, alone across both columns
+// and in its own column beside a detail, and the wait of the rows after it
+// (J117, J139: a control that has just come to a new place takes no press
+// for the settle time, also where his own act brought it there). A step
+// back gives the list the detail's column, so that rows stand where the
+// detail's controls stood; a row opened takes it away, and the row brought
+// back into sight moves the others. The list is told at each drawing how it
+// stands, and says whether that drawing is the first since it turned
+// (`drew`); from then its rows' open controls wait SETTLE_MS by the page's
+// clock (`left`). The first drawing of a list is no turn, and a drawing of
+// hera's that leaves the pane as it stood begins no wait.
+export class ListTurn {
+  #alone: boolean | null = null;
+  // When the pane last turned, by the page's clock; null while no wait runs.
+  #at: number | null = null;
+
+  // The list is drawn at `nowMs`, alone or beside a detail: whether its pane has turned since the drawing before.
+  drew(alone: boolean, nowMs: number): boolean {
+    const turned = this.#alone !== null && this.#alone !== alone;
+    this.#alone = alone;
+    if (turned) this.#at = nowMs;
+    return turned;
+  }
+
+  // How long from `nowMs` until the rows take a press again, in milliseconds; null while nothing waits. A clock set back ends the wait.
+  left(nowMs: number): number | null {
+    if (this.#at === null) return null;
+    const left = this.#at + SETTLE_MS - nowMs;
+    if (left > 0 && left <= SETTLE_MS) return left;
+    this.#at = null;
+    return null;
+  }
 }
 
 // The list is drawn again at every snapshot and at every tick of the
