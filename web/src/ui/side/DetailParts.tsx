@@ -14,12 +14,13 @@
 // words of when it was read. The drawing parts are functions of their props
 // and keep nothing; the three hooks keep what only a mounted screen has.
 import type { ComponentChildren, RefObject, VNode } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { HistoryState, Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
 import type { TypeSize } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
+import { Came } from "../../core/settle";
 import type { LastResponseView } from "../../core/side/detailScreens";
 import { openerAmong, openerMark, sideScreenOf, topKey } from "../../core/side/screens";
 import { FocusReturn } from "../../core/side/visible";
@@ -29,6 +30,7 @@ import type { KeyTaker, SideHands } from "../keys";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 import { Reason } from "../look/Reason";
+import { useSettled } from "../look/useSettled";
 import { Markdown } from "../markdown/Markdown";
 import { flag } from "./SessionRow";
 
@@ -77,6 +79,8 @@ export interface SideFrameProps {
   // Where the screen finds its heading once it is drawn.
   heading?: RefObject<HTMLHeadingElement>;
   onBack: () => void;
+  // The screen has just come, and takes no press for its settle time (useArriving, below).
+  arriving?: boolean;
   // What the frame pins under the bar.
   pinned?: ComponentChildren;
   // What is pinned at the screen's foot; nothing for a screen with no control there.
@@ -91,10 +95,18 @@ export interface SideFrameProps {
 // heading, which a script can give the focus; what the frame pins; the one
 // scroller; and the foot, pinned under it. The scroller is the screen's last
 // part where there is no foot, and takes the bottom inset then.
+//
+// While it is `arriving` the screen says `data-waits`, the mark of ground
+// that waits (ui/look/waitingControl.ts), and the sheet takes the pointer
+// from its own three parts, the bar, the scroller and the foot (side.css):
+// a press anywhere on them is a press on the screen's ground, which acts on
+// nothing, and the page's root says of it that it was not taken. What the
+// frame pins, the freshness line and the foot band with the strip's Undo,
+// is no part of the screen and takes a press as ever; and so does a key.
 export function SideFrame(props: SideFrameProps): VNode {
   return (
     <div class="side" data-testid={props.testid} data-session={props.sessionId} data-steward={props.steward} data-topic={props.topic}
-      data-positron={flag(props.positron === true)}>
+      data-positron={flag(props.positron === true)} data-waits={flag(props.arriving === true)}>
       <header class="bar">
         <Button variants={["icon", "quiet"]} icon="back" name={L.back} testid="detail-back" onClick={props.onBack} />
         <h1 class="bar-title" data-testid="detail-title" tabindex={-1} ref={props.heading}>{props.title}</h1>
@@ -105,6 +117,17 @@ export function SideFrame(props: SideFrameProps): VNode {
       {props.sheet}
     </div>
   );
+}
+
+// Whether the screen that calls it has just come: true for the settle time
+// from the screen's making, by the page's clock `now`, which core keeps
+// (Came of core/settle.ts), and the screen is drawn once more when it is
+// over. A side screen is made anew for each thing it shows (App.tsx keys it
+// by topKey), so each coming waits.
+export function useArriving(now: () => number): boolean {
+  const came = useMemo(() => new Came(now), []);
+  useSettled(() => came.waitsFor());
+  return came.waitsFor() !== null;
 }
 
 // `children` under the heading `title`, in the label style.

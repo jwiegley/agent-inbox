@@ -52,7 +52,7 @@ import { waitDrawn } from "../keys";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 import { Markdown } from "../markdown/Markdown";
-import { DetailFoot, DetailLine, DetailSection, SideFrame, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
+import { DetailFoot, DetailLine, DetailSection, SideFrame, useArriving, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
 import { OpenItems, useOpenItems } from "./OpenItems";
 import type { PanelHands } from "./OpenItems";
@@ -138,6 +138,8 @@ export interface StewardDetailDrawnProps {
   // The page's own origin, which no link of DIGEST.md may go to.
   origin: string;
   onBack: () => void;
+  // The detail has just come, and takes no press for its settle time (SideFrame's `arriving`).
+  arriving?: boolean;
   heading?: RefObject<HTMLHeadingElement>;
   pinned?: ComponentChildren;
   // The sheet that stands over the detail; nothing for none.
@@ -157,7 +159,7 @@ export function StewardDetailDrawn(props: StewardDetailDrawnProps): VNode {
     : <DetailFoot chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />;
   return (
     <SideFrame testid="steward-detail" steward={props.name} title={props.title} heading={props.heading} onBack={props.onBack} pinned={props.pinned}
-      foot={foot} sheet={props.sheet}>
+      foot={foot} sheet={props.sheet} arriving={props.arriving}>
       {shown.row !== null && (
         <DetailSection title={L.status}>
           <StewardStatus row={shown.row} />
@@ -259,9 +261,11 @@ export function StewardDetail(props: StewardDetailProps): VNode {
     send: open.sendSheet,
   });
 
+  // The detail has just come, perhaps under the pointer that opened it: it takes no press for its settle time.
+  const arriving = useArriving(now);
   return (
     <StewardDetailDrawn name={name} title={detailHeading(what, null)} shown={shown} line={line} panels={open.shown} waits={open.waits}
       digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy} hands={open.hands} onDigest={digest} onReadDigest={readDigest} chat={chat} footLine={footLine(fleet, what)} origin={location.origin}
-      onBack={props.onBack} heading={heading} pinned={props.pinned} sheet={open.sheet} />
+      onBack={props.onBack} heading={heading} pinned={props.pinned} sheet={open.sheet} arriving={arriving} />
   );
 }

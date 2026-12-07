@@ -1100,6 +1100,21 @@ describe("the parts of a side screen (3.2)", () => {
   it("aScreenWithNoFootHasItsScrollerLastAndTheFootStandsOnTheLooksPanel", () => {
     const [bare] = expand(SideFrame({ testid: "topic-screen", topic: "fleet", title: "+fleet", onBack: () => undefined })) as [El];
     expect(partsOf(bare)).toEqual(["bar", "scroll scroll--last side-scroll"]);
+    // A screen that has just come says that its ground waits, for its settle time, and at no other time (core's Came; the sheet then takes
+    // the pointer from its three parts, side.css). Each of the three side screens asks the one hook, by the page's clock, and hands it on.
+    expect(bare.props["data-waits"]).toBeUndefined();
+    const [coming] = expand(SideFrame({ testid: "topic-screen", topic: "fleet", title: "+fleet", onBack: () => undefined, arriving: true })) as [El];
+    expect([coming.props["data-waits"], partsOf(coming)]).toEqual(["true", ["bar", "scroll scroll--last side-scroll"]]);
+    expect((expand(SideFrame({ testid: "topic-screen", title: "+fleet", onBack: () => undefined, arriving: false })) as [El])[0].props["data-waits"]).toBeUndefined();
+    for (const file of ["SessionDetail.tsx", "StewardDetail.tsx", "TopicScreen.tsx"]) {
+      const text = readText("src/ui/side/" + file);
+      expect(text, file).toContain("const arriving = useArriving(now);");
+      // The screen's drawing is handed it, and hands it to the frame.
+      expect(text, file).toMatch(/Drawn (?:(?!\/>)[^])*?arriving=\{arriving\} \/>/);
+      expect(text.match(/<SideFrame [^>]*?arriving=\{(?:props\.)?arriving\}/g), file).toHaveLength(1);
+    }
+    expect(readText("src/ui/side/DetailParts.tsx")).toContain("export function useArriving(now: () => number): boolean {\n  const came = useMemo(() => new Came(now), []);\n"
+      + "  useSettled(() => came.waitsFor());\n  return came.waitsFor() !== null;\n}");
     // A foot draws a control only where it is handed its press (John's rule, J123 and J141: what he cannot press is not drawn). Until the fleet lists the
     // detail it is handed none, and the line it is handed stands in their place, over the room kept for each: laid out, hidden from a reader and inert,
     // with no name a test or a reader could find it by, so that the listing's coming moves nothing. Until 2026-12-04 the two stood there disabled, and

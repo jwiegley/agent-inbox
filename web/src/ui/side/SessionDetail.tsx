@@ -47,7 +47,7 @@ import { signalOf } from "../cells";
 import { waitDrawn } from "../keys";
 import { Time } from "../look/Time";
 import { Markdown } from "../markdown/Markdown";
-import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
+import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useArriving, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
 import { OpenItems, useOpenItems } from "./OpenItems";
 import type { PanelHands } from "./OpenItems";
@@ -107,6 +107,8 @@ export interface SessionDetailDrawnProps {
   // The page's own origin, which no link of the last response may go to.
   origin: string;
   onBack: () => void;
+  // The detail has just come, and takes no press for its settle time (SideFrame's `arriving`).
+  arriving?: boolean;
   heading?: RefObject<HTMLHeadingElement>;
   pinned?: ComponentChildren;
   // The sheet that stands over the detail; nothing for none.
@@ -118,7 +120,7 @@ export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
   const { row, doing, response } = props;
   return (
     <SideFrame testid="session-detail" sessionId={props.id} positron={row !== null && row.positron} title={props.title} heading={props.heading} onBack={props.onBack}
-      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
+      arriving={props.arriving} pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
       {row !== null && <SessionHead row={row} timeZone={props.timeZone} />}
       <DetailLine line={props.line} testid="detail-line" />
       {doing !== null && (
@@ -204,9 +206,11 @@ export function SessionDetail(props: SessionDetailProps): VNode {
     send: open.sendSheet,
   });
 
+  // The detail has just come, perhaps under the pointer that opened it: it takes no press for its settle time.
+  const arriving = useArriving(now);
   return (
     <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} markdown={markdown} panels={open.shown} waits={open.waits} busy={open.busy}
       hands={open.hands} pane={pane} chat={chat} footLine={footLine(fleet, what)} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
-      sheet={open.sheet} />
+      sheet={open.sheet} arriving={arriving} />
   );
 }

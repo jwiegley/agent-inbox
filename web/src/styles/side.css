@@ -242,6 +242,20 @@
   grid-row: 1;
 }
 
+/* A side screen that has just come takes no press for its settle time
+   (DetailParts.tsx, `arriving`; core's Came): it may have come under the
+   pointer that opened it, and the second click of a double click is to meet
+   nothing of it, no Back, no link, no control. The pointer passes through
+   the screen's own three parts to the screen itself, which is ground that
+   waits and acts on nothing; what the frame pins there, the freshness line
+   and the foot band with the strip's Undo, takes a press as ever. Nothing
+   is drawn otherwise for it. */
+.side[data-waits="true"] > .bar,
+.side[data-waits="true"] > .side-scroll,
+.side[data-waits="true"] > .panel {
+  pointer-events: none;
+}
+
 .side > .freshness-room {
   grid-row: 2;
 }

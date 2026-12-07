@@ -276,6 +276,77 @@ test("theDetailThatAPressOnAWideRowBringsUnderThePointerWaitsItsSettleTime", asy
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });
 
+// A double click far along a wide row opens the session's detail and
+// nothing more (John's rule that nothing he did not aim at takes his press;
+// core's Came, DetailParts' `arriving`). At 1,728 wide the detail comes
+// where the pointer is, and its second click met whatever of the detail
+// stood there: a panel's link to its item, which opened the item. The
+// detail takes no press for its settle time now. The case opens the detail
+// of a session that asks once, to read where its links and controls stand;
+// steps back; scrolls the list until the row stands where the panel's link
+// will; and double-clicks the row at that point, and then four fifths along
+// the row. Each
+// time the detail stands, the page is on the Fleet, one step back leaves
+// the list alone, no item's screen, pane or chat is drawn, nothing was
+// written to any item, and the page says of the second press that it was
+// not taken.
+// On a device of the test's own, by the page's running clock.
+test("aDoubleClickFarAlongAWideRowOpensItsDetailAndNothingMore", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), DESKTOP_ONLY);
+  test.setTimeout(OWN_DEVICE_MS);
+  openForm(ASKS);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await page.setViewportSize({ width: 1728, height: 1000 });
+  await openFleet(page, HOLD_S);
+  const detail = page.getByTestId("session-detail"), notice = page.getByTestId("stream-line"), control = sessionRow(page, ASKS).getByTestId("row-open");
+  // The detail once, opened at the row's start: where each link and each control of it stands, the links first.
+  const id = await openSession(page, ASKS);
+  await expect(detail.getByTestId("detail-panel-open").first()).toBeVisible({ timeout: ACT_WAIT_MS });
+  const stand = await detail.evaluate((el) => [...el.querySelectorAll("a"), ...el.querySelectorAll("button")].map((one) => {
+    const box = one.getBoundingClientRect();
+    return { what: one.tagName + " " + (one.getAttribute("data-testid") ?? ""), x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  }));
+  // Back, and the rows' own wait let pass: the list has both columns, and the row is as wide as the list's measure.
+  const stepBack = async (): Promise<void> => {
+    await page.goBack();
+    await expect(detail).toHaveCount(0);
+    await expect(page.getByTestId("app")).toHaveAttribute("data-full", "list");
+    await expect(page.locator('[data-testid="row-open"][data-settling="true"]')).toHaveCount(0);
+    await expect(notice).toHaveText("", { timeout: NOTICE_GONE_MS + ACT_WAIT_MS });
+  };
+  await stepBack();
+  // The panel's link to its item, which waits for nothing of the detail's own clock: the list is scrolled until the row's middle stands at its height.
+  const link = stand.find((one) => one.what === "A detail-panel-open");
+  if (link === undefined) throw new Error("the detail drew no link to its item: " + JSON.stringify(stand));
+  await control.scrollIntoViewIfNeeded();
+  const before = await control.boundingBox();
+  if (before === null) throw new Error("the row's control is not drawn");
+  await page.getByTestId("list").locator("> .scroll").evaluate((scroller, by) => {
+    scroller.scrollTop += by;
+  }, before.y + before.height / 2 - link.y);
+  const row = await control.boundingBox();
+  if (row === null) throw new Error("the row's control is not drawn");
+  expect([link.x > row.x && link.x < row.x + row.width, link.y > row.y && link.y < row.y + row.height, await page.evaluate(({ x, y }) =>
+    document.elementFromPoint(x, y)?.closest('[data-testid="session-row"]')?.getAttribute("data-session") ?? null, link)],
+  "the point where the link will stand is on the wide row, of " + JSON.stringify([link, row])).toEqual([true, true, id]);
+  const points = [{ name: "where the panel's link comes to stand", x: link.x, y: link.y }, { name: "four fifths along the row", x: row.x + row.width * 0.8, y: row.y + row.height / 2 }];
+  for (const point of points) {
+    await page.mouse.dblclick(point.x, point.y);
+    await expect(detail, point.name).toHaveAttribute("data-session", id, { timeout: ACT_WAIT_MS });
+    // The second press met the detail inside its wait: it is told, and nothing came of it.
+    await expect(notice, point.name + ": the second press").toHaveText(NOT_TAKEN);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect([new URL(page.url()).pathname, await page.getByTestId("item").count(), await page.getByTestId("pane").count(), await page.getByTestId("chat").count()],
+      point.name + ": the path, and an item's screen, a pane and a chat").toEqual(["/fleet", 0, 0, 0]);
+    await expect(detail, point.name + ": the detail stands").toHaveAttribute("data-session", id);
+    expect(itemWrites(seen), point.name + ": the writes to items").toEqual([]);
+    // Its wait over, the detail takes a press as ever: the screen says no longer that its ground waits.
+    await expect(detail).not.toHaveAttribute("data-waits", "true");
+    // One step back leaves the Fleet's list alone: the double click wrote one entry of the history, the detail's, and no second.
+    await stepBack();
+  }
+});
+
 // The Fleet's rows wait their settle time once the list's pane has turned
 // between its two boxes (J117, J139; core's ListTurn): his own act brought
 // them to their places, and they take no press for 300 ms all the same. At

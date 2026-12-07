@@ -944,6 +944,13 @@ describe("base.css", () => {
     expect([decl(base, ".row-line", "-webkit-line-clamp"), decl(base, ".row-line", "font-size"), decl(base, "body", "line-height")]).toEqual(["2", "var(--fs-ui)", "var(--lh-ui)"]);
     expectDecls(side, ".side", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
       "grid-template-rows": "auto auto minmax(0, 1fr) auto auto" });
+    // A side screen that has just come takes no press for its settle time (DetailParts.tsx, `arriving`): the pointer passes through its own three
+    // parts, the bar, the scroller and the foot, to the screen, which is ground that waits. What the frame pins there, the freshness line's room,
+    // the part laid over the scroller and the foot band with the strip's Undo, is named by no such rule and takes a press as ever.
+    const coming = rules(side).filter((rule) => rule.selector.includes("data-waits"));
+    expect(coming.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      ['.side[data-waits="true"] > .bar', null, { "pointer-events": "none" }], ['.side[data-waits="true"] > .side-scroll', null, { "pointer-events": "none" }],
+      ['.side[data-waits="true"] > .panel', null, { "pointer-events": "none" }]]);
     for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".panel", "4"], [".foot-band", "5"]] as const)
       expectDecls(side, ".side > " + part, { "grid-row": row });
     // The scroller, the pane's wrap in its place, and what is laid over either share the one cell, each by its row and its column.

@@ -7033,23 +7033,42 @@ splitting the screen into two columns."
   notice away as it was said, so it is disabled, as every waiting
   control of the page is. *Not built:* the sort's heads and a host's
   stopped group, which change what the list shows and open nothing, wait
-  for nothing; and a detail's Back and a panel's link to its item, which go
-  to another screen and write nothing, can still be pressed at once
-  where the detail came under the pointer.
+  for nothing.
 - **A failed pairing's line** on Health and on Settings is the list's
   own part, as on every root, and the list is the head there: the line
   begins at the head's foot, over the top of the screen under it, across
   both columns, and the head, the screen and every control of it stand
   where they stood without it.
-- **A detail that comes under the pointer.** Pressed far along a wide
-  row, the Fleet's list goes back to its column and the session's detail
-  comes where the pointer is. Every control of a detail that starts a
-  write waits its settle time from the detail's first drawing (the
-  detail's one clock, `src/core/side/panels.ts`), its foot's Terminal
-  view and Chat with them (`DetailParts`), so a second press there
-  writes and opens nothing. The detail's own Back and a panel's link to
-  its item wait for nothing, as on a phone, where a detail has always
-  come under the finger: each goes to another screen and writes nothing.
+- **A detail that comes under the pointer takes no press** (John's rule
+  that nothing he did not aim at takes his press; the lead's word of
+  2026-12-06). Pressed far along a wide row, the Fleet's list goes back
+  to its column and the session's detail comes where the pointer is, so
+  the second click of a double click met whatever of the detail stood
+  there. Its controls that start a write waited already, from the
+  detail's first drawing (the detail's one clock,
+  `src/core/side/panels.ts`), its foot's Terminal view and Chat with
+  them, which refuse the second click of a double click besides
+  (`DetailPanels.mayOpen`). What did not wait was everything that only
+  goes somewhere: a panel's link to its item, which a double click on
+  the row opened (the browser run of 2026-12-06: the item's screen in
+  the detail's place), a link in the last response, and Back. So a side
+  screen that has just come, a session's detail, a steward's or a topic,
+  takes no press at all for the settle time, 300 ms from its making
+  (`Came` of `src/core/settle.ts`; `useArriving` and `SideFrame`'s
+  `arriving` in `src/ui/side/DetailParts.tsx`): the screen says that its
+  ground waits (`data-waits`), the sheet takes the pointer from its
+  three parts, the bar, the scroller and the foot (`side.css`), and a
+  press there is a press on that ground, of which the page says `Not
+  taken. Press again.` A navigating control so differs from a writing
+  one in this alone: it is not drawn waiting or disabled, since it is
+  the screen that waits, once, at its coming, and not the control at
+  each later change of the detail. A key acts as ever, and so does what
+  the frame pins in the screen, the freshness line and the foot band
+  with the strip's Undo. The wait is the settle time and no longer: a
+  double click slower than 300 ms is two presses. It holds in one column
+  too, where a detail has always come under the finger. *Not built:*
+  the pane's screen, which comes at a press on Terminal view or at `P`,
+  has no such wait.
 - **The row he opened stays in his sight.** Alone, the list ends over
   the foot band; beside a detail it runs to the window's foot. So a row
   that stood in the list's last 67 px beside its detail is under the
@@ -7073,7 +7092,10 @@ splitting the screen into two columns."
   and `theRowsWaitTheirSettleTimeFromTheDrawingInWhichTheListsPaneTurned`
   of `test/core/side/fleetScreen.test.ts`;
   `whileTheRowsWaitEachOpenControlButTheSelectedRowsTakesNoPressAndSaysSo`
-  of `test/ui/side.test.ts`;
+  of `test/ui/side.test.ts`; for the screen that has just come,
+  `aScreenThatHasJustComeWaitsTheSettleTimeFromItsMakingAndNoLonger` of
+  `test/core/settle.test.ts`, the frame's case of `test/ui/side.test.ts`
+  and the side sheet's of `test/policy/sheets.test.ts`;
   `onePaneOverBothColumnsStacksTheListAndTheDetailFrom700` of
   `test/policy/sheets.test.ts`, which holds every rule whole; and in a
   browser by `e2e/full-width.spec.ts`, in chromium-desktop,
@@ -7090,6 +7112,7 @@ splitting the screen into two columns."
 | `withTheNavigationHiddenTheOnePaneHasTheWholeWindow` | at 1,280 and 1,728 wide, the navigation hidden on each root in turn by the list's own control: the Inbox's two panes share the window; the Fleet's list and Read's, and Health's and Settings' head and detail, have it whole; the navigation is left shown |
 | `whatHeraSendsChangesNoPanesWidth` | at 1,728 wide: a session of the fixture fleet begins a turn with the Fleet's list alone, and with a detail open the fleet is put back; each time the row says so and every pane, the band and the navigation stand where they stood; Back, and the list stands alone as before |
 | `theDetailThatAPressOnAWideRowBringsUnderThePointerWaitsItsSettleTime` | at 1,728 wide, on a device and a clock of the test's own: the row of a session that asks is pressed four fifths along it; its detail comes under that point; each option of its open question is drawn waiting, and a press at each one's point and a second at the first's write nothing; once the settle time is let pass each takes a press |
+| `aDoubleClickFarAlongAWideRowOpensItsDetailAndNothingMore` | at 1,728 wide, on a device of the test's own, by the page's running clock: the detail of a session that asks is opened once to read where its panel's link stands; back, the list is scrolled until the row stands there, and the row is double-clicked at that point, and then four fifths along it; each time the detail stands, the page is on the Fleet, the second press reads `Not taken. Press again.`, no item's screen, pane or chat is drawn, nothing is written to any item, and one step back leaves the list alone. On the tree before, the first double click opened the item |
 | `theFleetsRowsWaitTheirSettleTimeOnceTheListsPaneHasTurned` | at 1,728 wide, on a device and a clock of the test's own: a row is opened, and every other row's control waits, disabled and marked, the opened row's not; a press on another row opens nothing and reads `Not taken. Press again.`; the settle time let pass, the same press opens that row, and no row waits after it; two steps back, the list alone again, its rows wait anew, and a press far along a row, where the detail stood, opens nothing and is told, then opens the row once the time is over |
 | `aFailedPairingsLineLiesOverTheTopOfHealthAndSettingsAndMovesNothing` | at 1,280 wide, a link that is no pairing link opened in the paired page: on Settings and on Health the line is the list's own part, begins at the head's foot across the detail, and the head, the detail, the band, the navigation and every control of the screen stand where they stood without it; it goes with the next load |
 | `aPhoneHasItsOnePaneAsBefore` | the phone projects: one pane of the window's width on every root and on a session's detail, and the root says nothing of a full pane |

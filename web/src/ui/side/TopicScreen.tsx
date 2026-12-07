@@ -25,7 +25,7 @@ import { stateFor } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
-import { DetailLine, DetailSection, SideFrame, useHeadingFocus, useSideKeys } from "./DetailParts";
+import { DetailLine, DetailSection, SideFrame, useArriving, useHeadingFocus, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
 import { flag } from "./SessionRow";
 
@@ -43,15 +43,17 @@ export interface TopicScreenDrawnProps {
   // Opens the detail of the steward `name`.
   onSteward: (name: string) => void;
   onBack: () => void;
+  // The screen has just come, and takes no press for its settle time (SideFrame's `arriving`).
+  arriving?: boolean;
   heading?: RefObject<HTMLHeadingElement>;
   pinned?: ComponentChildren;
 }
 
 // The screen as it stands, of what core gave: a function of its props, which calls no hook.
-export function TopicScreenDrawn({ channel, title, shown, line, onSteward, onBack, heading, pinned }: TopicScreenDrawnProps): VNode {
+export function TopicScreenDrawn({ channel, title, shown, line, onSteward, onBack, heading, pinned, arriving }: TopicScreenDrawnProps): VNode {
   const steward = shown === null ? null : shown.steward;
   return (
-    <SideFrame testid="topic-screen" topic={channel} title={title} heading={heading} onBack={onBack} pinned={pinned}>
+    <SideFrame testid="topic-screen" topic={channel} title={title} heading={heading} onBack={onBack} pinned={pinned} arriving={arriving}>
       <DetailLine line={line} testid="detail-line" />
       {shown !== null && (
         <>
@@ -108,8 +110,10 @@ export function TopicScreen(props: TopicScreenProps): VNode {
     shut: () => false,
   });
 
+  // The screen has just come, perhaps under the pointer that opened it: it takes no press for its settle time.
+  const arriving = useArriving(now);
   return (
     <TopicScreenDrawn channel={channel} title={detailHeading(what, null)} shown={shown} line={shownLine(fleet, what)}
-      onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })} onBack={props.onBack} heading={heading} pinned={props.pinned} />
+      onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })} onBack={props.onBack} heading={heading} pinned={props.pinned} arriving={arriving} />
   );
 }
