@@ -20,7 +20,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
-from agent_inbox.devfleet import codexfleet, fakeha, fakepush, fleet, review, wardenfleet
+from agent_inbox.devfleet import askfleet, codexfleet, fakeha, fakepush, fleet, review, wardenfleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
@@ -993,6 +993,39 @@ def dev_fleet_goal_draft(args: argparse.Namespace, cfg: Config) -> int:
             return 0
         fleet.goal_draft(cfg, mode="tweak" if args.tweak else "sisyphus" if args.sisyphus else None)
         print(f"{fleet.GOAL_DRAFT.title}: a goal draft waits for confirmation")
+        return 0
+    return _dev_fleet(act)
+
+
+@command("dev-fleet pi-ask", "open a question in dev-ask's, a fixture Pi session stopped inside ask_user: with no "
+                          "options, in Pi's own input form, which only his own words answer; with --options in "
+                          "pi-ask-user's box, at its list, or with --editor or --words at its editor of a typed "
+                          "answer; or with --end take the session away",
+         (("--options",), {"action": "store_true", "help": "a question with three options, in pi-ask-user's box"}),
+         (("--editor",), {"action": "store_true",
+                          "help": "with --options: the box at its typed answer's editor, empty"}),
+         (("--words",), {"action": "store_true", "help": "with --options: the box at that editor, with words in it"}),
+         (("--end",), {"action": "store_true", "help": "take dev-ask away whole: its pane, its row and its record"}))
+def dev_fleet_pi_ask(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh question on the fixture fleet's question session, dev-ask (`devfleet.askfleet.ask`; C8.19,
+    C8.15): with no options, in Pi's own input form; with `--options`, in pi-ask-user's box at its list, and
+    with `--editor` or `--words` beside it at its editor of a typed answer, empty or holding words; the session
+    is started where the fleet has none. Print `dev-ask: a question waits` and return 0. With `--end`, take the
+    session away (`devfleet.askfleet.end`), print `dev-ask: ended` and return 0. `--end` with another flag,
+    `--editor` with `--words`, and either with no `--options`, are refused, `dev-fleet pi-ask takes --end alone,
+    and --editor or --words with --options`, before anything is written; that and every refusal of the fleet's is
+    said on stderr with a return of 1."""
+    def act() -> int:
+        at_editor = args.editor or args.words
+        if (args.end and (args.options or at_editor)) or (args.editor and args.words) \
+                or (at_editor and not args.options):
+            raise fleet.FleetError("dev-fleet pi-ask takes --end alone, and --editor or --words with --options")
+        if args.end:
+            askfleet.end(cfg)
+            print(f"{askfleet.ASK.title}: ended")
+            return 0
+        askfleet.ask(cfg, options=args.options, stands="words" if args.words else "editor" if args.editor else "list")
+        print(f"{askfleet.ASK.title}: a question waits")
         return 0
     return _dev_fleet(act)
 
