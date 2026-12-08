@@ -69,7 +69,7 @@ from agent_inbox.executors import claudebox, native, pibox
 from agent_inbox.executors.native import (_GONE, _MISMATCH, _NOT_SENT, _UNCERTAIN, LOOKS_MOST, Terminal, _Stop,
                                           box_on, read_now)
 from agent_inbox.executors.pibox import line_shows
-from agent_inbox.executors.pibox import OPENING_MOST, squeezed
+from agent_inbox.executors.pibox import squeezed
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import Session
@@ -134,9 +134,7 @@ def _claude_said(lines: list, asked: claudenative.Asked, text: str) -> bool | No
 def _pi_editor(screen: list[str] | None, asked: pinative.Asked) -> str | None:
     """The words that the editor of a typed answer shows, squeezed, where `screen` shows this question's editor;
     None where it shows none."""
-    editor, _ = box_on(screen, pibox.read_editor)
-    opening = squeezed(asked.question or "")[:OPENING_MOST]
-    return editor.text if editor is not None and opening and editor.prompt.startswith(opening) else None
+    return native.pi_editor(screen, asked)
 
 
 async def _pi_reach(ctx: Context, session: Session, destination: str | None, terminal: Terminal,

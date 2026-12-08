@@ -556,7 +556,7 @@ def test_an_option_tapped_while_the_editor_stands_open_gets_no_key(tmp_path):
     pane.editing = True
     assert answer(ctx, get_item(ctx.db, PI_ID), "2")[0] == 202
     assert pane.keys == []
-    not_sent(ctx, "no_box")
+    not_sent(ctx, "at_editor")                                       # no list stands there to choose from (CC-168)
 
 
 def test_a_pi_result_that_is_not_the_text_alone_is_uncertain(tmp_path):

@@ -159,6 +159,12 @@ SEVERAL_QUESTIONS = "Several questions: answer at the terminal"
 SEVERAL_CHOICES = "Several choices: answer at the terminal"
 TYPED_ANSWER = "A typed answer: answer at the terminal"
 NO_TERMINAL = "The session's terminal cannot be reached"
+# C8.15, C8.19 (CC-168): the reason of each option of a Pi question whose box the reader saw at its editor of a
+# typed answer, where no list stands to choose from: while the editor is empty, his own words still answer it,
+# by the item's Reply; once it holds words nothing of the inbox's is typed there, and the Reply says the same.
+# Neither is the item's `marks.needs_pane`: the question stays a row.
+EDITOR_OPEN = "The box is at its typed answer: reply in words"
+EDITOR_HOLDS = "Something is typed in the question's box: answer at the terminal"
 # C8.15, C8.16, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type
 # into a Pi session's box or a Claude session's dialog, by what stopped it (`executors.native`): each says that
 # nothing was sent, and why. The lines of an arrow are a Claude session's alone, whose dialog takes no digit.
@@ -187,6 +193,9 @@ NATIVE_NOT_SENT = {
     # in the box; and pi-ask-user's editor did not open on Enter at the typed answer's row
     "text_left": "Not sent: text may stand in the question's box at the terminal",
     "no_editor": "Not sent: the box did not open its editor for a typed answer",
+    # an option's tap that found the box of its question at its editor of a typed answer, empty: no list is on the
+    # screen to choose from, and Escape, which would bring it back, is never sent (CC-168)
+    "at_editor": "Not sent: the box is at its typed answer; reply in words",
     # an answer that is a message into the session's chat, a call that pi-warden held (`executors.wardensteer`):
     # the direct route's own refusals before it types (C8.6)
     "working": "Not sent: the session is working",
@@ -313,7 +322,7 @@ NOT_DELIVERED_PLAIN = "nothing was sent"
 # C8.21: the causes that no waiting mends, or under which nothing is typed again unseen: the answer is not tried
 # again, and its notice is raised at once.
 NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch", "copy_lacks_r1",
-                                 "always_allow", "no_text_path"})
+                                 "always_allow", "no_text_path", "at_editor"})
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
 # item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
 # none to show.

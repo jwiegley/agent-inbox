@@ -10,7 +10,11 @@ pi-ask-user's extension are found (AGENT_INBOX_ASK_LIVE_EXT names the extension'
 
 A second case is CC-167's, on the same real Pi: a question with options whose box stands at its editor of a typed
 answer, so that an option's tap is not delivered; the tries, driven to their end by the test's clock; and the
-question, which comes back while the record holds the call pending and not once it has a result."""
+question, which comes back while the record holds the call pending and not once it has a result.
+
+A third is CC-168's: the same box at its editor, which the reader's own look finds, so that the item says of its
+options that none can be chosen there, keeps its Reply while the editor is empty, and offers nothing once the
+editor holds words."""
 import glob
 import json
 import os
@@ -26,6 +30,7 @@ from agent_inbox.executors import pibox
 from agent_inbox.redelivery import Redelivery, read_waits
 from agent_inbox.readers.run import run_text
 from agent_inbox.store import get_item, open_items
+from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 from tests.helpers import run
 from tests.test_goal_dialogs_live import Pane
 from tests.test_goal_live import NAME, Gateway
@@ -294,3 +299,80 @@ def test_a_real_question_whose_answer_was_not_delivered_comes_back_while_its_cal
         out = os.environ.get("AGENT_INBOX_ASK_LIVE_OUT")
         if out:
             Path(out + ".back").write_text(json.dumps(told, indent=1) + "\n")
+
+
+def test_the_readers_look_finds_the_real_box_at_its_editor_and_the_item_says_so(tmp_path):
+    found = parts()
+    tmux_dir = tempfile.mkdtemp(prefix="aga-")
+    pane = Pane(tmp_path / "pi", tmux_dir, found)
+    told = []
+
+    def hand(*keys):
+        for key in keys:
+            pane.tmux("send-keys", "-t", f"={NAME}:", key)
+            time.sleep(0.6)
+
+    def shown(item_id):
+        """One round of the reader and one tick: what the item offers, and what the reader's look cost."""
+        del gateway.seen[:]
+        gateway.who, gateway.began = "reader", time.monotonic()
+        run(ctx.pinative.refresh_local())
+        run(ctx.engine.tick())
+        item = get_item(ctx.db, item_id)
+        return ([one["disabled_reason"] for one in item["options"]], item["escapes"]["reply"]["enabled"],
+                item["escapes"]["reply"]["reason"], item["marks"]["needs_pane"], item["stream"] is not None,
+                [step["does"] for step in gateway.seen])
+
+    try:
+        gateway = Typist(tmp_path / "gateway", pane, tmux_dir)
+        ctx = gateway.ctx
+        pane.arm(("ask_user", STORE), ("ask_user", STORE))
+        pane.say("Ask me the scripted questions.")
+        first = gateway.item()
+        assert shown(first["id"]) == ([None] * 3, True, None, None, True, ["look"])   # the list: one look, no key
+
+        hand("1", "Up", "Enter")                                     # the test's own hand: the editor, empty
+        pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
+        assert shown(first["id"]) == ([EDITOR_OPEN] * 3, True, None, None, True, ["look"])
+        ctx.clock.t += 120
+        status, body = answer(ctx, get_item(ctx.db, first["id"]), "2", again=False)
+        assert status == 422 and did(gateway.seen) == []              # a tap is refused at the call: no hold, no key
+        told.append({"run": "the editor open and empty", "options": "all disabled, editor_open", "reply": "enabled",
+                     "tap": [status, body["error"]["code"]], "looks a round": 1, "keys": 0})
+
+        pane.tmux("send-keys", "-t", f"={NAME}:", "-l", "left here")  # and with words in it
+        pane.wait(lambda: pibox.read_editor(pane.screen()).text == "lefthere", "the hand's words in the editor")
+        assert shown(first["id"]) == ([EDITOR_HOLDS] * 3, False, EDITOR_HOLDS, None, True, ["look"])
+        ctx.clock.t += 120
+        status, body = reply(ctx, SHORT, first["id"])
+        assert status == 422 and did(gateway.seen) == []
+        told.append({"run": "the editor holding words", "options": "all disabled, editor_holds",
+                     "reply": "disabled, editor_holds", "reply call": [status, body["error"]["code"]], "keys": 0})
+
+        pane.tmux("send-keys", "-t", f"={NAME}:", *["BSpace"] * len("left here"))
+        pane.wait(lambda: pibox.read_editor(pane.screen()).text == "", "the editor empty again")
+        assert shown(first["id"])[:2] == ([EDITOR_OPEN] * 3, True)
+        steps = gateway.reply(get_item(ctx.db, first["id"]), SHORT)   # his words, into the editor as it stands
+        assert did(steps) == [SHORT, ("Enter", 1)] and receipt(ctx)["state"] == "recorded"
+        assert pane.results("ask_user") == [f"User answered: {SHORT}"]
+        told.append({"run": "a Reply into the open, empty editor", "keys": [len(SHORT), "Enter"],
+                     "receipt": receipt(ctx)["state"]})
+
+        second = gateway.item((first["id"],))                        # the same question again: at its list
+        hand("1", "Up", "Enter")
+        pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
+        assert shown(second["id"])[0] == [EDITOR_OPEN] * 3
+        hand("Escape")                                               # back to the list, by the hand
+        pane.wait(lambda: pibox.read_box(pane.screen()) is not None, "the list of options again")
+        assert shown(second["id"])[:2] == ([None] * 3, True)
+        steps = gateway.tap(get_item(ctx.db, second["id"]), "3")
+        assert did(steps)[-1] == ("Enter", 1) and receipt(ctx)["state"] == "recorded"
+        told.append({"run": "the list again after Escape at the terminal", "options": "enabled",
+                     "tap": receipt(ctx)["state"]})
+    finally:
+        subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},
+                       capture_output=True)
+        shutil.rmtree(tmux_dir, ignore_errors=True)
+        out = os.environ.get("AGENT_INBOX_ASK_LIVE_OUT")
+        if out:
+            Path(out + ".editor").write_text(json.dumps(told, indent=1) + "\n")
