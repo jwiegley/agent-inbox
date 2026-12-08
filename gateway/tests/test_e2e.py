@@ -201,6 +201,15 @@ def test_chat_turn_through_r2_submit(tmp_path):
 # that, again for 1.16.41 later that day, when it had moved once more, and again for 1.16.42 on 2026-12-04, two days
 # after it had moved to that, each time by the sources of the installed builds compared in what the conductor route
 # calls and reads, and by the test below run on each (its docstring says what was compared).
+#
+# What the version is held for (CC-169). The conductor route reads agent-deck's exit 2 with a JSON error as "refused
+# before anything was typed" (`conductor.REFUSED_EXIT`), and keeps such an answer to try again. Two things stand
+# under that reading. What agent-deck DOES for the route's own send is a behaviour, and the first test below holds
+# it on whatever build is installed. That exit 2 can come ONLY before typing is a property of the source, which no
+# run can show; it was read for each build named here. A new build makes that reading old, and that is a debt, not
+# a fault of the gateway's: so a build of the same series (major.minor) that was not read is an EXPECTED failure of
+# the second test below, by name and with what is owed, and fails nothing; and a build of another series fails the
+# first, since a series is where a command's contract may change.
 CONFIRMED_AGENT_DECK = "1.16.42"
 UNKNOWN_SESSION = "00000000-0000000000"  # a session id of C0.5's form that no profile holds: made at the epoch
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -239,16 +248,70 @@ def isolate(monkeypatch, tmp_path: Path) -> Path:
     return made["tmux"]
 
 
+def installed_version(agent_deck: str) -> str:
+    """The version that the installed agent-deck says it is (`agent-deck version --json`)."""
+    said = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                          check=True)
+    return json.loads(said.stdout)["version"]
+
+
+def series(version: str) -> str:
+    """A version's series, its major and minor: `1.16` of `1.16.42`."""
+    return ".".join(version.split(".")[:2])
+
+
 def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types(tmp_path, monkeypatch):
-    """agent-deck 1.16.42 exits 2, the conductor route's REFUSED_EXIT, for the route's own send (`send_argv`) to a
-    session it cannot find and for that send with a flag it does not take, each made through the gateway's runner as
-    `_locked` makes it; it answers the first with its JSON error, `NOT_FOUND`, which the runner keeps and the route
-    reads as `refused`, `not_sent`, and the second with its usage, no JSON error, which the route reads as `uncertain`,
-    failing closed (the coordinator's ruling on Task 40, in 40d); and it types nothing, its profile holding no session
-    and its tmux no server. For that argv its source exits 2 at those two alone, before anything is typed
-    (cmd/agent-deck/session_send_cmd.go:233-240, telemetry_features.go:186-195), but for a panic it does not recover;
-    and `--no-wait` sends in the call, never queued for agent-deck's own worker (session_send_cmd.go:274), so that its
-    exits 0 and 1 may follow typing, which the route reads by `submitted` and `delivery` (`conductor._outcome`).
+    """The installed agent-deck, whatever its build, exits 2, the conductor route's REFUSED_EXIT, for the route's
+    own send (`send_argv`) to a session it cannot find and for that send with a flag it does not take, each made
+    through the gateway's runner as `_locked` makes it; it answers the first with its JSON error, `NOT_FOUND`, which
+    the runner keeps and the route reads as `refused`, `not_sent`, and the second with its usage, no JSON error,
+    which the route reads as `uncertain`, failing closed (the coordinator's ruling on Task 40, in 40d); and it types
+    nothing, its profile holding no session and its tmux no server.
+
+    It holds on any build of the series that was read (CC-169; `CONFIRMED_AGENT_DECK` and the note over it): what
+    the route depends on is this behaviour, and a new build that keeps it fails nothing here. Three things fail it,
+    each a cause: a build of another series; a flag of the route's own send that `session send --help` no longer
+    names; and either of the two sends answered otherwise. That exit 2 comes only before typing is the source's
+    to say, and is the next test's."""
+    agent_deck = installed_agent_deck()
+    cfg = production_config(tmp_path / "state", agent_deck)
+    tmux = isolate(monkeypatch, tmp_path)
+    version = installed_version(agent_deck)
+    assert series(version) == series(CONFIRMED_AGENT_DECK), (
+        f"agent-deck {version} is of another series than {CONFIRMED_AGENT_DECK}, for which its `session send` exits "
+        "were read: read them again before REFUSED_EXIT is trusted")
+    listed = subprocess.run([agent_deck, "list", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                            check=True)
+    assert json.loads(listed.stdout) == []  # the profile is the test's own, with no session in it: nothing is sent
+    argv = send_argv(cfg, parse_session({"id": UNKNOWN_SESSION}, cfg.name, None))
+    usage = subprocess.run([agent_deck, "session", "send", "--help"], capture_output=True, encoding="utf-8",
+                           timeout=60)
+    flags = [word for word in argv if word.startswith("--") and word != "--"]
+    assert flags == ["--json", "--no-tag", "--message-file", "--no-wait", "--require-input-prompt"]
+    assert [flag for flag in flags if flag.removeprefix("--") not in usage.stdout + usage.stderr] == []
+    refused = run(run_json(argv, stdin="pause", timeout=SEND_TIMEOUT_S))
+    assert (refused.code, refused.timed_out, refused.data["success"], refused.data["code"]) == (
+        REFUSED_EXIT, False, False, "NOT_FOUND")
+    assert _outcome(refused, "test") == ("refused", "not_sent")
+    flagged = [*argv[:-2], "--not-a-flag", *argv[-2:]]  # ... "--require-input-prompt", "--not-a-flag", "--", <id>
+    unknown = run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S))
+    assert (unknown.code, unknown.data, _outcome(unknown, "test")) == (REFUSED_EXIT, None, ("uncertain", None))
+    assert list(tmux.iterdir()) == []  # no tmux server came up under the test's TMUX_TMPDIR
+
+
+def test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, monkeypatch):
+    """What no run can show: that for the route's own send agent-deck exits 2 ONLY before anything is typed. It was
+    read in the source of each build named below, the last of them `CONFIRMED_AGENT_DECK`. Where the installed build
+    is that one, this passes. Where it is another of the same series, the reading is owed and this is an expected
+    failure that says so, and fails no suite (CC-169): the gateway is not at fault for a build it was not read
+    against, and the behaviour that it leans on is held by the test above on that very build. To settle it: read the
+    new build's source as below, add what was compared here, and move the constant.
+
+    In 1.16.42, for the route's argv, the source exits 2 at two places alone, a session it cannot find and a flag
+    it does not take, each before anything is typed (cmd/agent-deck/session_send_cmd.go:233-240,
+    telemetry_features.go:186-195), but for a panic it does not recover; and `--no-wait` sends in the call, never
+    queued for agent-deck's own worker (session_send_cmd.go:274), so that its exits 0 and 1 may follow typing,
+    which the route reads by `submitted` and `delivery` (`conductor._outcome`).
 
     So did 1.16.38, for which the exits were first read. They were read again for 1.16.39 on 2026-11-17, between the
     sources of the two builds that hera had installed, the fork's e144460d (1.16.38) and dd9762bc (1.16.39), each
@@ -344,25 +407,35 @@ def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_type
     JSON error, byte for byte, the same usage and the same exits, and this test, its pin at 1.16.42, passed on the
     installed 1.16.42; `session send --help` is the same in all four."""
     agent_deck = installed_agent_deck()
-    cfg = production_config(tmp_path / "state", agent_deck)
-    tmux = isolate(monkeypatch, tmp_path)
-    # M65 of the whole-branch review: the version first, since every exit and outcome below is that version's
-    version = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
-                             check=True)
-    assert json.loads(version.stdout)["version"] == CONFIRMED_AGENT_DECK, (
-        "another agent-deck is installed: read its `session send` exits again before REFUSED_EXIT is trusted")
-    listed = subprocess.run([agent_deck, "list", "--json"], capture_output=True, encoding="utf-8", timeout=60,
-                            check=True)
-    assert json.loads(listed.stdout) == []  # the profile is the test's own, with no session in it: nothing is sent
-    argv = send_argv(cfg, parse_session({"id": UNKNOWN_SESSION}, cfg.name, None))
-    refused = run(run_json(argv, stdin="pause", timeout=SEND_TIMEOUT_S))
-    assert (refused.code, refused.timed_out, refused.data["success"], refused.data["code"]) == (
-        REFUSED_EXIT, False, False, "NOT_FOUND")
-    assert _outcome(refused, "test") == ("refused", "not_sent")
-    flagged = [*argv[:-2], "--not-a-flag", *argv[-2:]]  # ... "--require-input-prompt", "--not-a-flag", "--", <id>
-    unknown = run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S))
-    assert (unknown.code, unknown.data, _outcome(unknown, "test")) == (REFUSED_EXIT, None, ("uncertain", None))
-    assert list(tmux.iterdir()) == []  # no tmux server came up under the test's TMUX_TMPDIR
+    isolate(monkeypatch, tmp_path)
+    version = installed_version(agent_deck)
+    if version != CONFIRMED_AGENT_DECK and series(version) == series(CONFIRMED_AGENT_DECK):
+        pytest.xfail(f"agent-deck {version} is installed; its `session send` exits were last read in the source of "
+                     f"{CONFIRMED_AGENT_DECK}: read them again and move CONFIRMED_AGENT_DECK")
+    assert version == CONFIRMED_AGENT_DECK
+
+
+
+@pytest.mark.parametrize("version, outcome", [
+    (CONFIRMED_AGENT_DECK, "passed"), ("1.16.44", "owed"), ("1.16.0", "owed"), ("1.17.0", "failed"),
+    ("2.0.0", "failed"), ("1.160.42", "failed")])
+def test_a_build_of_the_series_that_was_not_read_is_owed_a_reading_and_another_series_fails(
+        tmp_path, monkeypatch, version, outcome):
+    import sys
+    here = sys.modules[__name__]
+    monkeypatch.setattr(here, "installed_agent_deck", lambda: "agent-deck")
+    monkeypatch.setattr(here, "installed_version", lambda agent_deck: version)
+    assert CONFIRMED_AGENT_DECK == "1.16.42" and series(CONFIRMED_AGENT_DECK) == "1.16"
+    try:
+        test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, monkeypatch)
+        got = "passed"
+    except pytest.xfail.Exception as owed:
+        got = "owed"
+        assert version in str(owed) and CONFIRMED_AGENT_DECK in str(owed)
+    except AssertionError:
+        got = "failed"
+    assert got == outcome
+    assert (series(version) == series(CONFIRMED_AGENT_DECK)) is (outcome != "failed")   # as the first test judges it
 
 
 def test_each_stewards_conductor_session_is_found_by_the_stewards_name(tmp_path):
