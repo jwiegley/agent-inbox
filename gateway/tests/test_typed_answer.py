@@ -320,6 +320,8 @@ def test_text_that_the_row_does_not_show_as_typed_is_erased_and_never_entered(tm
     assert state(ctx) == kept_as(receipt(ctx), "draft_mismatch") == ("undelivered", None, "not_delivered")
     assert receipt(ctx)["text"] == "Not delivered: the typed text did not match; nothing was entered"
     assert MISMATCH == "Not sent: the typed text did not match; nothing entered"
+    from tests.test_redelivery import NOTICE_AFTER_S, turn       # no tick of the engine's brought it back (CC-167)
+    assert turn(ctx, NOTICE_AFTER_S) == []
     [notice] = [one for one in open_items(ctx.db) if one["id"].startswith("pipe:not-delivered:")]
     assert notice["ask"].startswith("Your answer (text) to ") and notice["notice_action"] == "undelivered"
     assert [(one["status"], one.get("typed"), one.get("erased")) for one in records(ctx)] == [

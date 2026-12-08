@@ -1,0 +1,235 @@
+"""A session's own question whose answer was not delivered comes back while its record still holds the call
+pending (the contracts' C8.21 as CC-167 amends it; John's J189): the question open again in its run, with the line
+of the answer that was not delivered; never for a call that has a result; and no notice shown only to be taken
+away. The sessions are scripted ones, a Claude session's dialog (`tests.test_claude_answer`) and a Pi session's
+input form (`tests.test_typed_ask`); the tries are driven by the test's clock."""
+import dataclasses
+import json
+
+import pytest
+
+from agent_inbox import redelivery
+from agent_inbox.readers import claudenative
+from agent_inbox.readers.pinative import judge, unknown
+from agent_inbox.redelivery import DELAYS_S, NOTICE_AFTER_S, WINDOW_S, read_waits
+from agent_inbox.store import get_item, open_items
+from tests import test_typed_ask as form
+from tests.helpers import CTX_NOW, run
+from tests.test_claude_answer import ID, made, state
+from tests.test_claudenative import SID, lines
+from tests.test_native_answer import answer, receipt
+from tests.test_pinative import lines as pi_lines
+from tests.test_redelivery import SCROLLED, act, audit, notices, turn, wait
+from tests.test_typed_answer import reply
+
+LINE = f"Not delivered: {SCROLLED}"
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    from agent_inbox.executors import native
+    monkeypatch.setattr(native, "SETTLE_S", 0)
+    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+
+
+def read(ctx, pane, *, proves=True):
+    """The reader's reading of the session as its transcript now stands, or one that proves nothing; and a tick."""
+    reading = claudenative.judge(lines(*pane.entries), whole=True) if proves else unknown("unread")
+    ctx.pinative.now = {SID: (reading, CTX_NOW)}
+    run(ctx.engine.tick())
+
+
+def ended(tmp_path, monkeypatch, *, read_before=True):
+    """A question whose answer's tries ended at once, the pane scrolled: `(ctx, pane)`. With `read_before` false
+    the reader holds no reading of the session when they end."""
+    monkeypatch.setattr(redelivery, "NOT_DELIVERED_FINAL", frozenset({"scrolled"}))
+    ctx, pane, item = made(tmp_path)
+    pane.mode = "1"
+    if not read_before:
+        ctx.pinative.now = {}
+    answer(ctx, item, "2")
+    monkeypatch.setattr(redelivery, "NOT_DELIVERED_FINAL", frozenset())
+    assert state(ctx) == ("undelivered", None, "not_delivered")
+    return ctx, pane
+
+
+def test_a_question_whose_answer_was_not_delivered_comes_back_while_its_record_holds_the_call(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    assert notices(ctx) == [] and wait(ctx)["notice"] is None        # its notice waits for the question itself
+    read(ctx, pane)
+    assert state(ctx) == ("open", "blocking", None)
+    item = get_item(ctx.db, ID)
+    assert item["answer"]["choice"] == "2" and item["answer"]["hold_id"] is None
+    assert item["answer"]["receipt"] == receipt(ctx) == {**receipt(ctx), "state": "undelivered", "code": "scrolled",
+                                                         "text": LINE}
+    assert [(one["key"], one["enabled"]) for one in item["options"]] == [("1", True), ("2", True), ("3", True)]
+    assert item["escapes"]["reply"]["enabled"] is True               # its own escapes, as its call shapes them
+    assert wait(ctx) is None and notices(ctx) == []
+    assert [(one["target"], one["reason"], one["answer_id"]) for one in audit(ctx, "answer-returned")] == [
+        (ID, "scrolled", ctx.answer_id)]
+    assert turn(ctx, NOTICE_AFTER_S + 3600) == [] and notices(ctx) == [] and state(ctx)[0] == "open"
+    read(ctx, pane)                                                  # and it stays, a tick after
+    assert state(ctx) == ("open", "blocking", None) and len(audit(ctx, "answer-returned")) == 1
+
+
+def test_it_is_answered_again_as_any_question_and_the_new_answers_line_takes_the_old_ones_place(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    read(ctx, pane)
+    pane.mode = "0"
+    status, _ = answer(ctx, get_item(ctx.db, ID), "3", again=False)
+    assert status == 202 and pane.keys == ["Down", "Down", "Enter"]
+    assert state(ctx)[0] == "answered" and receipt(ctx)["state"] == "recorded"
+
+
+def test_it_comes_back_after_the_ten_minutes_of_tries_and_not_while_they_last(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    pane.mode = "1"
+    answer(ctx, item, "2")
+    read(ctx, pane)
+    assert state(ctx) == ("delivering", None, None)                  # his answer is on its way: not to be given again
+    while state(ctx)[0] == "delivering":
+        read(ctx, pane)
+        assert state(ctx)[0] == "delivering"
+        turn(ctx, wait(ctx)["next_at"] - ctx.clock.now())
+    assert state(ctx) == ("undelivered", None, "not_delivered") and notices(ctx) == []
+    assert ctx.clock.now() - CTX_NOW > WINDOW_S - 60 and pane.keys == []
+    read(ctx, pane)
+    assert state(ctx) == ("open", "blocking", None) and get_item(ctx.db, ID)["answer"]["receipt"]["text"] == LINE
+    assert wait(ctx) is None and notices(ctx) == []
+
+
+def test_it_does_not_come_back_for_a_call_that_has_a_result(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    pane.mode = "0"
+    pane.choose(1)                                                   # answered at the terminal meanwhile
+    read(ctx, pane)
+    assert state(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
+    assert audit(ctx, "answer-returned") == []
+    assert turn(ctx, NOTICE_AFTER_S) == [] and wait(ctx) is None and notices(ctx) == []
+    read(ctx, pane)
+    assert state(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
+
+
+def test_a_reading_that_proves_nothing_brings_nothing_back(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    read(ctx, pane, proves=False)
+    assert state(ctx) == ("undelivered", None, "not_delivered") and audit(ctx, "answer-returned") == []
+    ctx.pinative.now = {}
+    run(ctx.engine.tick())
+    assert state(ctx) == ("undelivered", None, "not_delivered")
+
+
+def test_a_question_that_does_not_come_back_has_its_notice_after_a_quarter_of_a_minute(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    assert wait(ctx)["notice_at"] == ctx.clock.now() + NOTICE_AFTER_S == ctx.clock.now() + 15
+    assert turn(ctx, NOTICE_AFTER_S - 1) == [] and notices(ctx) == []
+    assert turn(ctx, 1) == []
+    [notice] = notices(ctx)
+    assert notice["ask"] == f"Your answer 2 to claude-work was not delivered: {SCROLLED}"
+    assert (notice["notice_action"], notice["about"]) == ("undelivered", {"item_id": ID, "key": "2"})
+    assert wait(ctx)["notice"] == notice["id"] and wait(ctx)["notice_at"] is None
+    assert turn(ctx, 3600) == [] and len(notices(ctx)) == 1          # once
+
+
+def test_where_the_reader_holds_no_pending_reading_the_notice_is_raised_at_once_as_it_was(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch, read_before=False)
+    [notice] = notices(ctx)
+    assert wait(ctx)["notice"] == notice["id"] and wait(ctx).get("notice_at") is None
+
+
+@pytest.mark.parametrize("marked_read", [False, True])
+def test_a_question_that_comes_back_under_its_notice_takes_the_notice_away(tmp_path, monkeypatch, marked_read):
+    ctx, pane = ended(tmp_path, monkeypatch, read_before=False)      # as one that a gateway before this left so
+    [notice] = notices(ctx)
+    if marked_read:
+        from agent_inbox.lifecycle import mark_read
+        from agent_inbox.store import put_item
+        out, _ = mark_read(notice, ctx.clock.now(), ctx.cfg.tz, noise=False)
+        put_item(ctx.db, out, ctx.clock.now(), ctx.tag_key)
+    read(ctx, pane)
+    assert state(ctx) == ("open", "blocking", None) and wait(ctx) is None and notices(ctx) == []
+    assert get_item(ctx.db, notice["id"])["state"] == ("marked_read" if marked_read else "cleared")
+    assert act(ctx, notice["id"], "redeliver")[1]["error"]["code"] == "item_changed"
+    assert state(ctx) == ("open", "blocking", None)
+
+
+def test_the_notices_own_acts_still_work_while_it_stands(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch, read_before=False)
+    [notice] = notices(ctx)
+    assert act(ctx, notice["id"], "reanswer") == (200, {"item_id": ID, "state": "open"})
+    read(ctx, pane)
+    assert state(ctx) == ("open", "blocking", None) and audit(ctx, "answer-returned") == []
+
+
+def test_it_comes_back_with_the_escapes_that_its_call_shapes_now_and_not_those_it_was_kept_with(tmp_path, monkeypatch):
+    from agent_inbox.store import put_item
+    ctx, pane = ended(tmp_path, monkeypatch)
+    kept = get_item(ctx.db, ID)
+    off = {"enabled": False, "via": None, "reason": "A typed answer: answer at the terminal"}
+    put_item(ctx.db, {**kept, "escapes": {**kept["escapes"], "reply": off}}, ctx.clock.now(), ctx.tag_key)
+    read(ctx, pane)
+    assert state(ctx) == ("open", "blocking", None) and get_item(ctx.db, ID)["escapes"]["reply"]["enabled"] is True
+
+
+def test_the_notice_waits_only_for_a_sessions_own_call_that_the_reader_reads_pending(tmp_path):
+    from agent_inbox.readers.pinative import NONE
+    ctx, pane, item = made(tmp_path)
+    asked = redelivery.still_asked
+    assert asked(ctx, item) is True
+    reading = ctx.pinative.now[SID][0]
+    elsewhere = dataclasses.replace(reading, asked=dataclasses.replace(reading.asked, call_id="toolu_other"))
+    unsure = dataclasses.replace(reading, state="unknown", cause="screen-unfit")  # the call named, nothing proved
+    for now in ({SID: (elsewhere, CTX_NOW)}, {SID: (NONE, CTX_NOW)}, {SID: (unknown("unread"), CTX_NOW)}, {},
+                {SID: (unsure, CTX_NOW)}):
+        ctx.pinative.now = now
+        assert asked(ctx, item) is False, now
+    ctx.pinative.now = {SID: (reading, CTX_NOW)}
+    assert asked(ctx, {**item, "id": "qna:" + item["id"][5:]}) is False          # a router card is no call's own item
+    assert asked(ctx, {**item, "native": {**item["native"], "tool_use_id": None}}) is False
+    assert asked(ctx, {**item, "asker": {**item["asker"], "session_id": None}}) is False
+    ctx.pinative.readings = lambda: 1 / 0                            # a reader that fails says nothing
+    assert asked(ctx, item) is False
+    ctx.pinative = None
+    assert asked(ctx, item) is False
+
+
+def test_the_late_notice_is_raised_once_whoever_asks_for_it(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    turn(ctx, NOTICE_AFTER_S)
+    [notice] = notices(ctx)
+    redelivery._notice_late(ctx, ID, get_item(ctx.db, ID), ctx.clock.now())
+    assert [one["id"] for one in notices(ctx)] == [notice["id"]] and wait(ctx)["notice"] == notice["id"]
+    redelivery._notice_late(ctx, "page:none", get_item(ctx.db, ID), ctx.clock.now())
+    assert len(notices(ctx)) == 1
+
+
+def test_no_record_holds_a_word_of_the_question_or_the_answer(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch)
+    read(ctx, pane)
+    [record] = audit(ctx, "answer-returned")
+    assert set(record) == {"op", "at", "seq", "target", "device_id", "answer_id", "reason"}
+    assert "store" not in json.dumps(record).lower()
+
+
+# A Pi session's question with no options (CC-166), whose typed answer did not match.
+
+def test_a_pi_question_with_no_options_comes_back_with_the_line_of_the_words_that_were_not_entered(tmp_path):
+    ctx, pane = form.made(tmp_path)
+    pane.mangle = lambda text: text[:7]
+    assert reply(ctx, form.TEXT, form.ID)[0] == 202
+    assert form.state(ctx) == ("undelivered", None, "not_delivered") and pane.text == ""
+    assert [one for one in open_items(ctx.db) if one["id"].startswith("pipe:")] == []
+    pane.mangle = None
+    ctx.pinative.now = {form.SID: (judge(pi_lines(*pane.entries), whole=True), CTX_NOW)}
+    run(ctx.engine.tick())
+    item = get_item(ctx.db, form.ID)
+    assert (item["state"], item["stream"], item["options"]) == ("open", "blocking", [])
+    assert item["escapes"]["reply"] == form.ONLY_TEXT
+    assert item["answer"]["receipt"]["text"] == "Not delivered: the typed text did not match; nothing was entered"
+    assert read_waits(ctx.db) == {}
+    assert reply(ctx, form.TEXT, form.ID)[0] == 202                  # and his words again, which land this time
+    assert receipt(ctx)["state"] == "recorded" and form.state(ctx)[0] == "answered"
+
+
+def test_the_delays_of_the_tries_are_as_they_were():
+    assert DELAYS_S == (5.0, 15.0, 30.0) and WINDOW_S == 600.0 and NOTICE_AFTER_S == 15.0

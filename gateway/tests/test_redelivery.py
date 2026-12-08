@@ -1,14 +1,16 @@
 """An answer of John's that could not be delivered is kept and tried again (`redelivery`; the contracts' C8.21;
-John's decision of 2026-12-01, J90): the question does not come back to be answered again. The session here is a
-Claude session whose dialog and transcript are scripted (`tests.test_claude_answer`), and the tries are driven by
-the test's clock."""
+John's decision of 2026-12-01, J90): the question does not come back to be answered again while his answer is on
+its way. The session here is a Claude session whose dialog and transcript are scripted
+(`tests.test_claude_answer`), and the tries are driven by the test's clock. No tick of the engine's runs here
+after the tries end, so the question stays `undelivered` and its notice is raised, a quarter of a minute on:
+what the engine does with it is `tests.test_undelivered_back`'s (CC-167)."""
 import dataclasses
 import json
 import uuid
 
 from agent_inbox import redelivery
 from agent_inbox.api.app import build_app
-from agent_inbox.redelivery import DELAYS_S, EVERY_S, WINDOW_S, Redelivery, read_waits
+from agent_inbox.redelivery import DELAYS_S, EVERY_S, NOTICE_AFTER_S, WINDOW_S, Redelivery, read_waits
 from agent_inbox.store import get_item, open_items
 from tests.helpers import client_for, run, signed
 from tests.test_claude_answer import ID, made, state
@@ -82,7 +84,7 @@ def test_an_answer_that_finds_its_terminal_scrolled_is_kept_and_tried_again_unti
     assert notices(ctx) == []
 
 
-def test_the_tries_end_after_ten_minutes_in_one_notice_and_the_question_does_not_come_back(tmp_path):
+def test_the_tries_end_after_ten_minutes_in_one_notice_where_the_question_has_not_come_back(tmp_path):
     ctx, pane, item = made(tmp_path)
     pane.mode = "1"
     first = ctx.clock.now()
@@ -100,6 +102,7 @@ def test_the_tries_end_after_ten_minutes_in_one_notice_and_the_question_does_not
     assert stored["reason"] == {**stored["reason"], "code": "not_delivered", "text": f"Not delivered: {SCROLLED}"}
     assert receipt(ctx) == {**receipt(ctx), "state": "undelivered", "code": "scrolled",
                             "text": f"Not delivered: {SCROLLED}"}
+    assert notices(ctx) == [] and turn(ctx, NOTICE_AFTER_S) == []    # the reader reads its call pending (CC-167)
     [notice] = notices(ctx)
     assert (notice["id"], notice["kind"], notice["notice_action"]) == ("pipe:not-delivered:1", "notice", "undelivered")
     assert notice["ask"] == f"Your answer 2 to claude-work was not delivered: {SCROLLED}"
@@ -140,7 +143,8 @@ def test_a_cause_that_no_waiting_mends_ends_the_tries_at_once(tmp_path, monkeypa
     ctx, pane, item = made(tmp_path)
     pane.mode = "1"
     answer(ctx, item, "2")
-    assert state(ctx) == ("undelivered", None, "not_delivered") and len(notices(ctx)) == 1
+    assert state(ctx) == ("undelivered", None, "not_delivered") and notices(ctx) == []
+    assert turn(ctx, NOTICE_AFTER_S) == [] and len(notices(ctx)) == 1
     assert audit(ctx, "answer-wait") == [] and [one["tries"] for one in audit(ctx, "answer-undelivered")] == [1]
 
 
@@ -150,6 +154,7 @@ def ended(tmp_path, monkeypatch):
     pane.mode = "1"
     answer(ctx, item, "2")
     monkeypatch.setattr(redelivery, "NOT_DELIVERED_FINAL", frozenset())
+    assert turn(ctx, NOTICE_AFTER_S) == []
     [notice] = notices(ctx)
     return ctx, pane, notice
 
@@ -271,12 +276,14 @@ def test_the_fleets_word_ends_a_fixture_sessions_answer_at_once_and_the_notices_
     assert state(ctx) == ("undelivered", None, "not_delivered")
     assert receipt(ctx) == {**receipt(ctx), "state": "undelivered", "code": "at_terminal",
                             "text": "Not delivered: answer at the terminal"}
+    assert turn(ctx, NOTICE_AFTER_S) == []
     [notice] = notices(ctx)
     assert (notice["notice_action"], notice["about"]) == ("undelivered", {"item_id": ID, "key": "2"})
     assert notice["ask"] == "Your answer 2 to claude-work was not delivered: answer at the terminal"
     # Try again while the word stands: the same end, in a notice of its own
     assert act(ctx, notice["id"], "redeliver") == (200, {"item_id": ID, "state": "delivering"})
     assert turn(ctx) == [ID] and pane.keys == [] and state(ctx)[0] == "undelivered"
+    assert turn(ctx, NOTICE_AFTER_S) == []
     [again] = notices(ctx)
     assert again["id"] != notice["id"]
     # Answer differently: the question is open again, and with the word taken back its answer is delivered
@@ -290,6 +297,7 @@ def test_try_again_delivers_once_the_fleets_word_is_taken_back(tmp_path):
     ctx, pane, item = made(tmp_path)
     fleet_says(ctx, {"claude-work": "at_terminal"})
     answer(ctx, item, "2")
+    assert turn(ctx, NOTICE_AFTER_S) == []
     [notice] = notices(ctx)
     fleet_says(ctx, {})
     assert act(ctx, notice["id"], "redeliver")[0] == 200 and turn(ctx) == [ID]

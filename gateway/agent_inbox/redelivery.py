@@ -19,6 +19,18 @@ of a first one, under the same checks: the record read anew, the same call, the 
 - **`redeliver`** and **`reanswer`** are the notice's two acts, John's own: the same answer tried again for
   another WINDOW_S, the first try at once; or the question open again in its run, to be answered differently.
 
+**A session's own question comes back** (CC-167; John's J189 of 2026-12-08, of a question whose answer was not
+delivered and which then stood asking in its session for fourteen hours, in no row). Till then the question of an
+answer whose tries had ended never came back by itself, whatever its session went on asking: the notice was its
+one row. Now, where the reader's reading of the session shows the item's own call pending, the engine opens the
+question again in its run (`piasks`, `returned` here), with the earlier answer and its receipt on it, `Not
+delivered: <reason>`, as the notice's `reanswer` leaves them; the wait is dropped and the notice cleared. It
+comes back only once the tries have ENDED: while an answer is `delivering` it is on its way, and J90 stands. It
+does not come back for a call that the record shows over: the engine closes that item as it always did. So that
+no notice is shown only to be taken away within a tick, the notice of such an item waits NOTICE_AFTER_S where the
+reader held a reading of its call pending when the tries ended (`still_asked`), and is raised then, by `tick`,
+only if the question is `undelivered` still.
+
 What is kept is in the store's `meta` (WAITS), by the item's id, ids and codes and the cause's line, never a word
 of a question or of an answer, so that a restart goes on with it. A wait that a start finds past its window is
 given one try more before it ends. Each failed try is one `answer-wait` record and one `answer.retry` line of the
@@ -40,6 +52,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
+from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import (NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN, NOT_DELIVERED_UNTITLED,
                                NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
@@ -52,9 +65,14 @@ DELAYS_S = (5.0, 15.0, 30.0)  # how long after each of the first failed tries th
 EVERY_S = 30.0  # and after each later one
 WINDOW_S = 600.0  # no try begins later than this after the first failure
 POLL_S = 1.0  # `run` looks for tries due this often
+# How long the notice of a session's own call waits, once its tries ended, where the reader still reads the
+# call pending: the question itself comes back within a tick of the engine's, and then no notice is raised
+# at all (CC-167)
+NOTICE_AFTER_S = 15.0
 CHECK = "not-delivered"  # the notice's check (C0.5, C11.8)
 ACTION = "undelivered"  # and its `notice_action` (C1.1)
 AUDIT_WAIT, AUDIT_END, AUDIT_ACT = "answer-wait", "answer-undelivered", "answer-redeliver"
+AUDIT_BACK = "answer-returned"  # the question of an answer that was not delivered, open again by the engine (CC-167)
 OPS = ("answer", "reply")  # the ops whose answer is kept: a tap, and John's own words typed into a question's box
 _KEPT = ("delivering", "undelivered")  # the states of an item while its answer is kept here
 
@@ -93,6 +111,22 @@ def _op(item: dict) -> str:
     return "reply" if (item["answer"] or {}).get("text") is not None else "answer"
 
 
+def still_asked(ctx: "Context", item: dict) -> bool:
+    """Whether `item` is a session's own call's (`piasks.is_native`) and the reader's reading of its session, as
+    it stands, shows that call pending: the engine's next tick then gives the question back (CC-167). False for
+    any other item, with no reader, and for a reading that shows anything else or cannot be got."""
+    session_id, reader = item["asker"]["session_id"], ctx.pinative
+    if reader is None or session_id is None or not item["id"].startswith("page:") \
+            or item["native"].get("tool_use_id") is None:
+        return False
+    try:
+        reading = (reader.readings().get(session_id) or (None,))[0]
+        return reading is not None and reading.state == "pending" \
+            and native_id(session_id, reading.asked.call_id) == item["id"]
+    except Exception:
+        return False
+
+
 def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n: int | None = None) -> dict:
     """Keep `answer`, the write of the answer that `item` holds (its `device_id`, `answer_id` and, where it has
     one, its `hold_id`), which was not delivered for `cause`, for another try, or end its tries (the module's
@@ -116,7 +150,11 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
         out = close(item, "undelivered", "not_delivered", now, tz, reason=reason)
         out["answer"].update(hold_id=None, due_at=None)
         receipt = new_receipt("undelivered", cause, line(RECEIPTS[("undelivered", None)], tz, reason=reason), now)
-        wait.update(next_at=None, notice=_raise(ctx, item, key, reason, now))
+        # A session's own call that its record still holds pending comes back by itself (CC-167): its notice
+        # waits for that, and is raised only where the question has not come back by then (`tick`)
+        late = still_asked(ctx, item)
+        wait.update(next_at=None, notice=None if late else _raise(ctx, item, key, reason, now),
+                    notice_at=now + NOTICE_AFTER_S if late else None)
     else:
         out = delivering(item)
         receipt = new_receipt("retrying", cause,
@@ -181,6 +219,36 @@ def _let_go(ctx: "Context", item_id: str, wait: dict, item: dict | None, now: fl
             record_receipt(db, device_id, answer_id, told)
     log_event("answer.wait_ended", target=item_id, answer=wait["answer_id"],
               state=None if item is None else item["state"])
+    ctx.bus.notify()
+
+
+def returned(ctx: "Context", item: dict, now: float) -> None:
+    """`item`, a session's own question whose answer was not delivered, was opened again by the engine because
+    its record still holds its call pending (CC-167; the module's docstring): its wait dropped and its notice,
+    where one was raised, cleared, with the record of it, ids and the cause's code. The answer's receipt stands."""
+    with txn(ctx.db):
+        waits = read_waits(ctx.db)
+        wait = waits.pop(item["id"], None)
+        if wait is None:
+            return
+        _save(ctx.db, waits)
+        _clear(ctx, wait.get("notice"), now)
+        append_audit(ctx.db, audit_body(AUDIT_BACK, now, device_id=wait["device_id"], answer_id=wait["answer_id"],
+                                        target=item["id"], reason=wait["cause"]), now)
+    log_event("answer.returned", target=item["id"], answer=wait["answer_id"], cause=wait["cause"])
+    ctx.bus.notify()
+
+
+def _notice_late(ctx: "Context", item_id: str, item: dict, now: float) -> None:
+    """The notice of an answer whose tries ended while its question was about to come back, and did not
+    (`keep`, NOTICE_AFTER_S): raised now, once."""
+    with txn(ctx.db):
+        waits = read_waits(ctx.db)
+        wait = waits.get(item_id)
+        if wait is None or wait.get("notice") is not None or wait.get("notice_at") is None:
+            return
+        waits[item_id] = {**wait, "notice": _raise(ctx, item, _key(item), wait["reason"], now), "notice_at": None}
+        _save(ctx.db, waits)
     ctx.bus.notify()
 
 
@@ -257,6 +325,10 @@ class Redelivery:
                 held = item is not None and holds_answer(item, wait["device_id"], wait["answer_id"])
                 if not held or item["state"] not in (*_KEPT, "sending"):
                     _let_go(self.ctx, item_id, wait, item, now)
+                    continue
+                if item["state"] == "undelivered" and wait.get("notice") is None \
+                        and wait.get("notice_at") is not None and now >= wait["notice_at"]:
+                    _notice_late(self.ctx, item_id, item, now)  # its question did not come back (CC-167)
                     continue
                 if first and item["state"] == "delivering" and wait["next_at"] is not None \
                         and now > wait["first_at"] + WINDOW_S:

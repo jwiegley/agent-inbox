@@ -63,6 +63,17 @@ session that is gone takes its item by rule 9,
 and gives it back while the call still stands (`Withdrawal._held_open`, which reads `held` here). Rules 10 to 12
 never judge it: it is a `poll`, no chat and no notice.
 
+**A question whose answer was not delivered comes back** (CC-167; John's J189; C8.21). An answer of John's that
+could not be delivered is kept and tried again, its item `delivering`, out of the stream: his answer is on its
+way, and the question is not given to him again (J90). Once the tries have ended the item is `undelivered`, and
+till CC-167 it stayed so for as long as its call stood, in no row but its notice's: registration took it for an
+answer still on its way (`_ON_ITS_WAY`), whatever the session's record went on showing. Now a reading that shows
+the item's own call pending opens it again in its run, with its own escapes and with the earlier answer and its
+receipt on it, `Not delivered: <reason>` (`_register_native`, `redelivery.returned`). It stays for as long as
+the record holds the call pending, as any call's item does, and a call that the record shows over closes it
+`Answered at the terminal` and never brings it back (rule 13, which judges `undelivered` items too). A reading
+that proves nothing brings nothing back.
+
 **A session that ended with its box open** and is listed no more takes its item by rule 9, after that rule's two
 minutes; but at once where the reader has also proved its tmux pane gone (`_ended_with_its_pane`,
 `readers.pinative.PiNative.ended`): a row that John cannot answer does not wait, and a listing that merely
@@ -86,6 +97,7 @@ import copy
 import json
 import re
 
+from agent_inbox import redelivery
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
@@ -457,7 +469,9 @@ class NativeAsks:
         question pages of its session, and the session's open cards, those that stood before it; a card that the
         router raises while it stands is refused at its registration (`_row_before`). An item stored already takes
         what the call now says; one that closed `superseded`, or `Answered at the terminal` on a read that this one
-        contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); one closed for any other reason,
+        contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); and so does one whose answer
+        was not delivered and whose tries have ended, `undelivered`, with that answer's receipt on it (CC-167; the
+        module's "A question whose answer was not delivered comes back"); one closed for any other reason,
         or marked read, stays as it is."""
         self._note_halted(snap)
         for session_id, (reading, _) in self._native.items():
@@ -495,6 +509,14 @@ class NativeAsks:
                     continue  # a card that a tap answers may yet take its box: not shown before that is known (J91)
                 self._waiting_since.pop("call:" + item["id"], None)
                 if stored is not None and stored["stream"] is None:
+                    if stored["state"] == "undelivered":
+                        # Its answer's tries ended and the record still holds its call pending: the question is
+                        # John's to answer again, with the line of the answer that was not delivered (CC-167)
+                        back = reopen(_merged(stored, item), returned=stored["marks"]["returned"])
+                        written = self._store({**back, "escapes": copy.deepcopy(item["escapes"])}, stored, snap.now)
+                        redelivery.returned(self.ctx, written, snap.now)
+                        standing.add(session_id)
+                        continue
                     if stored["state"] in _ON_ITS_WAY:
                         standing.add(session_id)  # John's answer to it is on its way: it is still the box's row
                         continue
