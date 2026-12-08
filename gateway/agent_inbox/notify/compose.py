@@ -236,11 +236,17 @@ def _names_its_host(item: dict) -> bool:
 
 
 def _body(item: dict, tz: str) -> str:
-    """The body's parts (C7.2), each on a line of its own and left out when the item has none of it: the ask; for a
+    """The body's parts (C7.2), each on a line of its own and left out when the item has none of it: for a
+    question that is open again after an answer to it was not delivered, that answer's line, `Not delivered:
+    <reason>` (its receipt's own text; C8.21); the ask; for a
     poll and a yesno, every option, enabled or not, in the item's order, with the star before a recommended one, and
     then the default line; and a command whole, with its warning on the line after it. A part may hold line breaks
     of its own."""
     parts = []
+    receipt = (item["answer"] or {}).get("receipt") or {}
+    if item["state"] == "open" and receipt.get("state") == "undelivered" and receipt.get("text"):
+        # A question that is back because its answer was not delivered (C8.21; CC-167): why it is back, first
+        parts.append(receipt["text"])
     if item["ask"]:
         parts.append(item["ask"])
     if item["kind"] in _QUESTIONS:

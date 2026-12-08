@@ -42,6 +42,7 @@ from tests.test_typed_answer import records, reply
 pytestmark = pytest.mark.hera
 PLAIN = {"question": "What shall the fixture's index page be called?", "context": "The notes are three made-up pages."}
 CLOSED = {"question": "And who signs the fixture's notes?", "allowFreeform": False}
+OVERLAY = {"question": "And where shall the fixture's index stand?", "displayMode": "overlay"}
 NARROW = {"question": "Where shall the fixture's notes be kept, once they are signed?",
           "context": "First line of a made-up context.\n\nSecond paragraph of it, which says nothing of any use."}
 TALL = {"question": "Is there anything to add to the fixture?",
@@ -107,6 +108,11 @@ class Typist(Gateway):
         return list(self.seen)
 
 
+def pinative_asked(ctx):
+    """The call that the reader's reading of the session shows pending."""
+    return ctx.pinative.readings()[SID][0].asked
+
+
 def did(steps):
     return [step["text"] if step["does"] == "type" else (step["key"], step["count"]) for step in steps
             if step["does"] != "look"]
@@ -137,7 +143,8 @@ def test_the_real_form_takes_johns_words_typed_seen_and_entered(tmp_path):
     try:
         gateway = Typist(tmp_path / "gateway", pane, tmux_dir)
         ctx = gateway.ctx
-        pane.arm(("ask_user", PLAIN), ("ask_user", CLOSED), ("ask_user", NARROW), ("ask_user", TALL))
+        pane.arm(("ask_user", PLAIN), ("ask_user", CLOSED), ("ask_user", OVERLAY), ("ask_user", NARROW),
+                 ("ask_user", TALL))
         pane.say("Ask me the scripted questions.")
 
         # A question and a context, no options: one text, typed at once, seen, entered; the record has it whole.
@@ -161,9 +168,19 @@ def test_the_real_form_takes_johns_words_typed_seen_and_entered(tmp_path):
         assert pane.results("ask_user")[-1] == f"User answered: {LONG}"
         note("a text longer than the line, at 120 columns", second, steps)
 
+        # No options and an overlay asked for: the same form still, and his words are taken.
+        over = gateway.item((first["id"], second["id"]))
+        assert over["options"] == [] and over["escapes"]["reply"]["enabled"] is True
+        assert pibox.asks(form(), pinative_asked(ctx)) and pibox.read_box(pane.screen()) is None
+        steps = gateway.reply(over, SHORT)
+        assert did(steps) == [SHORT, ("Enter", 1)] and receipt(ctx)["state"] == "recorded"
+        assert pane.results("ask_user")[-1] == f"User answered: {SHORT}"
+        note("no options and displayMode overlay", over, steps)
+        first = {"id": first["id"], "also": over["id"]}
+
         # At 80 columns. Words that stand in the line already: no key. Then the same long text, in parts of 38.
         pane.tmux("resize-window", "-t", f"={NAME}:", "-x", "80", "-y", "30")
-        third = gateway.item((first["id"], second["id"]))
+        third = gateway.item((first["id"], first["also"], second["id"]))
         pane.wait(lambda: form() is not None and form().width == 80, "the form at 80 columns")
         pane.tmux("send-keys", "-t", f"={NAME}:", "-l", "left here")
         pane.wait(lambda: form() is not None and form().text == "left here", "the hand's own words in the line")
@@ -180,15 +197,15 @@ def test_the_real_form_takes_johns_words_typed_seen_and_entered(tmp_path):
 
         # A form taller than its pane: not read, and no key.
         pane.tmux("resize-window", "-t", f"={NAME}:", "-x", "80", "-y", "14")
-        fourth = gateway.item((first["id"], second["id"], third["id"]))
+        fourth = gateway.item((first["id"], first["also"], second["id"], third["id"]))
         time.sleep(2)
         assert form() is None
         steps = gateway.reply(fourth, SHORT)
         assert did(steps) == [] and receipt(ctx)["code"] == "no_box"
         note("a form taller than its pane", fourth, steps)
-        assert len(pane.results("ask_user")) == 3
+        assert len(pane.results("ask_user")) == 4
         pane.tmux("send-keys", "-t", f"={NAME}:", "Escape")           # the test's own hand: the question cancelled
-        pane.wait(lambda: len(pane.results("ask_user")) == 4, "the fourth call's result")
+        pane.wait(lambda: len(pane.results("ask_user")) == 5, "the last call's result")
         assert pane.results("ask_user")[-1] == "User cancelled the question"
     finally:
         subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},

@@ -31,6 +31,12 @@ no notice is shown only to be taken away within a tick, the notice of such an it
 reader held a reading of its call pending when the tries ended (`still_asked`), and is raised then, by `tick`,
 only if the question is `undelivered` still.
 
+**He is told once** (C7.8). Before CC-167 the notice was the one notification of the tries' end, and a question
+that came back notified nothing, since an item notifies once. Now the end of the tries is one notification
+whichever way it shows: the notice's, where a notice was raised and fell due before the question came back; and
+else the question's own, which arrives again as it comes back (`returned`) and whose body begins with the line of
+the answer that was not delivered (`notify.compose`). None again while the question merely stands.
+
 What is kept is in the store's `meta` (WAITS), by the item's id, ids and codes and the cause's line, never a word
 of a question or of an answer, so that a restart goes on with it. A wait that a start finds past its window is
 given one try more before it ends. Each failed try is one `answer-wait` record and one `answer.retry` line of the
@@ -225,14 +231,24 @@ def _let_go(ctx: "Context", item_id: str, wait: dict, item: dict | None, now: fl
 def returned(ctx: "Context", item: dict, now: float) -> None:
     """`item`, a session's own question whose answer was not delivered, was opened again by the engine because
     its record still holds its call pending (CC-167; the module's docstring): its wait dropped and its notice,
-    where one was raised, cleared, with the record of it, ids and the cause's code. The answer's receipt stands."""
+    where one was raised, cleared, with the record of it, ids and the cause's code. The answer's receipt stands.
+    And the question arrives again for the notifier (`notify.policy.arrive_again`), so that it notifies once more,
+    unless its notice had fallen due and so told him already: one notification for the end of the tries."""
+    from agent_inbox.notify.policy import arrive_again  # whose module's imports come round to this one
     with txn(ctx.db):
         waits = read_waits(ctx.db)
         wait = waits.pop(item["id"], None)
         if wait is None:
             return
         _save(ctx.db, waits)
+        # He is told once that the tries ended (C7.8): by the notice where it fell due, and else by the question
+        # itself, which arrives again as it comes back, with its line in its body (`notify.compose`)
+        told = wait.get("notice") is not None and ctx.db.execute(
+            "SELECT 1 FROM ha_arrivals WHERE item_id = ? AND state = 'settled'",
+            (wait["notice"],)).fetchone() is not None
         _clear(ctx, wait.get("notice"), now)
+        if not told:
+            arrive_again(ctx.db, item["id"], now)
         append_audit(ctx.db, audit_body(AUDIT_BACK, now, device_id=wait["device_id"], answer_id=wait["answer_id"],
                                         target=item["id"], reason=wait["cause"]), now)
     log_event("answer.returned", target=item["id"], answer=wait["answer_id"], cause=wait["cause"])
