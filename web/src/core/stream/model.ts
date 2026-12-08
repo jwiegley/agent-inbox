@@ -132,6 +132,10 @@ function byNewestThenId(a: Item, b: Item): number {
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
 // any, those of both runs as one.
+// Hera's line for a session's own question that only words of John's answer (the gateway's `vocab.TYPED_ANSWER`,
+// C8.15): the wire's value, compared whole, never shown from here.
+const TYPED_ANSWER = "A typed answer: answer at the terminal";
+
 function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>,
   whole: (item: Item) => Item): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
@@ -156,7 +160,13 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // known by the director's own fixed words (monitor_sessions.py), read off the copy of the item that has its text;
   // hera is to stop making an item of it.
   const unverified = (item: Item): boolean => item.kind === "chat" && (whole(item).ask ?? "").includes(LOCAL_ONLY);
-  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null);
+  // And of 2026-12-08 (J189), of two sessions that stood asking him for words of his own while the Inbox showed
+  // neither: "I'd like to see those too, even though they are not poll questions, since they are questions that must
+  // be answered in order to progress the goal." A session's own question that takes only a typed answer is marked as
+  // one for its terminal by hera's fixed line (TYPED_ANSWER, the gateway's `vocab.TYPED_ANSWER`), and it is a row
+  // from now on: a session stands still on it. Every other question that needs its terminal stays out, as J123 says.
+  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item)
+    && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER);
   const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);
   // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed
