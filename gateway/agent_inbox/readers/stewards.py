@@ -292,14 +292,20 @@ def ready(state: StewardState) -> bool:
     return state.text_version is not None and state.text_version >= 1 and state.text_ok and not state.closed
 
 
+# The version of the steward's text that brings S1, the question records, with S4 (C8.11, "The text version"; CC-165).
+# Version 2 is agent-mail's host-routing revision, which brings neither: a steward at 2 writes no record.
+S1_TEXT_VERSION = 3
+
+
 def read_s1(state: StewardState) -> bool:
-    """Whether the steward has read S1, the text's version 2 (C8.11, "The text version"): a `text_version` of 2 or
-    more, and on its own text a `Text version:` line of 2 or more, by C8.5's mechanism, so that a text that cannot be
-    read (`text_line` None) leaves steward-state.json to decide. The decision-89 signal counts a steward's lines only
-    from then on (`agent_inbox.stewardlines`); answers need version 1 alone (`ready`), and a closed topic is no
-    part of it."""
-    return (state.text_version is not None and state.text_version >= 2
-            and (state.text_line is None or state.text_line >= 2))
+    """Whether the steward has read S1, the text's version 3 (C8.11, "The text version"): a `text_version` of 3 or
+    more, and on its own text a `Text version:` line of 3 or more, by C8.5's mechanism, so that a text that cannot be
+    read (`text_line` None) leaves steward-state.json to decide. A steward at version 2, the host-routing revision of
+    the text, has not read it and keeps no record, whatever lies in its `questions/`. The decision-89 signal counts a
+    steward's lines only from version 3 on (`agent_inbox.stewardlines`); answers need version 1 alone (`ready`), and a
+    closed topic is no part of it."""
+    return (state.text_version is not None and state.text_version >= S1_TEXT_VERSION
+            and (state.text_line is None or state.text_line >= S1_TEXT_VERSION))
 
 
 @dataclass(frozen=True)
@@ -577,10 +583,10 @@ class StewardReader:
         read kept through a read that does not parse (C8.5); its `text_ok` is False when the steward's own CLAUDE.md,
         read through its link, has no `Text version:` line of 1 or more, since that steward reads a text without S2 and
         S3, while its `text_version` stays as steward-state.json gives it; a CLAUDE.md that cannot be read leaves the
-        state to decide. Its `text_line` is the number on that line, by which `read_s1` knows a text with S1: 0 for a
-        text that has none, and None for one that cannot be read. DECISIONS.md is kept from topic to topic while q-ids
-        start again at 1, so the lines stamped before `topic_since` are another topic's and are left out, as the
-        question records opened before it are (`_records`)."""
+        state to decide. Its `text_line` is the number on that line, by which `read_s1` knows a text with S1 (3 or
+        more): 0 for a text that has none, and None for one that cannot be read. DECISIONS.md is kept from topic to
+        topic while q-ids start again at 1, so the lines stamped before `topic_since` are another topic's and are left
+        out, as the question records opened before it are (`_records`)."""
         status_mtime, status = self._read(path / "STATUS", parse_status, kept)
         _, topic = self._read(path / "TOPIC.md", parse_topic, kept)
         _, ledger = self._read(path / "LEDGER.md", parse_ledger, kept)

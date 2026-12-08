@@ -1,8 +1,10 @@
 """The decision-89 signal (design §16.3; contracts C8.11; G-21): where a steward's question line, which stays the page
 (decision 89), was never paged, or was paged twice, counted as evidence for John and nothing more.
 
-For each steward that has read S1 (`readers.stewards.read_s1`), each line that the gateway first read in an open
-record of the steward's current topic whose file was then at most FRESH_S old is a row of the store's `steward_lines`:
+For each steward that has read S1 (`readers.stewards.read_s1`: the steward's text at version 3 or more; version 2,
+agent-mail's host-routing revision, brings no records, so a file in such a steward's `questions/` is a stray and none
+of its lines is counted), each line that the gateway first read in an open record of the steward's current topic
+whose file was then at most FRESH_S old is a row of the store's `steward_lines`:
 the steward, the q-id, the SHA-256 of the line, when it was first read, the dedupe keys of its pages, KEYS_MOST at
 most, and whether it was judged missed. A question's first line and its 4-hour line are a line each. A line first met
 in a closed record, in an older file, or before its steward had read S1 gets no row and is never counted: the gateway

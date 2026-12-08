@@ -72,7 +72,7 @@ from agent_inbox.readers.catalog import is_positron, parse_session
 from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.scanstate import parse_view
-from agent_inbox.readers.stewards import StewardReader, parse_q_line, ready
+from agent_inbox.readers.stewards import StewardReader, parse_q_line, read_s1, ready
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, copy_files, current
 from agent_inbox.sanitize import strip_ansi
 from agent_inbox.server import build_context, startup
@@ -584,8 +584,9 @@ def test_the_steward_s_files_are_read_by_the_gateway_s_readers_and_its_last_resp
     cfg = dev(tmp_path); fleet.write_fleet(cfg)
     steward = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
     assert steward.dir == tmp_path / "fleet/conductor/dev-steward"
-    # amended for phase 2D, Task 4: the fixture steward has read S1, the text's version 2 (C8.11)
-    assert ready(steward.state) and steward.state.text_version == 2 and steward.channel == "dev-fleet"
+    # amended for phase 2D, Task 4, and for CC-165: the fixture steward has read S1, the text's version 3 (C8.11)
+    assert ready(steward.state) and read_s1(steward.state) and steward.state.text_version == 3
+    assert steward.channel == "dev-fleet"
     # amended for Task 12a of the dashboard plan: two seeded decisions, and an output is its content and its time
     assert steward.status is not None and [d.n for d in steward.decisions] == [1, 2]
     (row,) = steward.ledger.questions
@@ -2317,7 +2318,7 @@ def test_the_stewards_files_are_stamped_from_the_fleet_s_writing(tmp_path):
     assert live["DECISIONS.md"] == (
         "D-1 20261107T222010Z - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | mail: -\n"
         "D-2 20261107T222010Z - - keep the pins weekly | by: steward default | post: - | mail: -\n")
-    assert json.loads(live["steward-state.json"]) == {"next_q": 2, "text_version": 2, "topic_since": "20261107T222010Z"}
+    assert json.loads(live["steward-state.json"]) == {"next_q": 2, "text_version": 3, "topic_since": "20261107T222010Z"}
     heading, blank, *lines = live["DIGEST.md"].splitlines()
     assert heading.startswith("# ") and blank == "" and len(lines) == 3 and all(lines)  # a heading and three lines
     assert sorted(quiet) == ["CLAUDE.md", "DECISIONS.md", "LEDGER.md", "STATUS", "TOPIC.md", "steward-state.json"]
@@ -2434,7 +2435,8 @@ def test_the_fixture_stewards_decision_takes_the_next_number(tmp_path):
 
 
 # Phase 2D, Task 4: the fixture steward has read S1 (C4.6's "A record."; C8.11). Its files hold dev-1's record, at
-# text version 2 in a topic that began at the fleet's making, and it closes the record with dev-1's decision line.
+# text version 3 (CC-165: version 2 brings no records) in a topic that began at the fleet's making, and it closes the
+# record with dev-1's decision line. The quiet steward, at version 1, keeps none.
 
 def test_the_fixture_steward_keeps_a_valid_record_of_dev_1(tmp_path):
     cfg = dev_state(tmp_path)
@@ -2444,9 +2446,12 @@ def test_the_fixture_steward_keeps_a_valid_record_of_dev_1(tmp_path):
     record, state = json.loads(raw), json.loads((steward / "steward-state.json").read_text())
     assert (record["line"], record["recommended"], record["blocks"], record["time_sensitive"]) == (panes.STEWARD_LINE, "A", ["dev-pin"], False)
     assert all(option["consequence"] for option in record["options"])
-    assert state["text_version"] == 2 and record["opened"] == state["topic_since"]
-    assert "Text version: 2" in (steward / "CLAUDE.md").read_text()
+    assert state["text_version"] == 3 and record["opened"] == state["topic_since"]
+    assert "Text version: 3\n" in (steward / "CLAUDE.md").read_text()
     assert not (stewards_dir(cfg) / "dev-quiet-steward" / "questions").exists()
+    # CC-165: of the fleet's stewards exactly those that keep a record have read S1, and none stands at version 2
+    for name, files in StewardReader(stewards_dir(cfg)).scan().items():
+        assert read_s1(files.state) is bool(files.records) and files.state.text_version != 2, name
     read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
     assert list(read.records) == ["dev-1"]
     assert [decision.n for decision in read.decisions] == [1, 2]      # stamped the topic's first second: still the topic's own
@@ -4463,7 +4468,7 @@ def test_the_steward_asks_again_under_the_next_id(fleet_up, tmp_path, capsys):
     assert read.records["dev-2"].open and not read.records["dev-1"].open
     assert parse_status((steward / "STATUS").read_text()).waiting_john == 1
     state = json.loads((steward / "steward-state.json").read_text())
-    assert (state["next_q"], state["text_version"]) == (3, 2) and state["topic_since"] <= record["opened"]
+    assert (state["next_q"], state["text_version"]) == (3, 3) and state["topic_since"] <= record["opened"]
     # the session asks it: its last response ends with the question's line, said to no prompt and typed into no pane
     response = last_response(cfg, STEWARD_TITLE)
     assert response == f"{STEWARD_LEAD}\n\n{DEV_2_LINE}" and steward_detail(response, "dev-2") == STEWARD_LEAD

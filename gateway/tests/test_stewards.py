@@ -5,8 +5,9 @@ import pytest
 from agent_inbox.readers.stewards import (parse_status, parse_ledger, parse_decisions, parse_state, ready, parse_q_line,
                                           parse_default_by, parse_receipt, parse_topic, read_digest, stale,
                                           StewardReader, Decision, Digest, Ledger, Member, QuestionRow, StewardState,
-                                          StewardStatus, DIGEST_READ_MOST, read_s1)
+                                          StewardStatus, DIGEST_READ_MOST, S1_TEXT_VERSION, read_s1)
 from agent_inbox.readers import stewards as stewards_module
+from tests.helpers import contract_section
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIX = FIXTURES / "conductor/nix-steward"
@@ -763,29 +764,40 @@ def test_a_text_that_cannot_be_read_leaves_the_state_to_decide(tmp_path, make):
     assert ready(StewardReader(tmp_path / "conductor").scan()["nix-steward"].state)
 
 
-# Phase 2D (C8.11, "The text version"): a steward has read S1 when its steward-state.json holds a `text_version` of 2
-# or more and its own CLAUDE.md a `Text version:` line of 2 or more, a text that cannot be read leaving the state to
-# decide, as for answers (C8.5).
+# Phase 2D (C8.11, "The text version"; CC-165): a steward has read S1 when its steward-state.json holds a
+# `text_version` of 3 or more and its own CLAUDE.md a `Text version:` line of 3 or more, a text that cannot be read
+# leaving the state to decide, as for answers (C8.5). Version 2 is agent-mail's host-routing revision, which brings
+# no records: a steward at 2 has not read S1, whatever either number's other says.
 
 @pytest.mark.parametrize("text_version,text_line,read", [
-    (2, 2, True), (2, None, True), (2, 1, False), (1, 2, False), (None, 2, False), (3, 2, True)])
+    (3, 3, True), (3, None, True), (3, 2, False), (2, 3, False), (None, 3, False), (4, 3, True), (3, 4, True),
+    (2, 2, False), (2, None, False), (3, 1, False), (1, 3, False), (3, 0, False)])
 def test_a_steward_has_read_s1_by_its_states_version_and_its_own_texts_line(text_version, text_line, read):
     assert read_s1(StewardState(text_version, False, text_line=text_line)) is read
 
 @pytest.mark.parametrize("text,text_line,read", [
-    ("# Topic steward\nText version: 2\n", 2, True),
     ("# Topic steward\nText version: 3\n", 3, True),
+    ("# Topic steward\nText version: 4\n", 4, True),
+    ("# Topic steward\nText version: 2\n", 2, False),  # the host-routing revision: no S1 in it
     ("# Topic steward\nText version: 1\n", 1, False),
     ("# Topic steward\nText version: 0\n", 0, False),
     ("# Topic steward\n\nYou are the steward of one agent-mail topic.\n", 0, False),  # readable, and no line at all
     (None, None, True),  # no CLAUDE.md to read: steward-state.json decides
 ])
 def test_the_reader_gives_the_texts_own_line_and_none_for_a_text_it_cannot_read(tmp_path, text, text_line, read):
+    steward = copy(tmp_path, {STATE: '{"text_version": 3}'})
+    if text is not None:
+        (steward / "CLAUDE.md").write_text(text)
+    state = StewardReader(tmp_path).scan()["nix-steward"].state
+    assert (state.text_version, state.text_line, read_s1(state)) == (3, text_line, read)
+
+@pytest.mark.parametrize("text", ["# Topic steward\nText version: 2\n", "# Topic steward\nText version: 3\n", None])
+def test_a_steward_whose_state_says_2_has_not_read_s1_whatever_its_text_says(tmp_path, text):
     steward = copy(tmp_path, {STATE: '{"text_version": 2}'})
     if text is not None:
         (steward / "CLAUDE.md").write_text(text)
     state = StewardReader(tmp_path).scan()["nix-steward"].state
-    assert (state.text_version, state.text_line, read_s1(state)) == (2, text_line, read)
+    assert state.text_version == 2 and ready(state) and not read_s1(state)   # answers need version 1 alone (C8.5)
 
 @pytest.mark.parametrize("make", [
     lambda link, tmp: link.symlink_to(tmp / "gone/CLAUDE.md"),
@@ -793,17 +805,30 @@ def test_the_reader_gives_the_texts_own_line_and_none_for_a_text_it_cannot_read(
     lambda link, tmp: link.write_bytes(b"# Topic steward\n\xff\n"),
 ], ids=["dangling-link", "a-directory", "not-utf-8"])
 def test_a_text_that_cannot_be_read_has_no_line_and_leaves_s1_to_the_state(tmp_path, make):
-    make(copy(tmp_path / "conductor", {STATE: '{"text_version": 2}'}) / "CLAUDE.md", tmp_path)
+    make(copy(tmp_path / "conductor", {STATE: '{"text_version": 3}'}) / "CLAUDE.md", tmp_path)
     state = StewardReader(tmp_path / "conductor").scan()["nix-steward"].state
     assert state.text_line is None and read_s1(state)
 
 def test_the_texts_line_follows_the_text_while_the_state_stands(tmp_path):
-    steward = copy(tmp_path, {STATE: '{"text_version": 2}'})
-    (steward / "CLAUDE.md").write_text("# Topic steward\nText version: 1\n")
+    steward = copy(tmp_path, {STATE: '{"text_version": 3}'})
+    (steward / "CLAUDE.md").write_text("# Topic steward\nText version: 2\n")
     reader = StewardReader(tmp_path)
     assert not read_s1(reader.scan()["nix-steward"].state)
-    (steward / "CLAUDE.md").write_text("# Topic steward\nText version: 2\n\nS1 and S4.\n")
+    (steward / "CLAUDE.md").write_text("# Topic steward\nText version: 3\n\nS1 and S4.\n")
     assert read_s1(reader.scan()["nix-steward"].state)
+
+def test_the_contracts_say_the_version_that_the_rule_reads():
+    # CC-165: C8.11's "The text version" and C8.5 name version 3 for S1 and S4, and version 2 as the host-routing
+    # revision that brings no records; C4.6's fixture steward, which keeps a record, stands at 3.
+    (said,) = [p for p in contract_section("8.11").split("\n\n") if p.startswith("**The text version.**")]
+    n = S1_TEXT_VERSION
+    assert n == 3 and f"a `text_version` of {n} or more and its own CLAUDE.md a `Text version:` line of {n} or more" in said
+    assert "Version 2 is agent-mail's host-routing revision and brings no records" in said
+    assert "`text_version` of 2" not in said and "version 2 (C8.11)" not in contract_section("8.5")
+    assert f"one change on top of it, and version {n} (C8.11" in contract_section("8.5")
+    assert f"which land with S1 as version {n}" in contract_section("8.5")
+    (fixture,) = [p for p in contract_section("4.6").split("\n") if p.startswith("- **A record.**")]
+    assert f"holds `text_version` {n}" in fixture and f"`Text version: {n}`" in fixture
 
 def test_only_steward_directories_are_read(tmp_path):
     copy(tmp_path)

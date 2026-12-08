@@ -31,7 +31,7 @@ STILL = LINE.replace("Q nix-4:", "Q nix-4 still open 4h:")
 WHERE = "local/conductor-nix-steward"
 CLOSED = {"state": "closed", "closed": {"at": "20261112T230000Z", "how": "john", "letter": "A", "decision": "D-9"}}
 
-def scene(tmp_path, *, version=2, age_s=0, state="open"):
+def scene(tmp_path, *, version=3, age_s=0, state="open"):
     """A context, and on it `steward`, a copy of the fixture steward: its topic begun at TOPIC, its steward-state.json's
     `text_version` and its CLAUDE.md's `Text version:` line at `version`, and its record nix-4, open or closed, written
     `age_s` before T0; `reader`, the reader of that copy; and `passed`, the set the engine would keep for `observe`."""
@@ -82,16 +82,33 @@ def test_a_line_first_read_fresh_and_open_gets_a_row_that_holds_no_text(tmp_path
         ("nix-steward", "nix-4", hashlib.sha256(LINE.encode()).hexdigest(), T0, "[]", 0)]
     assert "pin nixpkgs" not in json.dumps([dict(r) for r in rows(ctx)])
 
-@pytest.mark.parametrize("over", [dict(state="closed"), dict(age_s=121), dict(version=1)])
+@pytest.mark.parametrize("over", [dict(state="closed"), dict(age_s=121), dict(version=1), dict(version=2)])
 def test_a_line_first_met_closed_late_or_before_s1_gets_no_row_ever(tmp_path, over):
     ctx = scene(tmp_path, **over); tick(ctx, T0); tick(ctx, T0 + 700)
     assert rows(ctx) == []
 
-def test_a_steward_whose_own_text_is_before_s1_gets_no_row_whatever_its_state_says(tmp_path):
+@pytest.mark.parametrize("text", ["# Steward\n\nText version: 2\n", "# Steward\n\nText version: 1\n"])
+def test_a_steward_whose_own_text_is_before_s1_gets_no_row_whatever_its_state_says(tmp_path, text):
     ctx = scene(tmp_path)
-    (ctx.steward / "CLAUDE.md").write_text("# Steward\n\nText version: 1\n")     # steward-state.json says 2
+    (ctx.steward / "CLAUDE.md").write_text(text)                                 # steward-state.json says 3
     tick(ctx, T0)
     assert rows(ctx) == []
+
+@pytest.mark.parametrize("text", ["2", "3", None], ids=["its-text-at-2", "its-text-at-3", "its-text-unread"])
+def test_a_steward_at_version_2_keeps_no_records_and_a_stray_file_of_its_is_never_counted(tmp_path, capsys, text):
+    # CC-165: version 2 is agent-mail's host-routing revision, whose steward writes no question record. A record file
+    # in its `questions/`, open, fresh and valid, is no line of a steward that has read S1: no row, no steward in the
+    # report, and no miss when 600 s pass with no page of it.
+    ctx = scene(tmp_path, version=2)
+    if text is None:
+        (ctx.steward / "CLAUDE.md").unlink()                                     # steward-state.json decides, and says 2
+    else:
+        (ctx.steward / "CLAUDE.md").write_text(f"# Steward\n\nText version: {text}\n")
+    read = ctx.reader.scan()["nix-steward"]
+    assert read.state.text_version == 2 and read.records["nix-4"].open           # the stray file is there, and read
+    tick(ctx, T0); tick(ctx, T0 + 60, [(LINE, "k1")]); tick(ctx, T0 + 700)
+    assert rows(ctx) == [] and report(ctx.db, 0) == NONE
+    assert json.loads(report_out(ctx, capsys, "--json"))["steward_lines"] == NONE
 
 def test_a_line_first_met_late_gets_no_row_when_its_file_is_rewritten(tmp_path):
     ctx = scene(tmp_path, age_s=121); tick(ctx, T0)                          # met in an older file: paged before the gateway looked

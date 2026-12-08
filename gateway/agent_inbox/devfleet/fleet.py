@@ -1734,9 +1734,10 @@ _WORKERS = ("## Workers\n| name | host | harness | joined | last heard | class |
 
 def _steward_files(now: float) -> dict[str, str]:
     """The steward's files, each by its path in the steward's directory, in steward/CLAUDE.md's forms: its text, which
-    carries its version line, 2, the text with S1 (C8.11); its topic; a STATUS of now; steward-state.json at
-    text_version 2, its topic begun now (`topic_since`); a ledger whose one question, the one its last response ends
-    with, is John's to answer, with the Workers table after the Questions table that the gateway's reader requires;
+    carries its version line, 3, the text with S1 (C8.11; version 2 brings no records, so no steward that keeps one
+    stands at it); its topic; a STATUS of now; steward-state.json at text_version 3, its topic begun now
+    (`topic_since`); a ledger whose one question, the one its last response ends with, is John's to answer, with the
+    Workers table after the Questions table that the gateway's reader requires;
     that question's record, `questions/dev-1.json` (C8.11; C4.6's "A record."), opened now, so that it is its topic's,
     its line the pane's own, with a consequence for each option, A recommended, dev-pin the item it blocks and no
     default, as the fixture steward makes the record of each question it asks (`fixture_steward.record`); two
@@ -1748,12 +1749,12 @@ def _steward_files(now: float) -> dict[str, str]:
     purpose = "Keep the fixture fleet's pins agreed"
     record = fixture_steward.record(fixture_steward.Q_ID, stamp, f"conductor-{STEWARD}")
     return {
-        "CLAUDE.md": "# The development fleet's steward\n\nText version: 2\n",
+        "CLAUDE.md": "# The development fleet's steward\n\nText version: 3\n",
         "TOPIC.md": (f"# +dev-fleet\nSteward: conductor-{STEWARD} on hera. Question prefix: dev. Discord prefix: "
                      f"{STEWARD}:\n\n## Purpose\n{purpose} (John, in this pane, {stamp})\n\n## Purpose history\n\n"
                      "## Members\n| name | host | harness |\n|---|---|---|\n| dev-worker | hera | claude |\n"),
         "STATUS": f"{stamp} tick=15 open=1 active=0 waiting-john=1 last-post={stamp} doorbell=ok\n",
-        "steward-state.json": json.dumps({"next_q": 2, "text_version": 2, "topic_since": stamp}) + "\n",
+        "steward-state.json": json.dumps({"next_q": 2, "text_version": 3, "topic_since": stamp}) + "\n",
         "questions/dev-1.json": json.dumps(record) + "\n",
         "LEDGER.md": (
             f"# +dev-fleet ledger (conductor-{STEWARD} on hera)\nPurpose: {purpose}\n"
