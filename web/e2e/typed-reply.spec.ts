@@ -12,31 +12,26 @@
 // across a step away and back, says its count near hera's limit of 500
 // characters, and says why a text cannot be sent or a Send was refused.
 //
-// The last case is the whole way, on the fleet's own session for it, dev-ask
-// (`dev-fleet pi-ask`, a Pi session stopped in such a question): the item is
-// hera's as she shapes it, his answer goes by the field, and hera types it
-// into the session's form and says `Recorded`.
-//
-// The three before it stand on dev-menu's open question, given that shape
-// on its way to the page (support/typedRow.ts, the shape `words`), as the
-// cases of typed-row.spec.ts stand on the other: they were written before
-// the fleet had dev-ask, and they ask what hera gives on no demand. hera
-// holds another item under dev-menu's id, one with options, so what she is
-// asked by the field's Send there is answered by the test, in her words: a
-// call that is cut, her refusal of a text, and her hold of it. Every other
-// call is hera's own to answer, and nothing else is written to the item.
-// The question hera cannot type into keeps the form typed-row.spec.ts holds.
+// Every case stands on the fleet's own session for such a question, dev-ask
+// (`dev-fleet pi-ask`: a Pi session stopped in Pi's input form, with a
+// question and no options), so the item is hera's as she shapes it and the
+// Reply she is sent is typed into the session's form by her. Two answers of
+// hera's that she gives on no demand are the last case's own, in her words:
+// a call that is cut before it reaches her, and her refusal of a text for
+// what it holds; the Send after them is hera's to take. Each case asks the
+// question anew on a device of its own, and the session is taken away after
+// it. The question that only words typed at its terminal answer, which the
+// fleet cannot draw, keeps the form typed-row.spec.ts holds on its stand-in.
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
-import { fleet, openForm } from "./support/fleet";
-import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { fleet } from "./support/fleet";
+import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched as Calls } from "./support/page";
 import { readEnv } from "./support/env";
-import { typedAnswers } from "./support/typedRow";
 
-// The session whose question stands in, and hera's line for the Chat of a question that takes a typed answer (the gateway's `vocab.TYPED_ANSWER`).
-const MENU = "dev-menu", TYPED = "A typed answer: answer at the terminal";
+// The fleet's own session that asks a question with no options.
+const ASK = "dev-ask";
 // The row's mark, the line over the field, and the device's lines for a text that cannot be sent (src/core/lines.ts).
 const MARK = "type an answer", WAITS = "The session waits for your typed answer.";
 const TOO_LONG = "Too long: at most 500 characters.", ONE_LINE = "One line only: no line break or tab.";
@@ -47,13 +42,34 @@ const SECRET = "Not sent: the answer looks like it holds a secret; type it at th
 const NOT_SENT = "Not sent \u00B7 Send";
 // How long a case may take: the fleet's passes and the page's waits.
 const TYPED_TEST_MS = 300_000;
-// The fleet's own session that asks a question with no options, and how long hera may take to type his answer into its form once the hold has ended.
-const ASK = "dev-ask", TYPED_IN_MS = 30_000;
+// How long hera may take to type his answer into the session's form once the hold has ended, and to read the session's record of it.
+const TYPED_IN_MS = 30_000;
 
-// A device of the case's own on which dev-menu's open question is one that only his words answer, at the list, under a hold of HOLD_S.
-async function wordsDevice(fresh: Parameters<typeof ownDevice>[0]): Promise<{ page: Page; seen: Calls }> {
-  await typedAnswers(fresh, MENU, TYPED, "words");
-  return ownDevice(fresh, HOLD_S);
+// The ids of the items whose rows the list shows for dev-ask now.
+function askRows(page: Page): Promise<string[]> {
+  return page.locator('[data-testid="stream"] [data-testid="row"][data-item]').evaluateAll((rows, title) => rows
+    .filter((row) => row.querySelector('[data-testid="row-title"]')?.textContent === title).map((row) => row.getAttribute("data-item") ?? ""), ASK);
+}
+
+// A device of the case's own stands at the list, under a hold of HOLD_S, and dev-ask asks its question anew: the
+// device, and the id of the new question's item, whose row is then on the list. hera reads the session's record
+// once a round, so the item of a question that the case before ended may be listed a round longer, and a Reply to
+// it would be one to a call that is over: the rows that the list shows for the session before the question is
+// asked are noted, and the new question's row is the one that is none of them.
+async function askedDevice(fresh: Parameters<typeof ownDevice>[0]): Promise<{ page: Page; seen: Calls; id: string }> {
+  fleet(["pi-ask", "--end"]);
+  const device = await ownDevice(fresh, HOLD_S);
+  await expect(device.page.locator('[data-testid="stream"] [data-testid="row"][data-item]').first()).toBeVisible({ timeout: ROW_WAIT_MS });
+  await waitedOut(device.page, LIST_SETTLE_MS);
+  const before = await askRows(device.page);
+  const asked = fleet(["pi-ask"]);
+  expect([asked.status, asked.stdout + asked.stderr], "dev-fleet pi-ask").toEqual([0, ASK + ": a question waits\n"]);
+  let id = "";
+  await expect.poll(async () => {
+    id = (await askRows(device.page)).find((one) => !before.includes(one)) ?? "";
+    return id;
+  }, { message: "the row of the question just asked", timeout: ROW_WAIT_MS }).not.toBe("");
+  return { ...device, id };
 }
 
 // Every control of `root`: what it is, what it says it does, and whether it is disabled or says so.
@@ -110,7 +126,12 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-// The row, as the list is opened: among the questions with its one mark,
+// The session is taken away after each case, whatever the case came to: the fleet that `up` starts has none.
+test.afterEach(() => {
+  if (readEnv().fleet) fleet(["pi-ask", "--end"]);
+});
+
+// The row, once the question is asked: with its one mark,
 // `type an answer`, and no mark for its terminal; no option's button and no
 // option listed. At its end Reply stands first, then Open and Mark read,
 // which stay, and its menu has Reply first; none is disabled once the list
@@ -124,11 +145,9 @@ test.beforeEach(() => {
 test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady", async ({ fresh }, info) => {
   test.setTimeout(TYPED_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
-  openForm(MENU);
-  const { page, seen } = await wordsDevice(fresh);
-  const row = question(page, MENU);
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await row.getAttribute("data-item")) ?? "";
+  const { page, seen, id } = await askedDevice(fresh);
+  const row = rowOf(page, id);
+  await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("data-kind", "poll");
   await expect(markOf(row)).toHaveCount(1);
   await expect(row.getByTestId("row-mark").filter({ hasText: "answer at the terminal" })).toHaveCount(0);
@@ -221,11 +240,10 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
 test("itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit", async ({ fresh }, info) => {
   test.setTimeout(TYPED_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
-  openForm(MENU);
-  const { page, seen } = await wordsDevice(fresh);
-  const row = question(page, MENU);
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await row.getAttribute("data-item")) ?? "", ask = (await row.getByTestId("row-line").textContent()) ?? "";
+  const { page, seen, id } = await askedDevice(fresh);
+  const row = rowOf(page, id);
+  await expect(row).toBeVisible();
+  const ask = (await row.getByTestId("row-line").textContent()) ?? "";
   await row.getByTestId("row-open").click({ position: ROW_START });
   const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), send = item.getByTestId("bar-send");
   const count = item.getByTestId("bar-count"), line = item.getByTestId("bar-text-line");
@@ -246,11 +264,18 @@ test("itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit",
   await expect(item.locator('button[data-settling="true"]')).toHaveCount(0);
   expect((await controlsOf(item)).filter(([name, , off]) => off && name !== "item-prev" && name !== "item-next").map(([name]) => name), "the controls of the item's screen that are disabled").toEqual(["bar-send"]);
 
-  // A text: Send takes a press. Where the Send and what stands under the bar are, before any count.
+  // The item's menu offers no chat with the session, which stands in this question and takes no message; what it offers can be pressed.
+  await item.getByTestId("item-menu").click();
+  await expect(page.getByTestId("menu-copy")).toBeVisible();
+  expect(await page.locator('[data-testid^="menu-"]').evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), (one as HTMLButtonElement).disabled])), "the menu's entries")
+    .toEqual([["menu-read", false], ["menu-noise", false], ["menu-copy", false]]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("menu-copy")).toHaveCount(0);
+
+  // A text: Send takes a press. Where the Send, the bar and the field are, before any count.
   await field.fill(SAID);
   await expect(send).toBeEnabled();
-  const under = item.getByTestId("item-capture-toggle");
-  const places = async (): Promise<number[][]> => [await boxOf(send), await boxOf(under), await boxOf(field)];
+  const places = async (): Promise<number[][]> => [await boxOf(send), await boxOf(item.getByTestId("bar")), await boxOf(field)];
   const stood = await places();
   // Short of 400 no count; from 400 on the count, and nothing moved.
   await field.fill("x".repeat(399));
@@ -258,7 +283,7 @@ test("itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit",
   await expect(count).toHaveCount(0);
   await field.fill("x".repeat(400));
   await expect(count).toHaveText("400 of 500 characters");
-  expect(await places(), "the Send, what stands under the bar and the field, the count drawn").toEqual(stood);
+  expect(await places(), "the Send, the bar and the field, the count drawn").toEqual(stood);
   // At the limit it goes; one past it does not, and says why.
   await field.fill("x".repeat(500));
   await expect(count).toHaveText("500 of 500 characters");
@@ -316,18 +341,19 @@ test("itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit",
 // has taken it. A call that is cut says so in the existing way, with his
 // words kept in the field and Send live for them; hera's refusal of the
 // text stands under the field in her words, the text kept; and sent once
-// more, by Return in the field, hera holds it: the strip says so with its
-// Undo. The three calls carry the same answer id, the same text and the
-// digest of the question he saw. The answers to the call are the test's
-// own, in hera's words, since hera holds another item under this id.
-test("aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndTheSameAnswerGoesAgainAndIsHeld", async ({ fresh, guard }, info) => {
+// more, by Return in the field, hera takes it: one Reply under his hold,
+// which the strip says with its Undo; at the hold's end she types his words
+// into the session's form, the session takes them, and the strip says
+// `Recorded`; the row is gone from the list. The three calls carry the same
+// answer id, the same text and the digest of the question he saw. The cut
+// and the refusal are the test's own, the refusal in hera's words; the
+// third call is hera's.
+test("aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm", async ({ fresh, guard }, info) => {
   test.setTimeout(TYPED_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
-  openForm(MENU);
-  const { page, seen } = await wordsDevice(fresh);
-  const row = question(page, MENU);
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await row.getAttribute("data-item")) ?? "";
+  const { page, seen, id } = await askedDevice(fresh);
+  const row = rowOf(page, id);
+  await expect(row).toBeVisible();
   const sent: Record<string, unknown>[] = [];
   let calls = 0;
   await page.route((url) => url.pathname === "/v1/items/" + id + "/reply" || url.pathname === "/v1/items/" + encodeURIComponent(id) + "/reply", async (route) => {
@@ -336,9 +362,7 @@ test("aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndTheSameAnswerGoesAgainAndI
     calls += 1;
     if (calls === 1) return route.abort("connectionreset");
     if (calls === 2) return route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: { code: "secret_text", reason: SECRET, args: {}, retry_after_s: null } }) });
-    return route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b",
-      due_at: new Date(Date.now() + 30_000).toISOString().replace(/\.\d+Z$/, ".000Z"), op: "reply", target: id, answer_id: null, message_id: body["message_id"], replayed: false,
-      receipt: { state: "held", code: null, text: "Replied \u00B7 " + MENU + " \u00B7 Undo", at: null } }) });
+    return route.fallback();
   });
   await waitedOut(page, LIST_SETTLE_MS);
   await pressReply(page, row, phone);
@@ -366,12 +390,14 @@ test("aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndTheSameAnswerGoesAgainAndI
   await expect(page.getByTestId("strip-line")).toHaveText(SECRET);
   await expect(field).toHaveValue(SAID);
   await expect(send).toBeEnabled();
-  // Sent once more, by Return in the field: hera holds it, and the strip says so with its Undo.
+  // Sent once more, by Return in the field: hera holds it, and the strip says so with its Undo. Then she types it, and the session takes it.
   await field.focus();
   await field.press("Enter");
   await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
-  await expect(page.getByTestId("strip-line")).toContainText("Replied");
+  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 " + ASK);
   await expect.poll(() => sent.length, "the calls made").toBe(3);
+  await expect(page.getByTestId("strip-line")).toContainText("Recorded", { timeout: HOLD_S * 1_000 + TYPED_IN_MS });
+  await expect(rowOf(page, id), "the row, its question answered").toHaveCount(0);
   expect(sent.map((body) => [Object.keys(body).sort().join(), body["text"]]), "each call's keys and text").toEqual([["display_digest,hold_ms,message_id,text", SAID],
     ["display_digest,hold_ms,message_id,text", SAID], ["display_digest,hold_ms,message_id,text", SAID]]);
   expect(new Set(sent.map((body) => body["message_id"])).size, "the answer ids of the three calls").toBe(1);
@@ -382,50 +408,4 @@ test("aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndTheSameAnswerGoesAgainAndI
   expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
   expect(guard.console.filter((written) => /status of 422/.test(written)).length).toBeLessThanOrEqual(1);
   guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 422/.test(written)));
-});
-
-// The whole way, on the fleet's own question of this kind: dev-ask stands in
-// Pi's input form with a question and no options, and hera serves its item
-// as she shapes it. Its row has the mark and Reply first; Reply opens the
-// item with the field holding the focus; his words go by the field's Send,
-// one Reply under his hold, which the strip says with its Undo; at the
-// hold's end hera types them into the session's form, the session takes
-// them, and the strip says `Recorded`; the row is gone from the list.
-test("hisAnswerToTheFleetsOwnQuestionGoesByTheFieldAndHeraTypesItIntoTheSessionsForm", async ({ fresh }, info) => {
-  test.setTimeout(TYPED_TEST_MS);
-  const phone = info.project.name.endsWith("-phone");
-  fleet(["pi-ask", "--end"]);
-  const asked = fleet(["pi-ask"]);
-  expect([asked.status, asked.stdout + asked.stderr], "dev-fleet pi-ask").toEqual([0, ASK + ": a question waits\n"]);
-  try {
-    const { page, seen } = await ownDevice(fresh, HOLD_S);
-    const row = question(page, ASK);
-    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-    const id = (await row.getAttribute("data-item")) ?? "";
-    await expect(markOf(row)).toHaveCount(1);
-    await expect(row.getByTestId("row-mark").filter({ hasText: "answer at the terminal" })).toHaveCount(0);
-    await expect(answersOf(row)).toHaveCount(0);
-    await waitedOut(page, LIST_SETTLE_MS);
-    expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "reply", false], ["row-action", "open", false], ["row-action", "read", false],
-      ["row-more", null, false]]);
-    await pressReply(page, row, phone);
-    const item = page.getByTestId("item"), its = page.locator('[data-testid="item"][data-item="' + id + '"]'), field = its.getByTestId("bar-text");
-    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
-    await expect(its.getByTestId("bar-words")).toHaveText(WAITS);
-    await expect(its.locator('[data-testid="option"], [data-testid="bar-options"], [data-testid="escape-reply"], [data-testid="escape-chat"]')).toHaveCount(0);
-    await expect(field).toBeFocused();
-    await page.keyboard.type(SAID);
-    await waitedOut(page, SETTLE_MS);
-    await its.getByTestId("bar-send").click();
-    // Held: the strip says so with its Undo. Then hera types it, and the session takes it.
-    await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
-    await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 " + ASK);
-    await expect(page.getByTestId("strip-line")).toContainText("Recorded", { timeout: HOLD_S * 1_000 + TYPED_IN_MS });
-    await expect(rowOf(page, id), "the row, its question answered").toHaveCount(0);
-    expect(seen.responses("POST", "/reply").map((answer) => answer.status), "hera's answers to the Reply").toEqual([202]);
-    expect(seen.bodies("POST", "/reply").map((body) => (body as Record<string, unknown>)["text"]), "the text of the Reply").toEqual([SAID]);
-    expect(itemWrites(seen).filter((path) => !path.endsWith("/seen") && !path.endsWith("/reply")), "the other writes to any item").toEqual([]);
-  } finally {
-    fleet(["pi-ask", "--end"]);
-  }
 });

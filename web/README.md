@@ -6846,26 +6846,33 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   (`typedState`).
   *The question hera cannot type into* keeps the form of the bullet
   above, mark and screen, and its cases are run beside these.
-  *Chat with the session*, in the item's menu, is unchanged and was
-  looked at on the fixture while dev-menu stood in its menu: hera opens
-  the session's chat, whose composer takes a message; hera holds it and,
-  at the hold's end, the message reads `Not sent: a menu or a draft is
-  open in the session` with `Send again` under it. Whether a session
-  mid-call takes a message is hera's to say at that moment, and not the
-  page's to guess: her vocabulary has `Saved; a menu or a draft is open`
-  for a session that queues what it is sent.
+  *Chat with the session* is not offered in the menu of an item whose
+  session stands in that very question, by hera's own word: while the
+  item is in the stream and hera disables its Chat with her line for a
+  typed answer (`standsInItsQuestion` of `src/ui/item/ItemBar.tsx`; the
+  reason of the Chat of every call of a session's own that the inbox
+  answers, and of one that only words typed at its terminal answer).
+  Looked at on the fixture while a session stood in its menu: hera
+  opened the session's chat, its composer took a message, hera held it
+  and, at the hold's end, the message read `Not sent: a menu or a draft
+  is open in the session`: a field he could not use (J123). The entry is
+  left out, as every entry that cannot be used is, and is there again
+  once the item has left the stream. An item whose Chat hera disables
+  for another reason, or enables, keeps it.
   *The palette* lists Reply on the stream now, since it lists what the
   key map has there; like a digit, it acts on the selected row or on
-  nothing. *In a browser* the whole way is walked on the fleet's own
-  session for it, dev-ask (`dev-fleet pi-ask`, 95ba2513: a Pi session
-  stopped in a question with no options): the item is hera's as she
-  shapes it, and she types his answer into the session's form. The cases
-  before that one stand on dev-menu's question, which the stand-in of
-  the bullet above gives either shape (`TypedShape` of
-  `e2e/support/typedRow.ts`); they were written before the fleet had
-  dev-ask, and they ask what hera gives on no demand: hera holds another
-  item under that id, so the case of a cut and a refused Send answers
-  the field's Reply itself, in hera's words, and writes nothing else.
+  nothing. *In a browser* every case stands on the fleet's own session
+  for such a question, dev-ask (`dev-fleet pi-ask`, 95ba2513: a Pi
+  session stopped in Pi's input form with a question and no options),
+  so the item is hera's as she shapes it and she types his answer into
+  the session's form. Two answers that hera gives on no demand are the
+  last case's own, in her words: a call cut before it reaches her, and
+  her refusal of a text for what it holds. hera reads the session's
+  record once a round, so the row of a question that the case before
+  ended may stand a round longer: a case asks only once its list shows
+  no row of the session's. The stand-in of the bullet above is kept for
+  the one shape the fleet cannot draw, the question marked for its
+  terminal.
   Held by
   `test/core/item/replyText.test.ts` (the rule, the count, the field's
   state), `aQuestionThatOnlyHisWordsAnswerSaysSoInOneMark` of
@@ -6885,9 +6892,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | Test | Holds |
   |---|---|
   | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
-  | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and what stands under the bar where they stood throughout; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
-  | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndTheSameAnswerGoesAgainAndIsHeld` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, and the strip says `Replied` with its Undo; three calls, one answer id, one digest, the same text |
-  | `hisAnswerToTheFleetsOwnQuestionGoesByTheFieldAndHeraTypesItIntoTheSessionsForm` | dev-ask asks (`dev-fleet pi-ask`): hera's own item is a row with the mark and Reply first, nothing of it disabled; Reply opens it with the line, the field holding the focus, and no option, box of options, Reply or Chat; his words go by Send as one Reply that hera takes (202), the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed them into the session's form and the session has taken them, `Recorded`; the row is gone; nothing else is written |
+  | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu with no chat with the session; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
+  | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, which hera takes (202): the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed his words into the session's form and the session has taken them, `Recorded`; the row is gone; three calls, one answer id, one digest, the same text |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

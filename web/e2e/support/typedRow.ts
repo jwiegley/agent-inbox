@@ -24,17 +24,8 @@
 import type { BrowserContext } from "@playwright/test";
 import { digestOf } from "./digest";
 
-// The two shapes hera gives a question that has no option: `terminal`, one she cannot type into, marked for its
-// terminal by her line with its Reply disabled for it (J189's first form); and `words`, one she types his answer
-// into (CC-166): no mark, its Reply enabled via `native-text`. In both the Chat is disabled for her line.
-export type TypedShape = "terminal" | "words";
-
-// hera's own digest of each item the stand-in changed, by the item's id: what a write to it must carry for hera to take it.
-export type RealDigests = Map<string, string>;
-
-// `value` with every open poll that the session titled `title` asks made a typed-answer question for `line`, in the
-// shape `shape`, to any depth, each with the digest of what it now is; hera's own digest of each is noted in `real`.
-export async function retyped(value: unknown, title: string, line: string, shape: TypedShape = "terminal", real: RealDigests = new Map()): Promise<unknown> {
+// `value` with every open poll that the session titled `title` asks made a typed-answer question for `line`, to any depth, each with the digest of what it now is.
+export async function retyped(value: unknown, title: string, line: string): Promise<unknown> {
   const walk = async (one: unknown): Promise<unknown> => {
     if (Array.isArray(one)) return Promise.all(one.map(walk));
     if (typeof one !== "object" || one === null) return one;
@@ -43,10 +34,8 @@ export async function retyped(value: unknown, title: string, line: string, shape
     const asks = typeof whole["id"] === "string" && whole["kind"] === "poll" && whole["stream"] !== null && whole["stream"] !== undefined
       && typeof asker === "object" && asker !== null && Reflect.get(asker, "title") === title && typeof marks === "object" && marks !== null;
     if (!asks) return Object.fromEntries(await Promise.all(Object.entries(whole).map(async ([key, held]): Promise<[string, unknown]> => [key, await walk(held)])));
-    const off = { enabled: false, via: null, reason: line }, reply = shape === "words" ? { enabled: true, via: "native-text", reason: null } : off;
-    if (typeof whole["display_digest"] === "string") real.set(whole["id"], whole["display_digest"]);
-    const item = { ...whole, options: [], marks: { ...marks, needs_pane: shape === "words" ? null : line },
-      escapes: { ...(typeof escapes === "object" && escapes !== null ? escapes : {}), reply, chat: off } };
+    const off = { enabled: false, via: null, reason: line };
+    const item = { ...whole, options: [], marks: { ...marks, needs_pane: line }, escapes: { ...(typeof escapes === "object" && escapes !== null ? escapes : {}), reply: off, chat: off } };
     return { ...item, display_digest: await digestOf({ item }) };
   };
   return walk(value);
@@ -85,10 +74,8 @@ function wrapStream(name: string): void {
   };
 }
 
-// For every page of `context` loaded from now on: the open question of the session titled `title` is a typed-answer
-// question for `line`, in the shape `shape`. What is given back holds hera's own digest of each item so changed.
-export async function typedAnswers(context: BrowserContext, title: string, line: string, shape: TypedShape = "terminal"): Promise<RealDigests> {
-  const real: RealDigests = new Map();
+// For every page of `context` loaded from now on: the open question of the session titled `title` is a typed-answer question for `line`.
+export async function typedAnswers(context: BrowserContext, title: string, line: string): Promise<void> {
   // A sync's events, and a read of one item or of several: hera's own answer, changed on its way.
   await context.route((url) => url.pathname === "/v1/sync" || url.pathname === "/v1/items" || url.pathname.startsWith("/v1/items/"), async (route) => {
     if (route.request().method() !== "GET") return route.continue();
@@ -101,16 +88,15 @@ export async function typedAnswers(context: BrowserContext, title: string, line:
     }
     if (heras === undefined) return route.fulfill({ response });
     const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
-    return route.fulfill({ status: response.status(), headers, body: JSON.stringify(await retyped(heras, title, line, shape, real)) });
+    return route.fulfill({ status: response.status(), headers, body: JSON.stringify(await retyped(heras, title, line)) });
   });
   // A line of a frame, `data:` and its JSON: the same with its JSON changed; a line that is no JSON as it is.
   await context.exposeFunction(CHANGE_LINE, async (text: string): Promise<string> => {
     try {
-      return "data: " + JSON.stringify(await retyped(JSON.parse(text.slice(5)), title, line, shape, real));
+      return "data: " + JSON.stringify(await retyped(JSON.parse(text.slice(5)), title, line));
     } catch {
       return text;
     }
   });
   await context.addInitScript(wrapStream, CHANGE_LINE);
-  return real;
 }
