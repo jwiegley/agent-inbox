@@ -8,9 +8,10 @@ It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBO
 pi-ask-user's extension are found (AGENT_INBOX_ASK_LIVE_EXT names the extension's `index.ts`; else the store's
 0.17.2). With AGENT_INBOX_ASK_LIVE_OUT it writes what each run did there, by counts and codes.
 
-A second case is CC-167's, on the same real Pi: a question with options whose box stands at its editor of a typed
-answer, so that an option's tap is not delivered; the tries, driven to their end by the test's clock; and the
-question, which comes back while the record holds the call pending and not once it has a result.
+A second case is CC-167's, on the same real Pi: a question with options whose answer is not delivered, at once
+where the box stands at its editor of a typed answer (CC-168), and after tries that the test's clock drives to
+their end where the pane is scrolled back; and the question, which comes back while the record holds the call
+pending and not once it has a result.
 
 A third is CC-168's: the same box at its editor, which the reader's own look finds, so that the item says of its
 options that none can be chosen there, keeps its Reply while the editor is empty, and offers nothing once the
@@ -234,61 +235,91 @@ def test_a_real_question_whose_answer_was_not_delivered_comes_back_while_its_cal
     def notices():
         return [one["id"] for one in open_items(ctx.db) if one["id"].startswith("pipe:not-delivered:")]
 
+    def round_and_tick():
+        run(ctx.pinative.refresh_local())
+        run(ctx.engine.tick())
+
     try:
         gateway = Typist(tmp_path / "gateway", pane, tmux_dir)
         ctx = gateway.ctx
-        pane.arm(("ask_user", STORE), ("ask_user", STORE))
+        pane.arm(("ask_user", STORE), ("ask_user", STORE), ("ask_user", STORE))
         pane.say("Ask me the scripted questions.")
 
-        # The box at its editor of a typed answer, open and empty, by the test's own hand: no box of options to read.
+        # The path that John meets (CC-168 with CC-167). The box goes to its editor of a typed answer, open and
+        # empty, by the test's own hand, AFTER the reader last looked: the item still offers its options.
         first = gateway.item()
-        assert [one["label"] for one in first["options"]] == [one["title"] for one in STORE["options"]]
+        assert [(one["label"], one["enabled"]) for one in first["options"]] == [
+            (one["title"], True) for one in STORE["options"]]
         hand("1", "Up", "Enter")
         pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
         assert pibox.read_box(pane.screen()) is None and pibox.read_editor(pane.screen()).text == ""
         del gateway.seen[:]
         ctx.clock.t += 120
         assert answer(ctx, first, "2")[0] == 202
-        assert did(gateway.seen) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "no_box")
-        tries = tries_end(first)
+        # Told at once, by the executor's own look: no key, no try after it, no ten minutes, and no notice.
+        assert did(gateway.seen) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "at_editor")
         stored = get_item(ctx.db, first["id"])
-        assert (stored["state"], stored["stream"], (stored["reason"] or {}).get("code")) == (
-            "undelivered", None, "not_delivered"), (tries, receipt(ctx), did(gateway.seen))
-        assert did(gateway.seen) == [] and notices() == [] and pane.results("ask_user") == []
-        # The reader's next round and the engine's next tick: the question is back, with the answer's own line.
-        run(ctx.pinative.refresh_local())
-        run(ctx.engine.tick())
+        assert (stored["state"], stored["stream"], stored["reason"]["code"]) == ("undelivered", None, "not_delivered")
+        assert tries_end(first) == 0 and notices() == [] and pane.results("ask_user") == []
+        # The reader's next round and the engine's next tick: the question is back, with the answer's own line,
+        # its options disabled with where the box stands, and its Reply enabled.
+        round_and_tick()
         back = get_item(ctx.db, first["id"])
         assert (back["state"], back["stream"] is not None) == ("open", True) and notices() == []
         assert back["answer"]["choice"] == "2" and back["answer"]["receipt"]["text"] == (
-            "Not delivered: the question is not on the session's screen")
+            "Not delivered: the box is at its typed answer; reply in words")
+        assert [one["disabled_reason"] for one in back["options"]] == [EDITOR_OPEN] * 3
+        assert back["escapes"]["reply"] == {"enabled": True, "via": "native-text", "reason": None}
         assert read_waits(ctx.db) == {}
-        told.append({"run": "an option tapped while the box stands at its editor", "tries": tries + 1, "keys": 0,
-                     "after": [stored["state"], stored["reason"]["code"]], "notices": 0,
-                     "back": [back["state"], back["answer"]["receipt"]["code"]]})
-        # The hand goes back to the list (Escape, which the gateway never sends), and the same tap lands.
-        hand("Escape")
-        pane.wait(lambda: pibox.read_box(pane.screen()) is not None, "the list of options again")
+        # His typed Reply, into the editor as it stands: the text and Enter, and the record has it.
+        steps = gateway.reply(back, SHORT)
+        assert did(steps) == [SHORT, ("Enter", 1)] and receipt(ctx)["state"] == "recorded"
+        assert pane.results("ask_user") == [f"User answered: {SHORT}"]
+        assert get_item(ctx.db, first["id"])["reason"]["code"] == "answered_text"
+        told.append({"run": "an option tapped at the open, empty editor before the reader looked",
+                     "receipt": ["undelivered", "at_editor"], "tries after it": 0, "keys": 0, "notices": 0,
+                     "back": [back["state"], back["answer"]["receipt"]["code"], "options editor_open", "reply on"],
+                     "reply": [len(SHORT), "Enter", receipt(ctx)["state"]]})
+
+        # The path of tries that run out, by a cause that is still tried again: the pane scrolled back (tmux's own
+        # copy mode, by the test's hand), where no key may go and the reader's look reads nothing.
+        second = gateway.item((first["id"],))
+        pane.tmux("copy-mode", "-t", f"={NAME}:")
+        del gateway.seen[:]
+        ctx.clock.t += 120
+        assert answer(ctx, second, "2")[0] == 202
+        assert did(gateway.seen) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "scrolled")
+        tries = tries_end(second)
+        stored = get_item(ctx.db, second["id"])
+        assert (stored["state"], stored["stream"], stored["reason"]["code"]) == ("undelivered", None, "not_delivered")
+        assert tries > 15 and did(gateway.seen) == [] and notices() == [] and len(pane.results("ask_user")) == 1
+        round_and_tick()
+        back = get_item(ctx.db, second["id"])
+        assert (back["state"], back["stream"] is not None) == ("open", True) and notices() == []
+        assert back["answer"]["receipt"]["text"] == "Not delivered: the session's terminal is scrolled back"
+        assert [one["enabled"] for one in back["options"]] == [True] * 3 and read_waits(ctx.db) == {}
+        pane.tmux("send-keys", "-t", f"={NAME}:", "-X", "cancel")     # the hand leaves the copy mode
         steps = gateway.tap(back, "2")
         assert did(steps)[-1] == ("Enter", 1) and receipt(ctx)["state"] == "recorded"
-        assert len(pane.results("ask_user")) == 1 and "The archive store" in pane.results("ask_user")[0]
-        told.append({"run": "answered again once the list is back", "keys": did(steps),
-                     "receipt": receipt(ctx)["state"]})
+        assert len(pane.results("ask_user")) == 2 and "The archive store" in pane.results("ask_user")[1]
+        told.append({"run": "an option tapped while the pane was scrolled back", "tries": tries + 1, "keys": 0,
+                     "after": [stored["state"], stored["reason"]["code"]], "notices": 0,
+                     "back": [back["state"], back["answer"]["receipt"]["code"]],
+                     "tap again": [did(steps), receipt(ctx)["state"]]})
 
         # The same again, but the call gets its result at the terminal after the tries ended: it does not come back.
-        second = gateway.item((first["id"],))
-        hand("1", "Up", "Enter")
-        pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
+        third = gateway.item((first["id"], second["id"]))
+        pane.tmux("copy-mode", "-t", f"={NAME}:")
         ctx.clock.t += 120
-        assert answer(ctx, second, "3")[0] == 202 and receipt(ctx)["code"] == "no_box"
-        tries_end(second)
-        assert get_item(ctx.db, second["id"])["state"] == "undelivered"
-        hand("Escape", "1", "Enter")                                # answered at the terminal, by the test's hand
-        pane.wait(lambda: len(pane.results("ask_user")) == 2, "the second call's result")
+        assert answer(ctx, third, "3")[0] == 202 and receipt(ctx)["code"] == "scrolled"
+        tries_end(third)
+        assert get_item(ctx.db, third["id"])["state"] == "undelivered"
+        pane.tmux("send-keys", "-t", f"={NAME}:", "-X", "cancel")
+        hand("1", "Enter")                                           # answered at the terminal, by the test's hand
+        pane.wait(lambda: len(pane.results("ask_user")) == 3, "the third call's result")
         for _ in range(3):
-            run(ctx.pinative.refresh_local())
-            run(ctx.engine.tick())
-            closed = get_item(ctx.db, second["id"])
+            round_and_tick()
+            closed = get_item(ctx.db, third["id"])
             assert (closed["state"], closed["stream"], closed["reason"]["code"]) == (
                 "resolved_elsewhere", None, "answered_in_pane")
         told.append({"run": "a call answered at the terminal after the tries ended", "item": closed["reason"]["code"]})
