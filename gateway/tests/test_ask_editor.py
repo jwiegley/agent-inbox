@@ -5,6 +5,7 @@ scripted one of `tests.test_typed_answer`, drawn as real captures show the box a
 (`fixtures/pi_typed.json`, `fixtures/pi_input_form.json`); the reader is the gateway's own."""
 import dataclasses
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -173,18 +174,73 @@ def test_a_far_sessions_pane_is_looked_at_by_one_step_and_no_more_than_once_in_t
     ctx.clock.advance(FAR_LOOK_EVERY_S)
     assert screened(other) is None and len(pane.calls) == 4          # a look that failed says nothing
     pane.fail = set()
-    assert screened(other) == "empty" and len(pane.calls) == 5       # and is not kept for two minutes
-    pane.mode = "1"                                                  # nor is a pane scrolled back, which shows nothing
+    ctx.clock.advance(FAR_LOOK_EVERY_S - 1)
+    assert screened(other) is None and len(pane.calls) == 4          # and its two minutes hold all the same
+    ctx.clock.advance(1)
+    assert screened(other) == "empty" and len(pane.calls) == 5
+    pane.mode = "1"                                                  # so for a pane scrolled back, which shows nothing:
     ctx.clock.advance(FAR_LOOK_EVERY_S)
     assert screened(other) is None and len(pane.calls) == 6
-    assert screened(other) is None and len(pane.calls) == 7
+    for _ in range(4):                                               # one ssh command in two minutes, not one a round
+        ctx.clock.advance(30)
+        assert screened(other) is None
+    assert len(pane.calls) == 7
 
 
-def test_this_hosts_pane_is_looked_at_every_round(tmp_path):
+def test_this_hosts_pane_is_looked_at_every_round_and_the_look_is_not_logged(tmp_path):
     ctx, pane = made(tmp_path)
     for count in (1, 2, 3):
         read(ctx)
         assert looks(pane) == count
+    assert pane.quiets == [True] * 3                                 # a standing look: no line of the log a round
+    run(ctx.engine.tick())
+    assert reply(ctx, TEXT, ID)[0] == 202 and receipt(ctx)["state"] == "recorded"
+    assert pane.quiets[3:] and not any(pane.quiets[3:])              # an answer's own commands are logged as ever
+
+
+@pytest.mark.parametrize("broken", ["pi_editor", "unseen"])
+def test_an_error_in_the_reading_of_a_look_is_that_sessions_alone_and_ends_no_round(tmp_path, monkeypatch, broken):
+    ctx, pane = made(tmp_path)
+    pane.editing = True
+    monkeypatch.setattr(native, broken, lambda *given: 1 / 0)
+    reading = read(ctx)                                              # the round goes on, and the record is believed
+    assert reading.state == "pending" and reading.asked.editor is None
+    monkeypatch.undo()
+    assert read(ctx).asked.editor == "empty"
+
+
+def test_a_far_look_whose_reading_fails_is_kept_for_its_two_minutes_like_any_other(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = made(tmp_path, CLIO)
+    pane.editing = True
+    reading = judge(pi_lines(*pane.entries), whole=True)
+    monkeypatch.setattr(native, "pi_editor", lambda *given: 1 / 0)
+    for _ in range(3):
+        assert run(ctx.pinative._screened(CLIO, reading)).asked.editor is None
+        ctx.clock.advance(30)
+    assert len(pane.calls) == 1                                      # one command, and one line of the log
+    assert [json.loads(one.getMessage())["error"] for one in caplog.records
+            if "look_failed" in one.getMessage()] == ["zerodivisionerror"]
+    monkeypatch.undo()
+    ctx.clock.advance(FAR_LOOK_EVERY_S - 90)
+    assert run(ctx.pinative._screened(CLIO, reading)).asked.editor == "empty" and len(pane.calls) == 2
+
+
+def test_where_the_box_stands_never_changes_which_of_the_calls_item_and_a_card_is_the_row():
+    from agent_inbox import piasks
+    from agent_inbox.model import option
+    card = {"state": "open", "stream": "blocking", "marks": {"needs_pane": None},
+            "options": [option("1", "SQLite", None, enabled=True, disabled_reason=None)]}
+    for editor in (None, "empty", "words"):
+        assert piasks._card_is_row(shaped(editor=editor), [card]) is False, editor
+    assert piasks._card_is_row(shaped(multiple=True), [card]) is True           # what the inbox does not answer
+    for reason in (EDITOR_OPEN, EDITOR_HOLDS):                       # by either of the look's lines, and no other
+        item = shaped(editor="words")
+        item["options"] = [{**one, "disabled_reason": reason} for one in item["options"]]
+        assert piasks._answers(item) is True and piasks._card_is_row(item, [card]) is False
+    item["options"] = [{**one, "disabled_reason": TYPED_ANSWER} for one in item["options"]]
+    assert piasks._answers(item) is False and piasks._card_is_row(item, [card]) is True
+    assert piasks._answers({**shaped(editor="words"), "options": None}) is False
 
 
 # What the item says.

@@ -97,7 +97,7 @@ class Asking(Pane):
         elif key not in ("Up", "Down"):
             self.text += key                                         # a digit is a character of the answer here
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, **more):
         if argv[2:4] == ["send-keys", "-l"]:
             self.calls.append((list(argv), None))
             assert argv == type_argv(PANE, as_tmux_reads(argv[-1]))
@@ -111,7 +111,7 @@ class Asking(Pane):
             for _ in range(len(argv) - 5):
                 self.press("BSpace")
             return TextResult(0, "", False)
-        return await super().local(argv, timeout=timeout, env=env)
+        return await super().local(argv, timeout=timeout, env=env, **more)
 
     async def remote(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
         words = argv[10:]

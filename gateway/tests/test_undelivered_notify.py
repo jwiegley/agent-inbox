@@ -105,7 +105,8 @@ def test_a_return_inside_its_groups_window_takes_a_quiet_place_as_any_arrival_th
 
 def test_a_question_whose_notice_was_sent_is_not_notified_again_when_it_comes_back(tmp_path, monkeypatch):
     ctx, pane, posts, tag = ended(tmp_path, monkeypatch, read_before=False)
-    [notice] = notices(ctx)                                          # the reader held no reading: the notice at once
+    assert turn(ctx, NOTICE_AFTER_S) == []                           # the question did not come back: its notice
+    [notice] = notices(ctx)
     ha_step(ctx)
     ha_step(ctx, 20)
     assert told(posts, notice["tag"]) == [
@@ -120,6 +121,7 @@ def test_a_question_whose_notice_was_sent_is_not_notified_again_when_it_comes_ba
 
 def test_a_notice_that_goes_before_it_fell_due_leaves_the_one_notification_to_the_question(tmp_path, monkeypatch):
     ctx, pane, posts, tag = ended(tmp_path, monkeypatch, read_before=False)
+    assert turn(ctx, NOTICE_AFTER_S) == []
     [notice] = notices(ctx)
     ha_step(ctx)                                                     # seen, and waiting out its 20 s
     read(ctx, pane)                                                  # the question is back within them

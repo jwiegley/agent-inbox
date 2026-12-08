@@ -120,6 +120,7 @@ from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
+from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 
 # Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
 # a new page of the scanner's waits for a reading of its session that is newer than itself: two rounds of the
@@ -205,8 +206,11 @@ def _answers(item: dict) -> bool:
     enabled; or, for a call's own item, its Reply is, so that words of John's own answer it, typed by the gateway
     itself (C8.19; a question with no options has no other way, CC-166)."""
     reply = item.get("escapes", {}).get("reply") or {}
+    # A box seen at its editor of a typed answer (CC-168) is a call that the inbox answers still: where its box
+    # stands is the screen's word of a moment, and never changes which of a call's item and a card is the row
     return item["marks"]["needs_pane"] is None and (
-        any(option["enabled"] for option in item["options"] or ())
+        any(option["enabled"] or option["disabled_reason"] in (EDITOR_OPEN, EDITOR_HOLDS)
+            for option in item["options"] or ())
         or (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT))
 
 

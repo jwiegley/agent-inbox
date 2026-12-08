@@ -47,7 +47,7 @@ class Machine:
     def __init__(self, tmux_tmpdir=None):
         self.cfg = types.SimpleNamespace(tmux_tmpdir=tmux_tmpdir)
         self.panes, self.procs, self.files = {}, {"1": ("0", "/sbin/launchd")}, {}
-        self.calls, self.fail, self.said = [], {}, {}
+        self.calls, self.fail, self.said, self.looks = [], {}, {}, 0
 
     def pi(self, name=NAME, *, pane="500", pid="510", under=("bash",), holds=(), flags="11"):
         """A session's pane, the programs `under` it one below another, and a Pi under the last that holds
@@ -67,6 +67,9 @@ class Machine:
 
     async def run_text(self, argv, *, timeout, env=None, quiet=False):
         assert quiet is True, argv
+        if argv[:3] == ["tmux", "-u", "display-message"]:
+            self.looks += 1                                          # the reader's look at a pending question's pane
+            return TextResult(1, "", False)                          # (CC-168): no command of this module's
         self.calls.append((list(argv), timeout, env))
         if argv[0] in self.fail:
             return self.fail[argv[0]]
@@ -554,6 +557,7 @@ def test_the_reader_reads_the_record_that_a_sessions_pi_holds_open_and_not_an_ol
     reading, at = reader.readings()[SID]
     assert reading.state == "pending" and reading.asked.call_id == "call_9" and at == T0
     assert machine.programs() == ["tmux", piheld.PS, piheld.LSOF]   # once a round, whatever the sessions
+    assert machine.looks == 1                                        # and the pending question's pane, quietly too
     with live.open("ab") as file:
         file.write(lines(chosen("call_9"))[0] + b"\n")
     ctx.clock.t = T0 + 10
