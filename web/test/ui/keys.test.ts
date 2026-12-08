@@ -22,7 +22,7 @@ import { positronInFront } from "../../src/core/app/routes";
 import type { HistoryState, Route } from "../../src/core/app/routes";
 import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, backGoes, chatKey, detailTaker, escapeOrder, fieldHasFocus, fleetKey, frontOf, historyKey, inFrontOf, inspectorKey, itemKey, itemKeyState,
   itemScreenKey, keyDown, keyEvent, keyStep, paletteArrow, passCounted, pickedIds, pressOf, pressesControl, reviewTaker, rootTaker, saidUnder, scrollHasFocus, sheetStands, sideKey,
-  takerOf, takesItsKeys, undoTaker, waitDrawn } from "../../src/ui/keys";
+  takerOf, takesItsKeys, typedFieldKey, undoTaker, waitDrawn } from "../../src/ui/keys";
 import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyFronted, KeyTaker, PageKeys, SideHands,
   SideTakers } from "../../src/ui/keys";
 import { rootStep } from "../../src/core/app/nav";
@@ -443,6 +443,49 @@ describe("what an item's screen takes of its keys (section 8)", () => {
     expect(others.map((action) => itemScreenKey(action, busy, hands))).toEqual(others.map(() => true));
     expect(done.filter((word) => word !== "input")).toEqual(["skip", "previous", "press:reply", "press:chat", "press:pane", "page:0.9", "undo", "shut", "disarm", "back", "send"]);
     expect(takesItsKeys(busy)).toBe(true);
+  });
+
+  // J189, CC-166: the field of a typed answer, in the answers' place of a question that only John's words answer, has
+  // two keys of its own while it holds the focus and nothing stands over the item: its send key, Cmd-Return or
+  // Ctrl-Return, sends it where its Send takes a press, and Escape leaves it with its text kept, so that the next
+  // Escape goes back. Every other key is the screen's, and both are where the field has no focus or a sheet or the
+  // menu stands over the item: Escape then shuts what is open, and the send key is the sheet's.
+  it("theFieldOfATypedAnswerTakesItsSendKeyAndEscapeWhileItHoldsTheFocus", () => {
+    const IN = { focused: true, over: false, canSend: true };
+    expect(typedFieldKey({ type: "send" }, IN)).toBe("send");
+    expect(typedFieldKey({ type: "escape" }, IN)).toBe("leave");
+    // A text that cannot be sent, none or one too long, sends nothing; Escape still leaves the field.
+    expect([typedFieldKey({ type: "send" }, { ...IN, canSend: false }), typedFieldKey({ type: "escape" }, { ...IN, canSend: false })]).toEqual([null, "leave"]);
+    for (const state of [{ ...IN, focused: false }, { ...IN, over: true }, { focused: false, over: true, canSend: true }])
+      expect(ACTIONS.concat([{ type: "escape" }]).map((action) => typedFieldKey(action, state)), JSON.stringify(state)).toEqual(ACTIONS.concat([{ type: "escape" }]).map(() => null));
+    for (const action of ACTIONS.filter((one) => one.type !== "send")) expect(typedFieldKey(action, IN), action.type).toBeNull();
+  });
+
+  // The screen asks the field first, where it hands one, and only while the screen takes its keys at all: a key the
+  // field takes reaches no other hand; one it leaves goes to its hand as ever.
+  it("anItemsScreenAsksTheFieldOfATypedAnswerBeforeItsOwnHands", () => {
+    const asked: string[] = [];
+    const withField = (takes: (action: KeyAction) => boolean): { done: string[]; hands: ItemHands } => {
+      const { done, hands } = noted();
+      return { done, hands: { ...hands, field: (action) => {
+        asked.push(action.type);
+        return takes(action);
+      } } };
+    };
+    const taking = withField((action) => action.type === "send" || action.type === "escape");
+    expect([itemScreenKey({ type: "send" }, STANDS, taking.hands), itemScreenKey({ type: "escape" }, STANDS, taking.hands), taking.done]).toEqual([true, true, []]);
+    expect([itemScreenKey({ type: "next" }, STANDS, taking.hands), taking.done.filter((word) => word !== "input")]).toEqual([true, ["skip"]]);
+    // A field that takes none changes nothing of what the screen does with any key.
+    const leaving = withField(() => false);
+    const all: KeyAction[] = [...ACTIONS, { type: "escape" }];
+    expect(all.map((action) => itemScreenKey(action, STANDS, leaving.hands))).toEqual(all.map((action) => itemKey(action, noted().hands)));
+    // Under a pushed screen, on a chat and with no model, the field is not asked, and Escape goes back.
+    asked.length = 0;
+    for (const [name, state] of BENEATH) {
+      const beneath = withField(() => true);
+      expect([all.map((action) => itemScreenKey(action, state, beneath.hands)), beneath.done], name).toEqual([all.map((action) => action.type === "escape"), ["back"]]);
+    }
+    expect(asked).toEqual([]);
   });
 
   it("anItemsScreenThatStandsTakesEveryKeyOfItsRowByItsHands", () => {

@@ -54,10 +54,12 @@
 import { h } from "preact";
 import type { ComponentChildren, JSX, VNode } from "preact";
 import { optionButtons } from "../../core/item/answerBar";
+import type { TypedState } from "../../core/item/replyText";
 import type { AnswerBar as Bar, EscapeButton, OptionButton, OptionsBar, PanelStyle, Undelivered } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
 import type { Busy, ButtonVariant } from "../look/Button";
+import { returnStep } from "./returnSends";
 
 // What the bar's controls do. Each is the screen's; one that is not given leaves its control with nothing to do.
 export interface BarActions {
@@ -88,6 +90,23 @@ export interface BarActions {
   sessionChat?: () => void;
 }
 
+// The field of a typed answer, on the bar of a question that only John's words answer (the bar's `words`; J189,
+// CC-166), as the item's own screen hands it: the text and what core says of it (`typedState`), whether a Send is
+// out, hera's question whether the text goes as a command, and the hands. `room` is set on the bar he pressed on
+// while it is kept in its place, inert: the field is drawn as it stood, under no name a test or a key could find.
+export interface TypedField {
+  text: string;
+  sending: boolean;
+  state: TypedState;
+  // hera's question whether the text goes as a command, in her words or the page's; null while she asks none.
+  command: string | null;
+  room?: boolean;
+  // The field's text is now this; what the screen kept of it is given back, and is what the field then shows.
+  onType: (text: string) => string;
+  onSend: () => void;
+  onCommand: (yes: boolean) => void;
+}
+
 export interface AnswerBarProps {
   bar: Bar;
   // The item the bar is of, by id: the ids of its reasons are made of it.
@@ -102,6 +121,8 @@ export interface AnswerBarProps {
   // A write the screen started is under way, or the controls only wait their settle time (Button.tsx, `Busy`): the controls that start one wait.
   busy: Busy;
   actions: BarActions;
+  // The field of a typed answer, where the screen keeps one for the bar's item; a screen that keeps none draws the bar's Reply instead.
+  field?: TypedField;
 }
 
 // The options' box. Its layout is the attribute `data-style`, which the
@@ -229,9 +250,18 @@ function OfflineRoom({ line, room }: { line: string | null; room?: boolean }): V
 // offers it: it is the bar's own, seen and live, and stands where the
 // answers' bar will have it, so that the context can be read while the host
 // is away and the button does not move when it is back.
-function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffered: boolean; contextFront: boolean; onContext: () => void }): VNode[] {
+function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffered: boolean; contextFront: boolean; onContext: () => void; field?: TypedField }): VNode[] {
   const { answers } = props;
   const nothing = (): void => undefined;
+  // The room of a question that only his words answer is the field's, as it stands, where the screen keeps one.
+  if (answers.words === true && props.field !== undefined) {
+    return [
+      <Typed key="typed" field={{ ...props.field, room: true }} busy={false} />,
+      <div key="escapes" class="item-escapes">
+        {props.contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={props.contextFront} onClick={props.onContext}>{L.context}</Button>}
+      </div>,
+    ];
+  }
   const kept = (button: EscapeButton | null): VNode | null => (button === null || !button.enabled ? null : (
     <div class="item-escape"><Button variants={["quiet"]} disabled>{button.title}</Button></div>
   ));
@@ -250,9 +280,75 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
   ];
 }
 
-export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions }: AnswerBarProps): VNode {
+// The answers' place of a question that only John's words answer (J189, CC-166; John, 2026-12-08: "it's visible in
+// the Inbox but I can't actually answer"): one line that says what the session waits for, the field, and its Send,
+// the filled button, where an options bar has its options; no empty box of options and no Reply under nothing.
+// Under the field a room of two lines, always there, so that what comes into it moves neither the Send beside it
+// nor anything under the bar (J117): the text's count once it is near its limit, and why a Send was refused or
+// this text cannot be sent, in the danger's tone, which a reader of the page hears as it comes. Send is disabled
+// with no text, and with a text that cannot be sent, whose reason then stands in that room. Return in the field
+// sends, as in the Reply's sheet (returnSends.ts); the field takes no typing while a Send is out; and it says
+// `autocomplete="off"`, as the sheet's does, since it may hold a Positron item's words. hera's question whether
+// the text goes as a command stands under it, with its Yes and its No, as in the sheet.
+function Typed({ field, busy }: { field: TypedField; busy: Busy }): VNode {
+  const room = field.room === true, { state } = field;
+  const refused = state.line !== null && field.command === null;
+  const keyed = (event: KeyboardEvent): void => {
+    const step = returnStep(event, state.canSend && busy === false);
+    if (step === "leave") return;
+    event.preventDefault();
+    if (step === "send") field.onSend();
+  };
+  const typed = (event: Event): void => {
+    const box = event.currentTarget;
+    if (!(box instanceof HTMLTextAreaElement)) return;
+    const kept = field.onType(box.value);
+    if (box.value !== kept) box.value = kept;
+  };
+  return (
+    <div class="item-typed" data-testid={room ? undefined : "bar-typed"}>
+      <p class="quote" data-testid={room ? undefined : "bar-words"}>{L.typedWaits}</p>
+      <textarea class="field" data-testid={room ? undefined : "bar-text"} autocomplete="off" rows={3} value={field.text} readOnly={field.sending || room} aria-label={L.typedAnswer}
+        aria-describedby={room ? undefined : "bar-text-note"} aria-invalid={refused ? "true" : undefined} aria-busy={field.sending ? "true" : undefined} enterkeyhint="send"
+        onKeyDown={room ? undefined : keyed} onInput={room ? undefined : typed} />
+      <div class="item-typed-foot">
+        <div class="item-typed-note" id={room ? undefined : "bar-text-note"} role="status">
+          {state.count !== null && <p class="field-label" data-tone={refused ? "danger" : undefined} data-testid={room ? undefined : "bar-count"}>{state.count}</p>}
+          {refused && <p class="field-status" data-tone="danger" data-testid={room ? undefined : "bar-text-line"}>{state.line}</p>}
+        </div>
+        <Button variants={["primary"]} testid={room ? undefined : "bar-send"} disabled={!state.canSend && !field.sending} busy={field.sending ? true : busy} onClick={room ? undefined : field.onSend}>{L.send}</Button>
+      </div>
+      <div role="status">
+        {field.command !== null && (
+          <div class="quote" data-tone="attention">
+            <p data-testid={room ? undefined : "bar-command"}>{field.command}</p>
+            <div class="item-sheet-acts">
+              <Button testid={room ? undefined : "bar-command-yes"} disabled={room} onClick={() => field.onCommand(true)}>{L.yes}</Button>
+              <Button testid={room ? undefined : "bar-command-no"} disabled={room} onClick={() => field.onCommand(false)}>{L.no}</Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions, field }: AnswerBarProps): VNode {
   switch (bar.type) {
     case "options": {
+      // A question that only his words answer, on the screen that keeps its field: the field in the answers' place.
+      if (bar.words === true && field !== undefined) {
+        return (
+          <div class="item-bar" data-testid="bar" data-words="true">
+            <Typed field={field} busy={busy} />
+            {contextOffered && (
+              <div class="item-escapes">
+                <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>
+              </div>
+            )}
+          </div>
+        );
+      }
       const buttons = optionButtons(bar, armedKey);
       const armed = armedKey === null ? null : buttons.find((button) => button.key === armedKey) ?? null;
       return (
@@ -329,7 +425,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
     case "unreachable":
       return (
         <div class="item-bar" data-testid="bar" data-away={bar.answers === null ? undefined : "true"}>
-          {bar.answers !== null && <AnswersRoom answers={bar.answers} itemId={itemId} contextOffered={contextOffered} contextFront={contextFront} onContext={actions.context} />}
+          {bar.answers !== null && <AnswersRoom answers={bar.answers} itemId={itemId} contextOffered={contextOffered} contextFront={contextFront} onContext={actions.context} field={field} />}
           <p class="quote item-bar-away" data-tone="attention" role="status" data-testid="bar-line">{bar.line}</p>
         </div>
       );

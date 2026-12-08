@@ -13,7 +13,7 @@ import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing, paneSession } from "./canAct";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
-import { isTypedAnswer } from "./replyText";
+import { isTypedAnswer, takesWords } from "./replyText";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
 // in the scrolling Options block (S6.2 to S6.4).
@@ -102,7 +102,7 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
@@ -324,9 +324,21 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // buttons hera's line for the greyed Chat, `A typed answer: answer at the terminal`, read as if typing were off.
   const reply = replyButton(item), chat = chatButton(item);
   const chatShown = reply !== null && reply.enabled && isTypedAnswer(item) && chat !== null && !chat.enabled ? null : chat;
+  // A question that only his words answer (`takesWords`; J189, CC-166): the bar says so, `words`, and the item's own
+  // screen then draws the field of his answer in the answers' place, with its Send, and no Reply under nothing
+  // (ui/item/AnswerBar.tsx). A screen that hands the bar no field, a chat's pinned panel and a detail's, draws its
+  // Reply as before, which opens the sheet there.
+  const words = takesWords(item) && reply !== null && reply.enabled;
   const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply, chat: chatShown,
-    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}) };
+    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
+}
+
+// Whether `bar` has the field of a typed answer in its answers' place where a screen keeps one (`words`): the bar
+// itself, or the one an unreachable host's bar keeps the room of.
+export function takesField(bar: AnswerBar): boolean {
+  const answers = bar.type === "unreachable" ? bar.answers : bar;
+  return answers !== null && answers.type === "options" && answers.words === true;
 }
 
 // `bar` as the screen lays it over its own head, a part of no height, while
@@ -343,7 +355,8 @@ export function overTheHead(bar: AnswerBar): AnswerBar {
 // C11.1's `risky_outbox` line for any other, which the flow refuses offline
 // (S9.5). Null for a bar that offers no options, and while hera is heard.
 export function offlineLine(bar: AnswerBar, item: Item, offline: boolean): string | null {
-  if (!offline || bar.type !== "options") return null;
+  // A question that only his words answer offers no option: its typed answer is a Reply, which waits in no outbox and is kept as his draft instead.
+  if (!offline || bar.type !== "options" || bar.words === true) return null;
   return item.risk.level === "routine" && !item.positron ? L.offlineSends : L.riskyOutbox;
 }
 

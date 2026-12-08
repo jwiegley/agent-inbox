@@ -106,7 +106,7 @@ import { openChatFromList } from "../../core/app/openChat";
 import type { HistoryState, Route } from "../../core/app/routes";
 import { linkLine } from "../../core/app/session";
 import type { InboxSession, OpenResult } from "../../core/app/session";
-import { offersContext, overTheHead } from "../../core/item/answerBar";
+import { offersContext, overTheHead, takesField } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
@@ -114,6 +114,7 @@ import { chatAction, chatPush, replyAction } from "../../core/item/escapeAction"
 import { ItemOver } from "../../core/item/over";
 import type { OpenSheet as Open } from "../../core/item/over";
 import { ItemScreenModel } from "../../core/item/screenModel";
+import { typedState } from "../../core/item/replyText";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
@@ -125,13 +126,13 @@ import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { ChatScreen, useChatKept } from "../chat/ChatScreen";
-import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
+import { detailTaker, itemKeyState, itemScreenKey, takerOf, typedFieldKey, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import { AnswerBar } from "./AnswerBar";
-import type { BarActions } from "./AnswerBar";
+import type { BarActions, TypedField } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
@@ -371,6 +372,39 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   void signalOf(over.changes).value;
   const stood = over.drawn(view, covered || props.hidden);
 
+  // The field of a typed answer (J189, CC-166): where the item in front is a question that only John's words answer
+  // (the bar's `words`), the screen keeps the value of its field for as long as it shows that item. It is the
+  // Reply's own sheet value (core's TextSheet, of the form `reply`), so the field opens on the draft the flow keeps
+  // for the item, what he types is kept as that draft at each key, across a step away and back as across a load,
+  // and its Send is the held Reply that the sheet's Send is. A value whose Send has ended is replaced by a new one
+  // (`fieldSends`), which opens on whatever the flow kept or puts back, as after an Undo. The version a Send goes
+  // against is asked at the press, of the model this drawing has. The value is kept too while the bar he typed
+  // on is kept in its place (`view.kept`) and while the item's host is out of reach, where the bar's room is the
+  // field's: the field is then drawn as it stands, inert (AnswerBar's `room`), and nothing under it moves. And a
+  // Positron item's value goes at a purge of Positron text (C1.6), as its sheet goes (core/item/over.ts): what he
+  // typed is not left standing in a field, and the new value opens on what the flow keeps, which is nothing.
+  const wordsBar = view !== null && view.screen !== null && (takesField(view.screen.bar) || (view.kept !== null && takesField(view.kept.bar)));
+  const fieldSends = useSignal(0);
+  const versionOf = useRef<() => Shown<Item> | null>(() => null);
+  versionOf.current = () => current?.view.get().shown ?? null;
+  const purged = signalOf(session.purges).value;
+  const typed = useMemo(() => (wordsBar && shownId !== null ? new TextSheet(session.flow, "reply", () => versionOf.current()) : null),
+    [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);
+  useEffect(() => () => typed?.end(), [typed]);
+  const typedNow = typed === null ? null : signalOf(typed.state).value;
+  // The list asked for this item's field, by its row's Reply or by R (core's FieldAsked): the field takes the focus,
+  // once, in the drawing that has it. An asking for the item already in front draws the screen again, and is taken so.
+  void signalOf(session.fieldAsked.asked).value;
+  const fieldOf = (): HTMLTextAreaElement | null => root.current?.querySelector<HTMLTextAreaElement>('textarea[data-testid="bar-text"]') ?? null;
+  useEffect(() => {
+    if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;
+    fieldOf()?.focus();
+  });
+  // A word that the screen never took while it showed the item is let go when it shows that item no longer, so that a later opening gives no focus unasked.
+  useEffect(() => () => {
+    if (shownId !== null) session.fieldAsked.forget(shownId);
+  }, [session, shownId]);
+
   // Each item that shows: it is opened, on this device alone, and the
   // context's button is as at first. Its context opens at its own top by
   // being a new element (the scroller's key, below), and no scroller is
@@ -570,7 +604,40 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // And what the screen hands its keys of this drawing is plain code's too
   // (itemKeyState): the write under way, and whether an answer is armed.
   const holds = waitDrawn(busy.value, view?.waits === true);
+  // The field's Send, as the sheet's: the model is told before the value sends, and of what the Send came to; a
+  // value whose Send has ended gives way to a new one.
+  const sendField = (): boolean => {
+    const item = view?.screen?.item ?? null;
+    if (typed === null || item === null || shownId === null) return false;
+    const open: OpenText = { kind: "reply", text: typed, itemId: shownId, positron: item.positron, opener: null };
+    void afterText(open, textOut(open), typed.send()).then(() => {
+      if (typed.state.get().closed !== null) fieldSends.value += 1;
+    });
+    return true;
+  };
+  const field: TypedField | undefined = typed === null || typedNow === null ? undefined : {
+    text: typedNow.text, sending: typedNow.sending, state: typedState(typedNow.text, typedNow.asksCommand ? null : typedNow.line, typedNow.sending),
+    command: typedNow.asksCommand ? typedNow.line ?? L.sendAsCommand : null,
+    onType: (text) => {
+      typed.type(text);
+      return typed.state.get().text;
+    },
+    onSend: () => void sendField(),
+    onCommand: (yes) => {
+      const item = view?.screen?.item ?? null;
+      if (item === null || shownId === null) return;
+      const open: OpenText = { kind: "reply", text: typed, itemId: shownId, positron: item.positron, opener: null };
+      void afterText(open, yes && textOut(open), typed.answerCommand(yes)).then(() => {
+        if (typed.state.get().closed !== null) fieldSends.value += 1;
+      });
+    },
+  };
   const press = (which: "reply" | "chat" | "pane"): boolean => {
+    // R on a question that only his words answer: the field of his answer takes the focus, which is what its row's Reply comes to.
+    if (which === "reply" && fieldOf() !== null) {
+      fieldOf()?.focus();
+      return true;
+    }
     const control = root.current?.querySelector<HTMLButtonElement>('button[data-testid="' + PRESSED[which] + '"]') ?? null;
     if (control === null || control.disabled) return false;
     control.click();
@@ -578,6 +645,20 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
   const stands = (): ItemKeyState => itemKeyState({ model: current !== null, covered, chat: view?.screen?.item.kind === "chat", busy: busy.value,
     armedKey: view?.armedKey ?? null });
+  // The field of a typed answer has two keys of its own while it holds the focus and nothing stands over the item, which
+  // plain code says (typedFieldKey of keys.ts): its send key sends it, where its Send takes a press, and Escape leaves it,
+  // the text kept. Every other key, and both where the field has no focus, is the screen's as ever.
+  const fieldKey = (action: KeyAction): boolean => {
+    const box = fieldOf();
+    switch (typedFieldKey(action, { focused: box !== null && document.activeElement === box, over: over.standing !== null || stood.menu,
+      canSend: field !== undefined && field.state.canSend && holds === false })) {
+      case "send": return sendField();
+      case "leave":
+        box?.blur();
+        return true;
+      default: return false;
+    }
+  };
   const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {
     input: () => current?.touched(),
     answer: (key) => void current?.key(key),
@@ -597,6 +678,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       const standing = over.standing;
       return standing !== null && send(standing);
     },
+    field: fieldKey,
   });
   // The page's key listener finds this screen for as long as it stands, and
   // always its latest drawing's handlers. A sheet or the menu, open over the
@@ -837,7 +919,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
   const panel = screen === null ? null
-    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} />;
+    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} data-waits={flag(view?.away === true)} ref={root} onPointerDown={touched}>

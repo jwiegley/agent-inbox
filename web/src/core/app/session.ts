@@ -182,6 +182,7 @@ import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
+import { FieldAsked } from "../item/fieldAsked";
 import { deviceCanAct } from "../item/canAct";
 import { submitOnly } from "../stream/submits";
 import { heldChatReturns } from "../item/escapeAction";
@@ -400,6 +401,8 @@ export class InboxSession {
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
   readonly line = new Cell<string | null>(null);
+  // The field of a typed answer that the list asked for, for the item's screen to give the focus (item/fieldAsked.ts).
+  readonly fieldAsked = new FieldAsked();
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
   // What John chose and typed in a steward's letter sheet, by item id, while

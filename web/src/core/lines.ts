@@ -1012,6 +1012,17 @@ export const oneLineHint = "One line, at most 2,000 characters";
 // C11.7's hint, with C8.19's 500: under the field of the Reply sheet of a typed answer into a session's own question.
 export const oneLineHintTyped = "One line, at most 500 characters";
 
+// J189, CC-166. A session's own question that has no option and that only John's words answer, which hera types into its
+// terminal for him (a Reply via `native-text`). The mark of its row, in the row's own style; the line over the field of
+// its screen; the field's name, for a reader of the page; and the count that stands under the field once the text is
+// near its limit, `462 of 500 characters`, of `count` code points as hera counts them against the most, `most`.
+export const typedMark = "type an answer";
+export const typedWaits = "The session waits for your typed answer.";
+export const typedAnswer = "Your answer";
+export function typedCount(count: number, most: number): string {
+  return String(count) + " of " + String(most) + " characters";
+}
+
 // The chat (S7)
 
 // S7.7, C2.2; Lines.swift. The divider of a message that marks a restart (`restarted`, `binding-lost`). `time` is the {time} of C11.0, of the message's `at`.

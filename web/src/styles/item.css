@@ -600,6 +600,42 @@
   margin-bottom: 0;
 }
 
+/* The field of a typed answer, in the answers' place of a question that only
+   John's words answer (AnswerBar.tsx, `Typed`; J189): the line that says what
+   the session waits for, the field at the reading's measure, and under it
+   the note's room with the Send at its end. The room is two lines of the
+   field's label always, with words or without, so that a count or a refusal
+   that comes into it moves neither the Send nor what stands under the bar. */
+.item-typed {
+  display: grid;
+  gap: var(--s-3);
+  max-width: var(--measure);
+}
+
+.item-typed > .quote {
+  margin: 0;
+}
+
+.item-typed-foot {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+}
+
+.item-typed-note {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(2 * var(--lh-ui) * var(--fs-meta));
+}
+
+.item-typed-note > p {
+  margin: 0;
+}
+
+.item-typed-note > .field-label[data-tone="danger"] {
+  color: var(--danger);
+}
+
 /* The two answers to a question the sheet asks, side by side under it. */
 .item-sheet-acts {
   display: flex;

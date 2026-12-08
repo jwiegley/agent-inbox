@@ -59,6 +59,14 @@ function markOf(row: Locator): Locator {
   return row.getByTestId("row-mark").filter({ hasText: new RegExp("^" + MARK + "$") });
 }
 
+// Whether a change of what stands under the mouse is only the row's age read anew, `4m` become `5m`: the clock's
+// own tick in a row that stood, at a minute's end, which is no move of the list's and comes whatever the list does.
+function onlyItsAge(change: string): boolean {
+  const sides = /^\d+ ms: \[(.*)\] -> \[(.*)\]$/s.exec(change);
+  const ageless = (side: string): string => side.replace(/(\u00B7 hera)(?:now|\d+[mhd])/, "$1");
+  return sides !== null && sides[1] !== sides[2] && ageless(sides[1] ?? "") === ageless(sides[2] ?? "");
+}
+
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -231,7 +239,8 @@ test("theRowComesAtTheListsEndMovesNoRowAndLeavesWhenItsQuestionIsAnsweredAtTheT
     expect([came.changed, came.came, came.last.slice(0, came.stood.length), came.last.at(-1)], "what changed of the rows that stood, what came, the rows that stood in their order, and the list's last row")
       .toEqual([[], [id], came.stood, id]);
     expect(await sectionOf(row), "the section of a row that came while the list was shown").toBe("new");
-    if (!phone) expect([point.changed, point.replaced, point.takes], "what changed under the mouse, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
+    if (!phone) expect([point.changed.filter((one) => !onlyItsAge(one)), point.replaced, point.takes],
+      "what changed under the mouse but its age, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
 
     // Answered in its pane: the row leaves, and nothing over it moves.
     const endLeft = await watchRows(page), endUnder = await watchPoint(page, at.x, at.y);
@@ -241,7 +250,7 @@ test("theRowComesAtTheListsEndMovesNoRowAndLeavesWhenItsQuestionIsAnsweredAtTheT
     const left = await endLeft(), under = await endUnder();
     expect(movedOver(left, id), "what moved of the rows over it").toEqual([]);
     expect(left.last.filter((one) => left.stood.includes(one)), "the rows that stood, without it, in their order").toEqual(left.stood.filter((one) => one !== id));
-    if (!phone) expect([under.changed, under.replaced, under.takes], "the point under the mouse as the row left").toEqual([[], [], true]);
+    if (!phone) expect([under.changed.filter((one) => !onlyItsAge(one)), under.replaced, under.takes], "the point under the mouse as the row left").toEqual([[], [], true]);
     await expect(question(page, MENU)).toHaveCount(0);
   } finally {
     await answerMenuInThePane();

@@ -247,6 +247,25 @@ describe("RowContractTests.swift", () => {
     expect(row(poll(), queued("qna:000000000000")).marks, "another item's queued answer is not this one's").toEqual([]);
   });
 
+  // J189, CC-166: a question that only his words answer, and that hera types for him, says so in one mark, `type an
+  // answer`, which its row reads out last as it does every mark. The question hera cannot type into keeps its own
+  // mark, `answer at the terminal`, and never has both; one with options has neither; and one out of the stream none.
+  it("aQuestionThatOnlyHisWordsAnswerSaysSoInOneMark", () => {
+    const TYPED = "A typed answer: answer at the terminal", off = { enabled: false, via: null, reason: TYPED };
+    const words = poll({ options: [], escapes: { ...poll().escapes, reply: { enabled: true, via: "native-text", reason: null }, chat: off } });
+    expect(row(words).marks).toEqual([{ kind: "typed" }]);
+    expect([markText({ kind: "typed" }), L.typedMark]).toEqual(["type an answer", "type an answer"]);
+    expect(row(words).accessibilityLabel.endsWith(". type an answer")).toBe(true);
+    // After the marks that come before a terminal's: the order is the design's.
+    expect(row({ ...words, marks: marks("c17-poll", { reread_at: "2026-11-07T22:22:00.000Z" }) }, queued(POLL_ID)).marks).toEqual([{ kind: "reread", time: "14:22" }, { kind: "queued" }, { kind: "typed" }]);
+    const terminal = poll({ options: [], marks: marks("c17-poll", { needs_pane: TYPED }), escapes: { ...poll().escapes, reply: off, chat: off } });
+    expect(row(terminal).marks).toEqual([{ kind: "needsPane" }]);
+    // hera never serves both; were she to, the terminal's mark alone is said.
+    expect(row({ ...words, marks: marks("c17-poll", { needs_pane: TYPED }) }).marks).toEqual([{ kind: "needsPane" }]);
+    expect(row(poll({ escapes: words.escapes })).marks).toEqual([]);
+    expect(row({ ...words, state: "answered", stream: null }).marks).toEqual([]);
+  });
+
   it("marksComeInTheDesignsOrder", () => {
     // As the plan gives it, on the steward sample of C1.7.
     const all = item("c17-steward", { deadline: "2026-11-08T01:00:00.000Z", default: { text: "hold", by_text: "17:00Z" },

@@ -27,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { historyRow } from "../../../src/core/history/screen";
-import { answerBar, offersContext, offlineLine, optionButtons, overTheHead, standsUnderTheScroll, typeSizeFor } from "../../../src/core/item/answerBar";
+import { answerBar, offersContext, offlineLine, optionButtons, overTheHead, standsUnderTheScroll, takesField, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { atTheTerminal, chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
@@ -910,6 +910,40 @@ describe("ItemScreenContractTests.swift", () => {
     // The router's Reply beside a greyed Chat is as it was.
     const router = panel(bar(escaping(poll(), { reply: escape(true, "router-text"), chat: escape(false, null, "Needs the pane for now") })));
     expect([router?.reply?.enabled, router?.chat]).toEqual([true, escapeButton("Chat", false, "Needs the pane for now")]);
+  });
+
+  // J189, CC-166 (John, 2026-12-08: "it's visible in the Inbox but I can't actually answer"): a question that only his
+  // words answer, no option and a Reply that hera types, has an options bar that says so, `words`: the item's own
+  // screen then draws the field of his answer where the options would stand, and no empty box with a Reply under it.
+  // The bar is otherwise what it was: no button, the live Reply, no Chat. No line is said of an answer made offline,
+  // since a Reply waits in no outbox. A host out of reach keeps that bar for its room, the field's. An item with
+  // options and a typed row, one whose Reply hera disables, and one whose Reply goes by the router have no such bar.
+  it("aQuestionThatOnlyHisWordsAnswerHasABarThatSaysSo", () => {
+    const typedAnswer = "A typed answer: answer at the terminal";
+    const words = escaping(poll({ options: [] }), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) });
+    const drawn = options(bar(words));
+    expect([drawn.words, drawn.buttons, drawn.moreSheet, drawn.reply, drawn.chat, drawn.more]).toEqual([true, [], null, escapeButton("Reply", true, null), null, null]);
+    expect([takesField(drawn), offlineLine(drawn, words, true), offlineLine(drawn, words, false)]).toEqual([true, null, null]);
+    // Out of reach: hera's line, with the bar kept for its room.
+    const away = bar(words, { hostDown: true });
+    expect([away.type, takesField(away), takesField(overTheHead(away))]).toEqual(["unreachable", true, false]);
+    // No other bar says it.
+    const none: [string, Item][] = [
+      ["options and a typed row", escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) })],
+      ["the question hera cannot type into", marked(escaping(poll({ options: [] }), { reply: escape(false, null, typedAnswer), chat: escape(false, null, typedAnswer) }), { needs_pane: typedAnswer })],
+      ["no option and the router's Reply", escaping(poll({ options: [] }), { reply: escape(true, "router-text") })],
+      ["no option and no Reply", escaping(poll({ options: [] }), { reply: null })],
+      ["being read again", marked(words, { rereading: true })],
+    ];
+    for (const [name, of] of none) {
+      const its = bar(of);
+      expect([panel(its)?.words, takesField(its), takesField(bar(of, { hostDown: true }))], name).toEqual([undefined, false, false]);
+    }
+    // An answer of his on its way: the bar is its line, and has no field.
+    expect(takesField(bar(words, { local: local({ sending: [words.id] }) }))).toBe(false);
+    expect(takesField(bar(words, { local: local({ queued: [words.id] }) }))).toBe(false);
+    // The plain poll's bar has no such key at all: every bar drawn before this is as it was.
+    expect("words" in options(bar(poll()))).toBe(false);
   });
 
   it("chatIsEnabledWhereTheAppCarriesIt", () => {

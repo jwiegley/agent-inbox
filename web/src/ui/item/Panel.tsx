@@ -47,7 +47,7 @@ import type { VNode } from "preact";
 import type { CollapsedPanel, ShownScreen } from "../../core/item/itemScreen";
 import { commandClipped } from "../../core/lines";
 import { AnswerBar } from "./AnswerBar";
-import type { BarActions } from "./AnswerBar";
+import type { BarActions, TypedField } from "./AnswerBar";
 import type { KeptBar } from "../../core/item/screenModel";
 import type { Busy } from "../look/Button";
 
@@ -78,14 +78,16 @@ export interface PanelProps {
   flows?: boolean;
   // The bar John pressed on, kept in its place under the line the item's bar is now; null or left out where the bar is drawn as it stands.
   kept?: KeptBar | null;
+  // The field of a typed answer, where the screen keeps one for the item (AnswerBar's `field`). The kept bar draws it as it stood, inert.
+  field?: TypedField;
 }
 
-export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null }: PanelProps): VNode {
+export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null, field }: PanelProps): VNode {
   // The bar whose boxes the panel is laid out by: the one he pressed on while it is kept, else the item's own.
   const laid = kept === null ? screen.bar : kept.bar;
   // A form's step he answered, whose next step the screen waits for, offers no Next under its line (`KeptBar.step`).
   const own = <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
-    busy={busy} actions={kept !== null && kept.step ? { ...actions, next: null } : actions} />;
+    busy={busy} actions={kept !== null && kept.step ? { ...actions, next: null } : actions} field={field} />;
   const content = screen.content, whole = collapsed === null;
   const command = collapsed === null ? content.command : collapsed.command;
   // A collapsed panel's question is cut to one line, unless it is kept whole.
@@ -113,7 +115,7 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, co
         <div class="panel-kept" data-testid="panel-kept" data-seen={kept.seen ? "true" : undefined}>
           <div class="panel-kept-bar" aria-hidden="true" inert>
             <AnswerBar bar={kept.bar} itemId={screen.item.id} offlineLine={kept.offlineLine} armedKey={kept.armedKey} contextOffered={contextOffered} contextFront={contextFront}
-              busy actions={NO_HANDS} />
+              busy actions={NO_HANDS} field={field === undefined ? undefined : { ...field, room: true }} />
           </div>
           {!kept.seen && <div class="panel-kept-line">{own}</div>}
         </div>

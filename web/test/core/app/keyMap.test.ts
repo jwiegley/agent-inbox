@@ -380,7 +380,7 @@ describe("the plan's own cases", () => {
     expect(rowsOf("anywhere").filter((r) => r.presses.length === 2).map((r) => [r.presses[1]!.key, r.action.type]))
       .toEqual([["i", "showInbox"], ["r", "showRead"], ["f", "showFleet"]]);
     expect([has("stream", "j", "next"), has("stream", "Enter", "open"), has("item", "r", "reply"), has("item", "Enter", "confirm"), has("fleet", "c", "chat"),
-      has("stream", "r", "reply"), has("anywhere", "j", "next")]).toEqual([true, true, true, true, true, false, false]);
+      has("stream", "r", "reply"), has("anywhere", "j", "next")]).toEqual([true, true, true, true, true, true, false]);         // R is the stream's too since J189: the selected row's Reply
     for (const g of help) for (const row of g.rows)                 // every row is true of the map: read again, it gives its action
       if (row.presses.length === 1 && g.group !== "anywhere")
         expect(keyAction(row.presses[0]!, { screen: g.group as "stream", fieldFocused: false, sheetOpen: false, armed: row.action.type === "confirm" })).toEqual(row.action);
@@ -583,8 +583,13 @@ describe("the key map, on what no Swift test holds", () => {
       .toEqual([{ type: "next" }, { type: "escape" }, { type: "send" }]);
   });
 
-  it("the stream has no Reply, Chat, Pane or paging, and an item no Open", () => {
-    for (const k of ["r", "c", "p", " "]) expect(keyAction(press(k), stream), k).toBeNull();
+  // Since J189 (2026-12-08) R is a key of the stream's: the Reply of the selected row, where that row is of a question
+  // that only his words answer (stream/selection.ts says which); until then the stream had no Reply, and this case
+  // was named for that.
+  it("the stream has no Chat, Pane or paging, its Reply is the selected row's, and an item no Open", () => {
+    for (const k of ["c", "p", " "]) expect(keyAction(press(k), stream), k).toBeNull();
+    expect(keyAction(press("r"), stream)).toEqual({ type: "reply" });
+    for (const screen of ["fleet", "pane", "history", "health", "settings"] as const) expect(keyAction(press("r"), ctx(screen)), screen).toBeNull();
     expect(keyAction(press(" ", { shift: true }), stream)).toBeNull();
     expect(keyAction(press("o"), onItem)).toBeNull();
     // Return opens the selected row whatever is armed: only an item's screen arms an answer.
@@ -978,7 +983,8 @@ describe("the key map, on what no Swift test holds", () => {
     let time = T0;
     const back = new KeyReader(() => time);
     back.read(press("g"), ctx("stream")); time = T0 - 1;
-    expect([back.pending, back.read(press("r"), ctx("stream"))]).toEqual([false, null]);
+    // The letter is then read as itself: R on the stream is the selected row's Reply since J189, and was no key of the stream's until then.
+    expect([back.pending, back.read(press("r"), ctx("stream")), back.read(press("f"), ctx("stream"))]).toEqual([false, { type: "reply" }, null]);
   });
 
   // The letters after G are I, R and F, whatever their case, on every
@@ -1088,7 +1094,7 @@ describe("the key map, on what no Swift test holds", () => {
     expect(help.map((group) => [group.group, group.rows.map(said)])).toEqual([
       ["anywhere", ["z: undo", "Escape: escape", "Cmd-k: palette", "Cmd-1: showInbox", "Cmd-2: showRead", "Cmd-3: showFleet", "/: search", "?: keyMap",
         "g then i: showInbox", "g then r: showRead", "g then f: showFleet"]],
-      ["stream", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", ...digits, "y: yes", "n: no", "e: markReadOrDone", "i: inspector"]],
+      ["stream", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", ...digits, "y: yes", "n: no", "r: reply", "e: markReadOrDone", "i: inspector"]],
       ["item", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: confirm", ...digits, "y: yes", "n: no", "r: reply", "c: chat", "p: pane", "e: markReadOrDone",
         " : pageDown", "Shift- : pageUp", "i: inspector"]],
       ["chat", ["j: next", "ArrowDown: next", "c: chat", "p: pane", "e: markReadOrDone", "Cmd-Enter: send", "Cmd-Shift-Enter: sendAndNext", "i: inspector"]],

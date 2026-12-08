@@ -41,6 +41,7 @@ export function actionCode(action: RowAction): string {
     case "notAQuestion": return "noise";
     case "copyId": return "copy";
     case "doneForNow": return "done";
+    case "reply": return "reply";
   }
 }
 

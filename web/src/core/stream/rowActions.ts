@@ -14,6 +14,7 @@
 // a second answer for it is refused; nor for an item in an unreachable host's
 // group, which hera would refuse with `host_unreachable`.
 import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
+import { takesWords } from "../item/replyText";
 import { optionsReason } from "../item/itemScreen";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
@@ -35,8 +36,11 @@ import type { LocalState } from "./local";
 // - read: marks a notice or a question read.
 // - doneForNow: a chat's Read: closes it until the agent writes again.
 // - chat, openPane, notAQuestion, copyId.
+// - reply: opens the item with the field of its typed answer ready, on a
+//   question that only his words answer (`takesWords`; J189, CC-166). It
+//   writes nothing: the words are typed and sent on the item's screen.
 export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean; submit?: true; danger?: true } | { type: "more" } | { type: "open" }
-  | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" };
+  | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" } | { type: "reply" };
 
 // The action's accessible name (S5.6): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`.
 export function rowActionName(action: RowAction): string {
@@ -50,6 +54,7 @@ export function rowActionName(action: RowAction): string {
     case "openPane": return L.openPaneAction;
     case "notAQuestion": return L.notAQuestionAction;
     case "copyId": return L.copyIdAction;
+    case "reply": return L.reply;
   }
 }
 
@@ -127,6 +132,15 @@ function hasAnswerableQuestion(item: Item): boolean {
   return !item.marks.rereading && (item.options ?? []).some((option) => option.enabled);
 }
 
+// Whether the row of `item` offers Reply, the act of a question that only his words answer (`takesWords`): the
+// question is open, or refused and in the stream still, and is not being read again, and its buttons may act
+// (buttonsMayAct): the device holds what it needs, no answer of his is on its way or queued, and its host is not
+// out of reach. A key and a button read this one rule (stream/selection.ts).
+export function typesAnswer(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
+  const waits = item.state === "open" || (item.state === "refused" && item.stream !== null);
+  return takesWords(item) && waits && !item.marks.rereading && buttonsMayAct(item, local, hostUnreachable);
+}
+
 // The actions of `item`'s row, given the device's own marks in `local`.
 // `fullSwipeEnabled` is the setting S5.6's 2% rule turns off
 // (fullSwipe.ts): it governs the leading full swipe, which answers, and not
@@ -155,6 +169,11 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
     });
     if (enabled.length > ROW_OPTIONS_MOST) shown.push({ type: "more" });
   }
+  // A question that only his words answer (J189, CC-166; John, 2026-12-08, of its row before hera typed for him: "it's
+  // visible in the Inbox but I can't actually answer"): Reply is the row's first action, before Open, at its end, on
+  // its leading edge and in its menu, wherever the device may act on the item, whatever its risk, as a row's option
+  // buttons are. It opens the item with the field ready and writes nothing, so no swipe is a full one for it.
+  if (typesAnswer(item, local, hostUnreachable)) leading = [{ type: "reply" }, { type: "open" }];
   if (may && hasAnswerableQuestion(item)) {
     const options = (item.options ?? []).filter((option) => option.enabled);
     // Only the full swipe commits the recommended option, so only then does

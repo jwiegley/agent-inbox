@@ -44,7 +44,8 @@ describe("the key help (the addendum, section 7)", () => {
   it("theScreenIsTheMapsOwnHelpRowForRow", () => {
     const help = keyHelp(), screen = keyHelpScreen();
     expect(screen.map((group) => group.rows.length)).toEqual(help.map((group) => group.rows.length));
-    expect(screen.map((group) => group.rows.length)).toEqual([11, 19, 23, 8, 9, 9]);
+    // The stream's twentieth row is R, its selected row's Reply, since J189.
+    expect(screen.map((group) => group.rows.length)).toEqual([11, 20, 23, 8, 9, 9]);
     for (const [at, group] of help.entries())
       for (const [place, row] of group.rows.entries())
         expect(screen[at]?.rows[place]?.caps, group.group + " " + String(place)).toEqual(row.presses.map((press) => L.keyCap(press.key, press)));
@@ -134,7 +135,9 @@ describe("what the palette finds (S11; section 8)", () => {
     expect(idsOf(paletteFound(shown({ screen: "health", backGoes: true })), "actions"))
       .toEqual(["action-Inbox", "action-Read", "action-Fleet", "action-Back", "action-Search", "action-Key map", "action-Undo"]);
     expect(idsOf(paletteFound(shown({ screen: "item" })), "actions")).toContain("action-Reply");
-    expect(idsOf(paletteFound(shown({ screen: "stream" })), "actions")).not.toContain("action-Reply");
+    // Reply is the stream's too since J189, the selected row's, and no action of the Fleet's.
+    expect(idsOf(paletteFound(shown({ screen: "stream" })), "actions")).toContain("action-Reply");
+    expect(idsOf(paletteFound(shown({ screen: "fleet" })), "actions")).not.toContain("action-Reply");
     const none = paletteFound(shown({ screen: null }));
     expect([idsOf(none, "actions"), idsOf(none, "conductors").length, idsOf(none, "items").length]).toEqual([[], 2, STREAM.length]);
   });

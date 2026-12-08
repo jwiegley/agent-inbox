@@ -104,7 +104,9 @@ describe("the plan's own cases", () => {
 
   it("anActionIsOfferedWhereTheKeyMapHasAKeyForIt", () => {
     expect([offeredOn({ type: "reply" }, "item", true), offeredOn({ type: "reply" }, "stream", true), offeredOn({ type: "open" }, "history", true),
-      offeredOn({ type: "open" }, "settings", true)]).toEqual([true, false, true, false]);
+      offeredOn({ type: "open" }, "settings", true)]).toEqual([true, true, true, false]);
+    // Reply is the stream's too since J189, the selected row's; it is no key of the Fleet's, of the History's or of a pane's.
+    expect([offeredOn({ type: "reply" }, "fleet", true), offeredOn({ type: "reply" }, "history", true), offeredOn({ type: "reply" }, "pane", true)]).toEqual([false, false, false]);
     for (const screen of SCREENS)
       for (const type of ["showInbox", "showRead", "showFleet", "search", "keyMap"] as const) expect(offeredOn({ type }, screen, true), screen + type).toBe(true);
   });
@@ -217,7 +219,7 @@ describe("the palette, on what no Swift test holds", () => {
   it("eachScreenOffersWhatItsKeysDoAndNothingElse", () => {
     const anywhere = ["showInbox", "showRead", "showFleet", "escape", "search", "keyMap"];
     const offered: Record<(typeof SCREENS)[number], string[]> = {
-      stream: ["next", "previous", "open", "inspector", "choose", "yes", "no", "markReadOrDone", "undo"],
+      stream: ["next", "previous", "open", "inspector", "choose", "yes", "no", "reply", "markReadOrDone", "undo"],
       item: ["next", "previous", "inspector", "choose", "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone", "pageDown", "pageUp", "undo"],
       chat: ["next", "inspector", "chat", "pane", "markReadOrDone", "undo", "send", "sendAndNext"],
       fleet: ["next", "previous", "open", "inspector", "chat", "pane", "undo"],

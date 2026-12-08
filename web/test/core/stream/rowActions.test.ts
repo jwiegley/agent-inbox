@@ -17,7 +17,7 @@ import type { TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { offeredWrites, ROW_BUTTONS_MOST, ROW_OPTIONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite } from "../../../src/core/stream/rowActions";
+import { offeredWrites, ROW_BUTTONS_MOST, ROW_OPTIONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite, typesAnswer } from "../../../src/core/stream/rowActions";
 import type { RowAction, RowActions, RowKey } from "../../../src/core/stream/rowActions";
 import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
@@ -350,6 +350,52 @@ describe("RowContractTests.swift", () => {
     // With the full swipe off, and with an answer of his on its way, the row is the same but for what an item on its way never offers.
     expect([rowButtons(actions(typed, NO_MARKS, false)), actions(typed, NO_MARKS, false).menu.map((action) => action.type)])
       .toEqual([{ options: [], actions: [{ type: "open" }, { type: "read" }] }, ["open", "read", "openPane", "notAQuestion", "copyId"]]);
+  });
+
+  // J189 and CC-166 (John, 2026-12-08, of the row above once it was served: "it's visible in the Inbox but I can't
+  // actually answer"): hera types his answer into such a question herself, and serves it with no option, no mark for
+  // its terminal and its Reply enabled via `native-text`. Its row offers the act: Reply first at its end and on its
+  // leading edge, then Open and Mark read, which stay; in its menu Reply first too. Reply opens the item with the field
+  // ready and writes nothing, so no swipe is a full one for it; it is offered whatever the item's risk, as the tap on
+  // an option's own button is; and digits, Y and N answer nothing there, as on any row with no option. Where the row's
+  // buttons may not act, an answer of his on its way or queued, its host out of reach, the question being read again
+  // or settled, the row offers no Reply (J123) and is the row it was. The question hera cannot type into keeps the
+  // form of the case above, which is run again here beside it.
+  it("aQuestionThatOnlyHisWordsAnswerOffersReplyFirstWhereverTheDeviceMayAct", () => {
+    const TYPED = "A typed answer: answer at the terminal", offEscape = { enabled: false, via: null, reason: TYPED };
+    const base = item("c17-poll", { options: [] });
+    const words: Item = { ...base, escapes: { ...base.escapes, reply: { enabled: true, via: "native-text", reason: null }, chat: offEscape } };
+    const a = actions(words);
+    expect(rowButtons(a)).toEqual({ options: [], actions: [{ type: "reply" }, { type: "open" }, { type: "read" }] });
+    expect([a.leading, a.leadingFullSwipe, a.trailing, a.trailingFullSwipe, a.options, a.listed]).toEqual([[{ type: "reply" }, { type: "open" }], false, [{ type: "read" }], false, [], null]);
+    expect(a.menu.map((action) => action.type)).toEqual(["reply", "open", "read", "openPane", "notAQuestion", "copyId"]);
+    expect([rowActionName({ type: "reply" }), startsWrite({ type: "reply" })]).toEqual(["Reply", false]);
+    expect(offeredWrites(a)).toEqual(["read", "notAQuestion"]);
+    for (const key of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(rowKeyAnswer(words, NO_MARKS, false, key), key.type).toBeNull();
+    expect(typesAnswer(words, NO_MARKS, false)).toBe(true);
+    // Whatever its risk, and with the full swipe off.
+    const risky: Item = { ...words, risk: { ...words.risk, level: "risky" } };
+    expect([typesAnswer(risky, NO_MARKS, false), rowButtons(actions(risky)).actions[0], rowButtons(actions(words, NO_MARKS, false)).actions]).toEqual(
+      [true, { type: "reply" }, [{ type: "reply" }, { type: "open" }, { type: "read" }]]);
+    // Refused and in the stream still, it is asked again.
+    expect(typesAnswer({ ...words, state: "refused" }, NO_MARKS, false)).toBe(true);
+    // No Reply where the buttons may not act: the row is then Open's, as it was.
+    const none: [string, Item, LocalState, boolean][] = [
+      ["queued", words, queued(words.id), false], ["sending", words, sending(words.id), false], ["host out of reach", words, NO_MARKS, true],
+      ["being read again", { ...words, marks: { ...words.marks, rereading: true } }, NO_MARKS, false], ["uncertain", { ...words, state: "uncertain" }, NO_MARKS, false],
+      ["answered", { ...words, state: "answered", stream: null }, NO_MARKS, false], ["refused and out of the stream", { ...words, state: "refused", stream: null }, NO_MARKS, false],
+    ];
+    for (const [name, of, local, down] of none) {
+      expect(typesAnswer(of, local, down), name).toBe(false);
+      const offered = rowActions(of, local, true, down);
+      expect([...offered.leading, ...offered.trailing, ...offered.menu].map((action) => action.type), name).not.toContain("reply");
+      expect(offered.leading, name).toEqual([{ type: "open" }]);
+    }
+    // The question hera cannot type into (J189's first form) has no Reply, and one with options and a typed row keeps its option buttons.
+    const terminal: Item = { ...marked("c17-poll", { needs_pane: TYPED }, { options: [] }), escapes: { ...base.escapes, reply: offEscape, chat: offEscape } };
+    expect([typesAnswer(terminal, NO_MARKS, false), rowButtons(actions(terminal))]).toEqual([false, { options: [], actions: [{ type: "open" }, { type: "read" }] }]);
+    const both: Item = { ...item("c17-poll"), escapes: words.escapes };
+    expect([typesAnswer(both, NO_MARKS, false), rowButtons(actions(both)).options.length, actions(both).menu.map((action) => action.type).includes("reply")]).toEqual([false, 3, false]);
   });
 
   // The owner's ruling of 2026-11-30: an item's options are never hidden

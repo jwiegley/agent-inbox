@@ -6,7 +6,8 @@
 // withheld (C1.6): the row then reads `POLL`, `Positron item`, the host and
 // the age, and no line.
 import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
-  rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, waitingOnAgent } from "../lines";
+  rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
+import { takesWords } from "../item/replyText";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -30,8 +31,10 @@ import type { LocalState } from "./local";
 // - queued: an answer waiting in the outbox (S9.5), the device's own mark.
 // - needsPane: the item cannot be answered here: its `marks.needs_pane` is
 //   set, or it holds a value this build does not know.
+// - typed: the item is a question that only his words answer, which hera
+//   types for him (`takesWords` of item/replyText.ts; J189, CC-166).
 export type RowMark = { kind: "step"; text: string } | { kind: "deadline"; when: string } | { kind: "timeSensitive" } | { kind: "check" } | { kind: "notApplied" }
-  | { kind: "stillOpen" } | { kind: "reread"; time: string } | { kind: "queued" } | { kind: "needsPane" };
+  | { kind: "stillOpen" } | { kind: "reread"; time: string } | { kind: "queued" } | { kind: "needsPane" } | { kind: "typed" };
 
 // The words the row shows for a mark and a screen reader reads.
 export function markText(mark: RowMark): string {
@@ -45,6 +48,7 @@ export function markText(mark: RowMark): string {
     case "reread": return rereadMark(mark.time);
     case "queued": return queuedMark;
     case "needsPane": return needsPaneMark;
+    case "typed": return typedMark;
   }
 }
 
@@ -151,7 +155,9 @@ function clockTime(wireTime: string, timeZone: string): string | null {
 // The marks in the order the row lists them (S5.2): a form's step, the deadline,
 // `time-sensitive`, `Check` or `Not applied`, `still open 4h`, `re-read`,
 // `queued`, and `needs the pane`, which an item that holds a value this build
-// does not know shows too.
+// does not know shows too; or, of a question that only his words answer and
+// that hera types for him, `type an answer`, and never both: such an item
+// needs no terminal and holds no unknown value.
 function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   const marks: RowMark[] = [];
   if (item.form !== null) marks.push({ kind: "step", text: formStep(item.form.step, item.form.steps, item.form.review) });
@@ -165,6 +171,7 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   if (rereadAt !== null) marks.push({ kind: "reread", time: rereadAt });
   if (queued) marks.push({ kind: "queued" });
   if (item.marks.needs_pane !== null || hasUnknownValues(item)) marks.push({ kind: "needsPane" });
+  else if (takesWords(item) && item.stream !== null) marks.push({ kind: "typed" });
   return marks;
 }
 

@@ -181,7 +181,8 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
     case "o": return onItem ? null : { type: "open" };
     case "y": return { type: "yes" };
     case "n": return { type: "no" };
-    case "r": return onItem ? { type: "reply" } : null;
+    // On the stream R is the selected row's Reply, where the row offers one: a question that only his words answer (stream/selection.ts).
+    case "r": return onItem || context.screen === "stream" ? { type: "reply" } : null;
     case "c": return onItem ? { type: "chat" } : null;
     case "p": return onItem ? { type: "pane" } : null;
     case "e": return { type: "markReadOrDone" };

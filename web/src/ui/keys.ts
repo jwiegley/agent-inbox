@@ -628,6 +628,9 @@ export interface ItemHands {
   back: () => void;
   // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
   send: () => boolean;
+  // The field of a typed answer, where the screen keeps one (J189): asked first of every action while the screen takes
+  // its keys, it says whether the field took it (typedFieldKey, below, says which it takes). A screen with no such field hands none.
+  field?: (action: KeyAction) => boolean;
 }
 
 // How much of the context's height Space pages it by.
@@ -740,7 +743,9 @@ export function takesItsKeys(state: ItemScreenState): boolean {
 // while it stands (detailTaker), and this holds for the moment before it
 // does.
 //
-// Otherwise the action goes to its hand (itemKey). While a write of the
+// Otherwise the field of a typed answer is asked first, where the screen
+// hands one (`hands.field`), and the action goes to its hand (itemKey) where
+// the field takes none. While a write of the
 // screen's own is under way, a key that answers or marks read is still taken,
 // and is John's input, but no hand acts on it: the model is handed no second
 // write beside the one that is out.
@@ -750,7 +755,22 @@ export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: 
     hands.back();
     return true;
   }
+  if (hands.field?.(action) === true) return true;
   return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
+}
+
+// What the field of a typed answer does with the action `action` of the key map, before its item's screen is asked
+// (J189, CC-166; the field in the answers' place of a question that only John's words answer, ui/item/AnswerBar.tsx):
+// `send`, the field's Send; `leave`, the focus leaves the field, its text kept; null, the key is the screen's. While
+// the field holds the focus (`focused`) and neither a sheet nor the menu stands over the item (`over`), the send key,
+// Cmd-Return or Ctrl-Return, sends the field where its Send takes a press (`canSend`), and Escape leaves it, so that
+// the next Escape is the screen's and goes back. A send key that cannot send is the screen's, which has no sheet to
+// send and takes none. In every other case the key is the screen's: under a sheet Escape shuts the sheet and the send
+// key sends it, as before.
+export function typedFieldKey(action: KeyAction, state: { focused: boolean; over: boolean; canSend: boolean }): "send" | "leave" | null {
+  if (!state.focused || state.over) return null;
+  if (action.type === "escape") return "leave";
+  return action.type === "send" && state.canSend ? "send" : null;
 }
 
 // What an item's screen hands its keys in a drawing: the state itemScreenKey

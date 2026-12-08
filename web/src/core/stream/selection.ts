@@ -40,7 +40,7 @@ import { isChatId } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { LocalState } from "./local";
 import type { StreamKey } from "./model";
-import { rowKeyAnswer } from "./rowActions";
+import { rowKeyAnswer, typesAnswer } from "./rowActions";
 
 // What a key comes to on the stream; null for a key that does nothing there.
 //
@@ -51,8 +51,9 @@ import { rowKeyAnswer } from "./rowActions";
 // - read: the item `id` is marked read.
 // - done: the chat `id` is left with Done for now.
 // - undo: John's latest write is undone within its hold.
+// - reply: the item `id` is opened with the field of its typed answer ready.
 export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "open"; id: string } | { type: "answer"; id: string; key: string }
-  | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | null;
+  | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | { type: "reply"; id: string } | null;
 
 // The rows the keys move through, in the order drawn: the list as it stands
 // while it is shown (StableStream); the model's own order serves where no
@@ -251,6 +252,13 @@ export class StreamSelection {
       }
       case "undo":
         return { type: "undo" };
+      // R on the selected row does what the row's Reply does (rowActions' `typesAnswer`): it opens the item with the
+      // field ready, where the row offers that; on any other row it is no key of the list's. It writes nothing, so
+      // it waits for neither the row's settle time nor its being in view, as Return's opening does not.
+      case "reply": {
+        const item = this.#selectedItem(p);
+        return item !== null && typesAnswer(item, p.local, p.unreachable(item.id)) ? { type: "reply", id: item.id } : null;
+      }
       default:
         return null;
     }

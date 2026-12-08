@@ -37,8 +37,9 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
+import { typedState } from "../../src/core/item/replyText";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
-import type { BarActions } from "../../src/ui/item/AnswerBar";
+import type { BarActions, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
@@ -879,6 +880,119 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(sheet).not.toMatch(/item-next|5\.5rem/);
   });
 
+  // J189, CC-166 (John, 2026-12-08, of the served row of a question that takes only his words: "it's visible in the
+  // Inbox but I can't actually answer"): on the screen that keeps the field of his answer, the bar of such a
+  // question is one line that says what the session waits for, the field, and its Send, the filled button; no box
+  // of options with none in it, and no Reply under nothing. Under the field a room that is always there holds the
+  // count, near the limit, and the reason a text cannot be sent or a Send was refused, in the danger's tone; Send
+  // is disabled with no text and with one that cannot be sent, and waits while a Send is out and for the settle
+  // time. A screen that keeps no field, a chat's pinned panel and a detail's, draws the bar's Reply as before. The
+  // bar he typed on, kept in its place, and the room of a host out of reach draw the field as it stands, inert,
+  // under no name a key or a test could find.
+  it("aQuestionThatOnlyHisWordsAnswerHasTheFieldOfHisAnswerWhereTheOptionsWouldStand", () => {
+    const { done, actions } = recorder();
+    const poll = item("c17-poll");
+    const words: Item = { ...poll, options: [], escapes: { ...poll.escapes, reply: { enabled: true, via: "native-text", reason: null },
+      chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } } };
+    const screen = screenOf(words);
+    const fieldOf = (text: string, more: Partial<TypedField> & { refused?: string | null } = {}): TypedField => ({ text, sending: more.sending ?? false,
+      state: typedState(text, more.refused ?? null, more.sending ?? false), command: null,
+      onType: (typed) => typed,
+      onSend: () => void done.push("send"), onCommand: (yes) => void done.push("command:" + String(yes)), ...more });
+    const drawnWith = (field: TypedField | undefined, busy: boolean | "settling" = false): Node[] => expand(AnswerBar({ bar: screen.bar, itemId: words.id, offlineLine: screen.offlineLine,
+      armedKey: null, contextOffered: false, contextFront: false, busy, actions, field }));
+    const barIds = (drawn: Node[]): string[] => ids(drawn).filter((id) => id.startsWith("bar") || id.startsWith("escape") || id === "option");
+    // No field kept: the bar as it was, an empty box of options and the Reply that opens the sheet.
+    expect(barIds(drawnWith(undefined))).toEqual(["bar", "bar-offline-room", "bar-options", "escape-reply"]);
+    // The field kept, nothing typed: the line, the field and its Send, which is disabled; nothing else of a bar.
+    const empty = drawnWith(fieldOf(""));
+    expect(barIds(empty)).toEqual(["bar", "bar-typed", "bar-words", "bar-text", "bar-send"]);
+    expect([byTestId(empty, "bar").props["data-words"], textOf(byTestId(empty, "bar-words")), byTestId(empty, "bar-send").props.disabled, textOf(byTestId(empty, "bar-send"))])
+      .toEqual(["true", "The session waits for your typed answer.", true, "Send"]);
+    const box = byTestId(empty, "bar-text");
+    expect([box.tag, box.props.value, box.props.autocomplete, box.props["aria-label"], box.props["aria-describedby"], box.props.readOnly, box.props["aria-invalid"], box.props.enterkeyhint])
+      .toEqual(["textarea", "", "off", "Your answer", "bar-text-note", false, undefined, "send"]);
+    // The room under it is there with nothing in it, under the name the field is described by.
+    const note = (drawn: Node[]): El => all(drawn, (el) => el.props.class === "item-typed-note")[0]!;
+    expect([note(empty).props.id, note(empty).props.role, textOf(note(empty))]).toEqual(["bar-text-note", "status", ""]);
+    // A text that can be sent: Send is the filled button and takes a press, which is the field's Send.
+    const typed = drawnWith(fieldOf("Use the staging lock."));
+    expect([byTestId(typed, "bar-send").props.disabled, String(byTestId(typed, "bar-send").props.class), byTestId(typed, "bar-text").props.value, textOf(note(typed))])
+      .toEqual([undefined, "btn btn--primary", "Use the staging lock.", ""]);
+    press(byTestId(typed, "bar-send"));
+    expect(done.splice(0)).toEqual(["send"]);
+    // Near the limit the count comes; past it Send is disabled and the reason is drawn with the count, both in the danger's tone.
+    const near = drawnWith(fieldOf("x".repeat(460)));
+    expect([barIds(near), textOf(byTestId(near, "bar-count")), byTestId(near, "bar-count").props["data-tone"], byTestId(near, "bar-send").props.disabled])
+      .toEqual([["bar", "bar-typed", "bar-words", "bar-text", "bar-count", "bar-send"], "460 of 500 characters", undefined, undefined]);
+    const past = drawnWith(fieldOf("x".repeat(501)));
+    expect([textOf(byTestId(past, "bar-count")), byTestId(past, "bar-count").props["data-tone"], textOf(byTestId(past, "bar-text-line")), byTestId(past, "bar-text-line").props["data-tone"],
+      byTestId(past, "bar-send").props.disabled, byTestId(past, "bar-text").props["aria-invalid"]]).toEqual(["501 of 500 characters", "danger", "Too long: at most 500 characters.", "danger", true, "true"]);
+    // A refused Send says so under the field, in hera's words, with the text kept and Send live for it again.
+    const secret = "Not sent: the answer looks like it holds a secret; type it at the terminal";
+    const refused = drawnWith(fieldOf("Use the staging lock.", { refused: secret }));
+    expect([textOf(byTestId(refused, "bar-text-line")), byTestId(refused, "bar-text").props.value, byTestId(refused, "bar-send").props.disabled]).toEqual([secret, "Use the staging lock.", undefined]);
+    // While a Send is out the field takes no typing and its Send waits; and for the settle time Send waits as every control does.
+    const out = drawnWith(fieldOf("Use the staging lock.", { sending: true }));
+    expect([byTestId(out, "bar-text").props.readOnly, byTestId(out, "bar-text").props["aria-busy"], byTestId(out, "bar-send").props["aria-busy"], byTestId(out, "bar-send").props["data-writing"]])
+      .toEqual([true, "true", "true", "true"]);
+    const settling = byTestId(drawnWith(fieldOf("Use the staging lock."), "settling"), "bar-send");
+    expect([settling.props["data-settling"], settling.props["aria-busy"], settling.props.disabled]).toEqual(["true", "true", true]);
+    // Return in the field sends where Send takes a press, and is kept from the field; with Shift it is the browser's.
+    const keyed = (drawn: Node[], press: Record<string, unknown>): boolean => {
+      let kept = false;
+      (byTestId(drawn, "bar-text").props.onKeyDown as (event: unknown) => void)({ key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false,
+        isComposing: false, preventDefault: () => void (kept = true), ...press });
+      return kept;
+    };
+    expect([keyed(typed, {}), done.splice(0)]).toEqual([true, ["send"]]);
+    expect([keyed(typed, { shiftKey: true }), keyed(typed, { key: "a" }), keyed(typed, { isComposing: true }), done.splice(0)]).toEqual([false, false, false, []]);
+    expect([keyed(empty, {}), keyed(past, {}), keyed(drawnWith(fieldOf("Use the staging lock."), "settling"), {}), done.splice(0)]).toEqual([true, true, true, []]);
+    // hera's question whether the text goes as a command stands under the field with its Yes and its No, and no line of refusal beside it.
+    const asks = drawnWith(fieldOf("/compact", { command: "Send as a command?" }));
+    expect([textOf(byTestId(asks, "bar-command")), withId(asks, "bar-text-line").length]).toEqual(["Send as a command?", 0]);
+    press(byTestId(asks, "bar-command-yes"));
+    press(byTestId(asks, "bar-command-no"));
+    expect(done.splice(0)).toEqual(["command:true", "command:false"]);
+    // The Context button, where the panel offers it, stands under the field as under any bar.
+    expect(barIds(expand(AnswerBar({ bar: screen.bar, itemId: words.id, offlineLine: null, armedKey: null, contextOffered: true, contextFront: false, busy: false, actions,
+      field: fieldOf("") }))).slice(-1)).toEqual(["bar-send"]);
+    expect(ids(expand(AnswerBar({ bar: screen.bar, itemId: words.id, offlineLine: null, armedKey: null, contextOffered: true, contextFront: false, busy: false, actions,
+      field: fieldOf("") })))).toContain("context-button");
+
+    // Kept in its place, the bar he typed on draws the field as it stood, inert: no name, no hand, nothing typed into it.
+    const after = screenOf({ ...words, stream: null, reason: { code: "answered", text: "Replied \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
+    const held = expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions: { ...actions, next: null }, headed: true,
+      kept: { bar: screen.bar, armedKey: null, offlineLine: null, seen: true, step: false }, field: fieldOf("Use the staging lock.") }));
+    const keptBar = all(held, (el) => el.props.class === "panel-kept-bar")[0]!;
+    const keptBox = all([keptBar], (el) => el.tag === "textarea"), keptSend = all([keptBar], (el) => el.tag === "button");
+    expect([ids([keptBar]), keptBox.map((el) => [el.props.value, el.props.readOnly, el.props.onInput, el.props.onKeyDown, el.props["aria-describedby"]]), keptSend.map((el) => textOf(el)),
+      all([keptBar], (el) => el.props.class === "item-typed-note").map((el) => el.props.id)]).toEqual([["bar"], [["Use the staging lock.", true, undefined, undefined, undefined]], ["Send"], [undefined]]);
+    for (const el of keptSend) if (typeof el.props.onClick === "function") press(el);
+    expect(done).toEqual([]);
+    // With no field handed to the panel there is none to keep: the kept bar is the plain one.
+    expect(all(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions: { ...actions, next: null }, headed: true,
+      kept: { bar: screen.bar, armedKey: null, offlineLine: null, seen: true, step: false } })), (el) => el.tag === "textarea")).toEqual([]);
+
+    // A host out of reach: hera's line, and under it the field's own room, unseen and inert, so that its coming back moves nothing.
+    const awayScreen = shownScreen({ item: words, version: words, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false, hostDown: true });
+    const away = expand(AnswerBar({ bar: awayScreen.bar, itemId: words.id, offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions,
+      field: fieldOf("Use the staging lock.") }));
+    expect([barIds(away), byTestId(away, "bar").props["data-away"], all(away, (el) => el.tag === "textarea").map((el) => [el.props.value, el.props.readOnly, el.props["data-testid"]]),
+      all(away, (el) => el.props.class === "item-typed").length]).toEqual([["bar", "bar-line"], "true", [["Use the staging lock.", true, undefined]], 1]);
+    // The screen keeps the field's value for the item it shows, and lets a Positron item's go at a purge of Positron text (C1.6), as its sheet goes.
+    const wiring = readText("src/ui/item/ItemScreen.tsx");
+    expect(wiring).toContain('const typed = useMemo(() => (wordsBar && shownId !== null ? new TextSheet(session.flow, "reply", () => versionOf.current()) : null),\n'
+      + "    [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);");
+    expect(wiring).toContain("  const purged = signalOf(session.purges).value;\n");
+    expect(wiring).toContain("    if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;\n    fieldOf()?.focus();");
+    expect(wiring).toContain("    if (shownId !== null) session.fieldAsked.forget(shownId);\n  }, [session, shownId]);");
+    // The sheet: the field's block keeps the reading measure, and the room under the field is two lines tall whatever it holds.
+    const sheet = readText("src/styles/item.css");
+    expect(decl(sheet, ".item-typed", "max-width")).toBe("var(--measure)");
+    expect(decl(sheet, ".item-typed-note", "min-height")).toBe("calc(2 * var(--lh-ui) * var(--fs-meta))");
+  });
+
   // The ruling on the pass of 2026-12-01: once John has acted on an item its
   // screen keeps the bar he pressed on in its place, drawn as it was, unseen
   // and out of reach, with the line the item's bar is now laid over it; and
@@ -1297,7 +1411,8 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).not.toMatch(/showChat\(/);
     // The item's own panel is never collapsed.
     // The item's own screen heads what scrolls with the question (Context.tsx), and says so to its panel, which draws none (the owner's ruling of 2026-11-30).
-    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} />");
+    // And it hands the panel the field of a typed answer, where it keeps one (J189; `field`, undefined for every other item).
+    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);

@@ -12,9 +12,13 @@
 // escape.
 import { describe, expect, it } from "vitest";
 import {
-  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized, typedRefusal,
+  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_COUNT_FROM, TYPED_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized, takesWords,
+  typedCounter, typedLength, typedRefusal, typedState,
 } from "../../../src/core/item/replyText";
-import { readText, repoRoot } from "../../support/node";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { fixture, readText, repoRoot } from "../../support/node";
 
 const TOO_LONG = "Too long: at most 2000 characters.";
 const NOTHING = "Nothing to send.";
@@ -173,5 +177,80 @@ describe("the text's own rules", () => {
       [true, true, true, true, true, true, true]);
     expect([" ", "\u200B", "a/b", "\\compact", "?help", "\uFF01ls", "\u2800/x"].map(looksLikeCommand)).toEqual(
       [false, false, false, false, false, false, false]);
+  });
+});
+
+// J189 and CC-166 (John, 2026-12-08, of the row of a question that takes only his words: "it's visible in the Inbox
+// but I can't actually answer"): hera types his answer into such a question herself, and serves it with no option and
+// its Reply enabled via `native-text`. These are the page's own rules for it: which item is one, and what the field
+// of its answer says of a text.
+describe("a question that only his words answer", () => {
+  const TYPED = "A typed answer: answer at the terminal";
+  const poll = (): Item => decodeItem(parseJson(fixture("c17-poll")));
+  const escape = (enabled: boolean, via: string | null): Item["escapes"]["reply"] => ({ enabled, via, reason: enabled ? null : TYPED });
+  const asked = (change: Partial<Item> = {}, reply: Item["escapes"]["reply"] = escape(true, "native-text")): Item => {
+    const of = poll();
+    return { ...of, options: [], escapes: { ...of.escapes, reply, chat: escape(false, null) }, ...change };
+  };
+
+  it("itIsAPollOrAYesNoWithNoOptionWhoseReplyHeraTypes", () => {
+    expect(takesWords(asked())).toBe(true);
+    expect(takesWords(asked({ kind: "yesno" }))).toBe(true);
+    // With an option it is answered by its options, and its Reply stays the sheet's (C8.19).
+    expect(takesWords(asked({ options: poll().options }))).toBe(false);
+    expect(takesWords(asked({ options: poll().options!.slice(0, 1) }))).toBe(false);
+    // Options withheld are not none.
+    expect(takesWords(asked({ options: null }))).toBe(false);
+    // A Reply hera disables, as on the question she cannot type into (J189's first form); one that goes another way; and none.
+    expect(takesWords(asked({}, escape(false, null)))).toBe(false);
+    expect(takesWords(asked({}, escape(false, "native-text")))).toBe(false);
+    for (const via of ["router-text", "steward-condition", null]) expect(takesWords(asked({}, escape(true, via))), String(via)).toBe(false);
+    expect(takesWords(asked({}, null))).toBe(false);
+    // No other kind, and no item with a value this build does not know.
+    for (const kind of ["notice", "chat"]) expect(takesWords(asked({ kind })), kind).toBe(false);
+    expect(takesWords(asked({ kind: "survey" }))).toBe(false);
+    expect(takesWords(asked({ state: "paused" }))).toBe(false);
+    // Its other fields are not asked: its mark for the terminal, its state, its risk.
+    const of = asked();
+    expect(takesWords({ ...of, risk: { ...of.risk, level: "risky" }, positron: true })).toBe(true);
+  });
+
+  it("theCountComesNearTheLimitAndCountsWhatHeraCounts", () => {
+    expect([TYPED_LIMIT, TYPED_COUNT_FROM]).toEqual([500, 400]);
+    // The limit is hera's own number, read from her sanitizer, and the gateway's executor types no more.
+    expect(readText(repoRoot + "/gateway/agent_inbox/sanitize.py")).toContain("\nNATIVE_TEXT_MOST = 500  #");
+    expect(readText(repoRoot + "/gateway/agent_inbox/executors/native.py")).toContain("\nTYPED_MOST = NATIVE_TEXT_MOST  #");
+    expect(["", "x", "x".repeat(399)].map(typedCounter)).toEqual([null, null, null]);
+    expect(typedCounter("x".repeat(400))).toBe("400 of 500 characters");
+    expect(typedCounter("x".repeat(500))).toBe("500 of 500 characters");
+    expect(typedCounter("x".repeat(501))).toBe("501 of 500 characters");
+    expect(typedCounter("x".repeat(2600))).toBe("2600 of 500 characters");
+    // Code points, and what her sanitizer keeps: a character outside the BMP is one, one she removes is none.
+    expect([typedLength("\u{1F642}".repeat(3)), typedLength("a\u200Bb\u00ADc"), typedLength("  a b  "), typedLength("")]).toEqual([3, 3, 7, 0]);
+    expect(typedCounter("\u{1F642}".repeat(400))).toBe("400 of 500 characters");
+    expect(typedCounter("x".repeat(399) + "\u200B")).toBeNull();
+  });
+
+  it("theFieldsSendTakesAPressForATextThatCanBeSentAndSaysWhyNotForOneThatCannot", () => {
+    const TOO_LONG_TYPED = "Too long: at most 500 characters.";
+    // Nothing typed: Send is disabled and nothing is said.
+    expect(typedState("", null, false)).toEqual({ count: null, line: null, canSend: false });
+    expect(typedState("Use the staging lock.", null, false)).toEqual({ count: null, line: null, canSend: true });
+    // A Send that is out takes no second press.
+    expect(typedState("Use the staging lock.", null, true)).toEqual({ count: null, line: null, canSend: false });
+    // At the limit it goes; one past it does not, and the reason is drawn with the count.
+    expect(typedState("x".repeat(500), null, false)).toEqual({ count: "500 of 500 characters", line: null, canSend: true });
+    expect(typedState("x".repeat(501), null, false)).toEqual({ count: "501 of 500 characters", line: TOO_LONG_TYPED, canSend: false });
+    expect(typedState("x".repeat(460), null, false)).toEqual({ count: "460 of 500 characters", line: null, canSend: true });
+    // A line break or a tab is no part of one line, and is never made a space.
+    for (const broken of ["a\nb", "a\tb", "a\r\nb"]) expect(typedState(broken, null, false), JSON.stringify(broken)).toEqual({ count: null, line: ONE_LINE, canSend: false });
+    // Only what hera would take for nothing.
+    expect(typedState("   ", null, false)).toEqual({ count: null, line: NOTHING, canSend: false });
+    // A refused Send's line stands as it is, hera's or the device's, and the text may be sent again: the refusal bound nothing.
+    const secret = "Not sent: the answer looks like it holds a secret; type it at the terminal";
+    expect(typedState("Use the staging lock.", secret, false)).toEqual({ count: null, line: secret, canSend: true });
+    expect(typedState("x".repeat(501), secret, false)).toEqual({ count: "501 of 500 characters", line: secret, canSend: false });
+    // Each state's line is the one the Reply's sheet gives the same text.
+    for (const text of ["a\nb", "x".repeat(501), "   ", "fine"]) expect(typedState(text, null, false).line, JSON.stringify(text.slice(0, 8))).toBe(typedRefusal(text));
   });
 });

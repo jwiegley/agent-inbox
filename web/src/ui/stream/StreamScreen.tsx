@@ -666,6 +666,13 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (item !== null && sessionId !== null) push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });
   };
 
+  // Reply, on the row of a question that only his words answer (J189, CC-166): the item's screen is opened as Open opens
+  // it, and is told that the field of his answer was asked for, which it then gives the focus (core's FieldAsked).
+  const reply = (itemId: string): void => {
+    session.fieldAsked.ask(itemId);
+    open(itemId);
+  };
+
   // An action of a row, by one of its buttons, by its menu, which then
   // shuts, or by a button a swipe left. One that starts a write is the rows'
   // to judge and to make, by how the press came (stream/rowWrites.ts);
@@ -681,6 +688,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "chat": return writes.run(itemId, press, () => chat(itemId));
       case "openPane": return openPane(itemId);
       case "copyId": return void copyId(itemId, copyText, session.line);
+      case "reply": return reply(itemId);
       // Every other action starts a write, which the rows have made or refused already.
       default: return;
     }
@@ -806,6 +814,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         return true;
       case "open":
         open(effect.id);
+        return true;
+      case "reply":
+        reply(effect.id);
         return true;
       // An answer, a Mark read and a chat's Done for now are made already, by the rows.
       case "answer":

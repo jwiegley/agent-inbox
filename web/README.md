@@ -6763,7 +6763,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   which is put right, and nothing else of it was found wrong in a
   browser. *The fixture fleet has no session that asks so*: its own-call
   session asks Claude's AskUserQuestion, which always has options, and
-  its one Pi session stands in pi-goal-x's dialog. The browser cases
+  its one Pi session stands in pi-goal-x's dialog (`dev-fleet pi-ask`,
+  which came after, asks the question of the next bullet, the one hera
+  types into, and none that she marks for its terminal). The browser cases
   give dev-menu's open question the shape on its way to the page
   (`e2e/support/typedRow.ts`: a sync's events, a read of an item, and
   the stream's frames, each with the digest of the item as changed), so
@@ -6781,6 +6783,111 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse` | the row among the questions, counted in their head and in the Inbox's, with its mark, no option's button and none listed; its controls, none disabled once the list has settled: its own, Open, Mark read and its menu, whose entries are Open, Mark read, the terminal's view, Not a question and Copy id; Mark read takes the row at his press, hera answers 202 and holds it, and his Undo brings the row back, which stands past the hold's end |
   | `itsScreenSaysWhereItIsAnsweredAndTheTerminalsViewAndTheWayBackTakeHisPress` | from the row: the question as the heading, the bar `needsPane` with `Answer at the terminal` over hera's line, the Terminal view and Not a question, no option, Reply, Chat or field, and no control of the screen disabled but the pass's Previous or Next item at the walk's end; the context under its label, shut, opening in place; the Terminal view is dev-menu's pane with its menu, and its way back the item's screen; the step back is the list with the row, read; nothing was written to the item |
   | `theRowComesAtTheListsEndMovesNoRowAndLeavesWhenItsQuestionIsAnsweredAtTheTerminal` | the list shown, the menu not asked, a mouse at rest on the first row: the question asked, its row comes last, under NEW, no row that stood changed or moved, and the point under the mouse read the same and took his press in every frame; answered in its pane, the row leaves and no row over it moves |
+- **A question that only his words answer takes them in the Inbox**
+  (J189 and CC-166; John's word of 2026-12-08, of the row above once it
+  was served: "it's visible in the Inbox but I can't actually answer.").
+  hera types his answer into a session's own question that has no option,
+  and then serves it with no option, no mark for its terminal, and its
+  Reply enabled via `native-text` (the Chat left out by C8.19's rule).
+  The page's one rule for such an item is `takesWords` of
+  `src/core/item/replyText.ts`: a poll or a yes/no with no option at all
+  whose Reply is enabled via `native-text`, and no value this build does
+  not know. A question with options and a typed row besides is none: its
+  options answer it and its Reply stays the sheet's.
+  *The row* says so in one mark, `type an answer` (`typed` of
+  `src/core/stream/row.ts`), and offers the act: Reply first at its end
+  and on its leading edge, then Open and Mark read, which stay, and Reply
+  first in its menu (`typesAnswer` of `src/core/stream/rowActions.ts`,
+  the one rule a button and a key read: the question open, not being read
+  again, no answer of his on its way, its host in reach; whatever its
+  risk, since Reply writes nothing). Reply, and R on the selected row,
+  open the item with the field holding the focus (`FieldAsked` of
+  `src/core/item/fieldAsked.ts`: the list's word for one item's field,
+  taken once by the screen that shows it); the row's own control, Open
+  and Return open it as they open any, with no focus given, so that the
+  keys of its screen stay keys. Digits, Y and N are what they are on any
+  row with no option. On a phone a row has no buttons at its end, as no
+  row has: Reply is the first action of its leading swipe and of its
+  menu, and a tap on the row opens the screen with the field one tap
+  away and no keyboard raised unasked.
+  *The item's own screen* has, where the options would stand, one line,
+  `The session waits for your typed answer.`, the field, and its Send,
+  the filled button (`Typed` of `src/ui/item/AnswerBar.tsx`, drawn for a
+  bar that says `words` on the screen that hands it a `field`); no box of
+  options with none in it and no Reply under nothing. The field's value
+  is the Reply's own sheet value (core's `TextSheet`), kept by the screen
+  for as long as it shows the item: it opens on the draft the flow keeps,
+  what he types is kept as that draft at each key, across a step away and
+  back and across a load, and its Send is the held Reply the sheet's Send
+  is, under one answer id until hera has taken it. Return sends, as in
+  the sheet, and so does the send key while the field holds the focus;
+  Escape leaves the field with its text, and the next Escape goes back
+  (`typedFieldKey` of `src/ui/keys.ts`). Send waits the settle time after
+  his act as every control of the bar does, and takes no second press
+  while a Send is out. A call that got no answer says `Not sent \u00B7
+  Send` under the field and on the strip, hera's refusal stands under the
+  field in her words, and in both the text is kept and Send live for it.
+  The bar he typed on, kept in its place once he has acted, and the room
+  of a host out of reach draw the field as it stands, inert. A chat's
+  pinned panel and a detail's panel hand the bar no field and draw its
+  Reply as before, which opens the sheet.
+  *The length.* hera sets it, in one place:
+  `sanitize.NATIVE_TEXT_MOST = 500` code points of one line
+  (`gateway/agent_inbox/sanitize.py`, `exact_line`, which the dialog's
+  door applies to such a Reply; `executors/native.py` types no more,
+  `TYPED_MOST`). The page raises nothing: `TYPED_LIMIT` is that number,
+  and a unit case reads hera's from her file. Under the field a room two
+  lines tall is always there, so that what comes into it moves neither
+  the Send beside it nor anything under the bar (J117): the count, `462
+  of 500 characters`, from 400 on (`TYPED_COUNT_FROM`, four fifths), in
+  code points of what her sanitizer keeps; and past the limit, with a
+  line break or a tab, or with nothing she would take, Send is disabled
+  and the device's line for it is drawn beside the count
+  (`typedState`).
+  *The question hera cannot type into* keeps the form of the bullet
+  above, mark and screen, and its cases are run beside these.
+  *Chat with the session*, in the item's menu, is unchanged and was
+  looked at on the fixture while dev-menu stood in its menu: hera opens
+  the session's chat, whose composer takes a message; hera holds it and,
+  at the hold's end, the message reads `Not sent: a menu or a draft is
+  open in the session` with `Send again` under it. Whether a session
+  mid-call takes a message is hera's to say at that moment, and not the
+  page's to guess: her vocabulary has `Saved; a menu or a draft is open`
+  for a session that queues what it is sent.
+  *The palette* lists Reply on the stream now, since it lists what the
+  key map has there; like a digit, it acts on the selected row or on
+  nothing. *In a browser* the whole way is walked on the fleet's own
+  session for it, dev-ask (`dev-fleet pi-ask`, 95ba2513: a Pi session
+  stopped in a question with no options): the item is hera's as she
+  shapes it, and she types his answer into the session's form. The cases
+  before that one stand on dev-menu's question, which the stand-in of
+  the bullet above gives either shape (`TypedShape` of
+  `e2e/support/typedRow.ts`); they were written before the fleet had
+  dev-ask, and they ask what hera gives on no demand: hera holds another
+  item under that id, so the case of a cut and a refused Send answers
+  the field's Reply itself, in hera's words, and writes nothing else.
+  Held by
+  `test/core/item/replyText.test.ts` (the rule, the count, the field's
+  state), `aQuestionThatOnlyHisWordsAnswerSaysSoInOneMark` of
+  `test/core/stream/row.test.ts`,
+  `aQuestionThatOnlyHisWordsAnswerOffersReplyFirstWhereverTheDeviceMayAct`
+  of `test/core/stream/rowActions.test.ts`,
+  `rOnTheRowOfAQuestionThatOnlyHisWordsAnswerIsItsReply` of
+  `test/core/stream/selection.test.ts`,
+  `aQuestionThatOnlyHisWordsAnswerHasABarThatSaysSo` of
+  `test/core/item/itemScreen.test.ts`, `test/core/item/fieldAsked.test.ts`,
+  the two field cases of `test/ui/keys.test.ts`,
+  `aQuestionThatOnlyHisWordsAnswerHasTheFieldOfHisAnswerWhereTheOptionsWouldStand`
+  of `test/ui/item.test.ts`, and in a browser by
+  `e2e/typed-reply.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
+  and webkit-phone:
+
+  | Test | Holds |
+  |---|---|
+  | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
+  | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and what stands under the bar where they stood throughout; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
+  | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndTheSameAnswerGoesAgainAndIsHeld` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, and the strip says `Replied` with its Undo; three calls, one answer id, one digest, the same text |
+  | `hisAnswerToTheFleetsOwnQuestionGoesByTheFieldAndHeraTypesItIntoTheSessionsForm` | dev-ask asks (`dev-fleet pi-ask`): hera's own item is a row with the mark and Reply first, nothing of it disabled; Reply opens it with the line, the field holding the focus, and no option, box of options, Reply or Chat; his words go by Send as one Reply that hera takes (202), the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed them into the session's form and the session has taken them, `Recorded`; the row is gone; nothing else is written |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

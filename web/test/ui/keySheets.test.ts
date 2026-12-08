@@ -68,7 +68,8 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
       // A row's keys stand in `key-keys`, before what they do, and the row holds nothing else.
       for (const row of rows) expect(ids(row.children)).toEqual(["key-keys", "key-action"]);
     }
-    expect(withId(drawn, "key-row")).toHaveLength(79);
+    // Eighty since J189, which gave the stream R; seventy-nine until then.
+    expect(withId(drawn, "key-row")).toHaveLength(80);
   });
 
   it("twoPressesAreJoinedByThenAndOnePressStandsAlone", () => {

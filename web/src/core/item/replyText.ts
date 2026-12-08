@@ -7,7 +7,8 @@
 //
 // Every length is counted in code points (`for (const c of text)`), as hera
 // counts, never in UTF-16 units.
-import { conditionTooLong, nothingToSend, oneLine, replyTooLong, typedTooLong } from "../lines";
+import { conditionTooLong, nothingToSend, oneLine, replyTooLong, typedCount, typedTooLong } from "../lines";
+import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 
 // The most a Reply's or a No, then chat's text holds, in code points (C3.3).
@@ -110,6 +111,50 @@ export function typedRefusal(text: string): string | null {
 // Whether a Reply to `item` is a typed answer into a session's own question: its Reply goes via `native-text` (C8.19).
 export function isTypedAnswer(item: Item): boolean {
   return item.escapes.reply?.via === "native-text";
+}
+
+// Whether `item` is a question that only John's words answer, and that hera types for him (J189, CC-166): a poll or
+// a yes/no with no option at all, whose Reply is enabled and goes via `native-text`, and no value of which this
+// build does not know. John, 2026-12-08, of such a question's row while hera could not yet type into it: "it's
+// visible in the Inbox but I can't actually answer." Its row says that it takes his words and offers the Reply, and
+// its screen has the field in the answers' place (stream/row.ts, stream/rowActions.ts, item/answerBar.ts). A
+// question that has options and a row for a typed answer besides (C8.19) is none: its options answer it, and its
+// Reply stays the sheet's.
+export function takesWords(item: Item): boolean {
+  const reply = item.escapes.reply;
+  return (item.kind === "poll" || item.kind === "yesno") && item.options !== null && item.options.length === 0
+    && reply !== null && reply.enabled && reply.via === "native-text" && !hasUnknownValues(item);
+}
+
+// From how many code points on a typed answer's field says its count: four fifths of the most it holds.
+export const TYPED_COUNT_FROM = 400;
+
+// How many code points of `text` hera counts against a typed answer's limit: what her sanitizer leaves of it.
+export function typedLength(text: string): number {
+  return [...sanitized(text)].length;
+}
+
+// The count a typed answer's field shows under it for `text`, `462 of 500 characters`; null while the text is short of
+// TYPED_COUNT_FROM, so that the count comes only near the limit. Past the limit it stands on, with the count as it is.
+export function typedCounter(text: string): string | null {
+  const count = typedLength(text);
+  return count >= TYPED_COUNT_FROM ? typedCount(count, TYPED_LIMIT) : null;
+}
+
+// What the field of a typed answer shows under it and whether its Send takes a press, of the text `text`, the line
+// `refused` of a Send that hera or the device refused, null for none, and whether a Send is out, `sending`.
+// - count: the text's count near its limit and past it (typedCounter); null short of that.
+// - line: why the last Send was refused, as it stands, while the text is the one refused; else why this text
+//   cannot be sent, a line break, a tab or more than the limit, each in the device's line for it; null for a text
+//   that can be sent, and for none at all, of which nothing is said: an empty field's Send is only disabled.
+// - canSend: there is a text, it can be sent, and no Send of it is out.
+// The limit is hera's (`sanitize.NATIVE_TEXT_MOST`, 500 code points, and one line: C3.3, C8.19), which the gateway
+// both refuses at the door and cannot type past; nothing here raises it.
+export interface TypedState { count: string | null; line: string | null; canSend: boolean }
+
+export function typedState(text: string, refused: string | null, sending: boolean): TypedState {
+  const why = text === "" ? null : typedRefusal(text);
+  return { count: typedCounter(text), line: refused ?? why, canSend: text !== "" && why === null && !sending };
 }
 
 // Why `text` cannot be sent as a Reply to `item`, or null when it can: a typed answer's rule where it is one, else a Reply's.

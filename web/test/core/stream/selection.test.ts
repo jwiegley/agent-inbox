@@ -67,6 +67,34 @@ describe("the stream's selection and its keys (section 8)", () => {
     expect(sel.effect({ type: "choose", index: 0 }, p)).toBeNull();                                          // nothing selected: a digit does nothing
   });
 
+  // J189, CC-166: R on the selected row is the row's Reply, where the row offers one (rowActions' `typesAnswer`): a
+  // question that only his words answer. It asks for the item's screen with the field ready; on every other row, and
+  // on such a row whose buttons may not act, R is no key.
+  it("rOnTheRowOfAQuestionThatOnlyHisWordsAnswerIsItsReply", () => {
+    const of = item("c17-poll");
+    const words: Item = { ...of, options: [], escapes: { ...of.escapes, reply: { enabled: true, via: "native-text", reason: null },
+      chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } } };
+    const { model, byId } = modelOf([words, item("d3-permission"), item("notice-stall")]);
+    const sel = new StreamSelection();
+    const p = { model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null, local: NO_MARKS, unreachable: () => false, ...onTheRow(sel) };
+    sel.selected.set(POLL);
+    expect(sel.effect({ type: "reply" }, p)).toEqual({ type: "reply", id: POLL });
+    // Digits, Y and N are what they are on a row with no option: the key opens it.
+    for (const action of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(sel.effect(action, p), action.type).toEqual({ type: "open", id: POLL });
+    expect(sel.effect({ type: "open" }, p)).toEqual({ type: "open", id: POLL });
+    expect(sel.effect({ type: "markReadOrDone" }, p)).toEqual({ type: "read", id: POLL });
+    // Not where its buttons may not act: an answer of his queued, or its host out of reach.
+    expect(sel.effect({ type: "reply" }, { ...p, local: { ...NO_MARKS, queued: new Set([POLL]) } })).toBeNull();
+    expect(sel.effect({ type: "reply" }, { ...p, unreachable: () => true })).toBeNull();
+    // And on no other row, and with none selected.
+    for (const id of [PERMISSION, NOTICE]) {
+      sel.selected.set(id);
+      expect(sel.effect({ type: "reply" }, p), id).toBeNull();
+    }
+    sel.selected.set(null);
+    expect(sel.effect({ type: "reply" }, p)).toBeNull();
+  });
+
   it("theSelectionFollowsItsRow", () => {
     const poll = item("c17-poll"), permission = item("d3-permission"), notice = item("notice-stall");
     const { model } = modelOf([poll, permission, notice]);
