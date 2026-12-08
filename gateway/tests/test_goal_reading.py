@@ -493,11 +493,15 @@ def test_the_result_ends_the_question_and_the_screen_is_looked_at_no_more(tmp_pa
     assert read(ctx) == NONE and looks(pane) == 1                     # the file as it was: no look for it
 
 
-def test_an_ask_user_question_is_read_from_its_record_alone_as_before(tmp_path):
+def test_an_ask_user_question_is_pending_by_its_record_alone_whatever_its_pane_shows(tmp_path):
     ctx, pane = reading_of(tmp_path)
     pane.entries = [header(), user(), assistant(ask_user("call_1"))]
     pane.save()
-    assert read(ctx).asked.call_id == "call_1" and pane.calls == []   # no look: its box is the executor's to read
+    # One look, for where its box stands (CC-168; `tests.test_ask_editor`): the pane here shows a goal draft's
+    # dialog, no box of the question's at all, and the record's call is pending all the same, with no mark
+    assert read(ctx).asked.call_id == "call_1" and looks(pane) == 1 and read(ctx).asked.editor is None
+    pane.fail = {"look"}
+    assert read(ctx).state == "pending"
 
 
 # Health (C10.1): a dialog that the gateway cannot read is said there, and is not silent.

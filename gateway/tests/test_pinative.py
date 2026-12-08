@@ -768,7 +768,8 @@ def test_with_no_runner_of_its_own_the_reader_calls_the_contexts_as_it_then_stan
     ctx.run = fake_runner({("BatchMode=yes", "ConnectTimeout=10", "clio"): {SID: part(header(), assistant(ask()))}},
                           calls)  # set after the reader was made, as a test's context sets its own
     run(reader.refresh_remotes())
-    assert len(calls) == 1 and reader.readings()[SID][0].state == "pending"
+    # the host's one read, and one look at the pane of the question it found (CC-168)
+    assert len(calls) == 2 and reader.readings()[SID][0].state == "pending"
 
 
 def logged(caplog):
@@ -791,7 +792,8 @@ def test_a_host_whose_rounds_fail_is_named_as_failing_since_the_first_and_logged
     ctx.clock.t = T0 + 120
     run(reader.refresh_remotes())
     assert reader.failing() == {}
-    assert [line["event"] for line in logged(caplog)] == ["pinative.remote_failed", "pinative.remote_back"]
+    assert [line["event"] for line in logged(caplog) if line["event"].startswith("pinative.remote_")] == [
+        "pinative.remote_failed", "pinative.remote_back"]
     replies[CLIO] = RunResult(None, None, 0, "", True)           # and a later run of failures is its own
     ctx.clock.t = T0 + 150
     run(reader.refresh_remotes())

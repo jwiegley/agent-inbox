@@ -567,6 +567,15 @@ def box_on(screen: list[str] | None, read=pibox.read_box) -> tuple[object | None
     return (box, None) if box is not None else (None, "no_box")
 
 
+def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
+    """The words that pi-ask-user's editor of a typed answer shows, squeezed, where `screen`, a look's lines,
+    shows the editor of the question of `asked` (`pibox.read_editor`; C8.19): its prompt beginning with the
+    question's opening words. None where it shows none, another question's among them."""
+    editor, _ = box_on(screen, pibox.read_editor)
+    opening = pibox.squeezed(asked.question or "")[:pibox.OPENING_MOST]
+    return editor.text if editor is not None and opening and editor.prompt.startswith(opening) else None
+
+
 # The session's own record.
 
 async def read_now(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
@@ -700,7 +709,13 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
                 log_event("native.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
                 return _kept(ctx.db, answer["device_id"], answer["answer_id"])
             asked = await _standing(ctx, item, session, destination, answer, way)
-            box, why = box_on(await terminal.look(), way.read_box)
+            screen = await terminal.look()
+            box, why = box_on(screen, way.read_box)
+            if box is None and why == "no_box" and way is _PI:
+                # The box of this question at its editor of a typed answer shows no list to choose from, and
+                # Escape is never sent (CC-168): empty, his words still answer it; with words, nothing does
+                held = pi_editor(screen, asked)
+                why = why if held is None else "typed_into" if held else "at_editor"
             if box is None:
                 raise _Stop(_NOT_SENT, why)
             unfit = way.unfit(box, asked)

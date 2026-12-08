@@ -139,6 +139,9 @@ REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh comma
 EARLY_PERIOD_S = 10.0
 EARLY_FOR_S = 60.0
 EARLY_TICK_S = 0.5
+# A far session's pane is looked at for where its question's box stands no more often than this (CC-168): the
+# look is one more ssh command, and the question may stand for hours. This host's are looked at every round.
+FAR_LOOK_EVERY_S = 120.0
 # C8.13: a remote whose command has failed for this long is unread: Health raises its notice (`pi-unread-<host>`), and
 # no card or page of its sessions waits for a reading that will not come (`piasks.NativeAsks._awaits_reading`)
 UNREAD_AFTER_S = 300.0
@@ -176,6 +179,10 @@ class Asked:
     # For each question of `batch`, in its order, whether its page has that row: unless the entry itself says
     # `allowFreeform` false (pi-ask-user's `normalizeBatch`: `entry.allowFreeform ?? true`).
     batch_freeform: tuple[bool, ...] = ()
+    # Not the record's: where the reader's look at the pane saw the box of this question at its editor of a typed
+    # answer, `empty` or `words` by what the editor holds; None where it saw the list, or nothing that says
+    # (`PiNative._ask_screened`; CC-168).
+    editor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1527,6 +1534,8 @@ class PiNative:
         self._goal_unread: dict[str, tuple[str, float, str]] = {}
         # By Pi session id: the calls that its record last showed with no result (`readers.wardenscreen`)
         self._warden_waiting: dict[str, tuple[str, ...]] = {}
+        # By Pi session id: the call whose box a look last found, when, and where it stood (`_ask_screened`)
+        self._ask_looked: dict[str, tuple[str, float, str | None]] = {}
         # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
         self._warden_soon: dict[str, asyncio.Task] = {}
         # By Pi session id: the state of its goal as its record last said it (`readers.goalstate`; C3.7)
@@ -1719,6 +1728,7 @@ class PiNative:
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
+                     self._ask_looked,
                      self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
                      self._claude_goals):
             for gone in kept.keys() - named:
@@ -2209,6 +2219,9 @@ class PiNative:
 
         `unknown` opens nothing and closes nothing.
 
+        And for a Pi session whose record shows an `ask_user` call of one question pending whose box has the row
+        of a typed answer: what `_ask_screened` gives, the same reading with where its box stands (CC-168).
+
         And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives;
         and for one whose record shows a call with no result yet, which pi-warden may hold in its dialog: what
         `readers.wardenscreen.screened` gives."""
@@ -2219,6 +2232,9 @@ class PiNative:
                 return held
         if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, GoalAsked):
             return await self._goal_screened(session, reading)
+        if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, Asked):
+            return await self._ask_screened(session, reading)
+        self._ask_looked.pop(session.id, None)
         dispatch = reading.dispatch if session.tool == "claude" else None
         if reading.limit is not None:  # a Claude session at its usage limit, by its transcript's own word (C8.24):
             # the notice ended its turn, so no call and no script's question stands beside it (`claudenative.judge`)
@@ -2245,6 +2261,61 @@ class PiNative:
         asked = claudenative.Asked(f"{dispatch.call_id}{claudenative.SCREEN_MARK}{dispatch.answered + 1}",
                                    dispatch.asked_at, (question,), screen=True)
         return Reading("pending", asked)
+
+    # A question's box at its editor of a typed answer (CC-168): the record says that the call is pending and
+    # nothing of where its box stands.
+
+    async def _ask_screened(self, session: Session, reading: Reading) -> Reading:
+        """The reading to keep for `session`, a Pi session whose record shows the `ask_user` call of `reading`
+        pending: the same reading, the record's own, and, where the call is of one question whose box has the row
+        of a typed answer, with where a look at the pane saw that box stand (`Asked.editor`): `empty` or `words`
+        where it shows this question's editor of a typed answer, by what it holds (`executors.native.pi_editor`),
+        and None for anything else, a look that failed among them.
+
+        At its editor a box shows no list: no option can be chosen there, and Escape, which brings the list
+        back, is never the gateway's to send (C8.19). The record cannot say it, so the pane is looked at by one
+        command that sends no key (`executors.native.Terminal.look`): every round for a session of this host,
+        the record being as it was or not; for a session of another host, where the look is one more ssh
+        command, no more often than FAR_LOOK_EVERY_S while the same call stands, what the last look said kept
+        between. No look is made for a call with no options, whose form is Pi's own input (CC-166), a call of
+        several questions or of several choices, one that allows no typed answer, an overlay, or a session whose
+        terminal the gateway cannot name: none of them has an editor that the gateway reads.
+
+        The look changes nothing but that one mark. It opens no item and closes none: the record alone says
+        that the call is pending."""
+        from agent_inbox.executors import native  # which imports this module
+        self._goal_unseen.pop(session.id, None)
+        self._goal_unread.pop(session.id, None)
+        self._screens.pop(session.id, None)
+        asked = reading.asked
+        if not (asked.options and len(asked.options) >= 2 and asked.freeform and asked.question
+                and not (asked.batch or asked.multiple or asked.overlay)) \
+                or not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+            self._scripted.pop(session.id, None)
+            self._ask_looked.pop(session.id, None)
+            return reading
+        self._scripted[session.id] = reading  # the record as it is: its pane is looked at again at the next round
+        destination, now = None, self._ctx.clock.now()
+        if session.host != HERA:
+            destination = self._ctx.catalog.destination(session.host)
+            if destination is None or DESTINATION.fullmatch(destination) is None:
+                return reading
+            last = self._ask_looked.get(session.id)
+            if last is not None and last[0] == asked.call_id and now - last[1] < FAR_LOOK_EVERY_S:
+                return reading if last[2] is None else dataclasses.replace(
+                    reading, asked=dataclasses.replace(asked, editor=last[2]))
+        try:
+            screen = await native.Terminal(self._ctx, session, destination).look()
+        except Exception as error:
+            log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
+            screen = None
+        if native.unseen(screen) is not None:  # nothing was seen: nothing is said, and the next round looks again
+            self._ask_looked.pop(session.id, None)
+            return reading
+        held = native.pi_editor(screen, asked)
+        mark = None if held is None else "words" if held else "empty"
+        self._ask_looked[session.id] = (asked.call_id, now, mark)
+        return reading if mark is None else dataclasses.replace(reading, asked=dataclasses.replace(asked, editor=mark))
 
     # A goal draft's dialog (C8.23): the record says that the call is pending, and the screen that it can be answered.
 

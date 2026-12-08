@@ -34,8 +34,8 @@ from agent_inbox.readers.pinative import Asked, call_key
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.common import asker_block
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import (ANSWER_IN_PANE, NO_TERMINAL, REVIEW_ASK, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
-                               SUBMIT_ANSWERS, TYPED_ANSWER)
+from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, NO_TERMINAL, REVIEW_ASK, SEVERAL_CHOICES,
+                               SEVERAL_QUESTIONS, SUBMIT_ANSWERS, TYPED_ANSWER)
 
 NATIVE_TEXT = "native-text"  # the via of a Reply that the gateway itself types into the question's box (C8.19, C1.2)
 NO_QUESTION = "A question is open at the terminal"  # the ask of a call that names no question of its own
@@ -127,7 +127,7 @@ def _batch(asked: Asked) -> str:
 
 def shape_native(session: Session, call_id: str, asked_at: float | None, ask: str | None, context: str | None,
                  titled: list[tuple[str, str | None]], *, positron_hosts: tuple[str, ...], first_seen: float,
-                 needs: str | None = ANSWER_IN_PANE, typed: bool = False) -> dict:
+                 needs: str | None = ANSWER_IN_PANE, typed: bool = False, editor: str | None = None) -> dict:
     """The item of a session's own open call, whichever tool's: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills. `ask`, `context` and the options `titled` are given as they are served, cleaned
     already; an `ask` of None is NO_QUESTION. The options are keyed by their numbers from 1, none recommended.
@@ -137,7 +137,10 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     says; but with `typed`, for a call that the inbox answers and whose box has the row of a typed answer, its
     Reply is enabled, via NATIVE_TEXT: John's own words, typed there by the gateway itself (C8.19). A call with
     no options that the inbox answers is such a one, and its item has no option at all: its Reply is the one way
-    to answer it (CC-166). Its risk is
+    to answer it (CC-166). `editor` says that a look saw the box of a call that the inbox answers at its editor
+    of a typed answer, where no list stands to choose from (CC-168): `empty`, and every option is disabled with
+    EDITOR_OPEN while the Reply stays as it is; `words`, and every option and the Reply are disabled with
+    EDITOR_HOLDS. The item has no mark for either, and stays a row. Its risk is
     `assess` over the ask and the options, with the context as
     context. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
     `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an
@@ -146,9 +149,11 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     item["asker"].update(asker_block(session))
     item["positron"] = is_positron(session, session.host, positron_hosts)
     item["since"] = ts(first_seen if asked_at is None else min(asked_at, first_seen))
+    stands = {"empty": EDITOR_OPEN, "words": EDITOR_HOLDS}.get(editor) if needs is None else None
     options = []
     for number, (title, description) in enumerate(titled, 1):
-        reason = needs if needs is not None else None if number <= DIGITS_MOST else ANSWER_IN_PANE
+        reason = needs if needs is not None else stands if stands is not None \
+            else None if number <= DIGITS_MOST else ANSWER_IN_PANE
         options.append(option(str(number), title, description, enabled=reason is None, disabled_reason=reason))
     ask = ask or NO_QUESTION
     item.update(ask=ask, context=context, context_format=None if context is None else "markdown", options=options,
@@ -156,6 +161,8 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     item["blocking"] = {"value": True, "how": "modal", "blocks": None}  # a native modal, as `shape.pages` makes one
     words = {"enabled": False, "via": None, "reason": TYPED_ANSWER if needs is None else needs}
     reply = {"enabled": True, "via": NATIVE_TEXT, "reason": None} if needs is None and typed else dict(words)
+    if stands == EDITOR_HOLDS:  # nothing of the inbox's is typed into an editor that holds words (C8.19)
+        reply = {"enabled": False, "via": None, "reason": EDITOR_HOLDS}
     item["escapes"].update(reply=reply, chat=dict(words))
     item["marks"]["needs_pane"] = needs
     item["native"].update(kind="question", tool_use_id=(_served(call_id) or item["id"])[:CALL_ID_MOST])
@@ -194,7 +201,8 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
         ask, context, titled = _served(asked.question), _served(asked.context), _titled(asked.options)
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=answerable(session, asked),
-                        typed=not asked.batch and (asked.freeform or not asked.options))
+                        typed=not asked.batch and (asked.freeform or not asked.options),
+                        editor=None if asked.batch else asked.editor)
 
 
 # A call of several questions, answered a question at a time (C8.18).
