@@ -15,7 +15,8 @@ unread stream as one that notifies, from which its 20 s run; `held`, once presen
 `closed_at`, the moment the item's close was dealt with, by the withdrawal or by the intake whose Mark read or Done
 for now closed it, null again once the item is back in the stream, so that each close is dealt with once. A row is
 never made `waiting` again, which is why an item notifies once: one that comes back into the stream finds its row
-settled. The one item that notifies again is a chat: one that a declaration makes notify (C8.12), whose row is set
+settled. A session's own question that comes back after an answer to it was not delivered notifies once more, in
+place of the notice of that (`redelivery.returned`; C8.21). The other item that notifies again is a chat: one that a declaration makes notify (C8.12), whose row is set
 back to `waiting` for it, in the acceptance's own transaction (`arrive_again`), and one that the reply to a message
 of John's own brings back to the stream, whose row is set back in the write that brings it back (C7.9). The row is
 never removed, so that a close of the chat always finds it.
@@ -439,9 +440,11 @@ def arrive_again(db: sqlite3.Connection, item_id: str, now: float) -> None:
     blocking one is held back for presence, and it is posted under its own tag with new nonces and takes its place
     as any arrival of its level does; one that left the stream meanwhile, or notifies no longer, is settled with
     nothing sent. A step that is a turning on settles it with the rest of the stream first, and it does not fall
-    due (`turn_on`). Only two things arrive so: a chat that a declaration makes notify, and a chat that the reply
+    due (`turn_on`). Only three things arrive so: a chat that a declaration makes notify, a chat that the reply
     to a message of John's own brings back to the stream (`Withdrawal._chat_evidence`,
-    `executors.conductor._replied`; C7.9). Any other item notifies once."""
+    `executors.conductor._replied`; C7.9), and a session's own question that comes back because an answer to it
+    was not delivered, where its notice had not told him so (`redelivery.returned`; C8.21). Any other item
+    notifies once."""
     set_back = db.execute("UPDATE ha_arrivals SET state = 'waiting', seen_at = ?, held = 0 WHERE item_id = ?",
                           (now, item_id)).rowcount
     if not set_back:
