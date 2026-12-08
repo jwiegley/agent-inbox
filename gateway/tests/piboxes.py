@@ -156,3 +156,25 @@ def editor(question, text="", *, width=80, title="ask_user", keys=EDITOR_KEYS):
     top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
     bottom = f"\u2570{RULE * max(0, width - 2 - len(tag) - 1)}{tag}{RULE}\u256f"
     return [top, *(f"{BAR} {line:<{inner}} {BAR}" for line in body), bottom]
+
+
+# Pi's own input form (C8.19; CC-166): what pi-ask-user asks a question of no options by (`ctx.ui.input`), as real
+# captures of Pi 1.8.0 show it (`fixtures/pi_input_form.json`).
+
+INPUT_KEYS = "enter submit  escape/ctrl+c cancel"
+
+
+def line_shows(text, width):
+    """What the form's one line shows of `text`, the cursor at its end: all of it up to three characters fewer
+    than the pane has columns, and beyond that its last so many (pi-tui's `Input.render`)."""
+    return text if len(text) <= width - 3 else text[3 - width:]
+
+
+def input_form(question, context=None, text="", *, width=80):
+    """The lines of the form at `width`, the pane's: between two rules as wide as the pane, the question and, where
+    there is one, `Context:` and the context under it, each line wrapped by words and one column in; the line of
+    the answer, `>` and what it shows of `text`; and the line of its keys."""
+    prompt = question if context is None else f"{question}\n\nContext:\n{context}"
+    body = [" " + part if part else "" for line in prompt.split("\n") for part in wrapped(line, width - 2)]
+    shown = line_shows(text, width)
+    return [RULE * width, "", *body, "", "> " + shown if shown else ">", "", " " + INPUT_KEYS, "", RULE * width]

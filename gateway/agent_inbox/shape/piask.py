@@ -61,19 +61,25 @@ def answerable(session: Session, asked: Asked) -> str | None:
     """Why the inbox does not answer the call `asked` of `session`, as the item says it; None where it does, by a
     choice of one of its options (C8.15). In order: the call asks several questions together and is not one that
     the inbox answers a question at a time (SEVERAL_QUESTIONS; `as_form`, C8.18);
-    its question takes several choices (SEVERAL_CHOICES); it has no option, so that only words of John's own
-    answer it (TYPED_ANSWER); it has no question, an option of which nothing is left once it is cleaned, or more
+    its question takes several choices (SEVERAL_CHOICES); it has no option and no question either, so that the
+    form it is asked by cannot be known for its own (TYPED_ANSWER); it has options and no question, an option of
+    which nothing is left once it is cleaned, or more
     options than the item numbers, so that the item's numbers are not the box's; or one option alone, to which the
     pointer cannot be seen to move, so that its box cannot be proved live; or it asks for an overlay, whose box
     the gateway does not read (ANSWER_IN_PANE, each); or its session
-    has no tmux session's name that the gateway may give to tmux (NO_TERMINAL, `ids.TMUX_NAME`)."""
+    has no tmux session's name that the gateway may give to tmux (NO_TERMINAL, `ids.TMUX_NAME`).
+
+    A call with a question and NO option is one that the inbox answers (CC-166; John's J189), by no choice: only
+    words of John's own answer it, and the gateway types them into Pi's own input form, where pi-ask-user asks
+    such a question whatever the call says of a typed answer or of an overlay (C8.19)."""
     if asked.batch:
         if not as_form(asked):
             return SEVERAL_QUESTIONS
     elif asked.multiple:
         return SEVERAL_CHOICES
     elif not asked.options:
-        return TYPED_ANSWER
+        if _served(asked.question) is None:
+            return TYPED_ANSWER
     elif _served(asked.question) is None or not 2 <= len(asked.options) <= OPTIONS_MOST or asked.overlay \
             or any(_served(title) is None for title, _ in asked.options):
         return ANSWER_IN_PANE
@@ -129,7 +135,9 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     options, all disabled, and of its Reply and its Chat; None for a call that it answers, whose options are
     enabled, those after the DIGITS_MOST-th apart, and whose Reply and Chat alone are disabled, as TYPED_ANSWER
     says; but with `typed`, for a call that the inbox answers and whose box has the row of a typed answer, its
-    Reply is enabled, via NATIVE_TEXT: John's own words, typed there by the gateway itself (C8.19). Its risk is
+    Reply is enabled, via NATIVE_TEXT: John's own words, typed there by the gateway itself (C8.19). A call with
+    no options that the inbox answers is such a one, and its item has no option at all: its Reply is the one way
+    to answer it (CC-166). Its risk is
     `assess` over the ask and the options, with the context as
     context. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
     `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an
@@ -186,7 +194,7 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
         ask, context, titled = _served(asked.question), _served(asked.context), _titled(asked.options)
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=answerable(session, asked),
-                        typed=not asked.batch and asked.freeform)
+                        typed=not asked.batch and (asked.freeform or not asked.options))
 
 
 # A call of several questions, answered a question at a time (C8.18).

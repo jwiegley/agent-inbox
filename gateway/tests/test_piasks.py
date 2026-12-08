@@ -88,7 +88,10 @@ def test_what_the_inbox_does_not_answer_is_listed_disabled_and_says_why_in_plain
     batch = (("Which store?", None, (("SQLite", None),)), ("Ship today?", None, ()))
     assert needs(shaped(asked=Asked("c", None, None, None, (), batch))) == SEVERAL_QUESTIONS == (
         "Several questions: answer at the terminal")
-    assert needs(shaped(asked=dataclasses.replace(ASKED, options=()))) == TYPED_ANSWER
+    # No option and no question: the form cannot be known for the call's. With a question his words answer it
+    # (CC-166; `tests.test_typed_ask`).
+    assert needs(shaped(asked=dataclasses.replace(ASKED, options=(), question=None))) == TYPED_ANSWER
+    assert shaped(asked=dataclasses.replace(ASKED, options=()))["marks"]["needs_pane"] is None
     for name in (None, "", "-L other", "a b", "x;y", "a" * 129, ".hidden", "caf\u00e9"):
         away = dataclasses.replace(PI, tmux_session=name)
         assert needs(shaped(away)) == NO_TERMINAL == "The session's terminal cannot be reached", name
