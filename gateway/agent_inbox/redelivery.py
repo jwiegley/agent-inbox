@@ -27,9 +27,9 @@ question again in its run (`piasks`, `returned` here), with the earlier answer a
 delivered: <reason>`, as the notice's `reanswer` leaves them; the wait is dropped and the notice cleared. It
 comes back only once the tries have ENDED: while an answer is `delivering` it is on its way, and J90 stands. It
 does not come back for a call that the record shows over: the engine closes that item as it always did. So that
-no notice is shown only to be taken away within a tick, the notice of such an item waits NOTICE_AFTER_S where the
-reader held a reading of its call pending when the tries ended (`still_asked`), and is raised then, by `tick`,
-only if the question is `undelivered` still.
+no notice is shown only to be taken away within a tick, the notice of such an item (`own_call`) waits
+NOTICE_AFTER_S, whatever the reader reads when the tries end, and is raised then, by `tick`, only if the question
+is `undelivered` still: as where the reader proves nothing of the session, or a router card took the row.
 
 **He is told once** (C7.8). Before CC-167 the notice was the one notification of the tries' end, and a question
 that came back notified nothing, since an item notifies once. Now the end of the tries is one notification
@@ -58,7 +58,6 @@ from agent_inbox.logrule import log_event
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
-from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import (NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN, NOT_DELIVERED_UNTITLED,
                                NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
@@ -117,20 +116,10 @@ def _op(item: dict) -> str:
     return "reply" if (item["answer"] or {}).get("text") is not None else "answer"
 
 
-def still_asked(ctx: "Context", item: dict) -> bool:
-    """Whether `item` is a session's own call's (`piasks.is_native`) and the reader's reading of its session, as
-    it stands, shows that call pending: the engine's next tick then gives the question back (CC-167). False for
-    any other item, with no reader, and for a reading that shows anything else or cannot be got."""
-    session_id, reader = item["asker"]["session_id"], ctx.pinative
-    if reader is None or session_id is None or not item["id"].startswith("page:") \
-            or item["native"].get("tool_use_id") is None:
-        return False
-    try:
-        reading = (reader.readings().get(session_id) or (None,))[0]
-        return reading is not None and reading.state == "pending" \
-            and native_id(session_id, reading.asked.call_id) == item["id"]
-    except Exception:
-        return False
+def own_call(item: dict) -> bool:
+    """Whether `item` is a session's own call's (`piasks.is_native`): the item whose question the engine gives
+    back, or closes, by the reader's next reading of the session (CC-167), so that its notice waits for that."""
+    return item["id"].startswith("page:") and item["native"].get("tool_use_id") is not None
 
 
 def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n: int | None = None) -> dict:
@@ -156,9 +145,10 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
         out = close(item, "undelivered", "not_delivered", now, tz, reason=reason)
         out["answer"].update(hold_id=None, due_at=None)
         receipt = new_receipt("undelivered", cause, line(RECEIPTS[("undelivered", None)], tz, reason=reason), now)
-        # A session's own call that its record still holds pending comes back by itself (CC-167): its notice
-        # waits for that, and is raised only where the question has not come back by then (`tick`)
-        late = still_asked(ctx, item)
+        # A session's own call comes back by itself while its record holds it pending, and closes where the
+        # record shows it over (CC-167): either is the engine's next tick's, so its notice waits for that, whatever
+        # the reader reads at this moment, and is raised only where the question is `undelivered` still (`tick`)
+        late = own_call(item)
         wait.update(next_at=None, notice=None if late else _raise(ctx, item, key, reason, now),
                     notice_at=now + NOTICE_AFTER_S if late else None)
     else:

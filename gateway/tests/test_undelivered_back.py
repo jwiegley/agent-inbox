@@ -3,7 +3,6 @@ pending (the contracts' C8.21 as CC-167 amends it; John's J189): the question op
 of the answer that was not delivered; never for a call that has a result; and no notice shown only to be taken
 away. The sessions are scripted ones, a Claude session's dialog (`tests.test_claude_answer`) and a Pi session's
 input form (`tests.test_typed_ask`); the tries are driven by the test's clock."""
-import dataclasses
 import json
 
 import pytest
@@ -131,15 +130,18 @@ def test_a_question_that_does_not_come_back_has_its_notice_after_a_quarter_of_a_
     assert turn(ctx, 3600) == [] and len(notices(ctx)) == 1          # once
 
 
-def test_where_the_reader_holds_no_pending_reading_the_notice_is_raised_at_once_as_it_was(tmp_path, monkeypatch):
-    ctx, pane = ended(tmp_path, monkeypatch, read_before=False)
-    [notice] = notices(ctx)
-    assert wait(ctx)["notice"] == notice["id"] and wait(ctx).get("notice_at") is None
+def test_a_question_that_comes_back_before_its_notice_is_due_never_has_one(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch, read_before=False)      # the reader read nothing when the tries ended
+    read(ctx, pane)                                                  # and reads the call pending a tick later
+    assert state(ctx) == ("open", "blocking", None) and notices(ctx) == []
+    assert turn(ctx, NOTICE_AFTER_S) == [] and notices(ctx) == []    # no row shown only to be taken away
+    assert ctx.db.execute("SELECT COUNT(*) FROM items WHERE id LIKE 'pipe:not-delivered:%'").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("marked_read", [False, True])
 def test_a_question_that_comes_back_under_its_notice_takes_the_notice_away(tmp_path, monkeypatch, marked_read):
     ctx, pane = ended(tmp_path, monkeypatch, read_before=False)      # as one that a gateway before this left so
+    turn(ctx, NOTICE_AFTER_S)
     [notice] = notices(ctx)
     if marked_read:
         from agent_inbox.lifecycle import mark_read
@@ -155,6 +157,7 @@ def test_a_question_that_comes_back_under_its_notice_takes_the_notice_away(tmp_p
 
 def test_the_notices_own_acts_still_work_while_it_stands(tmp_path, monkeypatch):
     ctx, pane = ended(tmp_path, monkeypatch, read_before=False)
+    turn(ctx, NOTICE_AFTER_S)
     [notice] = notices(ctx)
     assert act(ctx, notice["id"], "reanswer") == (200, {"item_id": ID, "state": "open"})
     read(ctx, pane)
@@ -171,26 +174,32 @@ def test_it_comes_back_with_the_escapes_that_its_call_shapes_now_and_not_those_i
     assert state(ctx) == ("open", "blocking", None) and get_item(ctx.db, ID)["escapes"]["reply"]["enabled"] is True
 
 
-def test_the_notice_waits_only_for_a_sessions_own_call_that_the_reader_reads_pending(tmp_path):
-    from agent_inbox.readers.pinative import NONE
+def test_the_notice_waits_for_a_sessions_own_call_and_for_no_other_item(tmp_path):
     ctx, pane, item = made(tmp_path)
-    asked = redelivery.still_asked
-    assert asked(ctx, item) is True
-    reading = ctx.pinative.now[SID][0]
-    elsewhere = dataclasses.replace(reading, asked=dataclasses.replace(reading.asked, call_id="toolu_other"))
-    unsure = dataclasses.replace(reading, state="unknown", cause="screen-unfit")  # the call named, nothing proved
-    for now in ({SID: (elsewhere, CTX_NOW)}, {SID: (NONE, CTX_NOW)}, {SID: (unknown("unread"), CTX_NOW)}, {},
-                {SID: (unsure, CTX_NOW)}):
-        ctx.pinative.now = now
-        assert asked(ctx, item) is False, now
-    ctx.pinative.now = {SID: (reading, CTX_NOW)}
-    assert asked(ctx, {**item, "id": "qna:" + item["id"][5:]}) is False          # a router card is no call's own item
-    assert asked(ctx, {**item, "native": {**item["native"], "tool_use_id": None}}) is False
-    assert asked(ctx, {**item, "asker": {**item["asker"], "session_id": None}}) is False
-    ctx.pinative.readings = lambda: 1 / 0                            # a reader that fails says nothing
-    assert asked(ctx, item) is False
-    ctx.pinative = None
-    assert asked(ctx, item) is False
+    assert redelivery.own_call(item) is True
+    assert redelivery.own_call({**item, "id": "qna:" + item["id"][5:]}) is False          # a router card
+    assert redelivery.own_call({**item, "native": {**item["native"], "tool_use_id": None}}) is False
+
+
+def test_the_notice_of_an_item_that_is_no_sessions_own_call_is_raised_at_once_as_ever(tmp_path, monkeypatch):
+    from agent_inbox.store import txn
+    monkeypatch.setattr(redelivery, "NOT_DELIVERED_FINAL", frozenset({"scrolled"}))
+    ctx, pane, item = made(tmp_path)
+    card = {**item, "id": "qna:" + item["id"][5:], "state": "sending",
+            "answer": {"choice": 2, "text": None, "hold_id": None, "due_at": None}}
+    with txn(ctx.db):                                                # a router card, whose answer the router writes
+        redelivery.keep(ctx, card, {"device_id": ctx.device, "answer_id": "a" * 26}, "scrolled", ctx.clock.now())
+    [notice] = notices(ctx)                                          # nothing gives a card back: its notice at once
+    kept = read_waits(ctx.db)[card["id"]]
+    assert kept["notice"] == notice["id"] and kept["notice_at"] is None and notice["about"]["item_id"] == card["id"]
+
+
+def test_the_notice_waits_whatever_the_reader_reads_when_the_tries_end(tmp_path, monkeypatch):
+    ctx, pane = ended(tmp_path, monkeypatch, read_before=False)      # no reading at all when they end
+    assert notices(ctx) == [] and wait(ctx)["notice"] is None
+    assert wait(ctx)["notice_at"] == ctx.clock.now() + NOTICE_AFTER_S
+    assert turn(ctx, NOTICE_AFTER_S - 1) == [] and notices(ctx) == []
+    assert turn(ctx, 1) == [] and len(notices(ctx)) == 1             # the question did not come back: its notice
 
 
 def test_the_late_notice_is_raised_once_whoever_asks_for_it(tmp_path, monkeypatch):

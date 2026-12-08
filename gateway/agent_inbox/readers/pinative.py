@@ -2277,9 +2277,11 @@ class PiNative:
         command that sends no key (`executors.native.Terminal.look`): every round for a session of this host,
         the record being as it was or not; for a session of another host, where the look is one more ssh
         command, no more often than FAR_LOOK_EVERY_S while the same call stands, what the last look said kept
-        between. No look is made for a call with no options, whose form is Pi's own input (CC-166), a call of
-        several questions or of several choices, one that allows no typed answer, an overlay, or a session whose
-        terminal the gateway cannot name: none of them has an editor that the gateway reads.
+        between, a look that failed or read nothing among them. This host's look is not logged (`quiet`): it is
+        made every round for as long as a question stands. No look is made for a call with no options, whose
+        form is Pi's own input (CC-166), a call of several questions or of several choices, one that allows no
+        typed answer, an overlay, or a session whose terminal the gateway cannot name: none of them has an editor
+        that the gateway reads.
 
         The look changes nothing but that one mark. It opens no item and closes none: the record alone says
         that the call is pending."""
@@ -2304,16 +2306,15 @@ class PiNative:
             if last is not None and last[0] == asked.call_id and now - last[1] < FAR_LOOK_EVERY_S:
                 return reading if last[2] is None else dataclasses.replace(
                     reading, asked=dataclasses.replace(asked, editor=last[2]))
-        try:
-            screen = await native.Terminal(self._ctx, session, destination).look()
+        try:  # the look and its reading both: an error of either is this session's alone, and ends no round
+            screen = await native.Terminal(self._ctx, session, destination, quiet=True).look()
+            held = native.pi_editor(screen, asked)  # None of a look that failed and of a pane scrolled back too
         except Exception as error:
             log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
-            screen = None
-        if native.unseen(screen) is not None:  # nothing was seen: nothing is said, and the next round looks again
-            self._ask_looked.pop(session.id, None)
-            return reading
-        held = native.pi_editor(screen, asked)
+            held = None
         mark = None if held is None else "words" if held else "empty"
+        # Kept whatever it saw, a look that failed or a pane scrolled back among them: a far pane is not looked at
+        # again within FAR_LOOK_EVERY_S for want of having seen anything
         self._ask_looked[session.id] = (asked.call_id, now, mark)
         return reading if mark is None else dataclasses.replace(reading, asked=dataclasses.replace(asked, editor=mark))
 

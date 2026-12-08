@@ -320,7 +320,7 @@ class GoalPane:
         self.targets.append(target)
         assert target == PANE or (look and target == target_of(NAME)), self.targets
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, quiet=False):
         self.calls.append((list(argv), None))
         assert not self.far, "a session of another host is reached by no local command"
         assert argv[:2] == ["tmux", "-u"] and timeout == native.TMUX_TIMEOUT_S and env is None

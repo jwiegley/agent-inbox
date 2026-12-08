@@ -104,7 +104,7 @@ class Typing(Dialog):
         text = text if self.mangle is None else self.mangle(text)
         self.typed = self.typed + text if self.at_end else text + self.typed
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, **more):
         if argv[2:4] == ["send-keys", "-l"]:
             self.calls.append((list(argv), None))
             assert argv[:6] == ["tmux", "-u", "send-keys", "-l", "-t", PANE] and argv[6] == "--" and len(argv) == 8
@@ -120,7 +120,7 @@ class Typing(Dialog):
             for _ in range(count):
                 self.press("BSpace")
             return TextResult(0, "", False)
-        return await super().local(argv, timeout=timeout, env=env)
+        return await super().local(argv, timeout=timeout, env=env, **more)
 
     async def remote(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
         words = argv[10:]
@@ -490,7 +490,7 @@ class Editing(Pane):
             self.keys.pop()
             super().press(key)
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, **more):
         if argv[2:4] == ["send-keys", "-l"] and not (len(argv[-1]) == 1 and argv[-1] in "123456789"):
             self.calls.append((list(argv), None))
             assert argv == type_argv(PANE, as_tmux_reads(argv[-1]))
@@ -507,7 +507,7 @@ class Editing(Pane):
             for _ in range(len(argv) - 5):
                 self.press("BSpace")
             return TextResult(0, "", False)
-        return await super().local(argv, timeout=timeout, env=env)
+        return await super().local(argv, timeout=timeout, env=env, **more)
 
 
 def made_pi(tmp_path, **pane):

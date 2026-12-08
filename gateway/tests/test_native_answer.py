@@ -90,7 +90,7 @@ class Pane:
         self.root, self.question, self.options, self.width, self.call_id = root, question, list(options), width, call_id
         self.drawn = drawn
         self.selected, self.query, self.open, self.mode, self.dead, self.pane = 0, "", True, "0", "0", PANE
-        self.calls, self.keys, self.targets = [], [], []
+        self.calls, self.keys, self.targets, self.quiets = [], [], [], []
         self.entries = [header(), assistant(ask(call_id, question=question, options=self.options))]
         self.on_key = None  # called with each key before it takes effect
         self.fail = set()  # the steps whose command fails: `look`, `digit`, `enter`, `erase`, `record`
@@ -138,8 +138,9 @@ class Pane:
         self.targets.append(target)
         assert target == PANE or (look and target == target_of(NAME)), self.targets
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, quiet=False):
         self.calls.append((list(argv), None))
+        self.quiets.append(quiet)                                    # whether the command was to be left out of the log
         assert argv[:2] == ["tmux", "-u"] and timeout == native.TMUX_TIMEOUT_S and env is None
         if argv[2] == "display-message":
             self.aimed(argv[5], look=True)

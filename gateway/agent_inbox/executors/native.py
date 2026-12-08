@@ -404,8 +404,9 @@ class Terminal:
     failed, timed out or told nothing; `digits` counts the digits sent and `arrows` the arrows, and `pointer` is
     where the pointer was last seen in this question's box."""
 
-    def __init__(self, ctx: Context, session: Session, destination: str | None) -> None:
+    def __init__(self, ctx: Context, session: Session, destination: str | None, *, quiet: bool = False) -> None:
         self._ctx, self._name, self._destination = ctx, session.tmux_session, destination
+        self._quiet = quiet  # for a look that stands, made every round: this host's command is then not logged
         self._session = session
         self._pane: str | None = None
         self.digits = 0
@@ -522,7 +523,8 @@ class Terminal:
         cfg = self._ctx.cfg
         if cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir():
             return None  # development with no fleet: tmux would dial the live server
-        result = await self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg))
+        result = await self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg),
+                                          **({"quiet": True} if self._quiet else {}))
         return result.text if result.code == 0 and not result.timed_out and result.text is not None else None
 
     async def _remote(self, step: str, key: str | None = None) -> object:
