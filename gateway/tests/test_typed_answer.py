@@ -384,6 +384,29 @@ def test_a_record_that_no_longer_shows_the_call_before_enter_gets_the_text_erase
     assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "arrow_moved")  # the next try finds it gone
 
 
+def test_a_dialog_that_is_gone_when_the_record_says_the_call_is_over_gets_no_backspace(tmp_path):
+    ctx, pane = made(tmp_path)
+
+    def answered_and_closed(key):
+        if isinstance(key, tuple):                                   # typed, and seen, as it should be
+            pane.entries.append(said("toolu_q", {QUESTION["question"]: "Red"}))
+            pane.save()
+            pane.closing = True                                      # and the dialog closes after the next look
+        return False
+    looks = []
+
+    def shown():
+        if getattr(pane, "closing", False):
+            looks.append(1)
+            if len(looks) > 1:
+                pane.open = False
+        return Typing.shown(pane)
+    pane.on_key, pane.shown = answered_and_closed, shown
+    assert reply(ctx, TEXT)[0] == 202
+    assert "Enter" not in pane.keys and "BSpace" not in pane.keys    # nothing more into a pane with no dialog
+    assert receipt(ctx)["code"] == "text_left"
+
+
 @pytest.mark.parametrize("written", [
     lambda text: said("toolu_q", {QUESTION["question"]: text + "!"}),
     lambda text: said("toolu_q", {QUESTION["question"]: text}, error=True),
@@ -549,6 +572,59 @@ def test_text_that_the_editor_does_not_show_as_typed_is_erased_and_never_entered
     assert pane.keys.count("BSpace") == len(TEXT) and pane.text == "" and pane.open and pane.editing
     assert pane.keys[-1] == "BSpace"                                 # and no Enter on the empty editor: it cancels
     assert state(ctx, PI_ID) == kept_as(receipt(ctx), "draft_mismatch") == ("undelivered", None, "not_delivered")
+
+
+def test_an_editor_that_is_gone_when_the_record_says_the_call_is_over_gets_no_backspace(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+    pane.editing = True
+
+    def cancelled_and_closed(key):
+        if isinstance(key, tuple):
+            pane.text += key[1]                                      # typed, and seen, as it should be
+            pane.entries.append(entry({"role": "toolResult", "toolCallId": pane.call_id,
+                                       "content": "User cancelled the question",
+                                       "details": {"response": None, "cancelled": True}}))
+            pane.save()
+            pane.closing = True
+            return True
+        return False
+    looks = []
+
+    def shown():
+        if getattr(pane, "closing", False):
+            looks.append(1)
+            if len(looks) > 1:
+                pane.open = False
+        return Editing.shown(pane)
+    pane.on_key, pane.shown = cancelled_and_closed, shown
+    assert reply(ctx, TEXT, PI_ID)[0] == 202
+    assert pane.keys == [("type", TEXT)]                             # no Backspace into a pane with no box
+    assert receipt(ctx)["code"] == "text_left"
+
+
+def test_an_editor_that_no_longer_holds_the_text_when_the_record_says_the_call_is_over_gets_no_backspace(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+    pane.editing = True
+    looks = []
+
+    def cancelled(key):
+        if isinstance(key, tuple):
+            pane.entries.append(entry({"role": "toolResult", "toolCallId": pane.call_id,
+                                       "content": "User cancelled the question",
+                                       "details": {"response": None, "cancelled": True}}))
+            pane.save()
+            looks.append(0)
+        return False
+
+    def shown():
+        if looks:
+            looks.append(1)
+            if len(looks) > 2:
+                pane.text = pane.text[:5]                            # a hand at the terminal took most of it out
+        return Editing.shown(pane)
+    pane.on_key, pane.shown = cancelled, shown
+    assert reply(ctx, TEXT, PI_ID)[0] == 202
+    assert pane.keys == [("type", TEXT)] and receipt(ctx)["code"] == "text_left"
 
 
 def test_an_option_tapped_while_the_editor_stands_open_gets_no_key(tmp_path):

@@ -359,11 +359,33 @@ def test_backspaces_that_are_not_seen_to_empty_the_line_leave_it_said_that_text_
     not_sent(ctx, "text_left")
 
 
-def test_a_type_command_that_fails_gets_no_enter_and_the_line_is_looked_at_for_what_it_left(tmp_path):
+def test_a_type_command_that_fails_gets_no_enter_and_its_text_is_not_said_to_be_out(tmp_path):
     ctx, pane = made(tmp_path)
-    pane.fail = {"type"}
+    pane.fail = {"type"}                                             # as a far step that timed out here
     assert reply(ctx, TEXT, ID)[0] == 202
-    assert pane.keys == [] and pane.open                             # nothing arrived, and the line was seen empty
+    # Nothing was seen of it, and it may yet arrive: Backspaces all the same, into the form just read as this
+    # call's, where an empty line takes none; and no word that nothing was entered
+    assert pane.keys == ["BSpace"] * len(TEXT) and pane.open and pane.text == ""
+    not_sent(ctx, "text_left")
+
+
+def test_text_whose_keys_were_sent_and_never_drawn_is_followed_by_backspaces_and_said_to_stand(tmp_path):
+    ctx, pane = made(tmp_path)
+    held = []
+    pane.on_key = lambda key: isinstance(key, tuple) and not held.append(key[1])   # Pi stalled: nothing is drawn
+    assert reply(ctx, TEXT, ID)[0] == 202
+    assert pane.keys == [("type", TEXT), *["BSpace"] * len(TEXT)] and pane.open     # behind it in the pane's queue
+    assert state(ctx) == not_sent(ctx, "text_left") == ("undelivered", None, "not_delivered")
+    assert records(ctx)[-1]["typed"] == records(ctx)[-1]["erased"] == len(TEXT)
+
+
+def test_a_later_part_that_is_never_drawn_is_followed_by_backspaces_for_all_that_was_typed(tmp_path):
+    ctx, pane = made(tmp_path)
+    count = []
+    pane.on_key = lambda key: isinstance(key, tuple) and count.append(key) is None and len(count) == 2
+    assert reply(ctx, LONG, ID)[0] == 202
+    first, second = typed(pane)
+    assert pane.keys[2:] == ["BSpace"] * len(first + second) and pane.text == ""    # the first part went with them
     not_sent(ctx, "draft_mismatch")
 
 
@@ -386,6 +408,36 @@ def test_a_record_that_no_longer_shows_the_call_before_enter_gets_the_text_erase
         assert state(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
     else:
         not_sent(ctx, why)
+
+
+@pytest.mark.parametrize("shows", [
+    lambda pane: ["pi 1.8", "", "> Name the index for me.", "", " ask_user " + ASKING, " Cancelled", "", *FOOT],
+    lambda pane: ["pi 1.8", "", *input_form("And what shall the contents page be called?", None, pane.text), *FOOT],
+    lambda pane: ["pi 1.8", "", *input_form(ASKING, CONTEXT, "other words"), *FOOT],
+    lambda pane: None])
+def test_a_form_that_is_gone_or_anothers_when_the_record_says_the_call_is_over_gets_no_backspace(tmp_path, shows):
+    ctx, pane = made(tmp_path)
+    after = []                                                       # the looks since the text was typed
+
+    def over_meanwhile(key):
+        if isinstance(key, tuple):
+            pane.entries.append(said(pane.call_id, ""))              # cancelled at the terminal, as it was typed
+            pane.save()
+            after.append(0)
+
+    def shown():
+        if not after:
+            return Asking.shown(pane)
+        after.append(1)
+        if len(after) == 2:                                          # the first look still shows the text, whole
+            if shows(pane) is None:
+                pane.fail = {"look"}                                 # and the next one fails
+            return Asking.shown(pane)
+        return shows(pane) or Asking.shown(pane)
+    pane.on_key, pane.shown = over_meanwhile, shown
+    assert reply(ctx, TEXT, ID)[0] == 202
+    assert "BSpace" not in pane.keys and "Enter" not in pane.keys and pane.keys[0] == ("type", TEXT)
+    not_sent(ctx, "text_left")
 
 
 @pytest.mark.parametrize("written", [
@@ -428,3 +480,25 @@ def test_a_call_that_has_options_by_the_time_of_the_reply_is_not_the_item_shown(
     assert reply(ctx, TEXT, ID)[0] == 202
     assert pane.keys == []
     not_sent(ctx, "changed")
+
+
+def test_a_text_one_of_whose_parts_cannot_be_typed_gets_no_key_at_all(tmp_path):
+    ctx, pane = made(tmp_path)
+    mark = native.REMOTE_TYPE_MARK                                   # the one line that a remote step cannot carry
+    text = "x" * 38 + "y" * 38 + mark
+    assert nativetext._parts(text, 80) == ["x" * 38, "y" * 38, mark]
+    assert reply(ctx, text, ID)[0] == 202
+    assert pane.keys == [] and pane.open
+    not_sent(ctx, "at_terminal")
+
+
+@pytest.mark.parametrize("width", [24, 40, 80])
+def test_no_part_ends_in_a_space_whatever_runs_of_spaces_the_text_holds(width):
+    most = (width - 3) // 2
+    for cut in range(1, 4 * most):
+        for spaces in (1, 2, 3, most - 1):
+            text = "a" * cut + " " * spaces + "b" * (3 * most)
+            parts = nativetext._parts(text, width)
+            assert "".join(parts) == text, (cut, spaces)
+            assert all(part and len(part) <= most and not part.endswith(" ") for part in parts), (cut, spaces, parts)
+    assert nativetext._parts("a" * 5 + " " * 80 + "b", 24)[0] == "aaaaa"       # a run longer than a part is cut

@@ -29,8 +29,10 @@ steps are the native executor's (`executors.native`), with these for the text:
    or is not seen empty after the Backspaces, nothing more is sent, and the answer says that text may stand in
    the box (`text_left`). The pointer never leaves Claude Code's typed row between the typing and Enter: once it
    has, the cursor there stands at the text's start, and neither Backspace nor more text does what it should.
-6. **The record is read again before Enter**; where it no longer shows the call, the text is erased as above and
-   no Enter is sent. Then Enter.
+6. **The record is read again before Enter**; where it no longer shows the call, no Enter is sent, and the
+   screen is looked at again: the text is erased as above only where that look shows this question's row or
+   editor holding it still, and where the box is gone with its call, or is another's, no key goes at all
+   (`text_left`). Then Enter.
 7. **The record confirms it, not the screen**, with the text exactly: Claude Code's `toolUseResult.answers` holding
    the question with the text and nothing else; pi-ask-user's result of the kind `freeform`, not cancelled, its
    text `User answered: <text>`. That is `recorded`, the item `answered`, C1.5's `Answered (text)`. Any other
@@ -205,16 +207,31 @@ def _pi_form(screen: list[str] | None, asked: pinative.Asked) -> tuple[pibox.Inp
 def _parts(text: str, width: int) -> list[str]:
     """`text` as it is typed into the form's line in a pane of `width` columns: whole where the line shows it
     whole; else in parts of half of what the line shows at the most, in order, none of them ending in a space,
-    which no screen shows at a line's end."""
+    which no screen shows at a line's end: a cut that would fall after a space steps back over the whole run of
+    them, and they begin the next part. (A Reply's text holds no run of two, `sanitize.exact_line`; the rule does
+    not lean on that.) A part that would be spaces alone is left as it is cut, and is then not seen as typed."""
     if line_shows(text, width) == text:
         return [text]
     most, parts, start = max(2, (width - 3) // 2), [], 0
     while start < len(text):
-        end = min(len(text), start + most)
-        end -= end < len(text) and text[end - 1] == " "
+        end = cut = min(len(text), start + most)
+        while cut < len(text) and cut > start and text[cut - 1] == " ":
+            cut -= 1
+        end = cut if cut > start else end
         parts.append(text[start:end])
         start = end
     return parts
+
+
+def _typeable(parts: list[str]) -> bool:
+    """Whether `parts`, a text as it would be typed into the form's line, can all be typed: no more than
+    PARTS_MOST of them, and each one that the terminal's own command takes (`native.type_argv`), so that none is
+    found untypeable after others went."""
+    try:
+        return len(parts) <= PARTS_MOST and all(native.type_argv("%0", part) for part in parts) \
+            and all(native.remote_type_stdin(part) for part in parts)
+    except ValueError:
+        return False
 
 
 async def _line_erased(terminal: Terminal, asked: pinative.Asked, typed: str, shown: str | None) -> bool:
@@ -256,6 +273,13 @@ async def _line_typed(terminal: Terminal, asked: pinative.Asked, text: str, widt
             if form is not None and form.width == width and shown == line_shows(typed, width):
                 break
         else:
+            if shown == "":
+                # The keys went and the line is empty, in a form just read as this call's: Pi stalled, or
+                # a far step that timed out here and may yet run there. The Backspaces go all the same: behind
+                # the text in the pane's own queue where this host's tmux sent it, and an empty line takes none.
+                # But nothing was SEEN taken out, so it is not said that nothing was entered.
+                await terminal.wipe(len(typed))
+                raise _Stop(_NOT_SENT, "text_left")
             if await _line_erased(terminal, asked, typed, shown):
                 raise _Done(_MISMATCH)
             raise _Stop(_NOT_SENT, "text_left")
@@ -360,7 +384,7 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
             elif not asked.options:  # Pi's own input form, of a question with no options (CC-166)
                 form, why = _pi_form(screen, asked)
                 unready = why if form is None else "typed_into" if form.text \
-                    else "at_terminal" if len(_parts(text, form.width)) > PARTS_MOST else None
+                    else None if _typeable(_parts(text, form.width)) else "at_terminal"
             else:
                 held = _pi_editor(screen, asked)
                 box, why = (None, None) if held is not None else box_on(screen, pibox.read_box)
@@ -385,10 +409,16 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
             # The screen cannot tell this call's box from the same question asked again: the record can.
             reading, _ = await read_now(ctx, session, destination)
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
+                # The box may be gone with its call, answered or cancelled at the terminal: the Backspaces go only
+                # where a look NOW shows this question's box holding the text still, and else nothing goes
+                screen = await terminal.look()
                 if form is None:
-                    gone = await _erased(terminal, tool, asked, text, squeezed(text))
+                    shown = tool.holds(screen, asked)
+                    gone = shown == squeezed(text) and await _erased(terminal, tool, asked, text, shown)
                     raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
-                if not await _line_erased(terminal, asked, text, line_shows(text, form.width)):
+                now, _ = _pi_form(screen, asked)
+                if now is None or now.width != form.width or now.text != line_shows(text, form.width) \
+                        or not await _line_erased(terminal, asked, text, now.text):
                     raise _Stop(_NOT_SENT, "text_left")
                 if reading.state == "unknown":
                     raise _Stop(_NOT_SENT, "no_record")
