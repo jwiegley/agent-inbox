@@ -40,6 +40,20 @@ Escape is never sent, so a pi-ask-user editor that a stopped Reply left open sta
 uses it, and an option tapped meanwhile is told that the question is not on the screen. The audit's records are
 the native executor's, with the count of characters typed and of Backspaces sent, and never a word of the text.
 
+**A Pi question with no options** (CC-166; John's J189) has no box of pi-ask-user's: it is asked in Pi's own
+input form (`pibox.read_input`), whose one line is the answer, open from the first. The steps are the same, with
+these differences. Step 2: the form must be whole on the screen and the words over its line the call's question
+and context, all of them and nothing else (`other_box` where they are another's), and its line must show
+nothing. Step 3 falls away: no key is sent before the text. Step 4: the line never wraps and shows a long text's
+end alone, so a text that it does not show whole is typed in parts, each no longer than half of what the line
+shows and none ending in a space, and after each part the line must show exactly the end of all that was typed
+so far, which the part and the join with what was seen before it are both in; no more than PARTS_MOST parts, and
+a text that would need more in the pane as it is gets no key (`at_terminal`). Step 5: the line shows what was
+typed so far as it should, or it is erased, by as many Backspaces as characters were typed, where the line shows
+a part of them, and nothing more is typed. Step 6 the same; a call that the record shows over leaves `gone`, and
+a record that cannot be read `no_record`, once the text is seen erased. Enter on this form's EMPTY line would
+cancel the question, and so would Escape: neither is ever sent, Enter only after the text was seen.
+
 A question of a call of several takes his words by the same steps, read on its own tab or page, and the dialog
 then goes on to its next question (`executors.nativeform`, "A typed answer on a step"; C8.18): `_typed` and
 `_erased` here are what it types and takes out with.
@@ -54,6 +68,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors import claudebox, native, pibox
 from agent_inbox.executors.native import (_GONE, _MISMATCH, _NOT_SENT, _UNCERTAIN, LOOKS_MOST, Terminal, _Stop,
                                           box_on, read_now)
+from agent_inbox.executors.pibox import line_shows
 from agent_inbox.executors.pibox import OPENING_MOST, squeezed
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import claudenative, pinative
@@ -175,6 +190,79 @@ def _pi_said(lines: list, asked: pinative.Asked, text: str) -> bool | None:
             and result["text"] == f"User answered: {text}")
 
 
+# Pi's own input form, of a question with no options (CC-166).
+
+PARTS_MOST = 20  # the parts that a text is typed in at the most: each is a command, and a look, of its own
+
+
+def _pi_form(screen: list[str] | None, asked: pinative.Asked) -> tuple[pibox.Input | None, str | None]:
+    """This question's input form on `screen`, whatever its line holds; or why there is none to type into:
+    `box_on`'s reasons, and `other_box` for the form of other words than the call's."""
+    form, why = box_on(screen, pibox.read_input)
+    if form is None:
+        return None, why
+    return (form, None) if pibox.asks(form, asked) else (None, "other_box")
+
+
+def _parts(text: str, width: int) -> list[str]:
+    """`text` as it is typed into the form's line in a pane of `width` columns: whole where the line shows it
+    whole; else in parts of half of what the line shows at the most, in order, none of them ending in a space,
+    which no screen shows at a line's end."""
+    if line_shows(text, width) == text:
+        return [text]
+    most, parts, start = max(2, (width - 3) // 2), [], 0
+    while start < len(text):
+        end = min(len(text), start + most)
+        end -= end < len(text) and text[end - 1] == " "
+        parts.append(text[start:end])
+        start = end
+    return parts
+
+
+async def _line_erased(terminal: Terminal, asked: pinative.Asked, typed: str, shown: str | None) -> bool:
+    """Take out again what the gateway itself typed into the form's line, `typed`, straight after it typed it:
+    where the line shows a part of it, as many Backspaces as it has characters, and whether the line was then seen
+    empty; true at once where it shows nothing, and false, with no key sent, where it shows other words or cannot
+    be read."""
+    if shown == "":
+        return True
+    if shown is None or shown not in typed:
+        return False
+    screen = await terminal.wipe(len(typed))
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        form, _ = _pi_form(screen, asked)
+        if form is not None and form.text == "":
+            return True
+    return False
+
+
+async def _line_typed(terminal: Terminal, asked: pinative.Asked, text: str, width: int) -> None:
+    """Type `text` into the form's line, in its parts (`_parts`), and after each see the line show exactly the
+    end of all that was typed so far, in a pane still `width` columns wide, within LOOKS_MOST looks SETTLE_S
+    apart; or end the answer with nothing entered and no further part typed: `draft_mismatch` where what was
+    typed was seen taken out again, and `not_sent`, `text_left`, where it may stand in the form."""
+    typed = ""
+    for part in _parts(text, width):
+        screen = await terminal.type(part)
+        typed += part
+        shown = None
+        for look in range(LOOKS_MOST):
+            if look:
+                await asyncio.sleep(native.SETTLE_S)
+                screen = await terminal.look()
+            form, _ = _pi_form(screen, asked)
+            shown = None if form is None else form.text
+            if form is not None and form.width == width and shown == line_shows(typed, width):
+                break
+        else:
+            if await _line_erased(terminal, asked, typed, shown):
+                raise _Done(_MISMATCH)
+            raise _Stop(_NOT_SENT, "text_left")
+
+
 @dataclass(frozen=True)
 class _Text:
     """How one tool's box takes a typed answer: `kind`, the type of its calls; `answerable`, why the inbox does
@@ -258,7 +346,7 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
     handed the answer over."""
     tool = _CLAUDE if session.tool == "claude" else _PI
     way, item_id, text = tool.way, item["id"], answer["text"]
-    called, stood, asked = False, None, None
+    called, stood, asked, form = False, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
@@ -271,6 +359,10 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                 box, why = _claude_box(screen, asked)
                 unready = why if box is None else "at_terminal" if box.typed is None \
                     else "typed_into" if box.typed_text is not None else None
+            elif not asked.options:  # Pi's own input form, of a question with no options (CC-166)
+                form, why = _pi_form(screen, asked)
+                unready = why if form is None else "typed_into" if form.text \
+                    else "at_terminal" if len(_parts(text, form.width)) > PARTS_MOST else None
             else:
                 held = _pi_editor(screen, asked)
                 box, why = (None, None) if held is not None else box_on(screen, pibox.read_box)
@@ -286,14 +378,23 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
             called = True
             if tool is _CLAUDE:
                 stood = await _claude_reach(terminal, asked, screen)
-            else:
+            elif form is None:
                 stood = await _pi_reach(ctx, session, destination, terminal, asked, screen)
-            await _typed(terminal, tool, asked, text)
+            if form is not None:
+                await _line_typed(terminal, asked, text, form.width)
+            else:
+                await _typed(terminal, tool, asked, text)
             # The screen cannot tell this call's box from the same question asked again: the record can.
             reading, _ = await read_now(ctx, session, destination)
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-                gone = await _erased(terminal, tool, asked, text, squeezed(text))
-                raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+                if form is None:
+                    gone = await _erased(terminal, tool, asked, text, squeezed(text))
+                    raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+                if not await _line_erased(terminal, asked, text, line_shows(text, form.width)):
+                    raise _Stop(_NOT_SENT, "text_left")
+                if reading.state == "unknown":
+                    raise _Stop(_NOT_SENT, "no_record")
+                raise _Stop(_GONE)  # no key but the text's own was sent, and it was seen taken out again
             await terminal.enter()
             outcome = await native._confirmed(ctx, session, destination, asked, text, tool)
     except _Done as done:

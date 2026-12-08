@@ -103,7 +103,7 @@ from agent_inbox.shape.goalask import shape_quest, shape_tasks
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
-from agent_inbox.shape.piask import native_id, shape_pi_ask
+from agent_inbox.shape.piask import NATIVE_TEXT, native_id, shape_pi_ask
 from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
@@ -190,8 +190,12 @@ def _cards(items: list[dict]) -> dict[str, list[dict]]:
 
 def _answers(item: dict) -> bool:
     """Whether a tap can answer `item` as it is shaped: no mark keeps it for the terminal, and an option is
-    enabled."""
-    return item["marks"]["needs_pane"] is None and any(option["enabled"] for option in item["options"] or ())
+    enabled; or, for a call's own item, its Reply is, so that words of John's own answer it, typed by the gateway
+    itself (C8.19; a question with no options has no other way, CC-166)."""
+    reply = item.get("escapes", {}).get("reply") or {}
+    return item["marks"]["needs_pane"] is None and (
+        any(option["enabled"] for option in item["options"] or ())
+        or (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT))
 
 
 def _card_is_row(native: dict, cards: list[dict], *, standing: bool = True) -> bool:

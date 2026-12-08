@@ -1,0 +1,1848 @@
+{
+ "about": [
+  "Pi's own input form, which pi-ask-user 0.17.2 asks a question of no options by (`ctx.ui.input`), as a real Pi 1.8.0 drew it and wrote its record: a scratch session under tests/fixtures/goal_state_faux.ts (no model), in tmux, at 120x40, at 80x16 and at 100x30. Every word is made up; the line of Pi's foot that names the scratch directory was replaced. Each run is the screen after a key and the record's entries since the run before."
+ ],
+ "runs": {
+  "fresh": {
+   "about": "120x40: a Pi with pi-ask-user and no question",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "0.0%/200k (auto)                                                                                                  faux-1"
+   ],
+   "entries": []
+  },
+  "open": {
+   "about": "a call with a question and a context and no options: as it opens",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219330 W2.3k CH0.0% 1.2%/200k (auto)                                                                                 faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "ed9edcd0",
+     "parentId": "2a01da26",
+     "timestamp": "2026-12-08T20:33:05.273Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796761985271:9x7himab8mm",
+        "name": "ask_user",
+        "arguments": {
+         "question": "What should the fixture's index page be called?",
+         "context": "The notes are three made-up pages."
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "down": {
+   "about": "after Down",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219330 W2.3k CH0.0% 1.2%/200k (auto)                                                                                 faux-1"
+   ],
+   "entries": []
+  },
+  "up": {
+   "about": "after Up",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219330 W2.3k CH0.0% 1.2%/200k (auto)                                                                                 faux-1"
+   ],
+   "entries": []
+  },
+  "typed": {
+   "about": "words typed",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    "> Fixture notes",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219330 W2.3k CH0.0% 1.2%/200k (auto)                                                                                 faux-1"
+   ],
+   "entries": []
+  },
+  "erased-5": {
+   "about": "five Backspaces",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    "> Fixture",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219330 W2.3k CH0.0% 1.2%/200k (auto)                                                                                 faux-1"
+   ],
+   "entries": []
+  },
+  "typed-again": {
+   "about": "more words typed",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    "> Fixture pages",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219330 W2.3k CH0.0% 1.2%/200k (auto)                                                                                 faux-1"
+   ],
+   "entries": []
+  },
+  "plain-open": {
+   "about": "Enter: the first is answered by its words; a question with no context and no options: as it opens",
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " \u2713 (wrote) Fixture pages",
+    "",
+    "",
+    "",
+    " ask_user And who signs the fixture's notes?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " And who signs the fixture's notes?",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219345 R2.3k W2.3k CH98.1% 1.2%/200k (auto)                                                                          faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "472b938a",
+     "parentId": "ed9edcd0",
+     "timestamp": "2026-12-08T20:33:21.220Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796761985271:9x7himab8mm",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User answered: Fixture pages"
+       }
+      ],
+      "details": {
+       "question": "What should the fixture's index page be called?",
+       "context": "The notes are three made-up pages.",
+       "options": [],
+       "response": {
+        "kind": "freeform",
+        "text": "Fixture pages"
+       },
+       "cancelled": false
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "f74cd9dd",
+     "parentId": "472b938a",
+     "timestamp": "2026-12-08T20:33:21.230Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762001229:5juun2pftl",
+        "name": "ask_user",
+        "arguments": {
+         "question": "And who signs the fixture's notes?"
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "closed-open": {
+   "about": "Enter with nothing typed: the second is cancelled; no options and allowFreeform false: as it opens",
+   "screen": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " \u2713 (wrote) Fixture pages",
+    "",
+    "",
+    "",
+    " ask_user And who signs the fixture's notes?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user Is there anything to add to the fixture?",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " Is there anything to add to the fixture?",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219367 R4.6k W2.4k CH98.7% 1.2%/200k (auto)                                                                          faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "29c142c4",
+     "parentId": "f74cd9dd",
+     "timestamp": "2026-12-08T20:33:24.263Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762001229:5juun2pftl",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User cancelled the question"
+       }
+      ],
+      "details": {
+       "question": "And who signs the fixture's notes?",
+       "options": [],
+       "response": null,
+       "cancelled": true
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "89d4aa1c",
+     "parentId": "29c142c4",
+     "timestamp": "2026-12-08T20:33:24.273Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762004272:vdast80olm8",
+        "name": "ask_user",
+        "arguments": {
+         "question": "Is there anything to add to the fixture?",
+         "allowFreeform": false
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "closed-typed": {
+   "about": "words typed",
+   "screen": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " \u2713 (wrote) Fixture pages",
+    "",
+    "",
+    "",
+    " ask_user And who signs the fixture's notes?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user Is there anything to add to the fixture?",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " Is there anything to add to the fixture?",
+    "",
+    "> Nothing",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219367 R4.6k W2.4k CH98.7% 1.2%/200k (auto)                                                                          faux-1"
+   ],
+   "entries": []
+  },
+  "closed-erased": {
+   "about": "seven Backspaces: empty again",
+   "screen": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then",
+    " restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " \u2713 (wrote) Fixture pages",
+    "",
+    "",
+    "",
+    " ask_user And who signs the fixture's notes?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user Is there anything to add to the fixture?",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " Is there anything to add to the fixture?",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u219367 R4.6k W2.4k CH98.7% 1.2%/200k (auto)                                                                          faux-1"
+   ],
+   "entries": []
+  },
+  "long-open": {
+   "about": "Escape: the third is cancelled; a long question and a context of two paragraphs: as it opens",
+   "screen": [
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " \u2713 (wrote) Fixture pages",
+    "",
+    "",
+    "",
+    " ask_user And who signs the fixture's notes?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user Is there anything to add to the fixture?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called, given that the made-up notes are many and the made-up notes",
+    " are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up",
+    " notes are many and long?",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called, given that the made-up notes are many and the made-up notes are many",
+    " and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are",
+    " many and long?",
+    "",
+    " Context:",
+    " First line of a made-up context.",
+    "",
+    " Second paragraph of it, which is longer and says nothing at all of any use to anyone.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u2193169 R7.0k W2.4k CH98.5% 1.3%/200k (auto)                                                                         faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "3aa790e6",
+     "parentId": "89d4aa1c",
+     "timestamp": "2026-12-08T20:33:36.248Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762004272:vdast80olm8",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User cancelled the question"
+       }
+      ],
+      "details": {
+       "question": "Is there anything to add to the fixture?",
+       "options": [],
+       "response": null,
+       "cancelled": true
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "71edb963",
+     "parentId": "3aa790e6",
+     "timestamp": "2026-12-08T20:33:36.262Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762016261:jia9za9ctg",
+        "name": "ask_user",
+        "arguments": {
+         "question": "What should the fixture's index page be called, given that the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and long?",
+         "context": "First line of a made-up context.\n\nSecond paragraph of it, which is longer and says nothing at all of any use to anyone."
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "long-typed": {
+   "about": "an answer longer than the line, typed at once: its end is shown",
+   "screen": [
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " \u2713 (wrote) Fixture pages",
+    "",
+    "",
+    "",
+    " ask_user And who signs the fixture's notes?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user Is there anything to add to the fixture?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called, given that the made-up notes are many and the made-up notes",
+    " are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up",
+    " notes are many and long?",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called, given that the made-up notes are many and the made-up notes are many",
+    " and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are",
+    " many and long?",
+    "",
+    " Context:",
+    " First line of a made-up context.",
+    "",
+    " Second paragraph of it, which is longer and says nothing at all of any use to anyone.",
+    "",
+    "> e editor of a pane this wide, A made-up answer that is long enough to wrap in the editor of a pane this wide, the end",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u2193169 R7.0k W2.4k CH98.5% 1.3%/200k (auto)                                                                         faux-1"
+   ],
+   "entries": []
+  },
+  "box-open": {
+   "about": "Enter: the long answer is taken whole; a question with three options: its box, no form",
+   "screen": [
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user Is there anything to add to the fixture?",
+    " Cancelled",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called, given that the made-up notes are many and the made-up notes",
+    " are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up",
+    " notes are many and long?",
+    " \u2713 (wrote) A made-up answer that is long enough to wrap in the editor of a pane this wide, A made-up answer that is",
+    " long enough to wrap in the editor of a pane this wide, the end",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                                         \u2502",
+    "\u2502                                                                                                                      \u2502",
+    "\u2502  Context:                                                                                                            \u2502",
+    "\u2502  Only one store is indexed.                                                                                          \u2502",
+    "\u2502                                                                                                                      \u2502",
+    "\u2502 Filter: type to filter                          \u2502 The scratch store                                                  \u2502",
+    "\u2502 \u2192 1. The scratch store                          \u2502                                                                    \u2502",
+    "\u2502   2. The archive store                          \u2502 Where drafts go                                                    \u2502",
+    "\u2502   3. Both stores                                \u2502                                                                    \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response   \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                 \u2502                                                                    \u2502",
+    "\u2502                                                 \u2502 Press Enter to select this option.                                 \u2502",
+    "\u2502                                                                                                                      \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel       \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193228 R9.4k W2.6k CH93.9% 1.3%/200k (auto)                                                                         faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "b26a0f2a",
+     "parentId": "71edb963",
+     "timestamp": "2026-12-08T20:33:41.307Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762016261:jia9za9ctg",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User answered: A made-up answer that is long enough to wrap in the editor of a pane this wide, A made-up answer that is long enough to wrap in the editor of a pane this wide, the end"
+       }
+      ],
+      "details": {
+       "question": "What should the fixture's index page be called, given that the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and the made-up notes are many and long?",
+       "context": "First line of a made-up context.\n\nSecond paragraph of it, which is longer and says nothing at all of any use to anyone.",
+       "options": [],
+       "response": {
+        "kind": "freeform",
+        "text": "A made-up answer that is long enough to wrap in the editor of a pane this wide, A made-up answer that is long enough to wrap in the editor of a pane this wide, the end"
+       },
+       "cancelled": false
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "f6bb744d",
+     "parentId": "b26a0f2a",
+     "timestamp": "2026-12-08T20:33:41.317Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762021317:k9pymrawts",
+        "name": "ask_user",
+        "arguments": {
+         "question": "Which fixture store should the notes go to?",
+         "context": "Only one store is indexed.",
+         "options": [
+          {
+           "title": "The scratch store",
+           "description": "Where drafts go"
+          },
+          {
+           "title": "The archive store"
+          },
+          {
+           "title": "Both stores"
+          }
+         ]
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "tall-open": {
+   "about": "80x16: a question whose context is taller than the pane: as it opens",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    ">",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "0c337f9c",
+     "parentId": "8534b099",
+     "timestamp": "2026-12-08T20:39:37.410Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762377407:t0f4thu09l",
+        "name": "ask_user",
+        "arguments": {
+         "question": "What should the fixture's index page be called?",
+         "context": "Paragraph 1 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 2 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 3 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 4 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 5 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 6 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 7 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 8 of a made-up context, which says nothing at all of any use to anyone who reads it."
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "tall-typed-30": {
+   "about": "30 characters typed",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> The index page is to be called",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-typed-76": {
+   "about": "46 more: one fewer than the line shows whole",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> The index page is to be called the fixture's own made-up index, and no other",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-typed-77": {
+   "about": "one more: as many as the line shows whole",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> The index page is to be called the fixture's own made-up index, and no other",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-typed-78": {
+   "about": "one more: the line shows its last 77",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> he index page is to be called the fixture's own made-up index, and no other n",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-typed-110": {
+   "about": "32 more: all 110",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> e fixture's own made-up index, and no other name will do for it at all, ever.",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-erased-1": {
+   "about": "one Backspace",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> he fixture's own made-up index, and no other name will do for it at all, ever",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-erased": {
+   "about": "109 Backspaces",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    ">",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-erased-more": {
+   "about": "two Backspaces on the empty line",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    ">",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "tall-typed-whole": {
+   "about": "all 110 typed at once",
+   "screen": [
+    "",
+    "",
+    " Paragraph 5 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 6 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 7 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    " Paragraph 8 of a made-up context, which says nothing at all of any use to",
+    " anyone who reads it.",
+    "",
+    "> e fixture's own made-up index, and no other name will do for it at all, ever.",
+    "/Users/dev/scratch/proj"
+   ],
+   "entries": []
+  },
+  "narrow-open": {
+   "about": "Enter: the answer taken whole; the next question's form, whole on the 80x16 pane",
+   "screen": [
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " What should the fixture's index page be called?",
+    "",
+    " Context:",
+    " The notes are three made-up pages.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u2193246 R2.3k W2.6k CH90.0% 1.3%/200k (auto)                                 faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "37eb6897",
+     "parentId": "0c337f9c",
+     "timestamp": "2026-12-08T20:40:29.491Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762377407:t0f4thu09l",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User answered: The index page is to be called the fixture's own made-up index, and no other name will do for it at all, ever."
+       }
+      ],
+      "details": {
+       "question": "What should the fixture's index page be called?",
+       "context": "Paragraph 1 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 2 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 3 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 4 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 5 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 6 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 7 of a made-up context, which says nothing at all of any use to anyone who reads it.\n\nParagraph 8 of a made-up context, which says nothing at all of any use to anyone who reads it.",
+       "options": [],
+       "response": {
+        "kind": "freeform",
+        "text": "The index page is to be called the fixture's own made-up index, and no other name will do for it at all, ever."
+       },
+       "cancelled": false
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "65bc6f71",
+     "parentId": "37eb6897",
+     "timestamp": "2026-12-08T20:40:29.506Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762429505:7nyxifrmg96",
+        "name": "ask_user",
+        "arguments": {
+         "question": "What should the fixture's index page be called?",
+         "context": "The notes are three made-up pages."
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "after": {
+   "about": "Escape: no question open",
+   "screen": [
+    " \u2713 (wrote) The index page is to be called the fixture's own made-up index, and",
+    " no other name will do for it at all, ever.",
+    "",
+    "",
+    "",
+    " ask_user What should the fixture's index page be called?",
+    " Cancelled",
+    "",
+    "",
+    " Noted.",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u2193248 R4.9k W2.6k CH98.3% 1.3%/200k (auto)                                 faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "6233afb1",
+     "parentId": "65bc6f71",
+     "timestamp": "2026-12-08T20:40:32.558Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762429505:7nyxifrmg96",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User cancelled the question"
+       }
+      ],
+      "details": {
+       "question": "What should the fixture's index page be called?",
+       "context": "The notes are three made-up pages.",
+       "options": [],
+       "response": null,
+       "cancelled": true
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "c800e412",
+     "parentId": "6233afb1",
+     "timestamp": "2026-12-08T20:40:32.572Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Noted."
+       }
+      ],
+      "stopReason": "stop"
+     }
+    }
+   ]
+  },
+  "box-editor-empty": {
+   "about": "100x30: the box of a question with three options, at its editor of a typed answer, open and empty",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-digit": {
+   "about": "the digit 2 typed in the editor",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 2                                                                                                \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-up": {
+   "about": "Up in the editor",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 2                                                                                                \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-down": {
+   "about": "Down in the editor",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 2                                                                                                \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-erased": {
+   "about": "one Backspace: empty again",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-words": {
+   "about": "words typed into the editor",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Neither store                                                                                    \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-escaped": {
+   "about": "Escape in the editor that holds words: the list, the pointer on the typed answer's row",
+   "screen": [
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 Filter: type to filter                  \u2502 Custom response                                        \u2502",
+    "\u2502   1. The scratch store                  \u2502                                                        \u2502",
+    "\u2502   2. The archive store                  \u2502 Open the editor to write any answer.                   \u2502",
+    "\u2502   3. Both stores                        \u2502                                                        \u2502",
+    "\u2502 \u2192   Type something. \u2014 Enter a custom    \u2502 Use this when none of the listed options fit.          \u2502",
+    "\u2502     response                            \u2502                                                        \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel   \u2502",
+    "\u2502  \u2022 ctrl+c cancel                                                                                 \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-list-digit-after": {
+   "about": "the digit 2 after it",
+   "screen": [
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 Filter: type to filter                  \u2502 The archive store                                      \u2502",
+    "\u2502   1. The scratch store                  \u2502                                                        \u2502",
+    "\u2502 \u2192 2. The archive store                  \u2502 No additional details provided for this option.        \u2502",
+    "\u2502   3. Both stores                        \u2502                                                        \u2502",
+    "\u2502     Type something. \u2014 Enter a custom    \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502     response                            \u2502                                                        \u2502",
+    "\u2502                                         \u2502 Press Enter to select this option.                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel   \u2502",
+    "\u2502  \u2022 ctrl+c cancel                                                                                 \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-list-up-up": {
+   "about": "Up twice",
+   "screen": [
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 Filter: type to filter                  \u2502 Custom response                                        \u2502",
+    "\u2502   1. The scratch store                  \u2502                                                        \u2502",
+    "\u2502   2. The archive store                  \u2502 Open the editor to write any answer.                   \u2502",
+    "\u2502   3. Both stores                        \u2502                                                        \u2502",
+    "\u2502 \u2192   Type something. \u2014 Enter a custom    \u2502 Use this when none of the listed options fit.          \u2502",
+    "\u2502     response                            \u2502                                                        \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel   \u2502",
+    "\u2502  \u2022 ctrl+c cancel                                                                                 \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-again": {
+   "about": "Enter on the typed answer's row: the editor again, with the words it held",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Neither store                                                                                    \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-more": {
+   "about": "more words typed",
+   "screen": [
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Custom response                                                                                 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Neither store at all                                                                             \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel                            \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219359 W2.3k CH0.0% 1.2%/200k (auto)                                                             faux-1"
+   ],
+   "entries": []
+  },
+  "box-editor-answered": {
+   "about": "Enter: the answer taken; the same question asked again",
+   "screen": [
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " \u2713 (wrote) Neither store at all",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store should the notes go to?                                                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  Context:                                                                                        \u2502",
+    "\u2502  Only one store is indexed.                                                                      \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502 Filter: type to filter                  \u2502 The scratch store                                      \u2502",
+    "\u2502 \u2192 1. The scratch store                  \u2502                                                        \u2502",
+    "\u2502   2. The archive store                  \u2502 Where drafts go                                        \u2502",
+    "\u2502   3. Both stores                        \u2502                                                        \u2502",
+    "\u2502     Type something. \u2014 Enter a custom    \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502     response                            \u2502                                                        \u2502",
+    "\u2502                                         \u2502 Press Enter to select this option.                     \u2502",
+    "\u2502                                                                                                  \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel   \u2502",
+    "\u2502  \u2022 ctrl+c cancel                                                                                 \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193118 R2.3k W2.4k CH96.8% 1.2%/200k (auto)                                                     faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "b2b00996",
+     "parentId": "2cb2e43c",
+     "timestamp": "2026-12-08T20:41:26.919Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762458395:lxf2ecftopr",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User answered: Neither store at all"
+       }
+      ],
+      "details": {
+       "question": "Which fixture store should the notes go to?",
+       "context": "Only one store is indexed.",
+       "options": [
+        {
+         "title": "The scratch store",
+         "description": "Where drafts go"
+        },
+        {
+         "title": "The archive store"
+        },
+        {
+         "title": "Both stores"
+        }
+       ],
+       "response": {
+        "kind": "freeform",
+        "text": "Neither store at all"
+       },
+       "cancelled": false
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "f1022466",
+     "parentId": "b2b00996",
+     "timestamp": "2026-12-08T20:41:26.935Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "tool:1796762486934:pgkis1zxrcd",
+        "name": "ask_user",
+        "arguments": {
+         "question": "Which fixture store should the notes go to?",
+         "context": "Only one store is indexed.",
+         "options": [
+          {
+           "title": "The scratch store",
+           "description": "Where drafts go"
+          },
+          {
+           "title": "The archive store"
+          },
+          {
+           "title": "Both stores"
+          }
+         ]
+        }
+       }
+      ],
+      "stopReason": "toolUse"
+     }
+    }
+   ]
+  },
+  "box-escaped": {
+   "about": "Escape on the list with no filter: cancelled",
+   "screen": [
+    "",
+    "[Extensions]",
+    "  goal_state_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a",
+    " trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me the scripted questions.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " \u2713 (wrote) Neither store at all",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store should the notes go to?",
+    "   3 option(s): The scratch store, The archive store, Both stores",
+    " Cancelled",
+    "",
+    "",
+    " Noted.",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u2193120 R4.7k W2.5k CH97.0% 1.2%/200k (auto)                                                     faux-1"
+   ],
+   "entries": [
+    {
+     "type": "message",
+     "id": "0192398f",
+     "parentId": "f1022466",
+     "timestamp": "2026-12-08T20:41:29.997Z",
+     "message": {
+      "role": "toolResult",
+      "toolCallId": "tool:1796762486934:pgkis1zxrcd",
+      "toolName": "ask_user",
+      "content": [
+       {
+        "type": "text",
+        "text": "User cancelled the question"
+       }
+      ],
+      "details": {
+       "question": "Which fixture store should the notes go to?",
+       "context": "Only one store is indexed.",
+       "options": [
+        {
+         "title": "The scratch store",
+         "description": "Where drafts go"
+        },
+        {
+         "title": "The archive store"
+        },
+        {
+         "title": "Both stores"
+        }
+       ],
+       "response": null,
+       "cancelled": true
+      },
+      "isError": false
+     }
+    },
+    {
+     "type": "message",
+     "id": "2bfb5a58",
+     "parentId": "0192398f",
+     "timestamp": "2026-12-08T20:41:30.011Z",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Noted."
+       }
+      ],
+      "stopReason": "stop"
+     }
+    }
+   ]
+  }
+ }
+}

@@ -243,6 +243,80 @@ def _editor(body: list[str], keys: str, most: int) -> Editor | None:
     return Editor(squeezed("".join(lines[:title])), squeezed("".join(lines[first + 1:second])))
 
 
+# Pi's own input form (C8.19; CC-166): what pi-ask-user asks a question that has NO options by, whatever the call
+# says of a typed answer (its `execute`: `ctx.ui.input(prompt)`, the prompt the question and, where the call gives
+# one, a blank line, `Context:` and the context). It is no box of pi-ask-user's and has no frame: Pi draws it where
+# its own editor stands, between two rules as wide as the pane (real captures of Pi 1.8.0,
+# `tests/fixtures/pi_input_form.json`). Under the first rule a blank line and the prompt, each line one column in,
+# wrapped by words; a blank line; the line of the answer, `>` and after a space what was typed; a blank line; the
+# line of its keys, one column in; a blank line; the second rule; and under that Pi's own foot.
+#
+# The line of the answer is ONE line and never wraps (pi-tui's `Input.render`, and the captures): it shows a text
+# whole up to three characters fewer than the pane has columns, and of a longer one, the cursor at its end, its
+# last so many. Nothing on the screen says which of the two it shows (`line_shows`).
+#
+# Enter on an empty line CANCELS the question, and so does Escape; arrows change nothing; Backspace takes the
+# last character out, and nothing on an empty line. A form taller than its pane shows neither its first rule nor
+# its line of keys (seen at 16 rows), and is not read.
+
+INPUT_KEYS = "enter submit  escape/ctrl+c cancel"  # the form's line of keys, by Pi's own bindings as they ship
+INPUT_MARK = ">"  # what the line of the answer begins with (pi-tui's `Input`, its prompt)
+INPUT_BELOW_MOST = 6  # the lines of Pi's own foot under the form, at the most
+INPUT_CONTEXT = "Context:"  # what pi-ask-user puts between a question and its context
+_INPUT_RULE = re.compile(r"\u2500{8,}")
+
+
+@dataclass(frozen=True)
+class Input:
+    """Pi's input form on a screen: `prompt`, the words over its line, squeezed; `text`, what its line shows, as
+    it shows it, empty while it shows nothing; and `width`, the pane's columns, by the form's own rules."""
+    prompt: str
+    text: str
+    width: int
+
+
+def read_input(screen: list[str]) -> Input | None:
+    """The input form that `screen` shows, a pane's lines top to bottom as tmux captures them: the last line of
+    the form's keys on the screen, where the form stands about it whole (above), with no more than
+    INPUT_BELOW_MOST lines under its second rule, none of them a rule's or a frame's. None where there is none,
+    and where it cannot be read as one."""
+    lines = [line.rstrip() for line in screen]
+    found = [index for index, line in enumerate(lines) if line == " " + INPUT_KEYS]
+    if not found or found[-1] < 5 or found[-1] + 2 >= len(lines):
+        return None
+    keys = found[-1]
+    answer, rule = lines[keys - 2], lines[keys + 2]
+    if lines[keys - 1] or lines[keys - 3] or lines[keys + 1] or _INPUT_RULE.fullmatch(rule) is None \
+            or not (answer == INPUT_MARK or answer.startswith(INPUT_MARK + " ")):
+        return None
+    below = [line for line in lines[keys + 3:] if line]
+    if len(below) > INPUT_BELOW_MOST or any(line[0] in (TOP[0], LEFT[0], BOTTOM, rule[0]) for line in below):
+        return None
+    over = [index for index in range(keys - 3) if lines[index] == rule]
+    if not over:
+        return None
+    prompt = lines[over[-1] + 1:keys - 3]
+    if len(prompt) < 2 or prompt[0] or not prompt[1] or any(line and not line.startswith(" ") for line in prompt):
+        return None
+    return Input(squeezed("".join(prompt)), answer[len(INPUT_MARK) + 1:], len(rule))
+
+
+def asks(form: Input, asked: Asked) -> bool:
+    """Whether `form` is the form of the call `asked`: a call of one question with no options, the words over
+    the form's line being the call's question and, where it has one, `Context:` and its context, all of them and
+    nothing else."""
+    question, context = squeezed(asked.question or ""), squeezed(asked.context or "")
+    if not question or asked.options or asked.batch:
+        return False
+    return form.prompt == question + (squeezed(INPUT_CONTEXT) + context if context else "")
+
+
+def line_shows(text: str, width: int) -> str:
+    """What the form's line shows of `text` in a pane of `width` columns, the cursor at the text's end: `text`
+    whole up to three characters fewer than the pane has columns, and else its last so many."""
+    return text if len(text) <= width - 3 else text[3 - width:]
+
+
 # A batch of questions (C8.18): pi-ask-user's `BatchAskComponent`, read from its source and from real captures.
 
 # The frame's top line of a batch: its title, `ask_user`, a heading after a dot where the call gave one, a mark for
