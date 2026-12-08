@@ -195,10 +195,11 @@ from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
                                      shape_conductor_chat, shape_session_chat)
+from agent_inbox.shape.escapes import route_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.sources import read_output
 from agent_inbox.store import get_item, put_item, put_message, txn
-from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
+from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError
 from agent_inbox.vocab import line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
@@ -550,9 +551,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     the send, `menu`. Where that look showed none and the send is left `uncertain`, the dialog that then stands
     is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the
     record is then read as above."""
-    reading = None if ctx.pinative is None else ctx.pinative.readings().get(current.id)
-    # A call that pi-warden held is pending with no box open: the session is at its prompt, and takes a message
-    if reading is not None and reading[0].state == "pending" and not isinstance(reading[0].asked, WardenHeld):
+    # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
+    if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
     if current.tool == "pi" and current.status == "running":
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
@@ -1665,8 +1665,59 @@ def made_chat(session: Session, files: StewardFiles | None, now: float, *, bindi
                               positron_hosts=positron_hosts)
 
 
+def asking(readings: dict | None, session_id: str | None) -> bool | None:
+    """Whether the session `session_id` stands in a call's dialog, by `readings`, the reader's reading of each
+    session with its time (`readers.pinative.PiNative.readings`, of a Pi, a Claude or a Codex session): True
+    where its reading shows a call pending, its question's box, a goal draft's dialog, pi-warden's or a limit's
+    menu, into which typed text would go; but False for a call that pi-warden held (`readers.wardenheld`), which
+    opens no box and waits for a message, and for a reading that shows no call pending; and None where nothing is
+    known: no readings, none of this session, or one that proves nothing. The direct route refuses a send by
+    this (`_own_way`, `menu`), and the session's chat says so beforehand by it (`under_question`)."""
+    got = None if readings is None else readings.get(session_id)
+    if got is None:
+        return None
+    reading = got[0]
+    if reading.state == "pending":
+        # A call that pi-warden held is pending with no box open: the session is at its prompt, and takes a message
+        return not isinstance(reading.asked, WardenHeld)
+    return False if reading.state == "none" else None
+
+
+def readings_of(ctx: Context) -> dict | None:
+    """The readings that the gateway's reader keeps now, for `asking`; None with no reader, and for a reader that
+    cannot say: a chat is then as it was."""
+    try:
+        return None if ctx.pinative is None else ctx.pinative.readings()
+    except Exception:
+        return None
+
+
+def asking_of(ctx: Context, session_id: str | None) -> bool | None:
+    """`asking` of the session by the readings that the gateway's reader keeps now (`readings_of`)."""
+    return asking(readings_of(ctx), session_id)
+
+
+def under_question(chat: dict, stands: bool | None) -> dict:
+    """`chat`, a session's chat, as it is offered while its session stands in a call's dialog, or does not
+    (`stands`, as `asking` says it; CC-170, John's J123: nothing is shown that he cannot act on): a chat of the
+    direct route, which would type into the dialog's box, is marked with CHAT_UNDER_QUESTION and its Chat disabled
+    with that line for as long as the dialog is read; it takes text again, mark and Chat as the direct route has
+    them, once a reading shows no dialog; and it keeps what it has while nothing is known. `chat` itself where
+    nothing turns. A mark that is another line, the terminal's, is its own and is never touched; nor is a chat
+    that a discussion carries, whose message the director keeps until the session takes it."""
+    if stands is None or chat["source"] != "conductor" or chat["chat"]["route"] != "conductor":
+        return chat
+    if chat["marks"]["needs_pane"] != (None if stands else CHAT_UNDER_QUESTION):
+        return chat  # as it should be already, or marked with a line that is not this rule's
+    out = copy.deepcopy(chat)
+    out["marks"]["needs_pane"] = CHAT_UNDER_QUESTION if stands else None
+    out["escapes"]["chat"] = ({"enabled": False, "via": "conductor", "reason": CHAT_UNDER_QUESTION} if stands
+                              else route_escape("conductor"))
+    return out
+
+
 def following(chat: dict, session: Session | None, files: StewardFiles | None, *,
-              positron_hosts: tuple[str, ...]) -> dict:
+              positron_hosts: tuple[str, ...], stands: bool | None = None) -> dict:
     """The stored `chat` as the catalog's row of its session, `session`, now has it: `chat` itself when nothing of it
     moved, and for a session that the catalog does not list, whose chat keeps what it has; else a copy. A chat is
     stamped when it is made, and no shaper reads a chat of the direct route again, so each standing rule that the
@@ -1681,6 +1732,8 @@ def following(chat: dict, session: Session | None, files: StewardFiles | None, *
       before its conductor was known, takes the maker's asker, and with it `asker.steward` (SEC-1), and so does one
       whose topic is no longer the one that `files`, the steward's, give. An asker is only ever given a conductor
       here, never relieved of one, and the topic stays the stored one while `files` gives none.
+    - a chat of the direct route says whether its session stands in a call's dialog, `stands` (`asking`), and takes
+      no text while it does (`under_question`; CC-170); with None, nothing being known, it keeps what it has.
     A chat of the discussion route, which the engine shapes from its discussions while one is active, takes only the
     Positron flag here."""
     if session is None:
@@ -1688,6 +1741,11 @@ def following(chat: dict, session: Session | None, files: StewardFiles | None, *
     if chat["source"] != "conductor":
         positron = is_positron(session, chat["asker"]["host"], positron_hosts)
         return chat if positron == chat["positron"] else {**copy.deepcopy(chat), "positron": positron}
+    return under_question(_as_listed(chat, session, files, positron_hosts), stands)
+
+
+def _as_listed(chat: dict, session: Session, files: StewardFiles | None, positron_hosts: tuple[str, ...]) -> dict:
+    """`following`, for a chat of the gateway's own making and what the catalog's row alone says of it."""
     made = made_chat(session, files, 0.0, binding=None, positron_hosts=positron_hosts)
     asker, theirs = chat["asker"], made["asker"]
     pane = chat["chat"]["route"] == "pane"
@@ -1714,8 +1772,9 @@ def follow_catalog(ctx: Context, chat: dict | None, now: float, files: StewardFi
     it. None for no chat, which is left to its caller."""
     if chat is None or chat["chat"] is None or ctx.catalog is None:
         return chat
-    out = following(chat, ctx.catalog.session(chat["chat"]["session_id"]), files,
-                    positron_hosts=ctx.cfg.positron_hosts)
+    session_id = chat["chat"]["session_id"]
+    out = following(chat, ctx.catalog.session(session_id), files, positron_hosts=ctx.cfg.positron_hosts,
+                    stands=asking_of(ctx, session_id))
     if out is chat:
         return chat
     with txn(ctx.db):
@@ -1744,7 +1803,8 @@ async def session_chat(ctx: Context, session_id: str, now: float) -> dict | None
     if stored is not None:
         return follow_catalog(ctx, stored, now, files)
     binding = None if name is not None else await _bound_discussion(ctx, session_id)
-    return empty(made_chat(session, files, now, binding=binding, positron_hosts=ctx.cfg.positron_hosts), now)
+    made = empty(made_chat(session, files, now, binding=binding, positron_hosts=ctx.cfg.positron_hosts), now)
+    return under_question(made, asking_of(ctx, session_id))
 
 
 async def _bound_discussion(ctx: Context, session_id: str) -> str | None:

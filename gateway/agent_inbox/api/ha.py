@@ -724,7 +724,8 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     message takes them on that route (`chats._check_chat`), with `as_command` false and `confirm` null, which a
     notification can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one
     held or being sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no
-    text path,
+    text path (but not for a chat that only stands under a question of its session, CC-170: a card shows no such
+    mark, so the reply is kept and its send refuses it, with Send again in the chat),
     `host_unreachable` on the direct route, `empty_text`, `text_too_long`, `confirm_command` for a line that a
     composer takes as a command, and to a steward `use_answer_bar` and `confirm_control`, so that what the app would
     have John confirm is never sent from a notification; and last the rate of the iPhone, whose buckets the pseudo
@@ -748,8 +749,10 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     captured = _reply_captured(db, chat)
     route = chats.route_of(db, chat, captured)
     chats._check_switches(ctx, route, now, own_way=False)
+    # `told` false: the card showed no mark of a question open in the session (CC-170), and a refusal here would
+    # drop his words; the message is kept, and where the dialog still stands its send says so and offers Send again
     text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now,
-                             route)
+                             route, told=False)
     ctx.switches.take_typed(given["iphone"], False, now)
     answer_id, via, chat_id = new_uuid(), given["via"], chat["id"]
     message = blank_message(chat_id, answer_id, "john", ts(now))

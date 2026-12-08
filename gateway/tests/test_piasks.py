@@ -988,6 +988,10 @@ def test_a_chat_that_holds_the_boxs_folded_question_leaves_for_the_calls_item_an
     scan(ctx, engine, T0 + 5, pending(), paged(1, BOX_PAGE))       # the call's own item: the one row of the box
     assert state_of(ctx) == ("open", "blocking", None)
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded")
+    # The tick that took it out first wrote it once where it stood, with the mark of a chat whose session stands
+    # in a dialog (CC-170; `tests.test_chat_under_question`): the same row, and gone within the tick
+    assert chat_events(ctx, since) == ["open"] and get_item(ctx.db, CHAT)["marks"]["needs_pane"] is not None
+    since = head(ctx)
     for number, dt in ((2, 60), (3, 120)):
         scan(ctx, engine, T0 + dt, pending(), paged(number, BOX_PAGE))
         assert state_of(ctx, CHAT)[2] == "superseded", dt

@@ -91,8 +91,9 @@ from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.currency import Currency
 from agent_inbox.declared import Declared, asked_since, standing
-from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, conductor_name_of, empty, following,
-                                             made_chat, match_replies, sent_again, session_of_conductor)
+from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
+                                             following, made_chat, match_replies, readings_of, sent_again,
+                                             session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
 from agent_inbox.executors.discussion import note_held, settle_left
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
@@ -420,12 +421,15 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`executors.conductor.following`), before anything of the tick is registered or matched, so that the fold of
         a prose question and a matched reply write their messages by the chat's Positron flag as it now is (C1.6):
         its Positron flag; for a chat made with no text path while the catalog lacked its session, the direct route
-        (C1.2), whatever its state; and for a steward's, its steward's name (SEC-1). It reads the store's chats at
-        every tick, whether or not `state.json` changed, and writes only what moved. One chat that cannot be read or
-        written is logged as `shape.failed` and is not the others'."""
+        (C1.2), whatever its state; for a steward's, its steward's name (SEC-1); and for a chat of the direct route,
+        whether its session stands in a call's dialog by the reader's readings as they are now, so that it takes
+        no text while it does and takes it again after (`executors.conductor.under_question`; CC-170). It reads
+        the store's chats at every tick, whether or not `state.json` changed, and writes only what moved. One chat
+        that cannot be read or written is logged as `shape.failed` and is not the others'."""
         listed = json.dumps(sorted(snap.sessions))
         rows = self.ctx.db.execute("SELECT id, data FROM items WHERE id >= 'chat:' AND id < 'chat;' AND session_id IN "
                                    "(SELECT value FROM json_each(?)) ORDER BY seq", (listed,)).fetchall()
+        readings = readings_of(self.ctx) if rows else None
         for row in rows:
             try:
                 chat = json.loads(row["data"])
@@ -433,7 +437,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     continue
                 session = snap.sessions[chat["chat"]["session_id"]]
                 out = following(chat, session, _steward_files(session, snap.stewards),
-                                positron_hosts=self.ctx.cfg.positron_hosts)
+                                positron_hosts=self.ctx.cfg.positron_hosts, stands=asking(readings, session.id))
                 if out is not chat:
                     self._store(out, chat, snap.now)
             except Exception as error:

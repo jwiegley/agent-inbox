@@ -163,6 +163,9 @@ NO_TERMINAL = "The session's terminal cannot be reached"
 # typed answer, where no list stands to choose from: while the editor is empty, his own words still answer it,
 # by the item's Reply; once it holds words nothing of the inbox's is typed there, and the Reply says the same.
 # Neither is the item's `marks.needs_pane`: the question stays a row.
+# C3.4, C1.2 (CC-170): the mark of a session's chat of the direct route, and the reason of its Chat, while the
+# reader reads the session standing in a call's dialog, where typed text would go into the dialog's box.
+CHAT_UNDER_QUESTION = "A question is open in the session: answer it first"
 EDITOR_OPEN = "The box is at its typed answer: reply in words"
 EDITOR_HOLDS = "Something is typed in the question's box: answer at the terminal"
 # C8.15, C8.16, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type

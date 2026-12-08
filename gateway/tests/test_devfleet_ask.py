@@ -341,6 +341,32 @@ def test_the_development_gateways_item_follows_the_box_to_its_editor_and_its_rep
     assert receipt(ctx)["state"] == "recorded" and results(cfg) == [(False, f"User answered: {TEXT}")]
 
 
+def test_the_development_gateways_chat_of_the_session_takes_no_text_until_its_question_is_answered(
+        fleet_up, tmp_path, monkeypatch):
+    from agent_inbox.executors.conductor import session_chat
+    from agent_inbox.store import put_item, txn
+    from agent_inbox.vocab import CHAT_UNDER_QUESTION
+    cfg = fleet_up
+    askfleet.ask(cfg)
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    item = item_of(ctx, session)                                     # the reader's own reading of the session's record
+    chat = run(session_chat(ctx, session.id, ctx.clock.now()))       # the chat that `POST /v1/chats` opens (CC-170)
+    assert chat["marks"]["needs_pane"] == CHAT_UNDER_QUESTION == "A question is open in the session: answer it first"
+    assert chat["escapes"]["chat"] == {"enabled": False, "via": "conductor", "reason": CHAT_UNDER_QUESTION}
+    with txn(ctx.db):
+        put_item(ctx.db, chat, ctx.clock.now(), ctx.tag_key)
+    assert reply(ctx, TEXT, item["id"])[0] == 202 and receipt(ctx)["state"] == "recorded"
+
+    async def tick():
+        await ctx.pinative.refresh_local()
+        ctx.sources.now = ctx.clock.now()
+        await ctx.engine.tick()
+    run(tick())                                                      # the record shows the call over: the chat is back
+    chat = get_item(ctx.db, chat["id"])
+    assert chat["marks"]["needs_pane"] is None
+    assert chat["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+
 def test_a_tap_that_the_fleets_word_ends_undelivered_brings_the_question_back_with_its_line(
         fleet_up, tmp_path, monkeypatch):
     cfg = fleet_up

@@ -232,12 +232,13 @@ def test_control_effects_are_c11_6():
     assert CONTROL_EFFECTS == {control: rows[cell] for control, cell in CONTROL_CELLS.items()}
 
 def test_the_lines_of_a_sessions_own_question_are_c11_14():
-    from agent_inbox.vocab import (EDITOR_HOLDS, EDITOR_OPEN, NATIVE_NOT_SENT, NO_TERMINAL, REVIEW_ASK,
-                                   SEVERAL_CHOICES, SEVERAL_QUESTIONS, SUBMIT_ANSWERS, TYPED_ANSWER)
+    from agent_inbox.vocab import (CHAT_UNDER_QUESTION, EDITOR_HOLDS, EDITOR_OPEN, NATIVE_NOT_SENT, NO_TERMINAL,
+                                   REVIEW_ASK, SEVERAL_CHOICES, SEVERAL_QUESTIONS, SUBMIT_ANSWERS, TYPED_ANSWER)
     rows = {quoted(row[0])[0]: quoted(row[1])[0] for row in contract_table("11.14")}
     assert rows == {"several_questions": SEVERAL_QUESTIONS, "several_choices": SEVERAL_CHOICES,
                     "typed_answer": TYPED_ANSWER, "no_terminal_mark": NO_TERMINAL, **NATIVE_NOT_SENT,
                     "editor_open": EDITOR_OPEN, "editor_holds": EDITOR_HOLDS,  # a box at its editor (CC-168)
+                    "chat_under_question": CHAT_UNDER_QUESTION,      # the session's chat meanwhile (CC-170)
                     "review_ask": REVIEW_ASK, "submit_answers": SUBMIT_ANSWERS}  # a call of several (C8.18)
     assert "other_step" in NATIVE_NOT_SENT
     assert {"text_left", "no_editor", "at_editor"} < set(NATIVE_NOT_SENT)  # a typed answer's (C8.19)

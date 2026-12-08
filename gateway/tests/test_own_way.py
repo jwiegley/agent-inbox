@@ -53,12 +53,19 @@ def listed_at(ctx, at, **fields):
         ctx.catalog._local[SID] = dataclasses.replace(ctx.catalog._local[SID], **fields)
 
 
-def sent_message(ctx, d, text="Status, please."):
+def sent_message(ctx, d, text="Status, please.", *, in_hold=None):
+    """John's message sent in the steward's chat, its hold's end ticked: the status of its call. With `in_hold`
+    the message is held three seconds, and `in_hold` is called once it is accepted, before its hold ends."""
     async def go():
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
-            reply = await chat_message(c, d, text)
-            await ctx.holds.tick(NOW)
+            if in_hold is None:
+                reply = await chat_message(c, d, text)
+                await ctx.holds.tick(NOW)
+            else:
+                reply = await chat_message(c, d, text, hold_ms=3000)
+                in_hold()
+                await ctx.holds.tick(NOW + 3)
             return reply.status
     return run(go())
 
@@ -156,9 +163,12 @@ class Readings:
 def test_nothing_is_typed_while_the_sessions_own_question_is_open(tmp_path):
     ctx, d = paused(tmp_path)
     asked = claudenative.Asked("toolu_q", None, ())
-    ctx.pinative = Readings({SID: (Reading("pending", asked), float(NOW))})
-    sent_message(ctx, d)
-    (john,) = messages(ctx)
+    ctx.pinative = Readings()
+
+    def opens():                                                     # the dialog opens inside the message's hold:
+        ctx.pinative.now = {SID: (Reading("pending", asked), float(NOW))}
+    assert sent_message(ctx, d, in_hold=opens) == 202                # one read beforehand refuses the message at its
+    (john,) = messages(ctx)                                          # call (CC-170, `tests.test_chat_under_question`)
     assert john["delivery"]["line"] == "Not sent: a menu or a draft is open in the session"
     assert john["delivery"]["resend"] is True and ctx.calls == []
     assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "menu")]
