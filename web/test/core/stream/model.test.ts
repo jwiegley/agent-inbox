@@ -42,7 +42,7 @@ import type { Counts } from "../../../src/core/wire/sync";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { fixture, readText, repoRoot } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 import { listable } from "../../support/session";
 
@@ -489,6 +489,53 @@ describe("StreamModelContractTests.swift", () => {
     // A steward's question as the sample serves it is none, with the mark that it needs its terminal or without.
     const theirs = of("stq:nix-steward:nix-4");
     expect([lists({ ...theirs, id: "stq:nix-steward:nix-9" }), lists({ ...theirs, id: "stq:nix-steward:nix-9", marks: pane })]).toEqual([false, false]);
+  });
+
+  // John's word of 2026-12-08 (J189), of two sessions that stood asking him for words of his own while the Inbox
+  // showed neither: "I'd like to see those too, even though they are not poll questions, since they are questions
+  // that must be answered in order to progress the goal." A session's own question that takes only a typed answer is
+  // marked by hera as one for its terminal, by one fixed line (the gateway's `vocab.TYPED_ANSWER`); an item whose
+  // mark is exactly that line is a row, and is counted in every number; an item marked with any other reason for its
+  // terminal is none, as J123 has it, a line that only resembles hera's among them; a steward's or a conductor's is
+  // none, whatever its mark; and a notice is a row whatever its mark, as before.
+  it("aSessionsQuestionThatTakesOnlyATypedAnswerIsARowAndNoOtherThatNeedsItsTerminalIs", () => {
+    const TYPED = "A typed answer: answer at the terminal";
+    // The line is hera's own, read from her vocabulary: the page compares the mark with it whole.
+    expect(readText(repoRoot + "/gateway/agent_inbox/vocab.py")).toContain('\nTYPED_ANSWER = "' + TYPED + '"\n');
+    expect(readText("src/core/stream/model.ts")).toContain('const TYPED_ANSWER = "' + TYPED + '";');
+    const lists = (one: Item): boolean => modelOf({ items: [...basicItems(), one] }).orderedIds.includes(one.id);
+    const plain = item("qna:2b3b5c56de32"), marked = (reason: string | null): Item["marks"] => ({ ...plain.marks, needs_pane: reason });
+    const asked = (reason: string | null, change: Partial<Item> = {}): Item => arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { marks: marked(reason), ...change });
+    // As hera shapes such a question: no option, and neither a Reply nor a Chat, each for the same line.
+    const off = { enabled: false, via: null, reason: TYPED };
+    const typed = asked(TYPED, { options: [], escapes: { ...plain.escapes, reply: off, chat: off } });
+    expect([plain.kind, plain.asker.steward, plain.asker.conductor, lists(asked(null)), lists(typed), lists(asked(TYPED))]).toEqual(["poll", null, null, true, true, true]);
+    // Every other reason for its terminal keeps a question out: hera's other lines, and a line that is not hers to the letter.
+    for (const reason of ["Answer at the terminal", "Answer at the terminal: ares-pipeline on hera", "Several questions: answer at the terminal", "Labels differ: answer at the terminal.",
+      "Answers are switched off on hera. Answer at the terminal: ares-pipeline on hera", TYPED + ".", TYPED.toLowerCase(), " " + TYPED, TYPED + " ", "A typed answer", ""])
+      expect(lists(asked(reason)), JSON.stringify(reason)).toBe(false);
+    // What a steward or a conductor asks is none, with hera's line for a typed answer as with any mark or none.
+    const session = plain.asker;
+    for (const asker of [{ ...session, steward: "nix-steward" }, { ...session, conductor: "director" }, { ...session, steward: "nix-steward", conductor: "nix-steward" }])
+      expect([lists(asked(TYPED, { asker })), lists(asked(null, { asker })), lists(asked("Answer at the terminal", { asker }))], JSON.stringify(asker)).toEqual([false, false, false]);
+    // A notice is a row whatever its mark, as before.
+    const notice = item("page:0123456789abcdef0123456789abcdef");
+    for (const reason of [null, TYPED, "Answer at the terminal"])
+      expect(lists(arrival(notice.id, NEW_PAGE, { asker: session, marks: { ...notice.marks, needs_pane: reason } })), JSON.stringify(reason)).toBe(true);
+    // The row stands in the questions' section, newest first as any, and every number counts it; the item that needs its terminal for another reason is in none.
+    const counted = (one: Item): string[] => numbers(view(modelOf({ items: [...basicItems(), one] })));
+    const without = numbers(view(modelOf()));
+    expect(without).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
+    expect([counted(typed), counted(asked("Answer at the terminal"))]).toEqual([["Inbox 12 \u00B7 2 on clio", "QUESTIONS 8", "CHATS 2", "NOTICES 2"], without]);
+    const m = modelOf({ items: [...basicItems(), typed] });
+    expect(view(m).sections.questions.flatMap((row) => (row.type === "item" ? [row.item.id] : []))).toContain(typed.id);
+    // And it leaves the list when hera's mark becomes another, or when hera takes it out of the stream.
+    update(m, [...basicItems(), asked("Answer at the terminal", { options: [] })]);
+    expect(m.orderedIds).not.toContain(typed.id);
+    update(m, [...basicItems(), typed]);
+    expect(m.orderedIds).toContain(typed.id);
+    update(m, basicItems());
+    expect(m.orderedIds).not.toContain(typed.id);
   });
 
   // J82 had a header read its words alone where the gateway sent its section no number, an older gateway's counts

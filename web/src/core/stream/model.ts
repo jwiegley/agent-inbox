@@ -126,16 +126,16 @@ function byNewestThenId(a: Item, b: Item): number {
   return L.byCodeUnit(a.id, b.id);
 }
 
+// Hera's line for a session's own question that only words of John's answer (the gateway's `vocab.TYPED_ANSWER`,
+// C8.15): the wire's value, compared whole, never shown from here.
+const TYPED_ANSWER = "A typed answer: answer at the terminal";
+
 // The rows of the items whose `stream` is not null and that are not being
 // sent, each in its section (sectionOf), a section's newest `since` first,
 // then by id. A section's items on hosts `health.hosts` marks unreachable
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
 // any, those of both runs as one.
-// Hera's line for a session's own question that only words of John's answer (the gateway's `vocab.TYPED_ANSWER`,
-// C8.15): the wire's value, compared whole, never shown from here.
-const TYPED_ANSWER = "A typed answer: answer at the terminal";
-
 function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>,
   whole: (item: Item) => Item): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);

@@ -330,6 +330,28 @@ describe("RowContractTests.swift", () => {
     expect(ROW_BUTTONS_MOST).toBe(4);
   });
 
+  // A session's own question that takes only a typed answer, as hera shapes one (J189; `shape_native` of the
+  // gateway with no option): no option, the mark that it is answered at its terminal, and neither a Reply nor a
+  // Chat, each for hera's one line. It is a row of the Inbox since 2026-12-08, and its row offers nothing he cannot
+  // use (J123): at its end Open and Mark read, no option's button and none listed, since it has none; in its menu
+  // those two, the terminal's view, Not a question and Copy id, and no answer, no Chat and no More options; no swipe
+  // and no key answers it; and the writes it offers are the two that hera takes of any question, Mark read and Not
+  // a question.
+  it("aTypedAnswerQuestionsRowOffersOpenAndMarkReadAndNothingItCannotDo", () => {
+    const TYPED = "A typed answer: answer at the terminal", offEscape = { enabled: false, via: null, reason: TYPED };
+    const base = marked("c17-poll", { needs_pane: TYPED }, { options: [] });
+    const typed: Item = { ...base, escapes: { ...base.escapes, reply: offEscape, chat: offEscape } };
+    const a = actions(typed);
+    expect(rowButtons(a)).toEqual({ options: [], actions: [{ type: "open" }, { type: "read" }] });
+    expect([a.leading, a.leadingFullSwipe, a.trailing, a.trailingFullSwipe, a.options, a.listed]).toEqual([[{ type: "open" }], false, [{ type: "read" }], false, [], null]);
+    expect(a.menu.map((action) => action.type)).toEqual(["open", "read", "openPane", "notAQuestion", "copyId"]);
+    expect(offeredWrites(a)).toEqual(["read", "notAQuestion"]);
+    for (const key of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(rowKeyAnswer(typed, NO_MARKS, false, key), key.type).toBeNull();
+    // With the full swipe off, and with an answer of his on its way, the row is the same but for what an item on its way never offers.
+    expect([rowButtons(actions(typed, NO_MARKS, false)), actions(typed, NO_MARKS, false).menu.map((action) => action.type)])
+      .toEqual([{ options: [], actions: [{ type: "open" }, { type: "read" }] }, ["open", "read", "openPane", "notAQuestion", "copyId"]]);
+  });
+
   // The owner's ruling of 2026-11-30: an item's options are never hidden
   // because they cannot be pressed. A row lists, in plain words and with no
   // button, the options it offers none for: the disabled ones of a question

@@ -6732,6 +6732,55 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `test/ui/item.test.ts`. Five of the sample stream's eleven items are no
   rows as the sample serves them; a unit case whose subject is another
   rule takes them as rows (`listable` of `test/support/session.ts`).
+- **A question that takes only a typed answer is a row** (J189, John's
+  word of 2026-12-08, of two sessions that stood asking him for words of
+  his own while the Inbox showed neither: "I'd like to see those too,
+  even though they are not poll questions, since they are questions that
+  must be answered in order to progress the goal."). hera marks a
+  session's own question that has no option as one for its terminal by
+  one fixed line, `A typed answer: answer at the terminal` (the
+  gateway's `vocab.TYPED_ANSWER`; `shape_native`). An item whose
+  `marks.needs_pane` is that line, to the letter, is a row (`TYPED_ANSWER`
+  of `src/core/stream/model.ts`); every other reason for its terminal
+  keeps an item out, as J123 has it; a steward's or a conductor's is no
+  row whatever its mark; a notice is one, as before. The row is as any
+  question's that answers nothing here: its kind, its session, its
+  question and the mark `answer at the terminal`; no option's button and
+  none listed, since it has none; at its end Open and Mark read, and in
+  its menu those two, the terminal's view, Not a question and Copy id.
+  Each is a control he can use (J123, J141): Mark read and Not a question
+  are writes hera takes of any question, and a question marked read
+  comes back four hours on while it still waits. Its screen says the
+  question, `Answer at the terminal` over hera's line, and offers the
+  Terminal view and Not a question; no key answers it. It comes, stands
+  and leaves by the list's own rules: at the list's end under NEW while
+  the list is shown, moving no row, and out of the list when its
+  question is answered at the terminal. The line is hera's and is
+  compared whole, so a unit case reads it from the gateway's own file:
+  were she to word it otherwise the rows would go, and that case with
+  them. *The first form* (25c21150) was the rule alone; it stood the
+  constant between `arrange` and the words that describe `arrange`,
+  which is put right, and nothing else of it was found wrong in a
+  browser. *The fixture fleet has no session that asks so*: its own-call
+  session asks Claude's AskUserQuestion, which always has options, and
+  its one Pi session stands in pi-goal-x's dialog. The browser cases
+  give dev-menu's open question the shape on its way to the page
+  (`e2e/support/typedRow.ts`: a sync's events, a read of an item, and
+  the stream's frames, each with the digest of the item as changed), so
+  the item is hera's own and its writes, its pane and its leaving are
+  real; nothing of the gateway or of the fleet is changed. Held by
+  `aSessionsQuestionThatTakesOnlyATypedAnswerIsARowAndNoOtherThatNeedsItsTerminalIs`
+  of `test/core/stream/model.test.ts`,
+  `aTypedAnswerQuestionsRowOffersOpenAndMarkReadAndNothingItCannotDo` of
+  `test/core/stream/rowActions.test.ts`, and in a browser by
+  `e2e/typed-row.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
+  and webkit-phone:
+
+  | Test | Holds |
+  |---|---|
+  | `aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse` | the row among the questions, counted in their head and in the Inbox's, with its mark, no option's button and none listed; its controls, none disabled once the list has settled: its own, Open, Mark read and its menu, whose entries are Open, Mark read, the terminal's view, Not a question and Copy id; Mark read takes the row at his press, hera answers 202 and holds it, and his Undo brings the row back, which stands past the hold's end |
+  | `itsScreenSaysWhereItIsAnsweredAndTheTerminalsViewAndTheWayBackTakeHisPress` | from the row: the question as the heading, the bar `needsPane` with `Answer at the terminal` over hera's line, the Terminal view and Not a question, no option, Reply, Chat or field, and no control of the screen disabled but the pass's Previous or Next item at the walk's end; the context under its label, shut, opening in place; the Terminal view is dev-menu's pane with its menu, and its way back the item's screen; the step back is the list with the row, read; nothing was written to the item |
+  | `theRowComesAtTheListsEndMovesNoRowAndLeavesWhenItsQuestionIsAnsweredAtTheTerminal` | the list shown, the menu not asked, a mouse at rest on the first row: the question asked, its row comes last, under NEW, no row that stood changed or moved, and the point under the mouse read the same and took his press in every frame; answered in its pane, the row leaves and no row over it moves |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list
