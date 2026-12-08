@@ -128,7 +128,7 @@ function byNewestThenId(a: Item, b: Item): number {
 
 // Hera's line for a session's own question that only words of John's answer (the gateway's `vocab.TYPED_ANSWER`,
 // C8.15): the wire's value, compared whole, never shown from here.
-const TYPED_ANSWER = "A typed answer: answer at the terminal";
+export const TYPED_ANSWER = "A typed answer: answer at the terminal";
 
 // The rows of the items whose `stream` is not null and that are not being
 // sent, each in its section (sectionOf), a section's newest `since` first,

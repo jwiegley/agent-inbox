@@ -24,6 +24,7 @@
 import type { ComponentChildren, VNode } from "preact";
 import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
+import { TYPED_ANSWER } from "../../core/stream/model";
 import { isChatId } from "../../core/wire/item";
 import type { Item } from "../../core/wire/item";
 import { Button } from "../look/Button";
@@ -51,7 +52,16 @@ export interface MenuEntry { act: MenuAct; name: string; danger: boolean }
 // - Chat with the session, on anything but a chat that a session asks: the
 //   chat of that session, which hera opens or makes with nothing typed and
 //   nothing held (C3.4's `POST /v1/chats`), whatever the item's own Chat
-//   does. A chat is its session's chat already.
+//   does. A chat is its session's chat already. And not on a question that
+//   its session stands in, by hera's own word: while the item is in the
+//   stream and hera disables its Chat with her line for a typed answer (the
+//   reason of the Chat of every call of a session's own that the inbox
+//   answers, and of one that only words typed at its terminal answer; C8.15,
+//   C8.19), the session is inside that call and takes no message. Its chat
+//   opened from here offered a composer whose message hera then held and
+//   gave back `Not sent: a menu or a draft is open in the session` (seen on
+//   the fixture, 2026-12-08): a field he could not use (J123). The session's
+//   chat is one step away once the question is answered.
 // - Drop, for a steward's question whose Drop the gateway enables, only while the item is in the stream.
 export function itemMenu(item: Item): MenuEntry[] {
   const inStream = item.stream !== null;
@@ -60,9 +70,16 @@ export function itemMenu(item: Item): MenuEntry[] {
   if (inStream && !chat) entries.push({ act: "read", name: L.markReadAction, danger: false });
   if (inStream && item.kind !== "notice" && !chat) entries.push({ act: "noise", name: L.notAQuestionAction, danger: false });
   entries.push({ act: "copy", name: L.copyIdAction, danger: false });
-  if (!chat && paneSession(item) !== null) entries.push({ act: "chat", name: L.chatWithSession, danger: false });
+  if (!chat && paneSession(item) !== null && !standsInItsQuestion(item)) entries.push({ act: "chat", name: L.chatWithSession, danger: false });
   if (inStream && item.source === "steward" && item.escapes.drop?.enabled === true) entries.push({ act: "drop", name: L.dropQuestion, danger: true });
   return entries;
+}
+
+// Whether the session that asks `item` stands in this very question, by hera's word for it: the item is in the
+// stream and its Chat is disabled with her line for a typed answer.
+export function standsInItsQuestion(item: Item): boolean {
+  const chat = item.escapes.chat;
+  return item.stream !== null && chat !== null && !chat.enabled && chat.reason === TYPED_ANSWER;
 }
 
 // The entry of `menu` that takes the focus as the menu opens: Copy id, the
