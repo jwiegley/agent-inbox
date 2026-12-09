@@ -81,7 +81,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import goalstate, wardenheld
+from agent_inbox.readers import goalstate, goaltasks, wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -235,6 +235,11 @@ class Reading:
     # tail that says nothing is no record that says that there is none, so the reader keeps what stood
     # (`PiNative._note_goal`). No part of what a reading is compared by either.
     told: "goalstate.Told | None" = dataclasses.field(default=None, compare=False)
+    # A Pi record's alone, and only of one that shows a `set_goal_tasks` call with no result: the goal's own tasks
+    # as its entries last say them, rendered as that call's review shows them, None where they leave nothing
+    # known (`readers.goaltasks`; CC-176). They only predict the review, which the screen then bears out or not
+    # (`readers.goaldialogs`). No part of what a reading is compared by.
+    tasks: "goaltasks.GoalTasks | None" = dataclasses.field(default=None, compare=False)
     # A Pi record's alone: the lines read are not the whole file's and do not show the message whose results
     # they hold (`_judged`): no assistant's or user's message at all, which reads `unknown`, or a turn's end
     # over results with no calls before them, which reads `none` and may hide a call that pi-warden held. A
@@ -366,40 +371,58 @@ def goal_lines(lines: Iterable[bytes]) -> list[bytes]:
     return [*found, *drafts] if sum(len(line) + 1 for line in drafts) <= LINE_MOST else found
 
 
-def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[bytes] | Sequence[str] = ()) -> Reading:
+def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[bytes] | Sequence[str] = (),
+          said: Sequence[bytes] | Sequence[str] = ()) -> Reading:
     """`_judged`'s reading of a session file's lines, with what they say of the session's goal
     (`readers.goalstate`; `Reading.goal`, `Reading.told`), which is read of every line, whatever the reading.
     `earlier` are lines of the record from further back than `lines` (`goal_lines`), of which two things alone
     are taken, before the lines' own: the goal, and the newest entry of a goal draft that is none of `lines`,
     which says whether a `propose_goal_draft` call of `lines` was made with a draft open (`_judged`). Of the
     goal, the tail's own lines among them say again what they say there; of a draft they are left to their
-    place in the tail, since an entry written after a call is not the one the call was made under."""
-    goal = goalstate.Tracker()
+    place in the tail, since an entry written after a call is not the one the call was made under.
+
+    And where the reading shows a `set_goal_tasks` call with no result, what the same lines say of the goal's
+    own tasks (`readers.goaltasks`; `Reading.tasks`), the earlier ones before the lines' own, as for the goal;
+    and before those `said`, the one line from further back that is taken for the tasks alone
+    (`readers.goaltasks.newest`), of which the goal's state is told nothing."""
+    goal, own = goalstate.Tracker(), goaltasks.OwnTasks()
+    for line in said:
+        _tell((own,), line, _entry(line))
     draft, drafted, within = None, False, set(lines) if earlier else ()
     for line in earlier:
         entry = _entry(line)
-        _tell(goal, line, entry)
+        _tell((goal, own), line, entry)
         if entry is not None and entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY \
                 and line not in within:
             draft, drafted = _draft(entry.get("data")), True
-    reading = _judged(lines, whole, goal, draft, drafted)
+    reading = _judged(lines, whole, (goal, own), draft, drafted)
+    if _reviews(reading):
+        reading = dataclasses.replace(reading, tasks=own.tasks())
     told = goal.told()
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
-def _tell(goal: "goalstate.Tracker", line: bytes | str, entry: dict | None) -> None:
-    """Tell `goal` the line `line` of a record, whose object is `entry`: a line that could not be read is told
-    only where it names a word of a goal's as its own member (`readers.goalstate.may_tell`), since it may then
-    have been the goal's newest; any other, one too long to be parsed among them, is none of a goal's."""
+def _reviews(reading: Reading) -> bool:
+    """Whether `reading` shows a `set_goal_tasks` call with no result, whose dialog reviews a task list."""
+    return any(tool == goaltasks.TASKS_TOOL for _, tool, _ in reading.waiting)
+
+
+def _tell(told: tuple, line: bytes | str, entry: dict | None) -> None:
+    """Tell each of `told`, the goal's state and its tasks (`readers.goalstate.Tracker`,
+    `readers.goaltasks.OwnTasks`), the line `line` of a record, whose object is `entry`: a line that could not be
+    read is told only where it names a word of a goal's as its own member (`readers.goalstate.may_tell`), since
+    it may then have been the goal's newest; any other, one too long to be parsed among them, is none of a
+    goal's."""
     if entry is not None or goalstate.may_tell(line):
-        goal.note(entry)
+        for one in told:
+            one.note(entry)
 
 
-def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracker", draft: tuple | None = None,
+def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tuple | None = None,
             drafted: bool = False) -> Reading:
     """The reading of a session file's lines, oldest first; `whole` says that they are all of the file's entries,
-    and not only its tail's. `goal` is told each line's object. `draft` is the newest entry of a goal draft
-    from before the lines, as `_draft` reads it, and `drafted` whether there was one.
+    and not only its tail's. Each of `told` is told each line's object (`_tell`). `draft` is the newest entry of
+    a goal draft from before the lines, as `_draft` reads it, and `drafted` whether there was one.
 
     Only `message` entries decide. An assistant's message replaces what is pending with the `ask_user` calls of its
     content, where its `stopReason` is `toolUse`, and with nothing otherwise, since a call of a turn that stopped,
@@ -440,7 +463,7 @@ def _judged(lines: list[bytes] | list[str], whole: bool, goal: "goalstate.Tracke
     undrafted: set[str] = set()  # the ids of the pending goal calls that were made with no entry of a draft read
     for line in lines:
         entry = _message(line)
-        _tell(goal, line, entry)
+        _tell(told, line, entry)
         if entry is None:
             if _apart(line):  # a long line that is no message and no draft's entry: none of the conversation's
                 continue
@@ -868,7 +891,9 @@ def read_file(path: Path, listed: os.stat_result, *, earlier: bool = False, far:
 def _read(path: Path, listed: os.stat_result, earlier: bool = False, far: bool = True) -> tuple[Reading, list[bytes]]:
     """`read_file`'s reading, and the lines of the tail that it was made of, none where the file was not read.
     A tail that holds a pending `propose_goal_draft` call and no entry of its draft (DRAFT_UNREAD) is read once
-    more with the look further back, whoever asked: a question may stand there.
+    more with the look further back, whoever asked: a question may stand there. So is a tail that shows a
+    `set_goal_tasks` call with no result and says nothing of the goal's own tasks (`Reading.tasks`; CC-176):
+    the word of them often lies before the tail, and the review is one question only where it was read.
 
     **The step back** (CC-157). A tail whose lines do not show the message whose results they hold
     (`Reading.short`) is read again twice as long, and again, until its lines show it, they are the whole
@@ -878,19 +903,27 @@ def _read(path: Path, listed: os.stat_result, earlier: bool = False, far: bool =
     the most beyond its tail, and what it then reads stands, `unknown` among it. `far` false asks for the tail
     alone: for a reader that has stepped back through this file as it stands already."""
     reading, lines = unknown(DRAFT_UNREAD), []
-    for back in ([],) if earlier else (None, []):
-        if reading.cause != DRAFT_UNREAD:
+    for back in (_Far(),) if earlier else (None, _Far()):
+        if reading.cause != DRAFT_UNREAD and not (_reviews(reading) and reading.tasks is None):
             break
         most = TAIL_BYTES
         while True:
             found = _tail(path, listed, back if most == TAIL_BYTES else None, most)
             if isinstance(found, Reading):
                 return found, []
-            reading, lines = judge(found[0], whole=found[1], earlier=back or ()), found[0]
+            said = getattr(back, "said", ())
+            reading, lines = judge(found[0], whole=found[1], earlier=back or (), said=said), found[0]
             if not (far and reading.short) or most >= STEP_MOST:
                 break
             most *= 2
     return reading, lines
+
+
+class _Far(list):
+    """The lines that one read takes from further back than its tail (`_tail`): as a list, those for the
+    session's goal and a goal draft (`goal_lines`); and `said`, the one line more that is taken for the goal's
+    own tasks alone (`readers.goaltasks.newest`), none until a read has looked."""
+    said: tuple = ()
 
 
 def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
@@ -904,7 +937,8 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
     A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
     for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
     further than the size it had when it was opened. The first line there is dropped, as the far side's command
-    drops it: the header, or a line cut at an unknown place."""
+    drops it: the header, or a line cut at an unknown place. And with them, where the list is a `_Far`, the one
+    line of those same bytes that is taken for the goal's own tasks alone, as its `said`."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -935,7 +969,10 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
             if back is not None:
                 begin = max(0, opened.st_size - GOAL_BYTES)
                 file.seek(begin)
-                back.extend(goal_lines(tail_lines(file.read(opened.st_size - begin), whole=False)))
+                far = tail_lines(file.read(opened.st_size - begin), whole=False)
+                back.extend(goal_lines(far))
+                if isinstance(back, _Far):
+                    back.said = tuple(goaltasks.newest(far))
     except OSError:
         return unknown("file-unreadable")
     return tail_lines(data, whole=start == 0), start == 0

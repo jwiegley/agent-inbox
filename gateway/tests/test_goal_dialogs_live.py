@@ -21,11 +21,11 @@ from pathlib import Path
 
 import pytest
 
-from agent_inbox.executors import tasksbox
-from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL
+from agent_inbox.executors import nativegoalask, tasksbox
+from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALL
 from agent_inbox.shape import goalask
 from agent_inbox.store import get_item, open_items
-from tests.goalpanes import MANY, ONE, TASKS, live_extension
+from tests.goalpanes import MANY, ONE, TASKS, THIRTY, TWO, live_extension
 from tests.helpers import run
 from tests.test_goal_live import NAME, Gateway
 from tests.test_native_answer import receipt
@@ -102,7 +102,25 @@ class Pane:
                 and one.get("toolName") == tool]
 
 
+def keys_of(steps: list[dict]) -> list[str]:
+    return [step["key"] for step in steps if step["does"] == "key"]
+
+
+def looked_before_each_enter(steps: list[dict]) -> bool:
+    """Whether the gateway's command before each of its Enters was a look that it got."""
+    return all(steps[at - 1]["does"] == "look" and steps[at - 1]["screen"] for at, step in enumerate(steps)
+               if step["does"] == "key" and step["key"] == "Enter")
+
+
 class Asks(Gateway):
+    hand = None  # the test's own hand: called with each command of the gateway's once it has run
+
+    async def ran(self, argv, **more):
+        result = await super().ran(argv, **more)
+        if self.hand is not None:
+            self.hand(self.seen[-1])
+        return result
+
     def item(self, head: str, within: float = 30.0) -> dict:
         """The reader's rounds and the engine's ticks until the item of a question whose id begins `head` is open."""
         end = time.monotonic() + within
@@ -174,33 +192,86 @@ def test_the_real_dialogs_are_read_and_answered_by_down_up_and_enter_alone(tmp_p
         pane.say("/goal-cancel")
         time.sleep(2)
 
-        # The task list, which the installed build reviews a page at a time (CC-171): Keep on its first page by
-        # Down and Enter; and then, proposed again, every page turned by Enter alone, a page an item and an
-        # answer of its own, and the last confirmed.
-        pane.arm(("set_goal_tasks", {"tasks": TASKS}), ("set_goal_tasks", {"tasks": TASKS}), then=PAUSED)
+        # The task list, which the installed build reviews a page at a time (CC-171), as ONE item wherever the
+        # record says the goal's own tasks (CC-176), which it does of a goal just made: Keep from its first page
+        # by Down and Enter; then, proposed again, one Confirm that turns its three pages; then, over the goal's
+        # own tasks with their progress, one Confirm that turns eighteen; then a walk that the test's own hand
+        # crosses, which stops with no further key; and his next answer, which goes on from that page.
+        pane.arm(("set_goal_tasks", {"tasks": TASKS}),
+                 ("set_goal_tasks", {"tasks": TASKS, "change_summary": "First plan"}),
+                 ("update_goal_task", {"task_id": "t1", "status": "start"}),
+                 ("update_goal_task", {"task_id": "t1", "status": "complete", "evidence": "written"}),
+                 ("set_goal_tasks", {"tasks": THIRTY, "change_summary": "A long plan"}),
+                 ("set_goal_tasks", {"tasks": TWO}), then=PAUSED)
         pane.say("/goal-direct Tidy the fixture notes into one page")
-        item = gateway.item(f"{PAGE_CALL}1#")
-        assert goalask.is_tasks(item) and item["risk"]["rule"] == goalask.TASKS_RULE
-        assert [one["label"] for one in item["options"]] == [tasksbox.NEXT, tasksbox.ROWS[1]]
-        assert "Page 1 of 3:\nCurrent completion gate: disab\nled\n\nProposed completion gate: disa" in item["context"]
-        assert item["context"].endswith('Proposed tasks:\n- "t1": "Write the index page"\n- "t2": "Run the fixture\'s '
-                                        'checks"\n  - "t2a": "Check the links"')
+        item = gateway.item(TASKS_CALL)
+        assert goalask.is_tasks(item) and item["risk"] == {"level": "risky", "rule": goalask.TASKS_RULE,
+                                                           "context_word": None}
+        assert [one["label"] for one in item["options"]] == list(tasksbox.ROWS)
+        assert item["context"] == (
+            "```text\nCurrent completion gate: disabled\n\nProposed completion gate: disabled\n"
+            '- "t1": "Write the index page"\n- "t2": "Run the fixture\'s checks"\n  - "t2a": "Check the links"\n```\n\n'
+            + goalask.TURNS.format(pages="3 pages"))
         steps = gateway.tap(item, "2")
-        assert [step["key"] for step in steps if step["does"] == "key"] == ["Down", "Enter"]
+        assert keys_of(steps) == ["Down", "Enter"]
         assert receipt(ctx)["state"] == "recorded" and pane.results("set_goal_tasks")[-1] == "Task list kept unchanged."
-        turned = []
-        for page in (1, 2, 3):
-            again = gateway.item(f"{PAGE_CALL}{page}#")
-            assert again["id"] != item["id"] and again["id"] not in turned and f"Page {page} of 3:" in again["context"]
-            assert again["options"][0]["label"] == (tasksbox.ROWS[0] if page == 3 else tasksbox.NEXT)
-            steps = gateway.tap(again, "1")
-            assert [step["key"] for step in steps if step["does"] == "key"] == ["Enter"]
-            assert (receipt(ctx)["state"], receipt(ctx)["code"]) == (
-                ("recorded", None) if page == 3 else ("sent", "dialog_closed"))
-            assert get_item(ctx.db, again["id"])["state"] == "answered"
-            turned.append(again["id"])
-            assert len(pane.results("set_goal_tasks")) == (2 if page == 3 else 1)   # no page's turning decides it
+
+        first = gateway.item(TASKS_CALL)
+        assert first["id"] != item["id"] and first["context"].startswith("First plan\n\n```text\nCurrent completion ")
+        steps = gateway.tap(first, "1")
+        assert keys_of(steps) == ["Enter"] * 3 and looked_before_each_enter(steps)
+        assert receipt(ctx)["state"] == "recorded" and get_item(ctx.db, first["id"])["state"] == "answered"
         assert pane.results("set_goal_tasks")[-1].startswith("Task list set and confirmed. 3 tasks.")
+        told = {"three_pages_ms": steps[-1]["ms"]}
+
+        long = gateway.item(TASKS_CALL, within=60.0)
+        assert long["id"] != first["id"] and goalask.TURNS.format(pages="18 pages") in long["context"]
+        assert long["context"].startswith(
+            'A long plan\n\n```text\nCurrent completion gate: disabled\n- "t1": "Write the index page" [complete] '
+            'evidence: "written"\n- "t2": "Run the fixture\'s checks" [pending]\n  - "t2a": "Check the links" [pending]\n\n'
+            'Proposed completion gate: disabled\n- "t1": "Made-up step 1 of the fixture\'s plan"\n')
+        began = time.monotonic()
+        steps = gateway.tap(long, "1")
+        told["eighteen_pages_s"] = round(time.monotonic() - began, 2)
+        enters = [step["ms"] for step in steps if step["does"] == "key"]
+        told["eighteen_pages_enter_to_enter_ms"] = [after - before for before, after in zip(enters, enters[1:])]
+        assert keys_of(steps) == ["Enter"] * 18 and looked_before_each_enter(steps)
+        assert receipt(ctx)["state"] == "recorded" and get_item(ctx.db, long["id"])["state"] == "answered"
+        assert pane.results("set_goal_tasks")[-1].startswith("Task list set and confirmed. 30 tasks.")
+        assert told["eighteen_pages_s"] < nativegoalask.WALK_MOST_S
+
+        crossed = gateway.item(TASKS_CALL, within=60.0)
+        pages = int(crossed["context"].rsplit("This review has ", 1)[1].split(" ")[0])
+        assert crossed["id"] != long["id"] and pages >= 5
+        told["crossed_pages"] = pages
+        assert '- "t30": "Made-up step 30 of the fixture\'s plan" [pending]\n\nProposed completion gate: disabled\n' \
+            in crossed["context"]
+        done = len(pane.results("set_goal_tasks"))
+
+        def hand(step):
+            """The test's own hand, after the walk's second Enter: Down, once the third page stands."""
+            if step["does"] == "key" and keys_of(gateway.seen) == ["Enter"] * 2 and not hand.done:
+                hand.done = True
+                pane.wait(lambda: any(f"({3}/{pages})" in line for line in pane.screen()), "the third page")
+                pane.tmux("send-keys", "-t", f"={NAME}:", "Down")
+                pane.wait(lambda: any("\u25b8 Keep current tasks" in line for line in pane.screen()),
+                          "the pointer moved")
+        hand.done = False
+        gateway.hand = hand
+        steps = gateway.tap(crossed, "1")
+        gateway.hand = None
+        assert hand.done and keys_of(steps) == ["Enter"] * 2                       # and no key after his
+        assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "review_stopped")
+        assert receipt(ctx)["text"] == (f"Stopped at page 3 of {pages}: nothing was confirmed. Finish at the "
+                                        "terminal, or answer again")
+        assert len(pane.results("set_goal_tasks")) == done and any(f"(3/{pages})" in line for line in pane.screen())
+        again = get_item(ctx.db, crossed["id"])
+        assert again["state"] == "open" and gateway.item(TASKS_CALL)["id"] == crossed["id"]
+        steps = gateway.tap(get_item(ctx.db, crossed["id"]), "1")                 # his next answer: from that page
+        assert keys_of(steps) == ["Up", *["Enter"] * (pages - 2)] and looked_before_each_enter(steps)
+        assert receipt(ctx)["state"] == "recorded"
+        assert pane.results("set_goal_tasks")[-1].startswith("Task list set and confirmed. 2 tasks.")
+        print("\nCC-176 measured: " + json.dumps(told))
     finally:
         subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},
                        capture_output=True)

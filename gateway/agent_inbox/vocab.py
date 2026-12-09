@@ -252,6 +252,8 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("held", "no_then_chat"): "No, then chat · {title} · Undo",
     ("sending", None): "Sending {key}",
     ("sending", "outbox"): "Sending {key}, given {time} offline",
+    # the gateway's Confirm of a task list's whole review, while it turns the pages: the page that it is at (C8.29)
+    ("sending", "turning"): "Confirming: page {n} of {m}",
     ("recorded", None): "✓ Recorded",
     # A goal draft's dialog, answered (C8.23): what the session's own record says the row did
     ("recorded", "goal_created"): "✓ Goal created",
@@ -287,6 +289,10 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "item_changed"): "Not sent: item changed",
     ("refused", "not_sent"): "Not sent",
     ("refused", "not_done"): "Not done",  # C8.23: its lines are GOAL_NOT_DONE's, one a class
+    # the gateway's Confirm of a task list's whole review, ended at a page that it would not pass, after a key of
+    # its own and with nothing confirmed: the item is open again, and no try follows by itself (C8.29)
+    ("refused", "review_stopped"): ("Stopped at page {n} of {m}: nothing was confirmed. Finish at the terminal, or "
+                                    "answer again"),
     ("refused", "router_drift"): ("This cannot be sent from the inbox: the director's router is not approved on "
                                   "hera. Use the session's terminal"),
     ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",

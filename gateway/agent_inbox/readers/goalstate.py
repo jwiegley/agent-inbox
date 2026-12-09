@@ -67,7 +67,12 @@ read knew it to have begun at.
 
 Only the state, its time and a wait's two times leave this module (`Goal`); the goal's id is kept beside them
 to tell one goal from the next, and is served nowhere. The goal's words, its objective, its reasons, its tasks
-and a wait's reason are never read into anything that is kept."""
+and a wait's reason are never read into anything that is kept here.
+
+One thing is read of the same entries elsewhere, by John's word of 2026-12-08 (J195) and for one purpose alone:
+the goal's own tasks, while a `set_goal_tasks` call waits for its review, so that the review can be shown whole
+and each of its pages held to what was shown (`readers.goaltasks`, which says what is kept of them, where, and
+for how long; CC-176). Nothing of that reaches this module's `Goal`, a session's row, a log or the audit."""
 import dataclasses
 import re
 

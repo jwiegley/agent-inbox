@@ -106,6 +106,36 @@ FIRST_KEYS = {"first-1": {"Down": "first-1-down", "Up": "first-1-down", "Enter":
               "first-3-down": {"Down": "first-3", "Up": "first-3", "Enter": KEPT}}
 GATED_KEYS = {"gated-1": {"Enter": "gated-2"}, "gated-2": {"Enter": "gated-3"},
               "gated-3": {"Enter": "Task list set and confirmed. 3 tasks. (blockCompletion enabled)"}}
+ALLWIDE_SET = "Task list set and confirmed. 5 tasks. (blockCompletion enabled)"
+ALLWIDE_KEYS = {**{f"allwide-{page}": {"Enter": f"allwide-{page + 1}"} for page in range(1, 5)},
+                "allwide-5": {"Enter": ALLWIDE_SET}}
+
+# What the record says of the goal's own tasks before a `set_goal_tasks` call (CC-176): the entry of a goal just
+# made, which has none, and a result of one of pi-goal-x's tools, which carries the goal with its task list.
+GOAL_ID = "mxce88tk-rxq25i"
+OWN = [{"id": "t1", "title": "Write the index page", "status": "complete", "completedAt": "2026-12-06T22:08:50.141Z",
+        "evidence": "written"},
+       {"id": "t2", "title": "Run the fixture's checks", "status": "pending",
+        "subtasks": [{"id": "t2a", "title": "Check the links", "status": "pending"}]}]
+OWN_LINES = ('- "t1": "Write the index page" [complete] evidence: "written"',
+             '- "t2": "Run the fixture\'s checks" [pending]', '  - "t2a": "Check the links" [pending]')
+
+
+def focused(goal=GOAL_ID, reason="created"):
+    """pi-goal-x's entry of the goal that the session is at: `created` for one just made."""
+    return {"type": "custom", "id": "f0c05ed0", "parentId": None, "timestamp": "2026-11-30T02:09:30.000Z",
+            "customType": "pi-goal-focus", "data": {"version": 1, "focusedGoalId": goal, "reason": reason}}
+
+
+def goal_said(own=None, gate=False, *, goal=GOAL_ID, tool="update_goal_task", call_id="u1", text="Started t1."):
+    """The result of one of pi-goal-x's tools, with the goal as the tool left it: its own tasks `own`, none for
+    None, and its completion gate."""
+    said = ran(call_id, tool, text)
+    listed = {} if own is None else {"taskList": {"tasks": own, "blockCompletion": gate,
+                                                  "proposedAt": "2026-12-06T22:08:48.027Z"}}
+    said["message"]["details"] = {"version": 3, "goal": {
+        "id": goal, "objective": "Tidy the fixture notes into one page", "status": "active", "revision": 6, **listed}}
+    return said
 
 
 class GoalPane(WardenPane):
@@ -114,10 +144,11 @@ class GoalPane(WardenPane):
     on a row that answers the call writes the tool's result to the record and leaves the pane with no dialog.
     Every key but Down, Up and Enter is refused, as in the pane that this one is made of."""
 
-    def __init__(self, root, block, keys, at, *, far=False, draft=True, size="120x50", screens=screen):
+    def __init__(self, root, block, keys, at, *, far=False, draft=True, size="120x50", screens=screen, before=()):
         super().__init__(root, block, far=far, held=[])
         self.table, self.at, self.size, self.screens = keys, at, size, screens
-        self.entries = [header(), *([DRAFT] if draft else []), user("Do the scripted step."), calling(block)]
+        self.entries = [header(), *before, *([DRAFT] if draft else []), user("Do the scripted step."),
+                        calling(block)]
         self.save()
 
     @property

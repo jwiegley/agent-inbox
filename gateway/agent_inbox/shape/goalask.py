@@ -29,6 +29,20 @@ this is (PAGE_OF) with the page's own lines as the screen has them, then the who
 PROPOSED, a line a task as that dialog renders it, and GATED where the call sets it. Every page is `risky` by
 the same floor: the review is one act, and its last page confirms.
 
+**A task list's whole review** (`shape_review`; CC-176; John's answer of 2026-12-08, J195): where the record
+says the goal's own tasks, the review that is shown a page at a time is ONE item, under the call's own id,
+whichever page stands. Its options are the dialog's last two rows with their descriptions, `Confirm task list`
+and `Keep current tasks`: Confirm is the gateway's to carry through every page that is left, each held to
+this item's content before its key (`executors.nativegoalask`), and Keep is one Enter on the page that stands.
+Its context is the call's word of what changes, where it gives one; then the review's whole text in a fenced
+block (FENCE), a line each as pi-goal-x renders it and exactly as the dialog's pages show it, unwrapped: the
+goal's gate, its own tasks with their progress, a blank line, the proposed gate and the proposed tasks; and
+last the gateway's own line of what Confirm does (TURNS), with the count of the dialog's pages. The block is
+there because a task's words are no Markdown and every character of a line counts; no line of the review can
+end it, each beginning with a gate's fixed word or with a task's `- "`. It is `risky` by the same floor. An
+item whose lines the cleaning would change cannot say what the dialog shows: the reader makes no such review,
+and one that reached here all the same is answered at the terminal.
+
 How each is known wherever it is stored: by the head of its call's id (`is_quest`), which no call of a session's
 own has, and for the task list by its rule too (`is_tasks`), which no other shaper writes.
 
@@ -38,10 +52,11 @@ item is Positron's as its session is (C1.6).
 from agent_inbox.executors import tasksbox
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALLS, QuestAsked, TasksAsked
+from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALLS, QuestAsked, ReviewAsked, TasksAsked
 from agent_inbox.shape.piask import REVIEW_ASK, served, shape_native
+from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import NO_TERMINAL, SUBMIT_ANSWERS
+from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SUBMIT_ANSWERS
 
 TASKS_RULE = "goal-task-list"  # C1.2's rule of the risk that stands on the task list's own floor
 TASKS_ASK = tasksbox.TITLE
@@ -49,6 +64,10 @@ WHICH = "Question {step} of {of}"
 GATED = "The goal cannot complete until every task is done."
 PAGE_OF = "Page {page} of {pages}:"  # before the lines of a page of the review
 PROPOSED = "Proposed tasks:"  # before the whole proposed list, under a page
+FENCE = ("```text", "```")  # around a whole review's text, in the item's context: shown as it stands
+# Under a whole review's text: what the item's Confirm does (CC-176)
+TURNS = ("This review has {pages} at the terminal. Confirm turns each page that is left there, checked against "
+         "what is shown here before its key, and confirms the last.")
 
 
 def _call(item: dict) -> str:
@@ -116,6 +135,24 @@ def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[st
     context = "\n\n".join(part for part in parts if part) or None
     item = shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(asked.last)),
                         positron_hosts=positron_hosts, first_seen=first_seen, needs=_needs(session))
+    item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
+                          floor="risky", floor_rule=TASKS_RULE)
+    return item
+
+
+def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
+                 progress: object | None = None) -> dict:
+    """The item of `asked`, a task list's whole review that waits in the pane of `session` at one of its pages:
+    all of it but `seq`, `rev`, `display_digest` and `tag` (the module's docstring). A tap answers it
+    (`executors.nativegoalask`). `progress` is a form's, which this is none of."""
+    shown = [sanitize(strip_ansi(line)) for line in asked.lines]
+    pages = "1 page" if asked.pages == 1 else f"{asked.pages} pages"
+    text = "\n".join([FENCE[0], *shown, FENCE[1]])
+    context = "\n\n".join(part for part in (served(asked.summary), text, TURNS.format(pages=pages)) if part)
+    # A line that is not served as the dialog shows it: the item cannot stand for the pages (the reader makes none)
+    needs = _needs(session) or (None if shown == list(asked.lines) else ANSWER_IN_PANE)
+    item = shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(True)),
+                        positron_hosts=positron_hosts, first_seen=first_seen, needs=needs)
     item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
                           floor="risky", floor_rule=TASKS_RULE)
     return item
