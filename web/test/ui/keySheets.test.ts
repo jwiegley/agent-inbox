@@ -300,6 +300,9 @@ describe("the two sheets and the page's keys: their wiring", () => {
   it("thePaletteTellsTheListenerOfItsHighlightAndTakesAnEntryByItsId", () => {
     expect(palette).toMatch(/const taker: PaletteTaker = \{ move: \(down\) => \{\n\s+highlight\.move\(down, taking\.current\.ids\);\n\s+moved\.value \+= 1;\n\s+\} \};\n\s+keys\.current = taker;/);
     expect(palette).toContain("if (keys.current === taker) keys.current = null;");
+    // It tells the listener in the commit that draws it, as its sheet puts the focus in its field there: an arrow pressed at once after it opened finds it.
+    expect(palette).toMatch(/useLayoutEffect\(\(\) => \{\n\s+const taker: PaletteTaker = /);
+    expect(palette.match(/useLayoutEffect\(/g)).toHaveLength(1);
     // Return and a click take by the one hand, which takes nothing inside the settle time of an arrival, the clock read at the press (W7's Task 25).
     expect(palette).toContain("if (!highlight.takes(now())) return;\n    const entry = found.find((one) => one.id === id);\n    if (entry !== undefined) onChoose(entry.target);");
     expect(palette.match(/onChoose\(entry\.target\)/g)).toHaveLength(1);
