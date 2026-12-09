@@ -77,10 +77,12 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.asksrule import CLOSED_CLAUSES, OPEN_QUESTION, WORDS_CLAUSES, closed_clause, words_clause
 from agent_inbox.clock import parse_ts
+from agent_inbox.executors.discussion import undelivered
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.scanstate import location_clean
+from agent_inbox.receipts import writer_of
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
 from agent_inbox.shape.fleet import halted
@@ -300,6 +302,33 @@ def waits_on_held(db: sqlite3.Connection, chat: dict) -> bool:
     from the store, so a restart loses nothing of it."""
     his = newest_message(db, chat["id"], "john")
     if his is None or not str((his[1]["delivery"] or {}).get("state")).startswith("held_"):
+        return False
+    after = db.execute(
+        "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
+        "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
+        (chat["id"], _SHOWN, his[1]["at"], his[1]["at"], his[1]["seq"])).fetchone()
+    return after is None
+
+
+def stands_undelivered(db: sqlite3.Connection, chat: dict) -> bool:
+    """Whether `chat` stands in the stream for a message of John's that parked it and did not reach its session
+    (C3.4, C1.8; CC-180; the coordinator's rule of 2026-12-09): his newest message in it is one whose
+    delivery says so (`executors.discussion.undelivered`) and that brought the chat back, its row of `answers`
+    marked `park_back` (`executors.discussion.back_undelivered`), and no message of the agent's own stands after
+    it, as the chat lists them (`at`, then `seq`), a message that the director showed after a hold being none
+    (`waits_on_held`). He pressed a link, was told that it was sent, and the chat came back to say that it did not
+    go: while it stands so it is a row until he puts it down or writes in it, or its session answers, and no rule
+    of the tick takes it out, whatever the session's state (`Currency._current`, and withdrawal's rules 3 and 5).
+    His own Done for now closes it by its own call, his next message is then his newest, and the session's answer
+    stands after it: each ends this, and the chat is judged as any again. Read from the store, so a restart loses
+    nothing of it."""
+    his = newest_message(db, chat["id"], "john")
+    if his is None or not undelivered(his[1]["delivery"]):
+        return False
+    row = db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park_back') END AS back "
+                     "FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'message'",
+                     (writer_of(his[1]), his[1]["message_id"])).fetchone()
+    if row is None or row["back"] != 1:
         return False
     after = db.execute(
         "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
@@ -611,6 +640,8 @@ class Currency:
                 found = self._stale(item, snap)
                 if found is None or in_flight(self.ctx.db, item):
                     continue
+                if item["chat"] is not None and stands_undelivered(self.ctx.db, item):
+                    continue  # back for his message that did not go: a row until he or its session ends it
                 state, code = found
                 with txn(self.ctx.db):
                     written.append(self._close(item, state, code, snap.now, None))
