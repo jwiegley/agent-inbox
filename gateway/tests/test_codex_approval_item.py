@@ -14,6 +14,8 @@ from agent_inbox.piasks import is_native
 from agent_inbox.readers import codexscreen, pinative
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexApproval, CodexRecords
 from agent_inbox.readers.pinative import NONE, PiNative, unknown
+from agent_inbox.sanitize import sanitize
+from agent_inbox.shape import codexask
 from agent_inbox.shape.codexask import (APPROVAL_RULE, COMMAND_MOST, STOPS, is_approval, is_question,
                                         shape_codex_approval)
 from agent_inbox.shape.piask import native_id
@@ -102,6 +104,8 @@ def test_a_command_is_answered_from_the_inbox_where_the_item_shows_it_whole_as_t
 @pytest.mark.parametrize("cmd, shown", [
     ("printf made-up; " + "x" * COMMAND_MOST, None),                 # longer than is served: cut, and marked so
     ("export API_TOKEN=$(printf${IFS}made-up)", "export API_TOKEN=$(pr\u27e8masked 22\u27e9-up)"),   # masked
+    ("export API_KEY=abcd;touch${IFS}/made-up/EVIL;wxyz && make test",
+     "export API_KEY=abcd\u27e8masked 34\u27e9wxyz && make test"),    # the second review's own example
     ("printf made-up \x1b]0;printf hidden\x07", "printf made-up"),   # a terminal's sequence, taken out
     ("printf a\rprintf b", "printf a\nprintf b"),                     # a carriage return, made a line's end
     ("printf made\x01up", "printf madeup"), ("printf made\u200bup", "printf madeup"),   # a character not served
@@ -135,10 +139,99 @@ def test_a_patch_is_asked_with_its_files_and_its_own_lines_and_no_command():
     assert [one["label"] for one in item["options"]] == ["Yes, proceed", "No, and tell Codex what to do differently"]
 
 
+def edits(*lines, file="made-up-a.txt", marks=None):
+    """The item of a patch that adds `file` with `lines`, each a line of the patch as it stands in it; or of the
+    patch whose lines between its first and its last are `marks`."""
+    body = "".join(f"{line}\n" for line in (marks if marks is not None else (f"*** Add File: {file}", *lines)))
+    cmd = f"apply_patch <<'PATCH'\n*** Begin Patch\n{body}*** End Patch\nPATCH\n"
+    return shaped(asked=dataclasses.replace(ASKED, kind="edits", cmd=cmd, files=(file,), reason=None,
+                                            environment=None))
+
+
+def fenced(item):
+    """The lines of the patch that the item's context shows, between its fence's two lines."""
+    lines = item["context"].split("\n")
+    first = next(index for index, line in enumerate(lines) if line.startswith("```"))
+    last = max(index for index, line in enumerate(lines) if line.startswith("```"))
+    return lines[first + 1:last], "\n".join(lines[last + 1:]).strip()
+
+
+def test_a_patch_that_the_item_shows_whole_is_answered_from_the_inbox():
+    """A Yes writes every line of the patch: so the two options stand only where the item shows every one."""
+    lines = [f"+A made-up line {number}." for number in range(57)]   # with its four own lines, sixty
+    item = edits(*lines)
+    shown, after = fenced(item)
+    assert shown == ["*** Begin Patch", "*** Add File: made-up-a.txt", *lines, "*** End Patch"] and after == ""
+    assert len(shown) == 60 and answered_here(item)
+    assert answered_here(edits("+x", " a line that stays", "-y", "@@ def made_up():", "*** End of File", ""))
+
+
+@pytest.mark.parametrize("lines, shown, total", [
+    ([f"+A made-up line {number}." for number in range(58)], 60, 61),            # one line more than is shown
+    ([f"+A made-up line {number}." for number in range(300)], 60, 303),
+    (["+" + "x" * 499] * 9, 9, 12),                                             # cut by its characters, in a line
+    (["+" + "x" * 4100], 2, 4),
+])
+def test_a_patch_that_is_cut_is_answered_at_the_terminal_and_says_how_much_of_it_is_not_shown(lines, shown, total):
+    item = edits(*lines)
+    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE and not any(one["enabled"] for one in item["options"])
+    assert item["context"].startswith("Files:\n\n- made-up-a.txt\n\n```text\n*** Begin Patch\n")
+    drawn, after = fenced(item)
+    assert drawn[-1] == "..." and after == (f"Shown: the first {shown} of the patch's {total} lines. "
+                                            f"Not shown: {total - shown}.")
+    whole = ["*** Begin Patch", "*** Add File: made-up-a.txt", *lines, "*** End Patch"]
+    assert drawn[:shown] == whole[:shown] and len(whole) == total
+    assert len(drawn) - 1 in (shown, shown + 1) and len("\n".join(drawn[:-1])) <= 4000 and len(drawn) - 1 <= 60
+
+
+def test_a_masked_value_in_a_line_that_a_patch_adds_or_removes_is_no_cut_and_is_shown_as_masked():
+    """What a mask hides there is a secret's value, characters of one line of a file: the item shows the mask,
+    and its options stand."""
+    item = edits("+API_TOKEN=abcdefghijklmnopqrstuvwxyz123456", "-password=made-up-value-123",
+                 "+curl -u user:abcdefgh1234 https://made-up.invalid/x", file="a.env")
+    assert answered_here(item)
+    assert fenced(item)[0][2:5] == [
+        "+API_TOKEN=abcd\u27e8masked 32\u27e93456", "-password=made\u27e8masked 17\u27e9-123",
+        "+curl -u user:\u27e8masked 12\u27e9 https://made-up.invalid/x"]
+    assert sanitize("+API_TOKEN=abcdefghijklmnopqrstuvwxyz123456") == "+API_TOKEN=abcd\u27e8masked 32\u27e93456"
+
+
+@pytest.mark.parametrize("why, lines, file", [
+    ("a mask in a file's name", ["+x"], "token=abcdefghijklmnopqrstuvwxyz123456.txt"),
+    ("a mask in a line that stays", [" password=made-up-value-123", "+x"], "a.env"),
+    ("a mask in a hunk's head", ["@@ password=made-up-value-123", "+x"], "a.env"),
+    ("a mask over several lines", ["+-----BEGIN PRIVATE KEY-----", "+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIB",
+                                   "+abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab",
+                                   "+-----END PRIVATE KEY-----"], "k.pem"),
+    ("a character that is not served", ["+made\x01up"], "a.txt"),
+    ("a terminal's sequence", ["+made-up \x1b]0;hidden\x07"], "a.txt"),
+    ("a carriage return", ["+made-up\r+more"], "a.txt"),
+])
+def test_a_patch_of_which_serving_changes_more_than_a_value_in_a_line_is_answered_at_the_terminal(why, lines, file):
+    item = edits(*lines, file=file)
+    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE and not any(one["enabled"] for one in item["options"]), why
+    assert fenced(item)[1] == ""                                     # nothing of it is cut: no count
+
+
+def test_a_patchs_lines_are_shown_whole_only_one_for_one():
+    own = ["*** Begin Patch", "+a", "-password=made-up-value-123", "*** End Patch"]
+    masked = [*own[:2], "-password=made\u27e8masked 17\u27e9-123", own[3]]
+    assert codexask._all_shown(own, own) and codexask._all_shown(own, masked)
+    assert not codexask._all_shown(own, own[:3]) and not codexask._all_shown(own[:3], own)
+    assert not codexask._all_shown(own, [*own, ""]) and not codexask._all_shown([], own)
+    assert not codexask._all_shown(own, [own[0], "+b", *own[2:]])
+
+
 def test_a_session_with_no_terminal_and_a_positron_session_are_said_so():
     assert shaped(session=dataclasses.replace(CODEX, tmux_session=None))["marks"]["needs_pane"] == NO_TERMINAL
     hidden = dataclasses.replace(ASKED, cmd="export API_TOKEN=$(printf${IFS}made-up)")   # and that reason first
     assert shaped(session=dataclasses.replace(CODEX, tmux_session=None), asked=hidden)["marks"]["needs_pane"] == \
+        NO_TERMINAL
+    long = dataclasses.replace(ASKED, kind="edits", files=("a.txt",), cmd=(
+        "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: a.txt\n" + "".join(
+            f"+line {number}\n" for number in range(80)) + "*** End Patch\nPATCH\n"))   # a patch that is cut, the same
+    assert shaped(asked=long)["marks"]["needs_pane"] == ANSWER_IN_PANE
+    assert shaped(session=dataclasses.replace(CODEX, tmux_session=None), asked=long)["marks"]["needs_pane"] == \
         NO_TERMINAL
     assert shaped(session=dataclasses.replace(WORK, tool="codex"))["positron"] is True
 
