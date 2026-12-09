@@ -343,6 +343,7 @@ def test_the_development_gateway_reads_the_approval_and_a_tap_answers_it(fleet_u
     assert isinstance(asked, CodexApproval)
     item = get_item(ctx.db, native_id(session.id, asked.call_id))
     assert is_approval(item)
+    assert item["context"].endswith(f"Directory: `{codexpanes.DIRECTORY}`")   # where it runs, by its turn (CC-174)
     assert (item["state"], item["stream"], item["risk"]["level"], item["risk"]["rule"]) == (
         "open", "blocking", "risky", "codex-approval")
     assert (item["ask"], item["command"]["text"]) == ("Would you like to run the following command?",

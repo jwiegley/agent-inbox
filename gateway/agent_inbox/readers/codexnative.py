@@ -11,7 +11,9 @@ is read of them:
 - a call: a `response_item` whose `payload.type` is `function_call` (`name`, `arguments`, a JSON text, `call_id`),
   `custom_tool_call` (`name`, `input`, `call_id`) or `local_shell_call` (`action`, `call_id`, and no name; captured,
   `local_shell` of the approvals' fixture), written when the model has made it and before it runs;
-- its output: a `response_item` of `function_call_output` or `custom_tool_call_output` with the call's `call_id`.
+- its output: a `response_item` of `function_call_output` or `custom_tool_call_output` with the call's `call_id`;
+- a turn's directory: the `cwd` of a line whose own `type` is `turn_context`, which Codex writes once in a turn,
+  after the turn's beginning (CC-174). A call's `workdir` is taken under it, and a patch's files under that.
 
 Every other line is the program's own, the megabyte ones among them (`compacted`, `world_state`), and is passed
 over unparsed: a line is parsed only where it holds one of those eight words as a `"type"` (SPOKEN), and then
@@ -106,6 +108,7 @@ SPOKEN = re.compile(rb'"type"\s*:\s*"(?:' + "|".join((*_CALLS, *_OUTPUTS, *_BOUN
 _OWN = re.compile(rb'"type"\s*:\s*"(?:compacted|world_state|session_meta|turn_context|token_usage_record|'
                   rb'retained_context)"')
 _OWN_HEAD = 256
+_CONTEXT = re.compile(rb'"type"\s*:\s*"turn_context"')  # the line that names a turn's directory
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _ID = re.compile(_UUID)  # a Codex thread's id: nothing else is made part of a name that is looked for
 ROLLOUT = re.compile(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(" + _UUID + r")\.jsonl")
@@ -129,7 +132,10 @@ class CodexApproval:
     APPROVAL_CALL; the time of its line; the dialog's `kind`, `command` or `edits`; the call's own command,
     `cmd`, as the record holds it, which for `edits` applies a patch; that patch's files, as its own lines name
     them; the reason that the call gave, None for none; and the environment's word, which is the screen's
-    alone, None where the dialog names none."""
+    alone, None where the dialog names none. And where it acts (CC-174): for a command the `directory` that it
+    runs in, by the record alone, since its dialog draws none, None where the record names none; for a patch
+    its `destinations`, each file's whole path as the dialog draws it, in the files' order
+    (`executors.codexbox.destination`)."""
     call_id: str
     asked_at: float | None
     kind: str
@@ -137,6 +143,8 @@ class CodexApproval:
     files: tuple[str, ...]
     reason: str | None
     environment: str | None
+    directory: str | None = None
+    destinations: tuple[str, ...] = ()
 
 
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
@@ -181,13 +189,21 @@ class Turn:
     """What a record's lines, told in their order (`tell`), say of its newest turn: whether they show where it
     began, or that one ended (`began`); its calls with no output yet, by id, each its tool's name, its input
     and the time of its line (`calls`); and whether a line of the conversation among them could not be read
-    since (`unread`)."""
+    since (`unread`); and the turn's directory, where a line of it names one (`where`)."""
     began: bool = False
     unread: bool = False
+    where: str | None = None
     calls: dict[str, tuple[object, object, float | None]] = field(default_factory=dict)
 
     def tell(self, line: bytes) -> None:
         """Take one line of the record. A line that holds none of SPOKEN's words is passed over unparsed."""
+        if _CONTEXT.search(line) is not None:
+            entry = _entry_of(line, LINE_MOST)
+            if entry is None or entry.get("type") == "turn_context":
+                payload = None if entry is None else entry.get("payload")
+                cwd = payload.get("cwd") if isinstance(payload, dict) else None
+                # A line of it that cannot be read names no directory, and says no more than that
+                self.where = cwd if isinstance(cwd, str) and cwd.startswith("/") else None
         if SPOKEN.search(line) is None:
             return
         entry = _entry_of(line, LINE_MOST)
@@ -199,7 +215,7 @@ class Turn:
         kind, payload = entry.get("type"), entry.get("payload")
         inner = payload.get("type") if isinstance(payload, dict) else None
         if kind == "event_msg" and inner in _BOUNDS:
-            self.began, self.unread, self.calls = True, False, {}
+            self.began, self.unread, self.calls, self.where = True, False, {}, None
         elif kind == "response_item" and isinstance(payload, dict) and isinstance(payload.get("call_id"), str) \
                 and payload["call_id"]:
             if inner in _CALLS and payload["call_id"] in self.calls:
@@ -225,7 +241,7 @@ class Turn:
         times = [at for _, _, at in self.calls.values() if at is not None]
         return Reading("none", waiting=tuple((call_id, name, _input(arguments))
                                              for call_id, (name, arguments, _) in self.calls.items()),
-                       waiting_at=min(times) if times else None)
+                       waiting_at=min(times) if times else None, where=self.where)
 
 
 def _input(arguments: object) -> object:

@@ -20,6 +20,11 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
 `readers.codexnative.APPROVAL_CALL`.
 
 - its ask is the dialog's title;
+- it says where the call acts (CC-174): a command's context ends with `Directory:` and the directory that it
+  runs in, as the record names it; a patch's `Files:` are each file's whole path as the dialog draws it
+  (`readers.codexnative.CodexApproval`). Each is a code span, so that no mark of Markdown's is read in a path,
+  and is held to what a command is held to: an item that does not show a directory or a path whole, as the
+  record or the screen has it and on one line, is answered at the terminal;
 - for a command, its command is the call's own, as the record holds it, cut at COMMAND_MOST characters, and its
   context the reason that the call gave and the environment's word that the dialog names; for a patch it has no
   command, and its context names the patch's files and holds the patch's own lines, cut as an option's preview is;
@@ -123,6 +128,15 @@ def is_approval(item: dict) -> bool:
     return item["id"].startswith("page:") and isinstance(call, str) and call.startswith(APPROVAL_CALL)
 
 
+def _code(text: str) -> str:
+    """`text` as a code span of Markdown, in which no mark is read: a path is shown character for character,
+    `__init__.py` with its underscores. Its fence is one backtick longer than any run of them in the text, with a
+    blank inside each end where the text begins or ends with one."""
+    fence = "`" * (1 + max((len(run) for run in _ticks(text)), default=0))
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def _whole(cmd: str, text: str | None) -> bool:
     """Whether `text`, what the item serves of the command `cmd`, is that command whole, character for character
     as the record holds it but for the white space at its ends: nothing cut off its end, and nothing that
@@ -186,19 +200,25 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
     needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
     command = None
     if asked.kind == "edits":
-        files = [served for served in map(_served, asked.files) if served]
+        placed = asked.destinations if len(asked.destinations) == len(asked.files) else asked.files
+        files = [served for served in map(_served, placed) if served]
         patch, cut, whole = _patch(asked.cmd)
-        context = "\n\n".join(filter(None, ("Files:\n\n" + "\n".join(f"- {file}" for file in files) if files else None,
-                                              patch, cut))) or None
+        context = "\n\n".join(filter(None, ("Files:\n\n" + "\n".join(f"- {_code(file)}" for file in files)
+                                              if files else None, patch, cut))) or None
+        whole = whole and all(_whole(place, _served(place)) and "\n" not in place.strip() for place in placed)
         needs = ANSWER_IN_PANE if needs is None and not whole else needs
     else:
         text = _served(asked.cmd)
         command = None if text is None else {"text": text[:COMMAND_MOST], "warning": None,
                                              "clipped": len(text) > COMMAND_MOST}
         reason, environment = _served(asked.reason), _served(asked.environment)
-        needs = ANSWER_IN_PANE if needs is None and not _whole(asked.cmd, text) else needs
+        where = _served(asked.directory)
+        whole = _whole(asked.cmd, text) and (asked.directory is None or (
+            _whole(asked.directory, where) and "\n" not in where))
+        needs = ANSWER_IN_PANE if needs is None and not whole else needs
         context = "\n\n".join(filter(None, (None if reason is None else f"Reason: {reason}",
-                                              None if environment is None else f"Environment: {environment}"))) or None
+                                              None if environment is None else f"Environment: {environment}",
+                                              None if where is None else f"Directory: {_code(where)}"))) or None
     item = shape_native(session, asked.call_id, asked.asked_at, ASKS.get(asked.kind, ASKS["command"]), context,
                         [(YES_LABEL, None), (NO_LABEL, STOPS)], positron_hosts=positron_hosts, first_seen=first_seen,
                         needs=needs)

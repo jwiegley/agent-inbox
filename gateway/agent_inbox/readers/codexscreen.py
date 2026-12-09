@@ -58,19 +58,25 @@ _UNREAD = ("no_terminal", "scrolled", "look-failed")  # the causes that are a lo
 
 def asked_of(reading: "Reading", call_id: str, box: "Approval") -> CodexApproval | None:
     """The question of the waiting call `call_id` of `reading`, under the dialog `box`; None where the reading
-    shows no such call. The command, the reason and the patch are the record's own; only the environment's word
-    is the screen's."""
+    shows no such call. The command, the reason and the patch are the record's own; the environment's word is
+    the screen's; a command's directory is the record's, its call's `workdir` under the turn's own; and a
+    patch's destinations are the screen's whole paths, each said as the record has it where the two agree
+    (`codexbox.destination`; CC-174)."""
     from agent_inbox.executors import codexbox  # which imports the reader's module
     for waiting_id, _, arguments in reading.waiting:
         if waiting_id == call_id and isinstance(arguments, dict) and isinstance(arguments.get("cmd"), str):
             reason = arguments.get("justification")
             reason = reason if isinstance(reason, str) and reason.strip() else None
+            directory = codexbox.directory_of(arguments.get("workdir"), reading.where)
             if box.kind == "edits":
-                return CodexApproval(APPROVAL_CALL + call_id, reading.waiting_at, "edits", arguments["cmd"],
-                                     codexbox.files_of(arguments["cmd"]) or (), reason, None)
+                files = codexbox.files_of(arguments["cmd"]) or ()
+                paths = codexbox.placed(codexbox.destinations_of(box) or (), files) or ()
+                where = tuple(codexbox.destination(path, file, directory) for path, file in zip(paths, files))
+                return CodexApproval(APPROVAL_CALL + call_id, reading.waiting_at, "edits", arguments["cmd"], files,
+                                     reason, None, destinations=where)
             said = codexbox.command_of(box)
             return CodexApproval(APPROVAL_CALL + call_id, reading.waiting_at, "command", arguments["cmd"], (),
-                                 reason, None if said is None else said[0])
+                                 reason, None if said is None else said[0], directory=directory)
     return None
 
 

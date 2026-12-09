@@ -6,8 +6,8 @@ from agent_inbox.executors import native
 from agent_inbox.executors.native import key_argv, look_argv, target_of
 from agent_inbox.readers import piheld
 from agent_inbox.readers.run import TextResult
-from tests.codexrecords import (APPROVALS, COLOUR, FIX, aborted, ask, call, chosen, complete, meta, other, output,
-                                started, write)
+from tests.codexrecords import (APPROVALS, COLOUR, FIX, aborted, ask, call, chosen, complete, context, meta, other,
+                                output, started, write)
 from tests.test_native_answer import PANE
 from tests.test_piasks import PI
 
@@ -245,13 +245,14 @@ class ApprovalPane(CodexPane):
     command is still at work. Enter on No interrupts the turn: every call that has no output is aborted, and
     the turn with it. Every other key is refused here: none may ever be sent."""
 
-    def __init__(self, root, *calls, runs=False, **drawn):
+    def __init__(self, root, *calls, runs=False, cwd=None, **drawn):
         self.root, self.runs, self.drawn = root, runs, drawn
         self.asked = list(calls) or [("call_a", {"cmd": "touch made-up-file.txt", "justification": "Make it?"})]
         self.queue = [call_id for call_id, _ in self.asked]
         self.pointer, self.tmux_mode, self.dead, self.pane, self.pid = 1, "0", "0", PANE, "501"
         self.calls, self.keys, self.targets, self.rows, self.took = [], [], [], [], {}
-        self.record = [meta(), started(), *(call(call_id, **arguments) for call_id, arguments in self.asked)]
+        self.record = [meta(), started(), *([] if cwd is None else [context(cwd)]),  # the turn's own directory
+                       *(call(call_id, **arguments) for call_id, arguments in self.asked)]
         self.on_key, self.fail, self.lines = None, set(), None
         self.path = self.save()
 

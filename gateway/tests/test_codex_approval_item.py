@@ -4,12 +4,14 @@ row that gives a standing permission; protected where the command's own words sa
 The pane is scripted, drawn as the real dialog was captured (`tests.codexboxes`); the record is a real file of the
 test's."""
 import dataclasses
+import json
 import logging
 
 import pytest
 
 from agent_inbox.engine import Engine
 from agent_inbox.executors import ownsubmit
+from agent_inbox.model import withhold
 from agent_inbox.piasks import is_native
 from agent_inbox.readers import codexscreen, pinative
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexApproval, CodexRecords
@@ -133,7 +135,8 @@ def test_a_patch_is_asked_with_its_files_and_its_own_lines_and_no_command():
                                 files=("made-up-a.txt", "sub/made-up-b.txt"), reason=None, environment=None)
     item = shaped(asked=asked)
     assert item["ask"] == "Would you like to make the following edits?" and item["command"] is None
-    assert item["context"].startswith("Files:\n\n- made-up-a.txt\n- sub/made-up-b.txt\n\n```text\n*** Begin Patch\n")
+    assert item["context"].startswith(
+        "Files:\n\n- `made-up-a.txt`\n- `sub/made-up-b.txt`\n\n```text\n*** Begin Patch\n")
     assert item["context"].endswith("*** End Patch\n```") and "apply_patch" not in item["context"]
     assert item["risk"] == {"level": "risky", "rule": APPROVAL_RULE, "context_word": None}
     assert [one["label"] for one in item["options"]] == ["Yes, proceed", "No, and tell Codex what to do differently"]
@@ -175,7 +178,7 @@ def test_a_patch_that_the_item_shows_whole_is_answered_from_the_inbox():
 def test_a_patch_that_is_cut_is_answered_at_the_terminal_and_says_how_much_of_it_is_not_shown(lines, shown, total):
     item = edits(*lines)
     assert item["marks"]["needs_pane"] == ANSWER_IN_PANE and not any(one["enabled"] for one in item["options"])
-    assert item["context"].startswith("Files:\n\n- made-up-a.txt\n\n```text\n*** Begin Patch\n")
+    assert item["context"].startswith("Files:\n\n- `made-up-a.txt`\n\n```text\n*** Begin Patch\n")
     drawn, after = fenced(item)
     assert drawn[-1] == "..." and after == (f"Shown: the first {shown} of the patch's {total} lines. "
                                             f"Not shown: {total - shown}.")
@@ -220,6 +223,111 @@ def test_a_patchs_lines_are_shown_whole_only_one_for_one():
     assert not codexask._all_shown(own, own[:3]) and not codexask._all_shown(own[:3], own)
     assert not codexask._all_shown(own, [*own, ""]) and not codexask._all_shown([], own)
     assert not codexask._all_shown(own, [own[0], "+b", *own[2:]])
+
+
+# Where it acts (CC-174).
+
+def test_a_commands_item_says_the_directory_that_it_runs_in_and_a_patchs_each_files_whole_path():
+    """He approves a write, or a command, seeing where: the directory of a command, which only the record names,
+    and each file's whole path, as he would read it in the dialog at the terminal."""
+    assert of(directory="/home/dev/work")["context"] == (
+        "Reason: Make it?\n\nEnvironment: local\n\nDirectory: `/home/dev/work`")
+    assert of(directory="/home/dev/work", reason=None, environment=None)["context"] == "Directory: `/home/dev/work`"
+    assert of()["context"] == "Reason: Make it?\n\nEnvironment: local"   # a record that names none
+    asked = dataclasses.replace(ASKED, kind="edits", cmd=patch("made-up-a.txt", "sub/made-up-b.txt"),
+                                files=("made-up-a.txt", "sub/made-up-b.txt"), reason=None, environment=None,
+                                destinations=("/home/dev/w/made-up-a.txt", "/home/dev/w/sub/made-up-b.txt"))
+    item = shaped(asked=asked)
+    assert item["context"].startswith(
+        "Files:\n\n- `/home/dev/w/made-up-a.txt`\n- `/home/dev/w/sub/made-up-b.txt`\n\n```text\n*** Begin Patch\n")
+    assert answered_here(item) and item["command"] is None
+    # Destinations that are not one for each file are not shown for the files: the files as the patch names them
+    short = shaped(asked=dataclasses.replace(asked, destinations=("/home/dev/w/made-up-a.txt",)))
+    assert short["context"].startswith("Files:\n\n- `made-up-a.txt`\n- `sub/made-up-b.txt`\n\n")
+
+
+@pytest.mark.parametrize("path, drawn", [
+    ("/home/dev/my_work/__init__.py", "`/home/dev/my_work/__init__.py`"),   # no mark of Markdown's is read in it
+    ("/home/dev/a*b*/[x](y).md", "`/home/dev/a*b*/[x](y).md`"),
+    ("/home/dev/a`b`.txt", "``/home/dev/a`b`.txt``"), ("/home/dev/a``b", "```/home/dev/a``b```"),
+    ("`odd`", "`` `odd` ``"), ("/home/dev/made-up dir/a b.txt", "`/home/dev/made-up dir/a b.txt`"),
+])
+def test_a_path_is_shown_character_for_character_whatever_marks_it_holds(path, drawn):
+    assert of(directory=path)["context"].endswith(f"Directory: {drawn}")
+    asked = dataclasses.replace(ASKED, kind="edits", cmd=patch("a.txt"), files=("a.txt",), destinations=(path,))
+    assert shaped(asked=asked)["context"].startswith(f"Files:\n\n- {drawn}\n\n")
+
+
+@pytest.mark.parametrize("place", ["/home/dev/token=abcdefghijklmnopqrstuvwxyz123456/w", "/home/dev/made\x01up",
+                                   "/home/dev/w\n\nDirectory: `/home/dev/safe`", "/home/dev/a\rb"])
+def test_a_directory_or_a_path_that_the_item_cannot_show_whole_on_its_line_is_answered_at_the_terminal(place):
+    """Where the call acts is a part of what a Yes does, and is held to what a command is held to."""
+    item = of(directory=place)
+    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE and not any(one["enabled"] for one in item["options"])
+    asked = dataclasses.replace(ASKED, kind="edits", cmd=patch("a.txt"), files=("a.txt",),
+                                destinations=(place + "/a.txt",))
+    assert shaped(asked=asked)["marks"]["needs_pane"] == ANSWER_IN_PANE
+    assert answered_here(of(directory="  /home/dev/w ")) and of(directory="  /home/dev/w ")["context"].endswith(
+        "Directory: `/home/dev/w`")
+
+
+# The reading of where it acts: the record's turn and call, and the screen's paths.
+
+def test_the_item_of_a_real_command_says_the_records_directory_and_of_a_real_patch_the_dialogs_paths(tmp_path):
+    ctx, pane = reader(tmp_path, ("call_a", TOUCH), cwd="/home/dev/w")
+    asked = rounds(ctx, 2).asked
+    assert (asked.directory, asked.destinations) == ("/home/dev/w", ())
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID)["context"] == "Reason: Make it?\n\nEnvironment: local\n\nDirectory: `/home/dev/w`"
+    under = {"cmd": "touch made-up-file.txt", "workdir": "sub dir"}
+    ctx, pane = reader(tmp_path / "under", ("call_a", under), cwd="/home/dev/w")
+    assert rounds(ctx, 2).asked.directory == "/home/dev/w/sub dir"
+    ctx, pane = reader(tmp_path / "whole", ("call_a", {**under, "workdir": "/elsewhere"}), cwd="/home/dev/w")
+    assert rounds(ctx, 2).asked.directory == "/elsewhere"
+    ctx, pane = reader(tmp_path / "none", ("call_a", TOUCH))               # a record whose turn names none
+    assert rounds(ctx, 2).asked.directory is None
+    ctx, pane = reader(tmp_path / "alone", ("call_a", under))
+    assert rounds(ctx, 2).asked.directory == "sub dir"                    # as it stands, under nothing known
+
+
+@pytest.mark.parametrize("cwd, work, files, shown", [
+    (SHORT, SHORT, ("made-up-c.txt", "made-up-a.txt", "sub/made-up-b.txt"),   # in the patch's order, by the paths
+     [f"{SHORT}/made-up-c.txt", f"{SHORT}/made-up-a.txt", f"{SHORT}/sub/made-up-b.txt"]),
+    (None, SHORT, ("made-up-a.txt", LONG), [f"{SHORT}/made-up-a.txt", f"{SHORT}/{LONG}"]),   # a path the pane cut
+    ("/home/dev/made-up dir", "/home/dev/made-up dir", ("made-up b.txt", LONG),            # broken at its blanks
+     ["/home/dev/made-up dir/made-up b.txt", f"/home/dev/made-up dir/{LONG}"]),
+    ("/elsewhere", SHORT, ("made-up-a.txt",), [f"{SHORT}/made-up-a.txt"]),   # the record's is not the screen's
+])
+def test_a_patchs_item_names_each_files_whole_path_as_the_dialog_draws_it(tmp_path, cwd, work, files, shown):
+    ctx, pane = reader(tmp_path, ("call_a", {"cmd": patch(*files)}), work=work, cwd=cwd)
+    asked = rounds(ctx, 2).asked
+    assert asked.files == files and list(asked.destinations) == shown and asked.directory is None
+    run(ctx.engine.tick())
+    item = get_item(ctx.db, ID)
+    assert item["context"].startswith("Files:\n\n" + "".join(f"- `{path}`\n" for path in shown) + "\n```text\n")
+    assert item["marks"]["needs_pane"] is None
+
+
+def test_a_blank_of_a_directory_at_which_the_pane_broke_a_line_is_shown_only_where_the_record_names_it(tmp_path):
+    """The screen's lines hold no blank at which the pane broke one. Where the record names the directory and
+    the two agree, the path is the record's own, blank and all; where it names none, it is the screen's."""
+    spaced = "/home/dev/" + "w" * 60 + "/made-up directory " + "x" * 40   # too long for its label's line
+    for cwd, said in ((spaced, spaced), (None, spaced.replace("directory x", "directoryx"))):
+        ctx, pane = reader(tmp_path / str(cwd is None), ("call_a", {"cmd": patch("made-up a.txt")}), work=spaced,
+                           cwd=cwd)
+        assert [line for line in pane.shown() if "made-up directory" in line][0].endswith("made-up directory")
+        assert rounds(ctx, 2).asked.destinations == (f"{said}/made-up a.txt",)
+
+
+def test_a_positron_sessions_item_withholds_where_it_acts_with_the_rest_of_its_words():
+    session = dataclasses.replace(WORK, tool="codex")
+    for asked in (dataclasses.replace(ASKED, directory="/home/dev/work"),
+                  dataclasses.replace(ASKED, kind="edits", cmd=patch("a.txt"), files=("a.txt",),
+                                      destinations=("/home/dev/w/a.txt",))):
+        item = shaped(session=session, asked=asked, positron_hosts=(session.host,))
+        assert item["positron"] is True and "/home/dev/w" in item["context"]
+        held = withhold({**item, "display_digest": "0" * 64, "tag": "0" * 16})
+        assert held["context"] is None and held["command"] is None and "/home/dev" not in json.dumps(held)
 
 
 def test_a_session_with_no_terminal_and_a_positron_session_are_said_so():
