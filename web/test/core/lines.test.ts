@@ -285,7 +285,7 @@ const constants: [string, string][] = [
   ["doubleTheHold", "Double the hold"],
   ["webPushOnThisDevice", "Web push on this device"],
   ["autoApprove", "Auto-approve"],
-  ["autoApproveSays", "Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read."],
+  ["autoApproveSays", "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read."],
   ["installToTurnPushOn", "Install the app to the Home Screen to turn web push on"],
   ["sendATest", "Send a test"],
   ["keyMap", "Key map"],

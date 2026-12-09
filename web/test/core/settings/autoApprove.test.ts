@@ -205,6 +205,6 @@ describe("what the box draws", () => {
 
   it("isNamedAsJohnNamedIt", () => {
     expect(L.autoApprove).toBe("Auto-approve");
-    expect(L.autoApproveSays).toBe("Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read.");
+    expect(L.autoApproveSays).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read.");
   });
 });
