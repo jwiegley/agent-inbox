@@ -80,7 +80,9 @@ so that the History lists what went through.
   the approving option's key. To authorize is to approve here (John's J193 of 2026-12-08: "auto-answer not just
   questions of 'approve or not' but also those that ask 'authorize or not'"): `Authorize` and `Authorise` begin
   an approving label as `Approve` does, `Authorized` and `Authorization` as little as `Approved` does, and the
-  feature keeps its one name, its setting, its audit's word and its closing line;
+  feature keeps its one name, its setting, its audit's word and its closing line. And four words more decline or
+  put off (his J194 of the same day, "All four (Recommended)"): `Refuse`, `Not now`, `Stay` and `Later` begin a
+  declining label as `Reject` and `Not yet` do, `Refused`, `Staying` and `Laterally` as little as `Nothing` does;
 - `routine` or `risky`, by name: never `protected`, and never a level that this build does not know;
 - with no `marks.needs_pane`, and not a conductor's or a steward's, as above;
 - and untouched: with no answer on it, his or the gateway's, however that answer ended, and not one that came
@@ -137,11 +139,14 @@ APPROVE_OP = "auto-approve"  # the audit's record of a question that the gateway
 # so that it auto-answer not just questions of 'approve or not' but also those that ask 'authorize or not'. So it
 # would be both auto-approve (and this kept as the name of the feature) and auto-authorize." DECLINING gained nothing
 # by it: "Do not authorize", "Don't authorize", "Deny", "Decline", "Hold" and "Not yet" begin with words that it had.
+# `refuse`, `not now`, `stay` and `later` are his of the same day (J194; CC-175): asked by a question box which
+# declining words the rule should gain, of the four that CC-173 had noted as plainly refusing or putting off and
+# not in the list ("Authorize / Stay" was a real question that it left to him), he answered "All four (Recommended)".
 # A question is still taken only where its other option begins with a word of the other list.
 APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "continue", "ok", "accept", "ready", "run",
              "prepare", "authorize", "authorise")
 DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decline", "stop", "skip", "abort",
-             "defer", "pause", "do not", "don't", "don\u2019t")
+             "defer", "pause", "do not", "don't", "don\u2019t", "refuse", "not now", "stay", "later")
 _LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know
 _APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
 

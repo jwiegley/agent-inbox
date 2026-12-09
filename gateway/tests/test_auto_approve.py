@@ -239,11 +239,12 @@ def labelled(first, second):
 # rule had left out since he turned Auto-approve on: "Ready / Defer", "Prepare / Wait", "Run / Stop", "Run / Pause",
 # "Allow / Do not"). The last of DECLINES is "Don't" with a typographic apostrophe. The last two of AFFIRMS are his of
 # 2026-12-08 (J193; CC-173): "auto-answer not just questions of 'approve or not' but also those that ask 'authorize
-# or not'", in its two spellings.
+# or not'", in its two spellings. The last four of DECLINES are his of 2026-12-08 too (J194; CC-175): asked which
+# declining words the rule should gain, of the four that CC-173 had noted, he answered "All four (Recommended)".
 AFFIRMS = ("Approve", "Yes", "Proceed", "Allow", "Go ahead", "Confirm", "Continue", "OK", "Accept", "Ready", "Run",
            "Prepare", "Authorize", "Authorise")
 DECLINES = ("No", "Deny", "Reject", "Cancel", "Hold", "Wait", "Not yet", "Decline", "Stop", "Skip", "Abort", "Defer",
-            "Pause", "Do not", "Don't", "Don\u2019t")
+            "Pause", "Do not", "Don't", "Don\u2019t", "Refuse", "Not now", "Stay", "Later")
 
 
 def test_the_predicate_takes_a_question_of_two_one_that_approves_and_one_that_declines():
@@ -266,7 +267,9 @@ def test_every_word_of_the_two_lists_is_read_at_a_labels_start_whatever_its_case
 def test_no_word_is_of_both_lists_and_a_label_that_read_as_both_would_be_no_ones(monkeypatch):
     assert not any(ownsubmit._DECLINES.match(word) for word in ownsubmit.APPROVING)
     assert not any(ownsubmit._APPROVES.match(word) for word in ownsubmit.DECLINING)
-    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (14, 16)
+    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (14, 20)
+    assert ownsubmit.DECLINING[-4:] == ("refuse", "not now", "stay", "later")  # J194's four, and APPROVING as it was
+    assert ownsubmit.APPROVING == tuple(word.lower() for word in AFFIRMS)
     assert ownsubmit.APPROVING[-2:] == ("authorize", "authorise")              # J193's two, and DECLINING as it was
     assert ownsubmit.DECLINING == tuple(word.lower() for word in DECLINES)
     assert approve_only(labelled("Yes", "Something else")) is None
@@ -389,7 +392,7 @@ def test_a_question_of_authorize_or_not_is_taken_as_one_of_approve_or_not(first,
 @pytest.mark.parametrize("first, second", [
     ("Authorize", "Authorize later"), ("Authorize", "Authorise"), ("Authorize", "Yes"),   # two that approve
     ("Do not authorize", "Deny"), ("Don't authorize", "Not yet"),                         # two that decline
-    ("Authorize", "Stay"), ("Authorize", "Unauthorized"), ("Authorize", "Do nothing"),    # the other: neither list
+    ("Authorize", "Remain"), ("Authorize", "Unauthorized"), ("Authorize", "Do nothing"),  # the other: neither list
     ("Authorize", "Withhold authorization"), ("Authorize", "Revoke"), ("Authorize", ""),
     ("Authorized already", "No"), ("Authorization needed", "No"), ("Authorizes it", "No"),  # no word of the list
     ("Authorised", "Deny"), ("Authorising", "Deny"), ("Authorizer", "No"), ("Authorize_it", "No"),
@@ -424,6 +427,64 @@ GATES = {
     "a page of pi-goal-x's task list": lambda item: {**item, "native": {
         **item["native"], "tool_use_id": goaldialogs.PAGE_CALL + "1.s1"}},
 }
+
+
+# Four declining words more (CC-175; John, 2026-12-08, J194: "All four (Recommended)"): refuse, not now, stay, later.
+
+@pytest.mark.parametrize("first, second, key", [
+    ("Authorize", "Stay", "1"), ("Run", "Later", "1"), ("Approve", "Refuse", "1"), ("Proceed", "Not now", "1"),
+    ("Stay", "Authorize", "2"), ("Later", "Run", "2"), ("Refuse", "Approve", "2"), ("Not now", "Proceed", "2"),
+    ("Not now, thanks", "Yes", "2"), ("STAY as it is", "ok", "2"), ("later: ask me again", "Allow", "2"),
+    ("Confirm", "Refuse it", "1"), ("Ready", "not  now", "1"), ("Continue", "Stay-put", "1"),
+])
+def test_a_label_that_begins_with_one_of_the_four_words_declines(first, second, key):
+    assert approve_only(labelled(first, second)) == key
+
+
+@pytest.mark.parametrize("first, second", [
+    ("Stay", "Later"), ("Refuse", "Not now"), ("Later", "No"), ("Stay", "Do not authorize"),   # two that decline
+    ("Refused already", "Yes"), ("Refuses", "Yes"), ("Refusal", "Approve"), ("Refusing", "Approve"),   # no word of it
+    ("Staying", "Approve"), ("Stays", "Approve"), ("Stayed", "Run"), ("Stay_put", "Approve"),
+    ("Laterally", "Approve"), ("Latest", "Approve"), ("Laters", "Run"), ("Late", "Run"),
+    ("Not nowadays", "Proceed"), ("Notnow", "Proceed"), ("Now", "Proceed"), ("Not", "Proceed"), ("Not  never", "Yes"),
+    ("I refuse", "Approve"), ("Maybe later", "Approve"), ("Do it later", "Ready"), ("Please stay", "Authorize"),
+    (" Stay", "Authorize"), ("Refuse", "Decide for me"), ("Later", "Sooner"), ("Stay", "Go"),  # the other: neither list
+])
+def test_no_near_miss_of_the_four_words_is_taken(first, second):
+    assert approve_only(labelled(first, second)) is None and approve_only(labelled(second, first)) is None
+
+
+@pytest.mark.parametrize("labels", [("Authorize", "Stay"), ("Run", "Later"), ("Approve", "Refuse"),
+                                    ("Proceed", "Not now")], ids=lambda labels: " / ".join(labels))
+@pytest.mark.parametrize("gate", GATES.values(), ids=GATES.keys())
+def test_a_label_of_the_four_words_passes_no_gate_that_another_declining_label_does_not(tmp_path, gate, labels):
+    base = {**asked(AUTHORIZE), "options": labelled(*labels)["options"]}
+    assert [one["label"] for one in base["options"]] == list(labels) and approve_only(base) == "1"
+    item = gate(base)
+    assert item != base and approve_only(item) is None
+    ctx = make_ctx(tmp_path)
+    switch(ctx, True)
+
+    async def taken():
+        with txn(ctx.db):
+            return ownsubmit.take(ctx, item, ctx.clock.now())
+    assert run(taken()) is None
+    assert ctx.ha_tasks == {} and records(ctx, APPROVE_OP) == []
+
+
+def test_while_it_is_on_authorize_beside_stay_is_answered_by_the_gateway_and_stay_is_never_the_answer(tmp_path):
+    stay = {**AUTHORIZE, "options": [{"label": "Stay", "description": "Send nothing."}, AUTHORIZE["options"][0]]}
+    ctx, pane = made(tmp_path / "on", stay)
+    assert pane.keys == ["Down", "Enter"] and answers_of(pane) == {AUTHORIZE["question"]: "Authorize"}
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["answer"]["choice"], item["answer"]["by"]) == ("answered", "2", "policy")
+    assert item["reason"]["text"].startswith("Auto-approved 2 \u00b7 ")
+    assert "Stay" not in json.dumps(records(ctx) + records(ctx, APPROVE_OP))
+    two = {**AUTHORIZE, "options": [{"label": "Stay", "description": "Send nothing."},
+                                    {"label": "Later", "description": "Ask again."}]}
+    ctx, pane = made(tmp_path / "two", two)                          # two that decline: his, with both buttons
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["stream"], item["answer"]) == ("open", "blocking", None) and pane.keys == []
 
 
 def test_the_gates_that_are_held_with_an_authorize_label_are_every_gate_the_lead_named():
