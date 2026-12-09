@@ -357,7 +357,7 @@ describe("ItemScreenContractTests.swift", () => {
       question: "Write the migration for file (2) only, or both?", command: null, defaultLine: "No deadline. The session waits.",
       bar: { type: "options", buttons, moreSheet: null, reply: escapeButton("Reply", false, PANE_FOR_NOW), chat: escapeButton("Chat", false, PANE_FOR_NOW),
         more: null, style: "stacked", armed: false },
-      optionsBlock: buttons, optionsReason: null, context: null, contextFormat: "markdown", contextIsCapture: false, step: null,
+      optionsBlock: buttons, optionsReason: null, context: null, contextFormat: "markdown", notShown: null, contextIsCapture: false, step: null,
     };
     expect(screen(poll())).toEqual(expected);
   });

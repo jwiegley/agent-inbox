@@ -21,24 +21,45 @@
 // its console where the digest it is served is not the one it computes: so
 // the digest is made anew for the item as changed, by the client's own
 // function, here in Node, to which the page hands each line of a frame.
+//
+// The same way serves any other shape that a fleet session's open question
+// is to stand in for (`standsIn`, with what makes the shape): a Codex
+// approval of a patch of a given size is one (support/patch.ts).
 import type { BrowserContext } from "@playwright/test";
 import { digestOf } from "./digest";
 
-// `value` with every open poll that the session titled `title` asks made a typed-answer question for `line`, to any depth, each with the digest of what it now is.
-export async function retyped(value: unknown, title: string, line: string): Promise<unknown> {
+// What a stand-in makes of an open question of its session: the item as hera serves it, and the item to draw in its place, without its digest.
+export type Reshape = (item: Record<string, unknown>) => Record<string, unknown>;
+
+// `value` with every open poll that the session titled `title` asks given the shape that `reshape` makes of it, to any depth, each with the digest of what it now is.
+export async function reshaped(value: unknown, title: string, reshape: Reshape): Promise<unknown> {
   const walk = async (one: unknown): Promise<unknown> => {
     if (Array.isArray(one)) return Promise.all(one.map(walk));
     if (typeof one !== "object" || one === null) return one;
     const whole = Object.fromEntries(Object.entries(one));
-    const asker: unknown = whole["asker"], marks: unknown = whole["marks"], escapes: unknown = whole["escapes"];
+    const asker: unknown = whole["asker"], marks: unknown = whole["marks"];
     const asks = typeof whole["id"] === "string" && whole["kind"] === "poll" && whole["stream"] !== null && whole["stream"] !== undefined
       && typeof asker === "object" && asker !== null && Reflect.get(asker, "title") === title && typeof marks === "object" && marks !== null;
     if (!asks) return Object.fromEntries(await Promise.all(Object.entries(whole).map(async ([key, held]): Promise<[string, unknown]> => [key, await walk(held)])));
-    const off = { enabled: false, via: null, reason: line };
-    const item = { ...whole, options: [], marks: { ...marks, needs_pane: line }, escapes: { ...(typeof escapes === "object" && escapes !== null ? escapes : {}), reply: off, chat: off } };
+    const item = reshape(whole);
     return { ...item, display_digest: await digestOf({ item }) };
   };
   return walk(value);
+}
+
+// The shape of a typed-answer question for `line`: no option, the mark for the line, and neither a Reply nor a Chat, each for the same line.
+function typed(line: string): Reshape {
+  return (whole) => {
+    const marks: unknown = whole["marks"], escapes: unknown = whole["escapes"];
+    const off = { enabled: false, via: null, reason: line };
+    return { ...whole, options: [], marks: { ...(typeof marks === "object" && marks !== null ? marks : {}), needs_pane: line },
+      escapes: { ...(typeof escapes === "object" && escapes !== null ? escapes : {}), reply: off, chat: off } };
+  };
+}
+
+// `value` with every open poll that the session titled `title` asks made a typed-answer question for `line`, to any depth, each with the digest of what it now is.
+export function retyped(value: unknown, title: string, line: string): Promise<unknown> {
+  return reshaped(value, title, typed(line));
 }
 
 // The name, on a page's `window`, of the function that changes one line of a frame, in Node.
@@ -74,29 +95,41 @@ function wrapStream(name: string): void {
   };
 }
 
-// For every page of `context` loaded from now on: the open question of the session titled `title` is a typed-answer question for `line`.
-export async function typedAnswers(context: BrowserContext, title: string, line: string): Promise<void> {
-  // A sync's events, and a read of one item or of several: hera's own answer, changed on its way.
+// For every page of `context` loaded from now on: the open question of the session titled `title` has the shape that `reshape` makes of it.
+export async function standsIn(context: BrowserContext, title: string, reshape: Reshape): Promise<void> {
+  // A sync's events, and a read of one item or of several: hera's own answer, changed on its way. A page that is closed while an answer of
+  // hera's is on its way takes none, and the answer is then gone from under the route (`disposed`, `closed`): the test is over, and that is
+  // no failure of it. Anything else that fails here is thrown.
+  const gone = (error: unknown): boolean => /has been disposed|has been closed|Target closed/.test(error instanceof Error ? error.message : String(error));
   await context.route((url) => url.pathname === "/v1/sync" || url.pathname === "/v1/items" || url.pathname.startsWith("/v1/items/"), async (route) => {
     if (route.request().method() !== "GET") return route.continue();
-    const response = await route.fetch();
-    let heras: unknown;
     try {
-      heras = response.ok() ? await response.json() : undefined;
-    } catch {
-      heras = undefined;
+      const response = await route.fetch();
+      let heras: unknown;
+      try {
+        heras = response.ok() ? await response.json() : undefined;
+      } catch {
+        heras = undefined;
+      }
+      if (heras === undefined) return await route.fulfill({ response });
+      const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
+      return await route.fulfill({ status: response.status(), headers, body: JSON.stringify(await reshaped(heras, title, reshape)) });
+    } catch (error) {
+      if (!gone(error)) throw error;
     }
-    if (heras === undefined) return route.fulfill({ response });
-    const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
-    return route.fulfill({ status: response.status(), headers, body: JSON.stringify(await retyped(heras, title, line)) });
   });
   // A line of a frame, `data:` and its JSON: the same with its JSON changed; a line that is no JSON as it is.
   await context.exposeFunction(CHANGE_LINE, async (text: string): Promise<string> => {
     try {
-      return "data: " + JSON.stringify(await retyped(JSON.parse(text.slice(5)), title, line));
+      return "data: " + JSON.stringify(await reshaped(JSON.parse(text.slice(5)), title, reshape));
     } catch {
       return text;
     }
   });
   await context.addInitScript(wrapStream, CHANGE_LINE);
+}
+
+// For every page of `context` loaded from now on: the open question of the session titled `title` is a typed-answer question for `line`.
+export function typedAnswers(context: BrowserContext, title: string, line: string): Promise<void> {
+  return standsIn(context, title, typed(line));
 }

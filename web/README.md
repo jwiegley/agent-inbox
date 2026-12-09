@@ -7114,6 +7114,68 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aMessagesSendAgainIsNotOfferedWhileTheMarkStandsAndIsAgainOnceItIsOff` | a message hera took (202), the session asking inside its hold: `Not sent: ...` under it; under the mark no Send again; the mark off, Send again there and live, and his press taken (202) |
   | `aListedChatsRowIsTheSameRowInItsPlaceThroughTheMarksComingAndGoing` | the chat listed by his message; the session asks: its question's row comes, and the chat's row is the same item's, where it stood, with its words but for its age, no row moved, no row of what was, no mark on it; opened, the chat says the mark; the mark off: the same again |
   | `aSendThatRacesTheMarkIsRefusedInTheMarksOwnWordsWhichStandOnceWhenTheMarkComesAndHisWordsAreKept` | hera's stream kept from the page for a round while the session asks: the composer still drawn, his Send refused (422 `chat_under_question`) in the mark's own words, his words kept; the stream let go: the mark's line once, the refusal's gone, no composer; the question answered: the composer with his words and no line; one message asked of hera, the one refused |
+- **A Codex patch of 400 lines in an item** (J196, John's answer of
+  2026-12-08). A Codex approval of a patch has its Yes and its No only
+  where the item shows the patch whole, which hera does up to 400 lines
+  and 40,000 characters (60 and 4,000 before); a larger one she cuts and
+  marks for its terminal. He set that bound on the condition that the
+  page was first proven to carry an item of that size, on the phone too.
+  What the proof found, and what was mended:
+  - **A scroll over the patch moved nothing.** A block of the context
+    scrolls sideways in itself, and it kept the scroll of both ways to
+    itself (`overscroll-behavior: contain`): a wheel, or a finger, over
+    a block wider than its box scrolled the screen not at all. A patch
+    of 400 lines is every line of what scrolls, so there was nowhere
+    else to put the pointer. Measured before the mend: the wheel moved
+    the screen by nothing in Chromium, WebKit and Firefox, and a finger
+    by nothing in phone Chromium. The block and a table of the context
+    now keep the sideways scroll alone (`overscroll-behavior-x`), as a
+    message's block and a review's diff do already.
+  - **The line of what is not shown stood under the patch.** hera says
+    `Shown: the first 400 of the patch's 401 lines. Not shown: 1.` after
+    the fence, which is under 400 lines. The item's head says it too
+    (`item-not-shown`), over the place where the item is answered and
+    over what scrolls, so that he reads it first and while he scrolls;
+    under the patch it stands as she wrote it. It is found by its place,
+    not by its words: the context's last paragraph, directly under a
+    fence, of an item whose risk stands on `codex-approval`
+    (`src/core/item/notShown.ts`). Her line of a patch that serving
+    changed stands in the same place and is said the same way.
+  - **Nothing else needed a change.** The item's screen is drawn at
+    once: from his press to the frame after the one the patch is in,
+    25 to 175 ms over the runs of the five projects below on Hera, the
+    read of the item's whole text from hera among it, and 13 to 31 ms
+    for a step to it; the longest frame meanwhile 23 ms, and no long
+    task where the engine reports them.
+    The answers are pinned over what scrolls, since the panel of two
+    answers is short (`core/item/layout.ts`), and keep their places
+    while the patch is scrolled to its end: in a window of 390 by 844
+    the patch scrolls in 400 px under them, and in one of 375 by 667 in
+    223 px. The row shows the question and no line of the patch. A file's
+    whole path, and the directory of a command's approval, each a code
+    span, wrap inside the screen.
+  Not changed, and his to rule on: the patch keeps its lines, as every
+  block of a context but a hold's commands does, so a line of 320
+  characters is read by drawing the block sideways, about 43 characters
+  of it in view on the phone.
+  Held by `test/core/item/notShown.test.ts`, by
+  `theHeadSaysWhatHeraSaysIsNotShownOfACodexPatchAndTheContextKeepsItUnderThePatch`
+  and the two pins of the block's scroll in `test/ui/item.test.ts`, and
+  in a browser by `e2e/patch-size.spec.ts`, in chromium-desktop,
+  webkit-desktop, Firefox, webkit-phone and chromium-phone. Every case
+  rides on a stand-in (`e2e/support/patch.ts`): the fleet has no Codex
+  session that asks an approval of a patch of a given size yet, so the
+  open question of dev-approve is given the approval's shape on its way
+  to the page. An answer would carry the digest of the item as changed,
+  so no case presses one. A finger is drawn over the patch in phone
+  Chromium alone, the one engine that lets a test move one; in phone
+  WebKit the screen is scrolled by the test's own hand.
+
+  | Test | Holds |
+  |---|---|
+  | `aPatchOf400LinesIsDrawnAtOnceAndItsAnswersStayInReachWhileItIsRead` | a patch of 400 lines and 40,000 characters, lines of 320 among them: its row says the question and nothing of the patch; the screen is drawn within 500 ms of his press with no frame over 300 ms, its panel in one layout from the first frame; the two answers take a press, stand inside the window and are the controls under their own middles; a wheel down over the patch (the three desktops) and a finger drawn up over it (phone Chromium) scroll the screen, and sideways the patch in itself, the page never; at the patch's end the panel's controls have not moved; each file's whole path is whole and inside the screen; a step to the next question and back is as quick; on a phone, the same answers in a window of 375 by 667, with 180 px or more of the patch under them |
+  | `aPatchOf401LinesIsForItsTerminalAndSaysWhatIsNotShownOverThePatch` | the same patch with one line more: no row; opened by its link, `Answer at the terminal` in its bar and no answer; its files named; the first 400 lines and `...`; hera's line in the head, inside the window, over the bar's reason and over the patch, and where it stood when the patch is at its end; and under the patch, in view there |
+  | `aCommandApprovalsDirectoryIsDrawnWholeAndWrapsInsideTheScreen` | an approval of a command whose directory is one word of 170 characters: the command in its place, the directory whole in its code span, every line of it inside the context's box, nothing cut and nothing sideways; on a phone, in the small window too |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

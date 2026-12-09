@@ -210,8 +210,11 @@
 
 /* The context. Its text wraps where it must; pane text keeps its lines, in
    the pane's colours and face, and scrolls sideways in itself, handing that
-   scroll to nothing. A quote, a rule and a table bring no margin of the
-   browser's own. */
+   scroll to nothing. Up and down it scrolls nothing, and a scroll that way
+   over it is the screen's: with both ways kept to itself, as it was until
+   2026-12-08, a wheel or a finger over a block wider than its box moved
+   nothing, and a patch of 400 lines is every line of what scrolls (J196).
+   A quote, a rule and a table bring no margin of the browser's own. */
 .item-context {
   line-height: var(--lh-read);
   overflow-wrap: anywhere;
@@ -237,7 +240,7 @@
   line-height: var(--lh-ui);
   white-space: pre;
   overflow-x: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 
 /* The blocks of a hold's context (Context.tsx): the commands that pi-warden
@@ -324,12 +327,13 @@
   content: ")";
 }
 
-/* A table of the context: a rule about each cell, and it scrolls sideways in itself. */
+/* A table of the context: a rule about each cell, and it scrolls sideways in
+   itself; up and down a scroll over it is the screen's, as over a block. */
 .item-context table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   border-collapse: collapse;
 }
 

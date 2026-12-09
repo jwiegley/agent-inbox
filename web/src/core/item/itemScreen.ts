@@ -17,6 +17,7 @@ import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
 import { defaultLine } from "./defaultLine";
 import { headerLines } from "./headerLine";
 import type { HeaderLine } from "./headerLine";
+import { notShownOfThePatch } from "./notShown";
 
 export interface ItemScreen {
   // The lines that head the scrolling text (S6.2).
@@ -42,6 +43,9 @@ export interface ItemScreen {
   // C1.1); null in every form but a fetch of the one item.
   context: string | null;
   contextFormat: string | null;
+  // What hera says is not shown of a Codex patch, which the context has under the patch: said in the head too, over the answers' place, so
+  // that he reads it before the patch (notShown.ts; J196). Null for every other item, and for a patch shown whole.
+  notShown: string | null;
   // Whether the context is a terminal's raw capture (`context_format`
   // `pane`), which repeats the question and its options as the terminal drew
   // them: it is then shown under the options, behind a disclosure that is
@@ -101,6 +105,7 @@ export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: nu
     optionsReason: optionsReason(item.options ?? [], item.marks.needs_pane),
     context: item.context,
     contextFormat: item.context_format,
+    notShown: notShownOfThePatch(item),
     contextIsCapture: item.context !== null && item.context_format === CAPTURE_FORMAT,
     step: item.form === null ? null : L.formStep(item.form.step, item.form.steps, item.form.review),
   };
