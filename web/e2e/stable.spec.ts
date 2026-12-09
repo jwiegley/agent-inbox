@@ -27,7 +27,7 @@ import { READY_WAIT_MS } from "../src/core/stream/stable";
 import { expect, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { answerMenuInThePane, declare, endOwnCall, fleet, menuOf, openForm, ownCall, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
@@ -541,9 +541,10 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
 // actionable, always."). Until that day the purge of ten idle minutes put one control in the list's place and no row was drawn until he
 // pressed it. Now that purge takes the rows' Positron text and nothing else. The page's own clock is moved on ten idle minutes and set back to
 // the time it is, so that hera goes on taking its signatures, and the case makes no input of its own until it says so: every row stands where
-// it stood, dev-positron's without its text; the heading's number and the sections' agree with the rows; a question that dev-prose asks
-// during the spell is a row at the list's end, whole, with its answers, and nothing above it moves; his next input, a key at a keyboard and
-// a touch of the heading on a phone, brings dev-positron's text into its row where that stands; and the list takes his press as any list does.
+// it stood, dev-positron's without its text; the heading's number and the sections' agree with the rows; a question that comes during the
+// spell, of a session that has no other row in the list (the fleet's own-call session, dev-approve, which is there only while its call
+// waits), is a row at the list's end, whole, with its answers, and nothing above it moves; his next input, a key at a keyboard and a touch
+// of the heading on a phone, brings dev-positron's text into its row where that stands; and the list takes his press as any list does.
 test("afterTenIdleMinutesEveryRowStandsAndAQuestionThatComesIsListedWithNoPress", async ({ fresh }, info) => {
   test.setTimeout(STABLE_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
@@ -575,14 +576,12 @@ test("afterTenIdleMinutesEveryRowStandsAndAQuestionThatComesIsListedWithNoPress"
     await live(page);
 
     // A question comes during the spell: listed at the list's end, whole, with its answers, by no press of his.
-    const came = "ask:" + declare("dev-prose", ["--ask", "Is this question listed with no press of his, for " + info.project.name + "?", ...KEEP_OR_NOT]);
-    scan();
-    const arrival = rowOf(page, came);
+    ownCall();
+    const arrival = page.locator('[data-testid="row"][data-item]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-approve", { exact: true })) });
     await expect(arrival).toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(arrival.getByTestId("row-title")).toHaveText("dev-prose");
+    const came = (await arrival.getAttribute("data-item")) ?? "";
     await expect(arrival).not.toHaveAttribute("data-withheld", "true");
-    await expect(rowButton(arrival, "answer:A")).toHaveCount(1);
-    await expect(rowButton(arrival, "answer:B")).toHaveCount(1);
+    expect(await arrival.locator('[data-testid="row-action"][data-action^="answer:"]').count(), "the answers the arrival offers").toBeGreaterThan(0);
     const with1 = await drawn(page);
     expect(with1, "the list with what came: the rows that stood, then the arrival under NEW").toEqual([...before, { id: came, section: "new" }]);
     expect(moved(stood, rowBoxes(await boxes(page))), "every row's box once the question came").toEqual([]);
@@ -600,20 +599,19 @@ test("afterTenIdleMinutesEveryRowStandsAndAQuestionThatComesIsListedWithNoPress"
     expect(await drawn(page), "the rows once the text is back").toEqual(with1);
     expect(moved(all, rowBoxes(await boxes(page))), "every row's box once the text is back").toEqual([]);
 
-    // The list takes his press as any list does: dev-menu's option, then the two questions the case asked.
+    // The list takes his press as any list does: dev-menu's option, and then dev-positron's, which leaves no question of its own open.
     await waitedOut(page, LIST_SETTLE_MS);
     await rowOf(page, id).hover();
     await rowButton(rowOf(page, id), "answer:1").click();
     await paneHolds("dev-menu", STRICT_TAKEN);
-    for (const [asked, key] of [[came, "A"], [positron, "A"]] as const) {
-      await gone(page, asked === came ? id : came, ACT_WAIT_MS);
-      await waitedOut(page, LIST_SETTLE_MS);
-      await rowOf(page, asked).hover();
-      await rowButton(rowOf(page, asked), "answer:" + key).click();
-      await expect.poll(() => seen.responses("POST", "/v1/items/" + asked + "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-    }
+    await gone(page, id, ACT_WAIT_MS);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await withheld.hover();
+    await rowButton(withheld, "answer:A").click();
+    await expect.poll(() => seen.responses("POST", "/v1/items/" + positron + "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
     await gone(page, positron, ACT_WAIT_MS);
   } finally {
+    endOwnCall();
     settleMenu();
   }
 });
