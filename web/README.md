@@ -7219,34 +7219,49 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   - **Checking a box moves nothing.** The bar stands in one layout from
     its first frame through every box he checks and clears: Submit has
     the width of its longest words from the start, and the line that
-    says his boxes were cleared has its room always. Measured on the
-    stand-in, four options of two lines each: at 390 by 844 the panel is
-    pinned and Submit stands at y 552 to 596; at 375 by 667 the item
-    flows as one page and Submit is on screen at the same place, with
-    nothing scrolled.
-  - **Not yet**: such an answer does not wait in the outbox, and is
-    refused while hera is out of reach as a risky answer is; the send
-    key (Cmd-Return, Ctrl-Return) is a sheet's and a field's and submits
-    no boxes, since giving it to the item's screen is a row of the key
-    map and of its help; and the page's digest of an item does not
-    cover `select`.
-  Held by `test/core/item/several.test.ts`, five cases of
+    says his boxes were cleared has its room always. Measured, with
+    nothing scrolled in any of them: the fleet's question, three options
+    of one line each, has its panel pinned and Submit at y 424 to 468 at
+    390 by 844 and at 375 by 667; the stand-in's, four options of two
+    lines each, has its panel pinned and Submit at y 552 to 596 at 390
+    by 844, and at 375 by 667 flows as one page with Submit on screen at
+    the same place.
+  - **It waits in no outbox.** An entry of the outbox holds one
+    option's key, and would be sent as one. So an answer of several is
+    refused while hera is out of reach, as a risky answer is, and one
+    whose call got no reply is tried once more at once, under its own
+    answer id and with the same body, `choices` among it, and is then
+    uncertain until a sync settles it (`mayWait` of
+    `core/item/answerFlow.ts`).
+  - **At the gateway's deploy** every open item is written once more,
+    since it gains `select`: one event, its rev one higher, nothing else
+    of it other. Its digest is the same, so no screen says that its item
+    changed; no row reads otherwise, and his boxes and his draft of a
+    Reply stand (a unit case; no browser case, since the fixture's hera
+    sends no event for an item that did not change).
+  - **Not built**: the send key (Cmd-Return, Ctrl-Return) is a sheet's
+    and a field's and submits no boxes, since giving it to the item's
+    screen is a row of the key map and of its help. hera's digest of an
+    item does not cover `select`, and so the page's does not.
+  Held by `test/core/item/several.test.ts`, six cases of
   `test/core/item/screenModel.test.ts` and four of `test/ui/item.test.ts`
-  under "takes several" (a question served anew with the same options
-  and with others, and a form's step, among the five), and in a browser
-  by `e2e/choice.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
-  and webkit-phone, on a stand-in (`e2e/support/choice.ts`): the fleet
-  has no session that asks such a question yet, so dev-approve's open
-  question is given `select` `many` and four options on its way to the
-  page, and the page's answer is answered in hera's place by her 202 of
-  a held write, as the Undo of its hold is. A delivered answer, a
-  question that hera serves anew and a form's step are the fleet's own
-  session's to show.
+  under "takes several", one of `test/core/item/answerFlow.test.ts` (the
+  lost reply), and in a browser by `e2e/choice.spec.ts`, in
+  chromium-desktop, webkit-desktop, Firefox and webkit-phone. Three
+  cases are on the fleet's own session, dev-approve, with nothing on a
+  stand-in (`dev-fleet own-call --choice` and `--choice-form`; CC-179):
+  hera serves the question with `select` `many`, takes the page's
+  answer and checks the boxes in the pane's own dialog. One rides on a
+  stand-in (`e2e/support/choice.ts`) for what that session cannot draw,
+  four options of two lines each and one that cannot be chosen, and
+  sends nothing.
 
   | Test | Holds |
   |---|---|
-  | `aChoiceOfSeveralIsCheckedBoxByBoxAndSubmitSendsWhatIsCheckedOnce` | the row: the question, the mark `choose several`, no answer's button; the screen: a group named by the question, a box for each of four options with its label and its description, none checked, Submit off; a press on a line, the option's digit and Space on a focused box check and clear, and send nothing; Submit says its count, sends one answer whose `choices` are the checked keys in order and whose `choice` is null, and the strip names the labels, joined; his Undo inside the hold brings the question back with his boxes |
-  | `theBoxesStandStillWhileHeChecksThemAndSubmitIsInReachInAPhonesSmallestWindow` | with the fourth option off: four checkboxes for a reader, the fourth disabled and described by hera's reason; a press on its line and its digit change nothing; the bar in one layout through every box checked and cleared; Tab from box to box, past the one that is off, to Submit (Chromium, Firefox); Submit inside the window, under its own middle, nothing scrolled, in the project's window and at 375 by 667; nothing sent |
+  | `aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDelivered` | the fleet's question of three boxes: its row with the mark `choose several` and no answer's button; a group named by the question, a box for each option, none checked, Submit off; a press on a line, the option's digit and Space on a focused box check and clear, and send nothing; Submit in reach, measured, in the project's window and at 375 by 667; Submit sends one answer whose `choices` are the checked keys in order and whose `choice` is null, which hera takes (202), the strip naming the labels, joined; his Undo inside the hold, which hera takes, brings the question back with his boxes and leaves the pane unanswered; Submit again is delivered: `Recorded` on the strip, and the pane says `Noted: Alpha notes, Gamma index.` |
+  | `aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheReviewIsSubmitted` | the fleet's form: its row says the first step; the step of boxes with `Next`, off, then `Next 1`; its answer names `choices` and a null `choice`; the same item on the same screen at its second step, a question of one option with two buttons and no box, whose answer names one `choice` and no `choices`; hera submits the review, the pane says `Noted: Beta ledger; Striped.`, and the screen goes on |
+  | `anAnswerThatMeetsBoxesCheckedAtTheTerminalReadsHerasLineOfIt` | a box checked in the pane's own dialog, by a key typed there, before he submits another: hera takes his answer (202) and does not add it; he reads her line of it (on the strip: `Answered Alpha notes, not delivered yet: boxes are already checked at the terminal; trying again`, with the gateway of b76be13d), and the pane's dialog is not submitted |
+  | `theBoxesStandStillWhileHeChecksThemAndSubmitIsInReachInAPhonesSmallestWindow` | on the stand-in, with the fourth option off: four checkboxes for a reader, the fourth disabled and described by hera's reason; a press on its line and its digit change nothing; the bar in one layout through every box checked and cleared; Tab from box to box, past the one that is off, to Submit (Chromium, Firefox); Submit inside the window, under its own middle, nothing scrolled, in the project's window and at 375 by 667; nothing sent |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

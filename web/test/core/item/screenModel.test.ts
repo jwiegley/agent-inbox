@@ -29,6 +29,7 @@ import { ItemOver } from "../../../src/core/item/over";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { presentRow } from "../../../src/core/stream/row";
 import { REST_MS } from "../../../src/core/stream/stillness";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
@@ -3202,6 +3203,39 @@ describe("the item screen's model: a question that takes several of its options"
     expect([m.view.get().screen!.bar.type, checked(), session.checks.cleared(session.stored(POLL)!)]).toEqual(["options", [], true]);
     expect([m.toggleOption("3"), checked(), session.checks.cleared(session.stored(POLL)!), posts()]).toEqual([true, ["3"], false, []]);
     m.close(); await settle();
+  });
+
+  // The lead's word of 2026-12-09: at the gateway's deploy every open item is written once more, since it gains `select`: one event with
+  // its rev one higher and nothing else of it changing. No row may move or read otherwise, no screen may say that its item changed, and no
+  // box he has checked and no draft of his may go.
+  it("anItemWrittenOnceMoreWithItsRevAndItsSelectAloneMovesNothingAndKeepsHisBoxesAndHisDraft", async () => {
+    // A question of boxes, served again one rev on.
+    const m = await opened(POLL);
+    m.toggleOption("1");
+    m.toggleOption("3");
+    const rowOf = (id: string) => presentRow(session.stored(id)!, session.local.get(), T0, "UTC");
+    const stood = { order: session.stream.orderedIds, row: rowOf(POLL), bar: m.view.get().screen!.bar, id: m.view.get().id, position: m.view.get().position };
+    await session.changed(changeWith(mirrored(item("c17-poll", { context: null, select: "many", rev: 2 })))); m.refresh();
+    expect({ order: session.stream.orderedIds, row: rowOf(POLL), bar: m.view.get().screen!.bar, id: m.view.get().id, position: m.view.get().position }).toEqual(stood);
+    expect([session.stored(POLL)!.rev, m.view.get().kept, checked(), session.checks.cleared(session.stored(POLL)!)]).toEqual([2, null, ["1", "3"], false]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await clock.advance(REST_MS);
+    expect([await m.submitChecked(), sentBody().choices]).toEqual([{ type: "held", holdId: H }, ["1", "3"]]);
+    m.close(); await settle();
+
+    // A question of one option that hera held with no `select`, served again one rev on with `one`: his draft of a Reply stands, and the
+    // screen offers its options as it did.
+    await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    const one = await opened(POLL);
+    const draft = new TextSheet(session.flow, "reply", () => one.view.get().shown);
+    draft.type("half a thought");
+    await settle();
+    const before = { order: session.stream.orderedIds, row: rowOf(POLL), bar: one.view.get().screen!.bar, id: one.view.get().id, select: session.stored(POLL)!.select };
+    await session.changed(changeWith(mirrored(item("c17-poll", { context: null, select: "one", rev: 2 })))); one.refresh();
+    expect({ order: session.stream.orderedIds, row: rowOf(POLL), bar: one.view.get().screen!.bar, id: one.view.get().id, select: null }).toEqual(before);
+    expect([session.stored(POLL)!.select, one.view.get().kept, new TextSheet(session.flow, "reply", () => one.view.get().shown).state.get().text]).toEqual(["one", null, "half a thought"]);
+    draft.end();
+    one.close(); await settle();
   });
 
   // C8.18: a step of a form that takes several is answered the same way, and stays on screen for its next step as any step does.

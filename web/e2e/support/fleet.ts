@@ -68,9 +68,14 @@ export function fleet(args: string[]): Done {
 // reads the call within about 10 s and a tick of its own, with no pass of
 // the scanner's stand-in. The fleet refuses while a call of the session's
 // is still open, which is thrown: a test answers or ends before it asks
-// again.
-export function ownCall(options: { protected?: boolean } = {}): void {
-  const done = fleet(["own-call", ...(options.protected === true ? ["--protected"] : [])]);
+// again. With `choice`, the call asks a question that takes several of its
+// three options, boxes to check and a Submit (`question`; CC-179), or a form
+// of two questions, that one and then one that takes one of two options, and
+// its review (`form`): the pane takes the gateway's keys as Claude Code's
+// own dialog does, and says what was chosen once the call is answered.
+export function ownCall(options: { protected?: boolean; choice?: "question" | "form" } = {}): void {
+  const flags = options.choice === "question" ? ["--choice"] : options.choice === "form" ? ["--choice-form"] : options.protected === true ? ["--protected"] : [];
+  const done = fleet(["own-call", ...flags]);
   if (done.status !== 0) throw new Error("dev-fleet own-call failed; it printed:\n" + said(done));
 }
 

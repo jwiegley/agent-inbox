@@ -1,27 +1,39 @@
 // A question of which several options may be chosen (CC-179; J202, John's word of 2026-12-09: "a set of
 // checkboxes where I check all of the items that I want ... and then a submit button that submits the items that
-// I've checked"), in a browser.
+// I've checked"), in a browser, against the fixture fleet.
 //
-// What the two cases hold: the first, the row, the screen's boxes, the answer of several as the page sends it, and its
-// Undo; the second, that checking a box moves nothing, the option that cannot be chosen, the order of Tab, and that
-// Submit is in reach in a phone's window.
-//
-// Every case rides on a stand-in (support/choice.ts): the fixture fleet has no session that asks such a
-// question yet, so the open question of dev-approve is given hera's `select` of `many` and four options on its
-// way to the page. The answer the page sends is held to its form here, `choices` and a null `choice`, and is
-// answered in hera's place by her 202 of a held write, as the Undo of its hold is: the receipt of an answer
-// delivered is the fleet's own session's to show, once it asks such a question.
+// On the fleet's own session, dev-approve, with nothing on a stand-in (`dev-fleet own-call --choice` and
+// `--choice-form`; hera reads the call, serves it with `select` `many`, and checks the boxes in the pane's own
+// dialog):
+// - the question of three boxes: its row, its screen's boxes and Submit, the answer of several as the page sends
+//   it, its Undo inside the hold, and the answer delivered: hera's receipt, and the pane saying what was chosen;
+// - the form: its step of boxes, whose button is the step's Next; its step of one option; and its review, which
+//   hera submits;
+// - boxes already checked at the terminal when his answer comes: hera's own line of it is what he reads.
+// On a stand-in (support/choice.ts), for what that session cannot draw, four options of two lines each and one
+// that cannot be chosen: that checking a box moves nothing, the option that is off, the order of Tab, and that
+// Submit is in reach in a phone's smallest window. It sends nothing.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
+import { formStep } from "../src/core/lines";
 import { SEVERAL_ASK, SEVERAL_OPTIONS, severalAsked } from "./support/choice";
 import { readEnv } from "./support/env";
-import { endOwnCall, ownCall } from "./support/fleet";
+import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HOLD_S, openStream, ROW_START, ROW_WAIT_MS, SETTLE_MS, waitedOut, watch } from "./support/page";
+import { HOLD_S, openStream, option, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, SETTLE_MS, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The session whose question stands in.
+// The fleet's session that asks, and whose question stands in for what its own cannot draw.
 const OWN = "dev-approve";
+// The fleet's question of boxes and its three options, and its form's second question and two options (the gateway's `devfleet.fleet`).
+const NOTES_ASK = "Which of the fixture notes shall the index keep, of the three that the last run left in the scratch store?";
+const NOTES: readonly (readonly [key: string, label: string, description: string])[] = [["1", "Alpha notes", "The first fixture page."], ["2", "Beta ledger", "The second fixture page."],
+  ["3", "Gamma index", "The third fixture page."]];
+const BANNER_ASK = "And which banner shall the index page take, of the two that the fixture theme has?";
+// hera's line of an answer that met boxes already checked at its terminal (the gateway's `vocab`), by the words that both of its forms hold.
+const BOXES_CHECKED = "boxes are already checked at the terminal";
+// How long hera may take beyond a receipt's own wait to check the boxes in the pane's dialog and see the call answered.
+const DELIVERED_MS = 40_000;
 // How long a case may take: hera's reading of the call, the page's waits, an answer's delivery, and the fleet's taking the session away.
 const CHOICE_TEST_MS = 240_000;
 // The row's mark of such a question (src/core/lines.ts).
@@ -104,18 +116,28 @@ function answersSent(seen: Watched): unknown[] {
   return seen.bodies("POST", "/answer");
 }
 
-test("aChoiceOfSeveralIsCheckedBoxByBoxAndSubmitSendsWhatIsCheckedOnce", async ({ fresh }, info) => {
+// The statuses of hera's answers to the answers that the page sent.
+function answersTaken(seen: Watched): number[] {
+  return seen.responses("POST", "/answer").map((answer) => answer.status);
+}
+
+// The fleet's question of boxes, from its row to its answer delivered. hera serves it with `select` `many`; the row has the mark and no
+// answer's button; the screen is a group of three boxes named by the question, none checked, and Submit off. A press on a line, an
+// option's digit and Space on a focused box check and clear, and send nothing. Submit sends one answer of the checked keys, in order,
+// which hera takes; his Undo inside the hold is hers to take too, and the question is back with his boxes. Submit again, and the answer
+// is delivered: her receipt on the strip, and the pane saying the two that were chosen. On a phone, where Submit stands is measured in
+// the project's window and in its smallest.
+test("aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDelivered", async ({ fresh }, info) => {
   test.setTimeout(CHOICE_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
-  await severalAsked(fresh, OWN);
   const { page, seen } = await atTheStream(fresh);
   try {
-    ownCall();
-    // Its row: the question and the mark that several may be chosen; no button that answers, its options in words.
+    ownCall({ choice: "question" });
+    // Its row: the question and the mark that several may be chosen; no button that answers.
     const row = ownRows(page);
     await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
     const id = (await row.getAttribute("data-item")) ?? "";
-    await expect(row.getByTestId("row-line")).toHaveText(SEVERAL_ASK);
+    await expect(row.getByTestId("row-line")).toHaveText(NOTES_ASK);
     await expect(row.getByTestId("row-mark").filter({ hasText: new RegExp("^" + MARK + "$") })).toHaveCount(1);
     await expect(row.locator('[data-testid="row-action"][data-action^="answer:"]')).toHaveCount(0);
 
@@ -123,9 +145,9 @@ test("aChoiceOfSeveralIsCheckedBoxByBoxAndSubmitSendsWhatIsCheckedOnce", async (
     await row.getByTestId("row-open").click({ position: ROW_START });
     const item = page.getByTestId("item"), group = item.getByTestId("bar-checks"), submit = item.getByTestId("bar-submit");
     await expect(item).toHaveAttribute("data-bar", "options");
-    await expect(page.getByRole("group", { name: SEVERAL_ASK })).toHaveCount(1);
-    expect(await boxes(page), "the boxes as the screen opens").toEqual(SEVERAL_OPTIONS.map(([key]) => [key, false]));
-    for (const [key, label, description] of SEVERAL_OPTIONS) {
+    await expect(page.getByRole("group", { name: NOTES_ASK })).toHaveCount(1);
+    expect(await boxes(page), "the boxes as the screen opens").toEqual(NOTES.map(([key]) => [key, false]));
+    for (const [key, label, description] of NOTES) {
       const line = group.locator('[data-testid="check-row"][data-key="' + key + '"]');
       await expect(line.locator(".item-option-label")).toHaveText(label);
       await expect(line.locator(".item-option-detail")).toHaveText(description);
@@ -139,51 +161,160 @@ test("aChoiceOfSeveralIsCheckedBoxByBoxAndSubmitSendsWhatIsCheckedOnce", async (
     // A press on a line checks its box and sends nothing; Submit says how many are checked.
     await group.locator('[data-testid="check-row"][data-key="1"]').click();
     await group.locator('[data-testid="check-row"][data-key="3"] .item-option-label').click();
-    expect(await boxes(page)).toEqual([["1", true], ["2", false], ["3", true], ["4", false]]);
+    expect(await boxes(page)).toEqual([["1", true], ["2", false], ["3", true]]);
     await expect(submit).toHaveText("Submit 2");
     await expect(submit).toHaveAccessibleName("Submit: 2 options chosen");
     await expect(submit).toBeEnabled();
-    // An option's digit checks its box, and a second press of it clears it: no key answers.
+    // An option's digit checks its box, and a second press of it clears it; Space on the box that has the focus does the same: no key answers.
     if (!phone) {
       await page.keyboard.press("2");
-      expect(await boxes(page), "after the digit 2").toEqual([["1", true], ["2", true], ["3", true], ["4", false]]);
+      expect(await boxes(page), "after the digit 2").toEqual([["1", true], ["2", true], ["3", true]]);
       await expect(submit).toHaveText("Submit 3");
       await page.keyboard.press("2");
-      expect(await boxes(page), "after the digit 2 again").toEqual([["1", true], ["2", false], ["3", true], ["4", false]]);
-      // Space on the box that has the focus checks it, and again clears it.
-      await group.locator('[data-testid="check"][data-key="4"]').focus();
+      await group.locator('[data-testid="check"][data-key="2"]').focus();
       await page.keyboard.press("Space");
-      expect((await boxes(page))[3], "after Space on the fourth box").toEqual(["4", true]);
+      expect((await boxes(page))[1], "after Space on the second box").toEqual(["2", true]);
       await page.keyboard.press("Space");
-      expect((await boxes(page))[3], "after Space again").toEqual(["4", false]);
+      expect(await boxes(page), "after the digit and Space, each twice").toEqual([["1", true], ["2", false], ["3", true]]);
+    }
+    // Where Submit stands, with three options of one line each: in the project's window and, on a phone, in its smallest.
+    const said = (size: unknown, of: Awaited<ReturnType<typeof submitStands>>): void => {
+      const words = "the fleet's question, Submit in " + JSON.stringify(size) + ": y " + String(of.top) + " to " + String(of.bottom) + ", the panel " + (of.flows ? "flows as one page" : "pinned");
+      info.annotations.push({ type: "measured", description: words });
+      console.log("measured [" + info.project.name + "] " + words);
+    };
+    const stands = await submitStands(page);
+    said(page.viewportSize(), stands);
+    expect([stands.inWindow, stands.under, stands.takes, stands.scrolled], "Submit in the project's window: " + JSON.stringify(stands)).toEqual([true, true, true, [0, 0, 0]]);
+    if (phone) {
+      const own = page.viewportSize();
+      await page.setViewportSize(SMALL);
+      await waitedOut(page, SETTLE_MS);
+      const small = await submitStands(page);
+      said(SMALL, small);
+      expect([small.inWindow, small.under, small.takes, small.scrolled], "Submit in the small window: " + JSON.stringify(small)).toEqual([true, true, true, [0, 0, 0]]);
+      if (own !== null) await page.setViewportSize(own);
+      await waitedOut(page, SETTLE_MS);
     }
     await page.waitForTimeout(1_000);
     expect(answersSent(seen), "nothing is sent by a box").toEqual([]);
 
-    // Submit: one answer, of the options checked, in the options' order, and of no one option.
+    // Submit: one answer, of the options checked, in the options' order, and of no one option; hera takes it.
     await submit.click();
-    await expect(page.getByTestId("strip-line")).toHaveText(/^Answered Unit tests, Lint/);
-    await expect.poll(() => answersSent(seen).length, "the page's answer").toBe(1);
+    await expect(page.getByTestId("strip-line")).toHaveText(/^Answered Alpha notes, Gamma index/);
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
     const body = answersSent(seen)[0];
     expect([Reflect.get(Object(body), "choices"), Reflect.get(Object(body), "choice"), Reflect.get(Object(body), "condition"), Reflect.get(Object(body), "path")], "the answer's choices, its choice, its condition and its path")
       .toEqual([["1", "3"], null, null, "screen"]);
-    expect(answersSent(seen).length, "the answers sent in all").toBe(1);
 
-    // His Undo, inside the hold: the hold is undone, the question is a row again, and its screen has his boxes as he had them.
+    // His Undo, inside the hold: hera undoes it, and the question's screen has his boxes as he had them.
     const undo = page.getByTestId("strip-undo");
     await expect(undo).toBeVisible();
     await undo.click();
-    await expect.poll(() => seen.paths("DELETE").filter((path) => path.startsWith("/v1/holds/")).length, "the Undo of the hold").toBe(1);
-    // Beside the list its row is back; and the screen shows the question again, by itself or from that row.
+    await expect.poll(() => seen.responses("DELETE", "").filter((answer) => answer.status === 200).length, { message: "hera's word on the Undo", timeout: WRITE_WAIT_MS }).toBe(1);
     if (!phone) await expect(row, "the row, the answer undone").toHaveCount(1, { timeout: ROW_WAIT_MS });
     await expect(async () => {
       if ((await item.getAttribute("data-item").catch(() => null)) !== id && await row.isVisible()) await row.getByTestId("row-open").click({ position: ROW_START });
       await expect(item).toHaveAttribute("data-item", id, { timeout: 2_000 });
     }, "the question's screen, the answer undone").toPass({ timeout: ROW_WAIT_MS });
     await expect(submit).toHaveText("Submit 2");
-    expect(await boxes(page), "the boxes, the answer undone").toEqual([["1", true], ["2", false], ["3", true], ["4", false]]);
+    expect(await boxes(page), "the boxes, the answer undone").toEqual([["1", true], ["2", false], ["3", true]]);
     await page.waitForTimeout((HOLD_S + 2) * 1_000);
-    expect(answersSent(seen).length, "the answers sent, past the hold's end").toBe(1);
+    expect([answersSent(seen).length, paneText(OWN).includes("Noted:")], "the answers sent past the hold's end, and whether the pane was answered").toEqual([1, false]);
+
+    // Submit again: the answer is delivered. hera checks the two boxes in the pane's dialog and submits it; her receipt says so, and the pane what was chosen.
+    await waitedOut(page, SETTLE_MS);
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the second answer", timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+    expect(Reflect.get(Object(answersSent(seen)[1]), "choices"), "the second answer's choices").toEqual(["1", "3"]);
+    await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+    await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: DELIVERED_MS }).toContain("Noted: Alpha notes, Gamma index.");
+    if (!phone) await expect(row, "the row, its question answered").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    expect(answersSent(seen).length, "the answers sent in all").toBe(2);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// The fleet's form: a step of boxes, a step of one option, and the review. The step of boxes is drawn as the question of boxes is, with
+// the step's Next where that has Submit; its answer names the checked keys and the form stays on screen. The next step is a question of
+// one option, drawn with its buttons and no box; its answer names one option and no `choices`. hera submits the review, and the pane
+// says both answers.
+test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheReviewIsSubmitted", async ({ fresh }) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "form" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    const id = (await row.getAttribute("data-item")) ?? "";
+    await expect(row.getByTestId("row-line")).toHaveText(NOTES_ASK);
+    await expect(row.getByTestId("row-mark").first()).toHaveText(formStep(1, 3, false));
+    await expect(row.locator('[data-testid="row-action"][data-action^="answer:"]')).toHaveCount(0);
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), group = item.getByTestId("bar-checks"), next = item.getByTestId("bar-submit");
+    await expect(page.getByTestId("panel-step")).toHaveText(formStep(1, 3, false));
+    expect(await boxes(page), "the step's boxes").toEqual(NOTES.map(([key]) => [key, false]));
+    await expect(next).toHaveText("Next");
+    await expect(next).toBeDisabled();
+    await waitedOut(page, SETTLE_MS);
+    await group.locator('[data-testid="check-row"][data-key="2"]').click();
+    await expect(next).toHaveText("Next 1");
+    await expect(next).toHaveAccessibleName("Next: 1 option chosen");
+    await next.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the step of boxes", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect([Reflect.get(Object(answersSent(seen)[0]), "choices"), Reflect.get(Object(answersSent(seen)[0]), "choice")], "the step's choices and its choice").toEqual([["2"], null]);
+
+    // The same item, on the same screen, at its next step: a question of one option, with its two buttons and no box.
+    await expect(page.getByTestId("panel-question"), "the form's second step, shown by itself").toHaveText(BANNER_ASK, { timeout: ROW_WAIT_MS + DELIVERED_MS });
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, 3, false));
+    await expect(item.getByTestId("bar-checks")).toHaveCount(0);
+    await expect(item.getByTestId("option")).toHaveText([/Plain/, /Striped/]);
+    await expect(option(page, "2")).toBeEnabled({ timeout: ROW_WAIT_MS });
+    await option(page, "2").click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the step of one option", timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+    const second = Object(answersSent(seen)[1]);
+    expect([Reflect.get(second, "choice"), "choices" in second], "the second step's choice, and whether its body names choices").toEqual(["2", false]);
+
+    // hera submits the review: the pane says both answers, and the screen has gone on from the form.
+    await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ROW_WAIT_MS + DELIVERED_MS }).toContain("Noted: Beta ledger; Striped.");
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    expect(answersSent(seen).length, "one answer for each step, and none of his for the review").toBe(2);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// A box is checked at the terminal before his answer comes: the pane's own dialog has its second box checked, by a key typed there,
+// when he submits the first. hera does not add his to it: she says so, in her own line, and that line is what he reads, on the strip
+// or on the question's row and screen once it is back.
+test("anAnswerThatMeetsBoxesCheckedAtTheTerminalReadsHerasLineOfIt", async ({ fresh }, info) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "question" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
+    await expect(submit).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+    await item.locator('[data-testid="check-row"][data-key="1"]').click();
+    await expect(submit).toHaveText("Submit 1");
+    // At the terminal, the second option's digit: its box is checked there.
+    paneKeys(OWN, ["2"]);
+    await page.waitForTimeout(1_000);
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    // Her line of it, wherever the page says it: the strip, the row's line of what was not delivered, or the head of its screen.
+    const hers = page.locator('[data-testid="strip-line"], [data-testid="row-not-delivered"], [data-testid="item-not-delivered"], [data-testid="bar-line"]').filter({ hasText: BOXES_CHECKED }).first();
+    await expect(hers, "hera's line that boxes are already checked at the terminal").toBeVisible({ timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+    const read = "what he reads of boxes checked at the terminal, on " + String(await hers.getAttribute("data-testid")) + ": " + String(await hers.textContent());
+    info.annotations.push({ type: "read", description: read });
+    console.log("read [" + info.project.name + "] " + read);
+    expect(paneText(OWN).includes("Noted:"), "the pane's dialog was not submitted").toBe(false);
+    expect(answersSent(seen).length, "the answers sent").toBe(1);
   } finally {
     endOwnCall();
   }

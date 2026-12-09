@@ -1,7 +1,7 @@
 // A choice of several (CC-179; J202): which question takes several of its options, how an answer of several is said and sent, the boxes he
 // has checked, and what of the page may not answer such a question with one option. The client's own; the gateway's side is CC-179's.
 import { describe, expect, it } from "vitest";
-import { answerBar, takesBoxes } from "../../../src/core/item/answerBar";
+import { answerBar, offlineLine, takesBoxes } from "../../../src/core/item/answerBar";
 import { answerSaid } from "../../../src/core/history/days";
 import { Checks } from "../../../src/core/item/checks";
 import { notDelivered } from "../../../src/core/item/notDelivered";
@@ -12,7 +12,7 @@ import type { AnswerParts } from "../../../src/core/net/endpoints";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { markText, presentRow } from "../../../src/core/stream/row";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
-import { decodeItem, hasUnknownValues } from "../../../src/core/wire/item";
+import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { boxHasFocus, fieldHasFocus, pressesControl } from "../../../src/ui/keys";
@@ -69,6 +69,9 @@ describe("a question that takes several of its options", () => {
     expect([answerKey(answer({ choice: "2", choices: null })), answerLabel(item, answer({ choice: "2", choices: null }))]).toEqual(["2", labels[1]]);
     expect([answerKey(answer({ choices: null })), answerKey(answer({ choices: [] })), answerLabel(item, answer({ choices: null }))]).toEqual([null, null, null]);
     expect([labelOfKey(item, "2", null), labelOfKey(item, "1, 3", ["1", "3"])]).toEqual([labels[1], labels[0] + ", " + labels[2]]);
+    // Of a Positron item whose text the page does not hold, an answer of several is said by its keys alone, as hera's own lines say it.
+    const withheld = withheldForm(several({ positron: true }));
+    expect([labelOfKey(withheld, "1, 3", ["1", "3"]), L.optionSaid("1, 3", labelOfKey(withheld, "1, 3", ["1", "3"])), answerLabel(withheld, answer())]).toEqual([null, "1, 3", null]);
     // A question that came back says what he had answered by those.
     const back = notDelivered(several({ answer: answer({ receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: null } }) }));
     expect(back?.yours).toBe(L.yourAnswer("1, 3", labels[0] + ", " + labels[2]));
@@ -93,6 +96,10 @@ describe("a question that takes several of its options", () => {
     const many = answerBar(several({ options: six }), null, "standard", NO_MARKS), single = answerBar(poll({ options: six }), null, "standard", NO_MARKS);
     expect(many.type === "options" && [many.buttons.length, many.moreSheet]).toEqual([6, null]);
     expect(single.type === "options" && [single.buttons.length, single.moreSheet?.length, single.several]).toEqual([4, 6, undefined]);
+    // While hera is out of reach the bar says that it is answered when she is heard, as of a risky question: such an answer waits in no outbox.
+    const barOf = (of: Item) => answerBar(of, null, "standard", NO_MARKS);
+    expect([offlineLine(barOf(several()), several(), true), offlineLine(barOf(poll()), poll(), true), offlineLine(barOf(several()), several(), false)])
+      .toEqual([L.riskyOutbox, L.offlineSends, null]);
     // A question of one option has no such mark on its bar.
     expect(Object.keys(answerBar(poll(), null, "standard", NO_MARKS))).not.toContain("several");
   });
