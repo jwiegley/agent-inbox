@@ -1,13 +1,15 @@
 // The fleet at a glance (J158): where an Inbox that lists nothing leaves
 // him, one line a session with its colour, its title, the Fleet's word for
-// it and its host. A line takes no press, but a Pi session's whose goal
-// reads Paused or Blocked (J198, John's request of 2026-12-09): a press on
-// it sends that session `/goal-resume`, or asks it why it is blocked, at
-// once, and the line's end says what a press does, that it is on its way,
-// that hera took it, or hera's reason where she did not. A line that has
-// just changed its colour or its place takes no press for GLANCE_STILL_MS,
-// so that a line that moved under his finger sends nothing; and one whose
-// word was sent takes none while its end says so.
+// it and its host. A line takes no press. A Pi session's whose goal reads
+// Paused or Blocked has two links after its title (J198, J199, John's words
+// of 2026-12-09): Resume, which sends that session `/goal-resume`, and Why,
+// which asks it why it is paused or blocked and what he can do, each at
+// once on a press. After the links the line says that the word is on its
+// way, that hera took it, or hera's reason where she did not. The links of
+// a line that has just changed its colour or its place take no press for
+// GLANCE_STILL_MS, so that a line that moved under his finger sends
+// nothing; none is taken while a word of the line is on its way; and a
+// link whose word hera took takes none while the line says so.
 //
 // Where it stands is the page's to say, and it is drawn once. In one column
 // he is left at the list, and it stands there under the line of an empty
@@ -24,8 +26,8 @@ import type { VNode } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import type { FleetShown } from "../../core/side/shown";
-import { glance, glanceHead, glanceSpoken, GLANCE_LABEL, GLANCE_SAID_MS, GLANCE_SENDING, GLANCE_SENT, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
-import type { GlanceLine } from "../../core/stream/glance";
+import { glance, glanceHead, glanceSpoken, linkSpoken, GLANCE_LABEL, GLANCE_SAID_MS, GLANCE_SENDING, GLANCE_SENT, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
+import type { GlanceAct, GlanceLine } from "../../core/stream/glance";
 import { signalOf } from "../cells";
 
 const THE_FLEET: FleetShown = { type: "fleet" };
@@ -37,8 +39,8 @@ export interface FleetGlanceProps {
   timeZone: string;
 }
 
-// What a line's end says of a press on it: on its way (`line` null, `done` false), taken (`done`), or hera's line; and when it was pressed.
-interface Said { done: boolean; line: string | null; at: number }
+// What a line says of the last press on one of its links, `kind`: on its way (`line` null, `done` false), taken (`done`), or hera's line; and when it was pressed.
+interface Said { kind: GlanceAct["kind"]; done: boolean; line: string | null; at: number }
 
 export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode | null {
   const fleet = session.fleet;
@@ -60,20 +62,20 @@ export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode
     stood.set(line.id, was !== undefined && was.index === index && was.colour === line.colour ? was : { index, colour: line.colour, since: nowMs });
   });
   places.current = stood;
-  const endOf = (line: GlanceLine): string | null => {
+  const saidOf = (line: GlanceLine): string | null => {
     const one = said.get(line.id);
-    if (one === undefined || nowMs - one.at > GLANCE_SAID_MS) return line.act === null ? null : line.act.hint;
+    if (one === undefined || nowMs - one.at > GLANCE_SAID_MS) return null;
     return one.line ?? (one.done ? GLANCE_SENT : GLANCE_SENDING);
   };
-  const press = (line: GlanceLine): void => {
-    const act = line.act, at = now(), place = places.current.get(line.id), one = said.get(line.id);
-    if (act === null || place === undefined || at - place.since < GLANCE_STILL_MS) return;
-    if (one !== undefined && one.line === null && at - one.at <= GLANCE_SAID_MS) return;
+  const press = (line: GlanceLine, act: GlanceAct): void => {
+    const at = now(), place = places.current.get(line.id), one = said.get(line.id);
+    if (place === undefined || at - place.since < GLANCE_STILL_MS) return;
+    if (one !== undefined && one.line === null && at - one.at <= GLANCE_SAID_MS && (!one.done || one.kind === act.kind)) return;
     const put = (next: Said): void => setSaid((was) => new Map(was).set(line.id, next));
-    put({ done: false, line: null, at });
+    put({ kind: act.kind, done: false, line: null, at });
     void session.quickSay(line.id, act.text, act.asCommand).then(
-      (refusal) => put({ done: refusal === null, line: refusal, at }),
-      () => put({ done: false, line: session.offlineLine(), at }),
+      (refusal) => put({ kind: act.kind, done: refusal === null, line: refusal, at }),
+      () => put({ kind: act.kind, done: false, line: session.offlineLine(), at }),
     );
   };
   return (
@@ -82,29 +84,23 @@ export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode
       <ul class="glance-lines">
         {seen.lines.map((line) => (
           <li class="glance-line" key={line.id} data-colour={line.colour} data-old={line.old ? "" : undefined} data-testid="fleet-glance-line">
-            {line.act === null && endOf(line) === null ? parts(line, null) : (
-              <button type="button" class="glance-press" data-testid="fleet-glance-press" data-act={line.act?.kind} disabled={line.act === null}
-                onClick={() => press(line)}>
-                {parts(line, endOf(line))}
+            <span class="glance-dot" aria-hidden="true" />
+            <span class="glance-title">{line.title}</span>
+            {line.acts.map((act) => (
+              <button type="button" class="glance-link" key={act.kind} data-testid="fleet-glance-link" data-act={act.kind} aria-label={linkSpoken(act, line.title)}
+                title={act.says} onClick={() => press(line, act)}>
+                {act.label}
               </button>
-            )}
+            ))}
+            {saidOf(line) !== null && <span class="glance-said" data-testid="fleet-glance-said" role="status">{saidOf(line)}</span>}
+            <span class="glance-word">
+              <span class="vh">{glanceSpoken(line.colour)}</span>
+              {line.word ?? GLANCE_WORD[line.colour]}
+            </span>
+            <span class="glance-host">{line.host}</span>
           </li>
         ))}
       </ul>
     </section>
   );
-}
-
-// A line's parts, in their order; `end` is what its end says of a press on it, null for a line that takes none.
-function parts(line: GlanceLine, end: string | null): VNode[] {
-  return [
-    <span class="glance-dot" aria-hidden="true" />,
-    <span class="glance-title">{line.title}</span>,
-    <span class="glance-word">
-      <span class="vh">{glanceSpoken(line.colour)}</span>
-      {line.word ?? GLANCE_WORD[line.colour]}
-    </span>,
-    ...(end === null ? [] : [<span class="glance-act" data-testid="fleet-glance-act" role="status">{end}</span>]),
-    <span class="glance-host">{line.host}</span>,
-  ];
 }

@@ -76,48 +76,64 @@ export function glanceWord(row: Pick<FleetRow, "status" | "goal" | "word">): str
   return reading === null ? row.word : L.goalWord(reading);
 }
 
-// What a press on a session's line sends that session (John's request of
-// 2026-12-09, J198: "I want to be able to click on those lines. If it's a PI
-// session that's paused, clicking on it sends goal resume. If it's a PI
-// session that's blocked, clicking on it sends some predefined text ... why
-// are you blocked or why are you paused and what can I do to help you get
-// back to working on the goal?"). Only a Pi session's line has one, and only
-// where its goal's word on the line is `Paused` or `Blocked`: the line he
-// reads is what decides, so a paused goal under a status in error, which
-// reads `Error`, has none.
+// What the two links of a session's line send that session (John's request
+// of 2026-12-09, J198: "I want to be able to click on those lines. If it's a
+// PI session that's paused, clicking on it sends goal resume. If it's a PI
+// session that's blocked, clicking on it sends some predefined text"; and
+// his word a few minutes on, J199: "for all of the blocked and the paused I
+// would like there to be two links next to the session name. One is the
+// resume link to send the goal resume command, and the other is a Y link
+// which sends that question I told you asking why are you blocked or paused
+// and what can I do to help you continue work on the goal"). Only a Pi
+// session's line has them, and only where its goal's word on the line is
+// `Paused` or `Blocked`: the line he reads is what decides, so a paused goal
+// under a status in error, which reads `Error`, has none.
 export interface GlanceAct {
-  kind: "resume" | "ask";
+  kind: "resume" | "why";
   // What is sent, as he would type it in the session's chat.
   text: string;
   // True for a line of the session's composer's own, a command (C3.4).
   asCommand: boolean;
-  // The word at the line's end that says what a press does.
-  hint: string;
+  // The link's word.
+  label: string;
+  // What the link does, said whole, for a screen reader and a pointer that rests on it.
+  says: string;
 }
 
-// pi-goal-x's command that takes a paused goal up again.
+// pi-goal-x's command that takes a goal up again.
 export const GOAL_RESUME = "/goal-resume";
 
-// The question a press asks a session whose goal is blocked.
-export const ASK_WHY = "Why are you blocked, and what can I do to help you get back to working on the goal?";
+// The question the Why link asks, in John's words of 2026-12-09 (J200: "This is the text for the "why" question,
+// although it should be customizable in the Settings"), of a goal that reads paused and of one that reads blocked alike.
+export const WHY_TEXT = "Why are you blocked, or paused? What is needed and how can I help you to continue?";
 
 // The tool's name of a Pi session, as the fleet serves it.
 const PI = "pi";
 
-export function glanceAct(row: Pick<FleetRow, "status" | "goal">, tool: string | null): GlanceAct | null {
-  if (tool !== PI) return null;
+// The links of a session's line, Resume and then Why; none for a line that has none.
+//
+// `why` is the Why link's question, the setting's where he has written one.
+export function glanceActs(row: Pick<FleetRow, "status" | "goal">, tool: string | null, why: string = WHY_TEXT): readonly GlanceAct[] {
+  if (tool !== PI) return [];
   const reading = decidingGoal(row);
-  if (reading === "paused") return { kind: "resume", text: GOAL_RESUME, asCommand: true, hint: "Resume" };
-  if (reading === "blocked") return { kind: "ask", text: ASK_WHY, asCommand: false, hint: "Ask why" };
-  return null;
+  if (reading !== "paused" && reading !== "blocked") return [];
+  return [
+    { kind: "resume", text: GOAL_RESUME, asCommand: true, label: "Resume", says: "Resume the goal" },
+    { kind: "why", text: why, asCommand: false, label: "Why", says: "Ask why it is " + reading },
+  ];
 }
 
-// What a line's end says of a press on it: while it is on its way, once hera took it, and for how long that stands.
+// What a link is called to a screen reader: what it does, and of which session.
+export function linkSpoken(act: GlanceAct, title: string): string {
+  return act.says + ": " + title;
+}
+
+// What a line says after a press on one of its links: while it is on its way, once hera took it, and for how long that stands.
 export const GLANCE_SENDING = "Sending\u2026";
 export const GLANCE_SENT = "Sent";
 export const GLANCE_SAID_MS = 20_000;
 
-// How long a line must have stood in its place and its colour before it takes a press: a line that has just moved under his finger takes none.
+// How long a line must have stood in its place and its colour before its links take a press: a line that has just moved under his finger takes none.
 export const GLANCE_STILL_MS = 600;
 
 export interface GlanceLine {
@@ -129,8 +145,8 @@ export interface GlanceLine {
   host: string;
   // The row is as of an old listing (the Fleet's own grey).
   old: boolean;
-  // What a press on the line sends its session; null for a line that takes no press.
-  act: GlanceAct | null;
+  // The line's links, Resume and Why, and what each sends its session; none for a line that has no link.
+  acts: readonly GlanceAct[];
 }
 
 // The colours in the order the lines stand: what most wants a look first.
@@ -151,12 +167,12 @@ export interface Glance {
 // that bear a role's mark are left out, and the head counts the rest.
 //
 // `tools` is each session's tool by its id, as the fleet serves it: a line
-// has what a press sends (`glanceAct`) only for a session it names, and a
-// row as of an old listing has none, since its word may be no longer so.
-export function glance(rows: readonly FleetRow[], tools: ReadonlyMap<string, string | null> = new Map()): Glance {
+// has its links (`glanceActs`) only for a session it names, and a row as
+// of an old listing has none, since its word may be no longer so.
+export function glance(rows: readonly FleetRow[], tools: ReadonlyMap<string, string | null> = new Map(), why: string = WHY_TEXT): Glance {
   const lines = rows.filter((row) => row.roleMark === null).map((row): GlanceLine => ({
     id: row.id, colour: glanceColour(row), title: row.title, word: glanceWord(row), host: row.host, old: row.grey,
-    act: row.grey ? null : glanceAct(row, tools.get(row.id) ?? null),
+    acts: row.grey ? [] : glanceActs(row, tools.get(row.id) ?? null, why),
   }));
   lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   return { lines, counts: ORDER.map((colour) => ({ colour, n: lines.filter((line) => line.colour === colour).length })) };

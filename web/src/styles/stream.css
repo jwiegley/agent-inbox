@@ -559,9 +559,8 @@
 
 /* The fleet at a glance (J158), under the line of an Inbox that lists
    nothing: one line a session, its dot in one of four colours. A line takes
-   no press, but a Pi session's whose goal reads Paused or Blocked (J198):
-   that one is a button as wide as its line, drawn as the line is, with what
-   a press does at its end. */
+   no press; a Pi session's whose goal reads Paused or Blocked has two links
+   after its title, Resume and Why (J198, J199). */
 .glance {
   padding: 0 var(--s-6) var(--s-8);
 }
@@ -643,36 +642,28 @@
   margin-left: auto;
 }
 
-/* A line that takes a press (J198): the line's own parts, in a button that
-   is the whole line and looks as a line does. */
-.glance-press {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-3);
-  flex: 1 1 auto;
-  min-width: 0;
+/* A line's links (J198, J199): Resume and Why, after the title, each a
+   button drawn as a link in the line's own size, so that a line with links
+   is as high as one with none. */
+.glance-link {
+  flex: none;
   margin: 0;
   padding: 0;
   border: 0;
   background: none;
-  color: inherit;
+  color: var(--accent, var(--text));
   font: inherit;
-  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.glance-press:disabled {
-  cursor: default;
-}
-
-/* What a press does, and what came of one: the line's own word for it. */
-.glance-act {
+/* What came of a press on a link: on its way, taken, or hera's reason. */
+.glance-said {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--accent, var(--text));
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
+  color: var(--text-muted);
 }
