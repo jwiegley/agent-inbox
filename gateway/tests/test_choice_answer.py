@@ -19,7 +19,6 @@ from agent_inbox.clock import ts
 from agent_inbox.devfleet import choicepanes
 from agent_inbox.engine import Engine
 from agent_inbox.executors import claudebox, native, nativechecks, ownsubmit
-from agent_inbox.shape import claudeask
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.claudenative import Asked, Question
@@ -34,7 +33,7 @@ from agent_inbox.vocab import (NATIVE_NOT_SENT, NOT_DELIVERED, NOT_DELIVERED_FIN
 from tests.claudechecks import MANY, ONE, Boxes, result
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, router_row, run, settled, signed, until
-from tests.test_claude_answer import FAR_PATH, NAME, Reader
+from tests.test_claude_answer import FAR_PATH, NAME, Reader, prompt
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines, text
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_own_submit import tap
@@ -144,8 +143,10 @@ def test_auto_approve_never_takes_a_question_of_boxes_whatever_its_labels(tmp_pa
 @pytest.mark.parametrize("change", [
     lambda q: {**q, "options": [{**one, "preview": "a"} for one in q["options"]]},
     lambda q: {**q, "options": [{"label": f"Option {n}", "description": None} for n in range(1, 11)]},
-    lambda q: {**q, "options": [{"label": 'Beta "quoted" ledger', "description": None}, *q["options"][1:]]},
-], ids=["previews", "ten-options", "a-quote-in-a-label"])
+    lambda q: {**q, "options": [{"label": "Beta\\ledger", "description": None}, *q["options"][1:]]},
+    lambda q: {**q, "options": [{"label": "Beta\nledger", "description": None}, *q["options"][1:]]},
+    lambda q: {**q, "options": [*q["options"][:2], {"label": "Gamma index ", "description": None}]},
+], ids=["previews", "ten-options", "a-backslash-in-a-label", "two-lines-in-a-label", "a-space-at-a-labels-end"])
 def test_a_question_of_boxes_that_the_inbox_does_not_answer_stays_the_terminals_and_says_many(tmp_path, change):
     session = dataclasses.replace(BASE, id=SID, tool="claude", tmux_session=NAME)
     asked = claudenative.judge(lines(asst(ask("toolu_q", [change(MANY)]))), whole=True).asked
@@ -359,12 +360,13 @@ def test_the_held_answers_line_names_the_keys_and_never_a_label(tmp_path):
 
 
 def test_a_question_that_takes_one_keeps_its_answer_whatever_its_labels_hold(tmp_path):
-    # The double quote matters to the string of several labels joined alone: a question of one choice is answered
-    # by its row, and its result holds the label as it is.
-    asks = {**ONE, "options": [{"label": 'The "plain" one', "description": "The first."}, ONE["options"][1]]}
+    # How a label is written matters to the string of several labels joined alone: a question of one choice is
+    # answered by its row, and its result holds the label as it is.
+    asks = {**ONE, "options": [{"label": 'The "plain" \\ one', "description": "The first."}, ONE["options"][1]]}
     ctx, pane, item = made(tmp_path, questions=(asks,))
     assert (item["select"], item["marks"]["needs_pane"]) == ("one", None)
-    assert item["options"][0]["label"] == 'The "plain" one' and item["options"][0]["enabled"]
+    assert item["options"][0]["label"] == 'The "plain" \\ one' and item["options"][0]["enabled"]
+    assert not claudebox.joinable(asks["options"][0]["label"])
 
 
 def test_a_label_that_holds_a_comma_is_confirmed_between_double_quotes_as_claude_code_writes_it(tmp_path):
@@ -374,7 +376,20 @@ def test_a_label_that_holds_a_comma_is_confirmed_between_double_quotes_as_claude
     assert item["marks"]["needs_pane"] is None and item["options"][1]["label"] == "Beta, the ledger"
     assert check(ctx, item, "2", "3")[0] == 202
     assert pane.entries[-1]["toolUseResult"]["answers"] == {ASKS: '"Beta, the ledger", Gamma index'}
-    assert receipt(ctx)["state"] == "recorded" and claudeask.QUOTE == claudebox.QUOTE
+    assert receipt(ctx)["state"] == "recorded"
+
+
+def test_a_label_that_holds_a_double_quote_is_confirmed_as_its_json_string(tmp_path):
+    # As run8 has it: between double quotes, each quote of its own behind a backslash, with a comma or without.
+    asks = {**MANY, "options": [{"label": 'Alpha "quoted" notes', "description": "The first."},
+                                {"label": 'Beta, with a comma and "quotes"', "description": "The second."},
+                                MANY["options"][2]]}
+    ctx, pane, item = made(tmp_path, questions=(asks,))
+    assert (item["select"], item["marks"]["needs_pane"]) == ("many", None)
+    assert check(ctx, item, "1", "2")[0] == 202
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {
+        ASKS: '"Alpha \\"quoted\\" notes", "Beta, with a comma and \\"quotes\\""'}
+    assert receipt(ctx)["state"] == "recorded"
 
 
 def test_boxes_whose_options_have_no_descriptions_are_answered_as_boxes(tmp_path):
@@ -793,6 +808,87 @@ def test_boxes_checked_at_the_terminal_in_another_order_are_read_from_the_review
     assert answer(ctx, get_item(ctx.db, ID), "1")[0] == 202
     assert pane.entries[-1]["toolUseResult"]["answers"] == {ASKS: "Gamma index, Alpha notes", ONE["question"]: "Plain"}
     assert receipt(ctx)["state"] == "recorded"
+
+
+# The first tick after a deploy: a store that the build before this one wrote holds its items without `select`.
+
+@pytest.mark.parametrize("questions,select", [((MANY,), "many"), (({**MANY, "multiSelect": False},), "one")])
+def test_an_item_stored_before_select_gains_it_at_the_next_tick_once_and_shows_nothing_new(tmp_path, questions,
+                                                                                           select):
+    ctx, pane, item = made(tmp_path, questions=questions)
+    ctx.db.execute("UPDATE items SET data = json_remove(data, '$.select')")
+    stored = get_item(ctx.db, ID)
+    assert stored.get("select") is None and stored["rev"] == item["rev"]
+    events = ctx.db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    run(ctx.engine.tick())
+    after = get_item(ctx.db, ID)
+    # one event of the item, unchanged in all that the page draws: its digest, its state, its place
+    assert (after["select"], after["rev"], after["display_digest"]) == (select, item["rev"] + 1, item["display_digest"])
+    assert (after["state"], after["stream"], after["since"], after["seq"] > item["seq"]) == (
+        "open", item["stream"], item["since"], True)
+    assert ctx.db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == events + 1
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID)["rev"] == after["rev"]               # and no second one
+
+
+# The gateway's own submit of a form's review, and a new call of the same session that opens at once (seen once
+# on the fixture fleet, 2026-12-09: the review's item back as `uncertain` beside a new call's).
+
+def late_record(monkeypatch, pane, then):
+    """The record holds no result at the first read after the review's submit, as a session that has not written
+    its line yet; `then()` are the entries that it holds from then on."""
+    pane.written, real, late = (lambda answers: []), native.read_now, []
+
+    async def read(*args):
+        got = await real(*args)
+        if pane.dialog.done == "submitted" and not late:
+            late.append(got[0].state)
+            pane.entries = then()
+            pane.save()
+        return got
+    monkeypatch.setattr(native, "read_now", read)
+    return late
+
+
+def test_a_new_call_that_the_session_opens_right_after_the_forms_submit_leaves_the_submit_recorded(
+        tmp_path, monkeypatch):
+    # As a real record has it: Claude Code only ever adds lines, so the result of the form's call stands in the
+    # record's tail whatever follows it, and the call's own id finds it.
+    ctx, pane, item = made(tmp_path, questions=FORM)
+    answers = {ASKS: "Alpha notes, Gamma index", ONE["question"]: "Plain"}
+    late = late_record(monkeypatch, pane, lambda: [*pane.entries, result("toolu_q", list(FORM), answers), prompt(),
+                                                   asst(ask("toolu_next", [MANY]))])
+    assert check(ctx, item, "1", "3")[0] == 202 and tap(ctx, "1") == 202
+    assert late == ["pending"] and not pane.open                     # the first read saw no result yet
+    done = get_item(ctx.db, ID)
+    assert (done["state"], done["answer"]["receipt"]["state"]) == ("answered", "recorded")
+    ctx.pinative.now = {SID: (claudenative.judge(lines(*pane.entries), whole=True), ctx.clock.now())}
+    run(ctx.engine.tick())
+    new = get_item(ctx.db, native_id(SID, "toolu_next"))
+    assert (new["state"], new["select"], new["ask"]) == ("open", "many", ASKS)
+    assert get_item(ctx.db, ID)["state"] == "answered"
+
+
+def test_a_record_that_is_written_anew_within_the_submits_wait_leaves_it_uncertain_as_only_the_fixture_can(
+        tmp_path, monkeypatch):
+    # `dev-fleet own-call --end` removes the session's transcript, and the next `own-call` writes a new one with
+    # the new call alone: where that falls between the gateway's Enter on the review and its next read of the
+    # record, no line of the old call is left to confirm it, and its item ends `uncertain`, which stays for him
+    # to check (C1.4) whatever the session does after. A real session's record is never taken away.
+    ctx, pane, item = made(tmp_path, questions=FORM)
+    late = late_record(monkeypatch, pane, lambda: [prompt(), asst(ask("toolu_next", [MANY]))])
+    assert check(ctx, item, "1", "3")[0] == 202 and tap(ctx, "1") == 202
+    assert late == ["pending"]
+    old = get_item(ctx.db, ID)
+    assert (old["state"], old["ask"], old["answer"]["receipt"]["state"]) == ("uncertain", REVIEW_ASK, "uncertain")
+    ctx.pinative.now = {SID: (claudenative.judge(lines(*pane.entries), whole=True), ctx.clock.now())}
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, native_id(SID, "toolu_next"))["state"] == "open"
+    assert get_item(ctx.db, ID)["state"] == "uncertain"              # the row that says `Submit these answers?`
+    ctx.pinative.now, ctx.sources.sessions = {}, {}                  # and the session ended
+    ctx.clock.advance(120)
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID)["state"] == "uncertain"
 
 
 def test_a_form_whose_last_question_takes_several_is_answered_too(tmp_path):

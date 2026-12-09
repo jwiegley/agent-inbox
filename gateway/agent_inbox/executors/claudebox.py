@@ -41,7 +41,7 @@ import re
 from dataclasses import dataclass
 
 from agent_inbox.executors.pibox import OPENING_MOST, squeezed
-from agent_inbox.readers.claudenative import Question
+from agent_inbox.readers.claudenative import JOIN, Question, joinable, joined
 
 POINTER = "\u276f"
 BAR = "\u2502 "  # what each line of a question that wraps stands behind
@@ -385,29 +385,11 @@ def reviewed(tabs: Tabs, questions: tuple[Question, ...], typed: tuple = ()) -> 
 
 # A question that takes several options (CC-179).
 
-JOIN = ", "  # what stands between the labels of the options chosen, in the review and in the call's result
-QUOTE = '"'  # about a label that holds a comma, there (a capture of 2026-12-09)
-
-
-def joinable(label: str) -> bool:
-    """Whether it is known how the answer's string holds `label`: not a label that holds a double quote, which
-    was seen drawn in the dialog and never submitted."""
-    return QUOTE not in label
-
-
-def joined(labels) -> str:
-    """The answer that a question which takes several options is given by the options of `labels`, in their
-    order: as the review shows it and as the call's result holds it, the labels joined by JOIN, and a label that
-    holds a comma between double quotes (seen: `Beta ledger, "Gamma index of the fixture, whose label runs
-    on"`)."""
-    return JOIN.join(QUOTE + label + QUOTE if "," in label else label for label in labels)
-
-
 def joined_of(answer: str, question: Question) -> str | None:
     """The answer that `answer`, a review's line of a question that takes several options, squeezed, shows: the
     labels of one or more of the question's options, no option twice, joined (`joined`) in the order that the
-    line has them, which is the order in which they were checked. None where the line is no such join, of a
-    label that holds a double quote among it (`joinable`), and where it is more than one such join."""
+    line has them, which is the order in which they were checked. None where the line is no such join, a label
+    whose writing is not known being none of its parts (`joinable`), and where it is more than one such join."""
     labels = [label for label, _ in question.options]
     found: list[tuple[int, ...]] = []
     between = squeezed(JOIN)

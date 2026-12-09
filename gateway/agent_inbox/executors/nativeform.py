@@ -72,9 +72,10 @@ pointer is brought to `Next` (at the form's last question the row says `Submit`,
 that its place has: `claudebox.action_of`) and seen there, the record is read again, and Enter goes on:
 `executors.nativechecks`' own steps 4 to 7, with its stops after a key (`boxes_left`, `box_unseen`). The proof is
 the screen's, as for any step: the question's tab ticked and another step shown. What is kept for the step is the
-labels chosen, joined by `, ` in their order, a label that holds a comma between double quotes, which is how the
-review shows them and the record's result holds them (`claudebox.joined`); a review that shows the boxes of a
-question checked in another order, as at the terminal, is read with that order (`claudebox.joined_of`).
+labels chosen, joined by `, ` in their order, a label that holds a comma or a double quote as its JSON string,
+which is how the review shows them and the record's result holds them (`claudenative.joined`); a review that
+shows the boxes of a question checked in another order, as at the terminal, is read with that order
+(`claudebox.joined_of`).
 
 What was typed is kept with the step (`formsteps.Progress.typed`), so that the review is read with it: a review
 that shows exactly those words for that question is the one the item shows, and any other words there, typed at

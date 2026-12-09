@@ -889,10 +889,11 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     _wait_drawn(cfg, (fixture,))
 
 
-def own_call(cfg: Config, *, protected: bool = False, form: str | None = None) -> None:
+def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, fault: str | None = None) -> None:
     """A fresh call of the own-call session's, dev-approve's (the module's docstring), its plain form or, with
     `protected`, the one whose question is protected; or, by `form`, one of CHOICE_FORMS, whose dialog has boxes
-    and whose pane is `choicepanes`' program (CC-179): the session made where the fleet lists none, its row and its
+    and whose pane is `choicepanes`' program (CC-179), with `fault` one that stops an answer after its first digit
+    (`choicepanes.FAULTS`): the session made where the fleet lists none, its row and its
     output added to fleet.json and its pane started on the fleet's tmux server; else a new turn of its transcript and
     its pane started again, as `rearm_menu` opens a menu again. The turn is the fixture's request, as John's prompt,
     and the assistant's record that says the form's line (`panes.ASK_PREAMBLES`) and waits on the call. The
@@ -903,6 +904,8 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None) -
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     if form is not None and (protected or form not in CHOICE_FORMS):
         raise FleetError(f"dev-approve has no such form: {form}")
+    if fault is not None and (form not in CHOICE_FORMS or fault not in choicepanes.FAULTS):
+        raise FleetError(f"dev-approve has no such fault of a question of boxes: {fault}")
     fixture, form = OWN_CALL, "protected" if protected else form
     doc, transcript = _fleet_doc(cfg), _transcript(cfg, OWN_CALL)
     listed = any(row.get("id") == fixture.id for row in doc["sessions"])
@@ -932,7 +935,8 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None) -
     talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, response=said, form=form)
     program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
     if form in CHOICE_FORMS:  # a dialog of boxes, drawn and moved by its own program
-        program = [sys.executable, "-u", str(CHOICE_PANES), "choice", str(cfg.state_dir), fixture.title]
+        program = [sys.executable, "-u", str(CHOICE_PANES), "choice", str(cfg.state_dir), fixture.title,
+                   *([] if fault is None else [fault])]
     if _own_call_runs(cfg):
         began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
     else:

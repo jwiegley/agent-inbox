@@ -54,6 +54,13 @@ RUNS = {
                   [("Alpha notes", "A made-up first option of the test."),
                    ('Beta "quoted" ledger', "A made-up second option of the test, whose label holds double quotes."),
                    ("Gamma index", "A made-up third option of the test.")])],
+    # run8: labels that hold double quotes, one a comma too, checked and submitted
+    "run8": [asks("TEST DIALOG XEM1193: do not answer. A script checks two boxes and submits. Which made-up "
+                  "fixtures would be kept?", "XEM1193",
+                  [('Alpha "quoted" notes', "A made-up first option, whose label holds double quotes."),
+                   ('Beta, with a comma and "quotes"',
+                    "A made-up second option, whose label holds a comma and double quotes."),
+                   ("Gamma index", "A made-up third option of the test.")])],
     # run5: a form whose LAST question takes several, with a label long enough to wrap, which holds a comma
     "run5": [asks("TEST FORM PLD9034, first of two: do not answer. Which made-up colour would the fixture take?",
                   "PLD9034", [("Plain", "A made-up first option of the first question."),
@@ -159,6 +166,18 @@ def test_a_label_long_enough_to_wrap_is_read_whole_and_the_last_tab_of_a_form_sa
     assert joined(["Beta ledger", LONG]) == f'Beta ledger, "{LONG}"'
 
 
+def test_labels_that_hold_double_quotes_are_reviewed_and_recorded_as_their_json_strings():
+    asked = question(RUNS["run8"][0])
+    said = '"Alpha \\"quoted\\" notes", "Beta, with a comma and \\"quotes\\""'   # the record's string, as captured
+    assert joined(label for label, _ in asked.options[:2]) == said
+    assert [read(name).checks.checked() for name in steps("run8")[:-1]] == [(), (1,), (1, 2)] + [(1, 2)] * 4
+    assert fits_checks(read("run8-02-2").checks, asked) is None
+    review = read("run8-07-Enter")
+    assert review.submit == 1 and review.review == ((squeezed(asked.question), squeezed(said)),)
+    assert reviewed(review, (asked,)) == (said,)
+    assert sum(line == "   \u2192 " + said for line in SCREENS["run8-07-Enter"]) == 1   # the line itself
+
+
 def test_boxes_unchecked_again_empty_the_tabs_box_and_a_review_of_nothing_checked_is_no_review():
     asked = question(RUNS["run4"][0])
     states = [(read(name).headers[0][1], read(name).checks.checked()) for name in steps("run4")[:-1]]
@@ -259,10 +278,19 @@ def test_the_labels_of_the_options_checked_are_joined_in_the_order_given_and_rea
     assert joined_of(squeezed('"Yes, now", No'), comma) == '"Yes, now", No'
     assert joined_of(squeezed("Yes, now"), comma) == "Yes, now"      # the two options, each by its own label
     assert joined_of(squeezed('No, "Yes, now", now'), comma) == 'No, "Yes, now", now'
-    # how a label that holds a double quote is written was never seen: a line of one is not read
+    # a label that holds a double quote stands as its JSON string too, each quote of its own behind a backslash
+    # (run8); bare, as the dialog's row draws it, it is no answer's part
     quoted = Question("Which?", "H", (('Beta "quoted" ledger', None), ("No", None)), True)
-    assert not claudebox.joinable('Beta "quoted" ledger') and claudebox.joinable("Yes, now")
+    assert joined(['Beta "quoted" ledger', "No"]) == '"Beta \\"quoted\\" ledger", No'
+    assert joined_of(squeezed('"Beta \\"quoted\\" ledger"'), quoted) == '"Beta \\"quoted\\" ledger"'
     assert joined_of(squeezed('Beta "quoted" ledger'), quoted) is None and joined_of("No", quoted) == "No"
+    # how a label that holds a backslash, a line's end or white space at an end is written was never seen: a
+    # line of one is not read
+    for label in ("Back\\slash", "Two\nlines", "Tab\there", " led", "trailed "):
+        assert not claudebox.joinable(label), label
+        unknown = Question("Which?", "H", ((label, None), ("No", None)), True)
+        assert joined_of(squeezed(label), unknown) is None and joined_of("No", unknown) == "No"
+    assert all(claudebox.joinable(label) for label in ("Yes, now", 'Beta "quoted" ledger', "caf\u00e9 au lait"))
     # and two labels that differ by white space alone are one to a line that a pane may have wrapped anywhere
     alike = Question("Which?", "H", (("Go on", None), ("Goon", None), ("No", None)), True)
     assert joined_of(squeezed("Go on"), alike) is None and joined_of(squeezed("No"), alike) == "No"
@@ -284,7 +312,7 @@ def test_the_fixtures_dialog_draws_every_capture_line_for_line_under_the_keys_th
         if drawn[0] == "":                                           # the review stands a line lower in the pane
             drawn = drawn[1:]
         assert drawn == SCREENS[name][:-1], name                     # all but the pane's own last rule
-    assert len(steps(run)) >= 9
+    assert len(steps(run)) >= 8
 
 
 def test_the_fixtures_dialog_gives_the_answers_in_the_order_of_the_checking_and_ends_as_the_real_one():
@@ -315,6 +343,6 @@ def test_the_fixtures_dialog_gives_the_answers_in_the_order_of_the_checking_and_
     assert none.done == "submitted" and none.answers == {RUNS["run4"][0]["question"]: ""}
 
 
-def test_the_fixture_holds_every_screen_of_the_five_captures():
-    assert sorted({name.split("-")[0] for name in SCREENS}) == sorted(RUNS) and len(SCREENS) == 57
-    assert [len(steps(run)) for run in sorted(RUNS)] == [14, 11, 13, 10, 9]
+def test_the_fixture_holds_every_screen_of_the_six_captures():
+    assert sorted({name.split("-")[0] for name in SCREENS}) == sorted(RUNS) and len(SCREENS) == 65
+    assert [len(steps(run)) for run in sorted(RUNS)] == [14, 11, 13, 10, 9, 8]

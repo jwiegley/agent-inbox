@@ -1162,6 +1162,9 @@ def dev_fleet_limit_menu(args: argparse.Namespace, cfg: Config) -> int:
                                                           "and a Submit"}),
          (("--choice-form",), {"action": "store_true", "help": "a form of two questions, the first of which takes "
                                                                "several options"}),
+         (("--fault",), {"choices": ("stuck", "dark"), "help": "with --choice or --choice-form: a pane that stops an "
+                                                               "answer after its first digit, by losing the next "
+                                                               "(stuck) or by drawing nothing more (dark)"}),
          (("--end",), {"action": "store_true", "help": "take dev-approve away whole: its pane, its row and its "
                                                        "transcript"}))
 def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
@@ -1171,7 +1174,10 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
     Print `dev-approve: a fresh question is open` and return 0. With `--choice`, a question that takes several
     options, whose dialog has boxes (CC-179): print `dev-approve: a question of boxes is open`; with
     `--choice-form`, a form of two questions whose first takes several: print `dev-approve: a form with a step of
-    boxes is open`. With `--end`, take the session away
+    boxes is open`. With `--fault stuck` or `--fault dark` beside either, the pane stops an answer of boxes after
+    its first digit (`choicepanes.FAULTS`), for the cases of `boxes_left` and `box_unseen`, and the line ends
+    ` (fault: stuck)` or ` (fault: dark)`; without either it is refused, `dev-fleet own-call --fault goes with
+    --choice or --choice-form`. With `--end`, take the session away
     (`devfleet.fleet.end_own_call`), print `dev-approve: ended` and return 0. The two flags together are refused,
     `dev-fleet own-call takes --protected or --end, not both`, before anything is written, and so are any two of
     the four, `dev-fleet own-call takes one of --protected, --choice, --choice-form and --end`; that and every
@@ -1181,14 +1187,17 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
             raise fleet.FleetError("dev-fleet own-call takes --protected or --end, not both")
         if args.protected + args.choice + args.choice_form + args.end > 1:
             raise fleet.FleetError("dev-fleet own-call takes one of --protected, --choice, --choice-form and --end")
+        if args.fault is not None and not (args.choice or args.choice_form):
+            raise fleet.FleetError("dev-fleet own-call --fault goes with --choice or --choice-form")
         if args.end:
             fleet.end_own_call(cfg)
             print(f"{fleet.OWN_CALL.title}: ended")
             return 0
         if args.choice or args.choice_form:
-            fleet.own_call(cfg, form="choice" if args.choice else "choice-form")
+            fleet.own_call(cfg, form="choice" if args.choice else "choice-form", fault=args.fault)
             print(f"{fleet.OWN_CALL.title}: " + ("a question of boxes is open" if args.choice
-                                                else "a form with a step of boxes is open"))
+                                                else "a form with a step of boxes is open")
+                  + ("" if args.fault is None else f" (fault: {args.fault})"))
             return 0
         fleet.own_call(cfg, protected=args.protected)
         print(f"{fleet.OWN_CALL.title}: a fresh question is open")
