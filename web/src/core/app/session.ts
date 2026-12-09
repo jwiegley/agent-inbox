@@ -174,7 +174,7 @@
 // whole, which is the version the item's screen shows, the rows' Positron
 // text, and the item a link's tag names.
 import { ChatModel } from "../chat/model";
-import { openSessionChat } from "../chat/sessionChat";
+import { makeSessionChat, openSessionChat } from "../chat/sessionChat";
 import { StandingRefusals } from "../chat/standing";
 import type { SessionChatOpened } from "../chat/sessionChat";
 import { sameServedDigest, servedDigestDiffers } from "../digest";
@@ -194,7 +194,7 @@ import { KeptLetters } from "../item/sheets";
 import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
-import { postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
+import { chatDone, postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
 import type { Endpoint } from "../net/endpoints";
 import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
@@ -223,7 +223,7 @@ import { DealtCounts } from "../stream/dealt";
 import { unheardLine } from "../stream/freshness";
 import { fullSwipeEnabled } from "../stream/fullSwipe";
 import { NO_MARKS } from "../stream/local";
-import type { LocalState } from "../stream/local";
+import type { LocalState, QuietChat } from "../stream/local";
 import { StreamModel } from "../stream/model";
 import type { ChatMessage } from "../wire/events";
 import type { Health } from "../wire/health";
@@ -502,8 +502,10 @@ export class InboxSession {
   readonly #standing = new StandingRefusals(() => this.#health);
   // The items John has opened.
   #opened: ReadonlySet<string> = new Set();
-  // What `local` was last made from, so that it is made again only when one of the two has changed.
-  #localOf: { marks: FlowMarks; opened: ReadonlySet<string> } | null = null;
+  // The sessions whose chat a press of the fleet's summary wrote into, each with what its agent had last said then (`quickSay`).
+  #quiet: ReadonlyMap<string, QuietChat> = new Map();
+  // What `local` was last made from, so that it is made again only when one of the three has changed.
+  #localOf: { marks: FlowMarks; opened: ReadonlySet<string>; quiet: ReadonlyMap<string, QuietChat> } | null = null;
   // Whether the stream may be updated: not before a first sync has ended on an empty cache (7.4).
   #mayShow = false;
   // What the stream was last updated with: it is never given the same again.
@@ -1164,12 +1166,50 @@ export class InboxSession {
   // refusal, as `chat_under_question` while the session stands in a
   // question. `asCommand` says that the line is one of the session's
   // composer's own (C3.4), which he confirmed by pressing a line that says so.
+  //
+  // The press leaves the Inbox as it found it, empty (seen in a browser on
+  // 2026-12-09: hera puts a chat that is opened into the stream at once, so
+  // the first form made a chat row of the session at each press, which ended
+  // the empty Inbox and took the summary from under his next press). Two
+  // things together:
+  //
+  // - from the press on the list makes no row of that session's chat
+  //   (`local.quiet`; stream/model.ts), until its agent has said more than
+  //   it had said when the press was made. What it had said is hera's own
+  //   word, read of the chat whole once she has named it, before his line is
+  //   sent. A second press on a session never moves what the first found,
+  //   so an answer to the first that the page has not drawn yet is still a
+  //   row when it comes. Where the chat cannot be read, nothing says when
+  //   its agent has said more, and the list forgets the press;
+  // - once hera has taken the line, the chat is closed by her own Done for
+  //   now, with no hold: she parks a chat whose turn of his is unfinished,
+  //   and its reply brings it back (C3.4, UX-9), on this device and on every
+  //   other, and after a reload, which the list's own memory does not
+  //   outlast. It is asked for a chat that her taking of the message brings
+  //   into the stream or finds there: one she has just made, which she
+  //   makes closed and out of the stream and brings in at its first message
+  //   (C3.4), and one she served as standing in it. A chat that was there
+  //   and out of the stream, parked or left for now before, stays out
+  //   whatever he sends in it until its agent's reply (S7.3), and a Done for
+  //   now of it she would refuse: none is asked. And a line she refused
+  //   changed nothing of the chat: none then either.
   async quickSay(sessionId: string, text: string, asCommand: boolean): Promise<string | null> {
-    const opened = await this.startChat(sessionId);
-    if (opened.chatId === null) return opened.line ?? L.answerInThePane;
+    const first = !this.#quiet.has(sessionId);
+    if (first) this.#quieten(sessionId, { heard: false });
+    const opened = await makeSessionChat(this.flow, sessionId, () => this.offlineLine());
+    if (opened.chatId === null) {
+      if (first) this.#quieten(sessionId, null);
+      return opened.line ?? L.answerInThePane;
+    }
     const chatId = opened.chatId, id = newUuid();
+    const read = (await this.whole(chatId)).item;
+    const before = read === null || read.id !== chatId ? null : read.chat;
+    if (first) this.#quieten(sessionId, before === null ? null : { heard: true, lastAgentAt: before.last_agent_at });
+    // Whether hera's taking of the message brings the chat into the stream, or finds it there.
+    const comesIn = opened.created || (read !== null && read.id === chatId && read.stream !== null);
     const reply = await this.flow.call(() => postMessage(chatId, { message_id: id, text, as_command: asCommand, confirm: null, hold_ms: 0,
       shown_message_id: null }, id));
+    if (reply.type === "accepted" && comesIn) void this.flow.call(() => chatDone(chatId, 0)).catch((error: unknown) => this.#fault(error));
     switch (reply.type) {
       case "accepted": return null;
       case "refused": return reply.refusal.error.reason;
@@ -1178,6 +1218,17 @@ export class InboxSession {
       case "lost":
       case "unreadable": return this.offlineLine();
     }
+  }
+
+  // What the list knows of the session `sessionId`, whose chat a press of the
+  // fleet's summary writes into: `state`, or nothing of it for null. The
+  // list is told at once.
+  #quieten(sessionId: string, state: QuietChat | null): void {
+    const quiet = new Map(this.#quiet);
+    if (state === null) quiet.delete(sessionId);
+    else quiet.set(sessionId, state);
+    this.#quiet = quiet;
+    this.#refresh();
   }
 
   // Chat was opened on the item `itemId`: a correction of the latest
@@ -1905,10 +1956,10 @@ export class InboxSession {
   #refresh(): void {
     if (this.#closed) return;
     const marks = this.flow.marks.get();
-    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened) {
-      this.#localOf = { marks, opened: this.#opened };
+    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet) {
+      this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet };
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
-        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned });
+        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet });
     }
     // The numbers at his press: an item a write of this device's has just
     // taken is out of them from now, and one given back is in them again.

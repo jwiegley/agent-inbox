@@ -11,6 +11,7 @@
 // that page (`lastFleet`), by a table of colours that is the test's own. The fixture fleet holds every colour:
 // sessions that work, that ask, that are limited or stale, two in error, and those at rest and stopped. A
 // conductor's session has no line (J160): the fixture has four, the director's and two stewards' among them.
+// The list of a case's own and the summary's locator are support/glancePage.ts's, which e2e/glance-links.spec.ts shares.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { listIdle } from "../src/core/lines";
@@ -18,6 +19,7 @@ import { IDLE_PURGE_MS } from "../src/core/positron/purge";
 import { declaredPoll, KEEP, PROSE } from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { restoreFleet, setFleet } from "./support/fleetPage";
+import { glanceOf, ownList } from "./support/glancePage";
 import { uniqueName } from "./support/gateway";
 import { alter, FRAMES_MS, HAND_MS, letPass, openStream, option, rowButton, rowOf, ROW_WAIT_MS, stopClock } from "./support/page";
 
@@ -40,68 +42,6 @@ const COLOUR: Record<string, string> = {
   working: "green", needs_you: "yellow", limited: "yellow", paused: "yellow", stale: "yellow", unreachable: "yellow", error: "red", idle: "grey", stopped: "grey",
 };
 const ORDER = ["red", "yellow", "green", "grey"];
-
-// For every page of `context`, loaded from now on: only the items whose `ask` begins with `mine` are rows of the
-// Inbox; each other is served as one a conductor says, which the Inbox does not list. Of a sync's events by a route
-// (as e2e/tools.spec.ts has it, `listOnly`), and of the stream's frames too, by the page's own `fetch` wrapped
-// before the client takes it: a session that answers a poll says more, hera pages its chat, and that frame would
-// else make a row of the fleet's own under a list a test has just emptied (seen 2026-12-04, once in Firefox, as
-// the line of an empty Inbox that never came). Nothing else of a frame is touched, and no other call is read.
-async function ownList(context: BrowserContext, mine: string): Promise<void> {
-  await context.route("**/v1/sync*", async (route) => {
-    const response = await route.fetch();
-    if (!response.ok()) return route.fulfill({ response });
-    const sync = objectOf(await response.json());
-    const events = (Array.isArray(sync["events"]) ? sync["events"] as unknown[] : []).map((one) => {
-      if (typeof one !== "object" || one === null || objectOf(one)["type"] !== "item") return one;
-      const event = objectOf(one), data = objectOf(event["data"]);
-      return String(data["ask"]).startsWith(mine) ? event : { ...event, data: { ...data, asker: { ...objectOf(data["asker"]), conductor: "director" } } };
-    });
-    return route.fulfill({ status: response.status(), contentType: "application/json", body: JSON.stringify({ ...sync, events }) });
-  });
-  await context.addInitScript((prefix) => {
-    const real = window.fetch.bind(window);
-    // A frame's `data:` line, an item's made a conductor's unless it is the test's own.
-    const line = (text: string, event: { name: string | null }): string => {
-      if (text === "") event.name = null;
-      else if (text.startsWith("event:")) event.name = text.slice(6).trim();
-      else if (text.startsWith("data:") && event.name === "item") {
-        try {
-          const said: unknown = JSON.parse(text.slice(5));
-          const outer = typeof said === "object" && said !== null ? said as Record<string, unknown> : {};
-          const inner = typeof outer["data"] === "object" && outer["data"] !== null ? outer["data"] as Record<string, unknown> : outer;
-          if (!String(inner["ask"]).startsWith(prefix)) {
-            inner["asker"] = { ...(typeof inner["asker"] === "object" && inner["asker"] !== null ? inner["asker"] : {}), conductor: "director" };
-            return "data: " + JSON.stringify(said);
-          }
-        } catch {
-          // A line that is no JSON is passed on as it is.
-        }
-      }
-      return text;
-    };
-    window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const response = await real(input, init);
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (new URL(url, location.href).pathname !== "/v1/stream" || response.body === null || !response.ok) return response;
-      const event: { name: string | null } = { name: null }, decoder = new TextDecoder(), encoder = new TextEncoder();
-      let rest = "";
-      const frames = new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, out) {
-          const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
-          rest = lines.pop() ?? "";
-          if (lines.length > 0) out.enqueue(encoder.encode(lines.map((one) => line(one, event)).join("\n") + "\n"));
-        },
-        flush(out) {
-          if (rest !== "") out.enqueue(encoder.encode(line(rest, event)));
-        },
-      });
-      return new Response(response.body.pipeThrough(frames), { status: response.status, statusText: response.statusText, headers: response.headers });
-    };
-  }, mine);
-}
-
-const glanceOf = (page: Page): Locator => page.getByTestId("fleet-glance");
 
 // For every page of `context` loaded from now on: when the line of an empty Inbox was first in the document, and
 // when the summary's first line was, each by the page's own clock, for the case that says how long the one stood

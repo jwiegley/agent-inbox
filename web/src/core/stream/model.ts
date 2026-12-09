@@ -169,7 +169,19 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // And a chat that hera marks while its session stands in a question (CC-170; chat/underQuestion.ts) is the row it
   // was: the mark comes and goes with each question the session asks, and a row that left and came back with it
   // would move the list twice by no press of his.
-  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item)
+  // And of 2026-12-09 (J198), of the fleet's summary under an Inbox that lists nothing: "I just want to be able to very
+  // quickly just click on items and resume them or send that question". A press there writes into its session's chat,
+  // and hera puts a chat that is opened into the stream at once, where it waits on its agent: as a row it would end
+  // the empty Inbox at his first press, and take the summary from under his second. So the chat of a session that
+  // such a press wrote to (`local.quiet`) is no row from the press on, until its agent has said more than it had said
+  // when hera was asked at the press; then it is the row any chat is, which is where the answer to his question is
+  // read. By what the agent last said, hera's own time against hera's own, and not by whose turn the chat says it
+  // is: his word is on its way in one frame and the turn the agent's only in the next.
+  const quiet = (item: Item): boolean => {
+    const pressed = item.chat === null ? undefined : local.quiet.get(item.chat.session_id);
+    return item.chat !== null && pressed !== undefined && (!pressed.heard || pressed.lastAgentAt === item.chat.last_agent_at);
+  };
+  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item)
     && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));
   const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);

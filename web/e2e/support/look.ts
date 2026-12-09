@@ -872,7 +872,7 @@ export async function stores(page: Page): Promise<void> {
   const inside = await page.evaluate(stored, { database: DATABASE, settings: SETTINGS });
   expect(inside.stores, "the stores of the database").toEqual(STORES);
   expect(inside.keys.filter((key) => key !== SETTINGS), "the keys of the store `settings` beyond its one").toEqual([]);
-  expect(inside.fields.filter((field) => !SETTINGS_KEYS.includes(field)), "the keys of the settings beyond the eight").toEqual([]);
+  expect(inside.fields.filter((field) => !SETTINGS_KEYS.includes(field)), "the keys of the settings beyond the nine").toEqual([]);
 }
 
 // The console is what the test provoked (10.2): the guard holds no violation

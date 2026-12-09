@@ -4,12 +4,20 @@
 // Paused or Blocked has two links after its title (J198, J199, John's words
 // of 2026-12-09): Resume, which sends that session `/goal-resume`, and Why,
 // which asks it why it is paused or blocked and what he can do, in his own
-// words or in those he wrote in Settings (J200), each at once on a press. After the links the line says that the word is on its
-// way, that hera took it, or hera's reason where she did not. The links of
-// a line that has just changed its colour or its place take no press for
-// GLANCE_STILL_MS, so that a line that moved under his finger sends
-// nothing; none is taken while a word of the line is on its way; and a
-// link whose word hera took takes none while the line says so.
+// words or in those he wrote in Settings (J200), each at once on a press.
+// The line then says that the word is on its way, that hera took it, or
+// hera's reason where she did not, in the room of its own word and host,
+// which give way to it while it stands: nothing of the line is made
+// narrower or moved by its coming or its going, the links least of all,
+// which stand under the finger that has just pressed one (seen in a browser
+// on 2026-12-09, on the first form: it stood between the links and the
+// word, a title cut by its ellipsis gave it its room, and the links moved
+// left by as much). The links of a line that has just changed its colour or
+// its place take no press for GLANCE_STILL_MS, so that a line that moved
+// under his finger sends nothing; none is taken while a word of the line is
+// on its way; and a link whose word hera took takes none while the line
+// says so. And a press leaves the Inbox empty, so that the summary stands
+// for his next (`InboxSession.quickSay`).
 //
 // Where it stands is the page's to say, and it is drawn once. In one column
 // he is left at the list, and it stands there under the line of an empty
@@ -84,24 +92,30 @@ export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode
     <section class="glance" data-testid="fleet-glance" aria-label={GLANCE_LABEL}>
       <h2 class="glance-head label" data-testid="fleet-glance-head">{glanceHead(seen.counts)}</h2>
       <ul class="glance-lines">
-        {seen.lines.map((line) => (
-          <li class="glance-line" key={line.id} data-colour={line.colour} data-old={line.old ? "" : undefined} data-testid="fleet-glance-line">
-            <span class="glance-dot" aria-hidden="true" />
-            <span class="glance-title">{line.title}</span>
-            {line.acts.map((act) => (
-              <button type="button" class="glance-link" key={act.kind} data-testid="fleet-glance-link" data-act={act.kind} aria-label={linkSpoken(act, line.title)}
-                title={act.says} onClick={() => press(line, act)}>
-                {act.label}
-              </button>
-            ))}
-            {saidOf(line) !== null && <span class="glance-said" data-testid="fleet-glance-said" role="status">{saidOf(line)}</span>}
-            <span class="glance-word">
-              <span class="vh">{glanceSpoken(line.colour)}</span>
-              {line.word ?? GLANCE_WORD[line.colour]}
-            </span>
-            <span class="glance-host">{line.host}</span>
-          </li>
-        ))}
+        {seen.lines.map((line) => {
+          const word = saidOf(line);
+          return (
+            <li class="glance-line" key={line.id} data-colour={line.colour} data-old={line.old ? "" : undefined} data-testid="fleet-glance-line">
+              <span class="glance-dot" aria-hidden="true" />
+              <span class="glance-title">{line.title}</span>
+              {line.acts.map((act) => (
+                <button type="button" class="glance-link" key={act.kind} data-testid="fleet-glance-link" data-act={act.kind} aria-label={linkSpoken(act, line.title)}
+                  title={act.says} onClick={() => press(line, act)}>
+                  {act.label}
+                </button>
+              ))}
+              <span class="glance-end" data-said={word === null ? undefined : ""}>
+                <span class="glance-word">
+                  <span class="vh">{glanceSpoken(line.colour)}</span>
+                  {line.word ?? GLANCE_WORD[line.colour]}
+                </span>
+                <span class="glance-host">{line.host}</span>
+                {/* The status is there from the line's first drawing with its links, empty, so that a reader's software hears what comes into it. */}
+                {(line.acts.length > 0 || word !== null) && <span class="glance-said" data-testid="fleet-glance-said" role="status" title={word ?? undefined}>{word}</span>}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
