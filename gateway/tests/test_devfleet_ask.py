@@ -341,6 +341,29 @@ def test_the_development_gateways_item_follows_the_box_to_its_editor_and_its_rep
     assert receipt(ctx)["state"] == "recorded" and results(cfg) == [(False, f"User answered: {TEXT}")]
 
 
+def test_a_reply_that_the_fleets_word_ends_undelivered_brings_the_question_back_with_his_words(
+        fleet_up, tmp_path, monkeypatch):
+    cfg = fleet_up
+    askfleet.ask(cfg)                                                # no options: the Reply is its one way
+    fleet_argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet"]   # the test's own fleet, by name
+    assert main([*fleet_argv, "set", TITLE, "undelivered=at_terminal"]) == 0
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    item = item_of(ctx, session)
+    assert reply(ctx, TEXT, item["id"])[0] == 202
+    stored = get_item(ctx.db, item["id"])
+    assert (stored["state"], stored["stream"], receipt(ctx)["code"]) == ("undelivered", None, "at_terminal")
+    assert typed(cfg) == "" and results(cfg) == []                   # nothing was typed into the form
+    back = item_of(ctx, session)                                     # the reader's next round, and a tick (CC-167)
+    assert (back["state"], back["stream"]) == ("open", "blocking")
+    assert back["answer"]["receipt"]["text"] == "Not delivered: answer at the terminal"
+    assert back["answer"]["text"] == TEXT                            # his words, which the page gives back
+    assert back["escapes"]["reply"] == {"enabled": True, "via": "native-text", "reason": None}
+    assert main([*fleet_argv, "set", TITLE, "undelivered=none"]) == 0
+    ctx.clock.t += 120
+    assert reply(ctx, TEXT, back["id"])[0] == 202
+    assert receipt(ctx)["state"] == "recorded" and results(cfg) == [(False, f"User answered: {TEXT}")]
+
+
 def test_the_development_gateways_chat_of_the_session_takes_no_text_until_its_question_is_answered(
         fleet_up, tmp_path, monkeypatch):
     from agent_inbox.executors.conductor import session_chat

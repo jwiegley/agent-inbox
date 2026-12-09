@@ -869,9 +869,10 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
 
 
 def _fixture_cause(ctx: Context, session_id: str | None) -> str | None:
-    """The cause for which the development fleet has a tap's answer to `session_id` kept from its executor
-    (`dev-fleet set <title> undelivered=<cause>`; C4.6), so that a browser case of the page's sees an answer that
-    was not delivered without production's ten minutes; None for none. Production has no such word: its gateway
+    """The cause for which the development fleet has a tap's answer to `session_id`, or a typed Reply
+    (`dialog._set_sending`), kept from its executor (`dev-fleet set <title> undelivered=<cause>`; C4.6), so that a
+    browser case of the page's sees an answer that was not delivered without production's ten minutes; None for
+    none. Production has no such word: its gateway
     returns None here before the fleet's module is so much as loaded, whatever file stands under its state."""
     if ctx.cfg.env != "dev":
         return None

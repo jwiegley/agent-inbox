@@ -242,3 +242,56 @@ def test_a_pi_question_with_no_options_comes_back_with_the_line_of_the_words_tha
 
 def test_the_delays_of_the_tries_are_as_they_were():
     assert DELAYS_S == (5.0, 15.0, 30.0) and WINDOW_S == 600.0 and NOTICE_AFTER_S == 15.0
+
+
+# The development fleet's word for a Reply (C4.6; the coordinator's word of 2026-12-08): `dev-fleet set <title>
+# undelivered=<cause>` keeps his typed reply from its executor as it keeps a tap's answer, so that a browser case
+# can see a reply that was not delivered and the question back with his words. Production reads nothing of it.
+
+def typed_made(tmp_path):
+    from tests.test_typed_answer import made as claude_typed
+    return claude_typed(tmp_path)
+
+
+def test_the_fleets_word_ends_a_fixture_sessions_reply_at_once_and_the_question_comes_back_with_his_words(tmp_path):
+    from tests.test_redelivery import fleet_says
+    ctx, pane = typed_made(tmp_path)
+    fleet_says(ctx, {"claude-work": "at_terminal"})
+    assert reply(ctx, "Teal, of course")[0] == 202
+    assert pane.keys == [] and pane.calls == []                      # the executor was not called: nothing looked
+    assert state(ctx) == ("undelivered", None, "not_delivered")
+    assert receipt(ctx) == {**receipt(ctx), "state": "undelivered", "code": "at_terminal",
+                            "text": "Not delivered: answer at the terminal"}
+    read(ctx, pane)                                                  # the reader's next round and a tick (CC-167)
+    back = get_item(ctx.db, ID)
+    assert (back["state"], back["stream"]) == ("open", "blocking") and notices(ctx) == []
+    assert back["answer"]["receipt"]["text"] == "Not delivered: answer at the terminal"
+    assert back["answer"]["text"] == "Teal, of course"               # his words, for the page to give back
+    assert back["escapes"]["reply"]["enabled"] is True
+    fleet_says(ctx, {})                                              # the word taken back: his reply is typed
+    ctx.clock.advance(120)
+    assert reply(ctx, "Teal, of course")[0] == 202
+    assert ("type", "Teal, of course") in pane.keys and receipt(ctx)["state"] == "recorded"
+
+
+def test_a_cause_that_waiting_mends_keeps_the_reply_and_tries_it_again(tmp_path):
+    from tests.test_redelivery import fleet_says
+    ctx, pane = typed_made(tmp_path)
+    fleet_says(ctx, {"claude-work": "box_open"})
+    assert reply(ctx, "Teal, of course")[0] == 202
+    assert state(ctx) == ("delivering", None, None) and pane.keys == []
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "box_open")
+    assert wait(ctx)["op"] == "reply" and wait(ctx)["next_at"] == ctx.clock.now() + DELAYS_S[0]
+    assert turn(ctx, DELAYS_S[0]) == [ID] and pane.keys == [] and wait(ctx)["tries"] == 2
+    fleet_says(ctx, {})
+    assert turn(ctx, DELAYS_S[1]) == [ID]
+    assert ("type", "Teal, of course") in pane.keys and receipt(ctx)["state"] == "recorded"
+
+
+def test_production_types_the_reply_whatever_a_fleet_file_under_its_state_says(tmp_path):
+    from tests.test_redelivery import fleet_says
+    ctx, pane = typed_made(tmp_path)
+    assert ctx.cfg.env == "prod"
+    fleet_says(ctx, {"claude-work": "at_terminal"}, development=False)
+    assert reply(ctx, "Teal, of course")[0] == 202
+    assert ("type", "Teal, of course") in pane.keys and receipt(ctx)["state"] == "recorded"

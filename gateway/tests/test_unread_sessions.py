@@ -10,7 +10,6 @@ its first turn has no record either, and John is shown nothing that he can do no
 here are made from Pi's session format; no test reads a real session's."""
 import dataclasses
 import json
-import types
 
 import pytest
 
@@ -21,14 +20,15 @@ from agent_inbox.readers.pinative import NONE, UNREAD_AFTER_S, PiNative, unread_
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import meta_get, meta_set, txn
 from tests.helpers import contract_blocks, make_ctx, run
-from tests.test_pinative import OTHER, SID, T0, Listing, answered, ask, assistant, header, part, pi, write
+from tests.test_pinative import (OTHER, SID, T0, Listing, answered, ask, assistant, header, part, pi, stub_ctx,
+                                 write)
 
 THIRD = "3c4d5e6f-1794000800"
 CLIO = {"hera": HostState(True, 0.0, T0), "clio": HostState(True, 0.0, T0)}
 
 
 def reader_of(sessions, tmp_path, runner=None, **listing):
-    ctx = types.SimpleNamespace(catalog=Listing(sessions, **listing), clock=FakeClock(T0))
+    ctx = stub_ctx(catalog=Listing(sessions, **listing), clock=FakeClock(T0))
 
     async def refuse(argv, **more):
         raise AssertionError(f"no command is expected: {argv}")
@@ -190,7 +190,7 @@ def test_the_other_two_causes_need_no_sight_of_work(tmp_path):
 def test_what_was_seen_at_work_is_kept_for_the_next_start_and_told_only_when_it_grows(tmp_path):
     told = []
     claude = dataclasses.replace(worked(THIRD), tool="claude", transcript_path=None, claude_session_id=None)
-    ctx = types.SimpleNamespace(catalog=Listing([worked(), pi(OTHER), claude]), clock=FakeClock(T0))
+    ctx = stub_ctx(catalog=Listing([worked(), pi(OTHER), claude]), clock=FakeClock(T0))
     reader = PiNative(ctx, roots=(tmp_path,), claude_roots=(tmp_path / "claude",), remember=told.append)
     run(reader.refresh_local())
     assert told == [(SID,)]                                          # Pi's alone: a Claude session at work is not kept
@@ -202,7 +202,7 @@ def test_what_was_seen_at_work_is_kept_for_the_next_start_and_told_only_when_it_
     run(reader.refresh_local())
     assert told == [(SID,), (SID, OTHER)]                            # the oldest first
     # The next start is given what the last one told, and needs no second sight of the session at work.
-    ctx = types.SimpleNamespace(catalog=Listing([pi(), pi(THIRD)]), clock=FakeClock(T0))
+    ctx = stub_ctx(catalog=Listing([pi(), pi(THIRD)]), clock=FakeClock(T0))
     again = PiNative(ctx, roots=(tmp_path,), claude_roots=(tmp_path / "claude",), worked=told[-1])
     assert at(ctx, again, 0) == []
     assert at(ctx, again, 300) == [{"session_id": SID, "host": "hera", "cause": "no_record", "since": T0}]
@@ -212,7 +212,7 @@ def test_no_more_sessions_are_kept_than_the_bound_and_the_oldest_go_first(tmp_pa
     from agent_inbox.readers import pinative
     monkeypatch.setattr(pinative, "WORKED_MOST", 3)
     told = []
-    ctx = types.SimpleNamespace(catalog=Listing([worked()]), clock=FakeClock(T0))
+    ctx = stub_ctx(catalog=Listing([worked()]), clock=FakeClock(T0))
     reader = PiNative(ctx, roots=(tmp_path,), claude_roots=(tmp_path / "claude",), remember=told.append,
                       worked=("0a0a0a0a-1794000001", "0b0b0b0b-1794000002", "0c0c0c0c-1794000003", "not an id", 7))
     run(reader.refresh_local())                                      # three at the most, and only ids in their form
@@ -254,7 +254,7 @@ def test_health_lists_the_unread_sessions_each_with_its_time_and_none_where_ther
     listing = Listing([pi(), worked(OTHER)])
     (tmp_path / "pi" / OTHER).mkdir(parents=True)
     write(tmp_path / "pi", entries=[header(), assistant(ask())])
-    ctx.pinative = PiNative(types.SimpleNamespace(catalog=listing, clock=ctx.clock), roots=(tmp_path / "pi",),
+    ctx.pinative = PiNative(stub_ctx(catalog=listing, clock=ctx.clock), roots=(tmp_path / "pi",),
                             claude_roots=(tmp_path / "claude",))
     run(ctx.pinative.refresh_local())
     since = ctx.clock.now()

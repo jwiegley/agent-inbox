@@ -66,9 +66,9 @@ from aiohttp import web
 
 from agent_inbox import ids, redelivery
 from agent_inbox.api.app import request_sig
-from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _hold_body, _hold_ms,
-                                    _paused_line, _row_of, _sending, _taken, bind_write, binding_sha256,
-                                    held_to_its_first_record, replay_bound)
+from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _fixture_cause,
+                                    _hold_body, _hold_ms, _paused_line, _row_of, _sending, _taken, bind_write,
+                                    binding_sha256, held_to_its_first_record, replay_bound)
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
@@ -308,7 +308,8 @@ async def _apply_reply(ctx: Context, hold: dict, *, state: str = "held") -> NotS
     `text`, the row's number, John's line and the request's signature, and writes the outcome. A Reply whose item no
     longer holds it, as when the engine closed the item before a hold of 0 took effect, is sent nothing (`NOT_SENT`),
     as is one to a session whose answers were paused after the router refused them while the hold waited (§13.9),
-    its drop's line the pause's."""
+    its drop's line the pause's; and, on the development gateway alone, one to a fixture session that its fleet
+    holds answers back from is kept for the cause the fleet names, as a tap's answer is (C4.6, C8.21)."""
     taken = _set_sending(ctx, hold, "reply", state=state)
     if taken is None or isinstance(taken, NotSent):
         return taken
@@ -346,6 +347,15 @@ def _set_sending(ctx: Context, hold: dict, event: str, *, state: str = "held") -
             # John's own words for a question's box are kept for another try, as an answer is (C8.21)
             redelivery.keep(ctx, item, {"device_id": device_id, "answer_id": message_id,
                                         "hold_id": hold["hold_id"]}, "target_paused", now)
+            ctx.bus.notify()
+            return None
+        # On the development gateway alone, a Reply to a fixture session that its fleet holds answers back from
+        # is kept as a tap's answer is, for the cause the fleet names (`writes._fixture_cause`; C4.6)
+        cause = _fixture_cause(ctx, session_id) if event == "reply" else None
+        if cause is not None:
+            log_event(f"{event}.not_sent", target=hold["target"], message=message_id, cause=cause)
+            redelivery.keep(ctx, item, {"device_id": device_id, "answer_id": message_id,
+                                        "hold_id": hold["hold_id"]}, cause, now)
             ctx.bus.notify()
             return None
         receipt = new_receipt("sending", None, SENDING_LINE, now)

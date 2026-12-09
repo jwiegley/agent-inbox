@@ -46,11 +46,12 @@ that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while 
 (`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
 an object of title to reason that is absent while nothing is held, whether a pane fixture queues what it is sent,
 as a working Claude session does (`queue=`, the stand-in's own switch, `fake_cli.QUEUED`), and the cause for which
-the development gateway keeps a tap's answer to the session from its executor, fleet.json's `undelivered`, title to
-cause, which `undelivered` reads for the gateway (`undelivered=`; C8.21); the remote's reach; or the
-mail pause, fleet.json written whole each time; `ask` has the fixture steward ask its question again under the next id
-(`dev-fleet ask`; `fixture_steward.ask`), and `drop_question` closes its open one as a drop does (`dev-fleet ask
---drop`); and `down` kills the fleet's tmux server, and nothing else. One act of the fleet's is in a
+the development gateway keeps a tap's answer to the session, or a typed Reply, from its executor, fleet.json's
+`undelivered`, title to cause, which `undelivered` reads for the gateway (`undelivered=`; C8.21); the remote's
+reach; or the mail pause, fleet.json written whole each time; `ask` has the fixture steward ask its question
+again under the next id (`dev-fleet ask`; `fixture_steward.ask`), and `drop_question` closes its open one as a
+drop does (`dev-fleet ask --drop`); and `down` kills the fleet's tmux server, and nothing else. One act of the
+fleet's is in a
 module of its own: `review.change` adds a commit to development's stand-in for the conductor's repository, on what is
 approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 
@@ -568,8 +569,9 @@ def holds(cfg: Config) -> list[dict]:
 
 
 def undelivered(cfg: Config, session_id: object) -> str | None:
-    """The cause for which the development gateway keeps a tap's answer to the session `session_id` from its
-    executor (`api.writes._apply_answer`; C4.6, C8.21): what fleet.json's `undelivered` holds for the session's
+    """The cause for which the development gateway keeps a tap's answer to the session `session_id`, or a typed
+    Reply to a question of its own, from its executor (`api.writes._apply_answer`, `api.dialog._set_sending`; C4.6,
+    C8.21): what fleet.json's `undelivered` holds for the session's
     title (`dev-fleet set <title> undelivered=<cause>`), one of UNDELIVERED_CAUSES; None for none. It is for a
     browser case of the page's, which so sees an answer that was not delivered, its notice and the notice's two
     acts without the ten minutes of production's tries.

@@ -16,8 +16,8 @@ It is opened in one of four forms:
   there (C8.15; CC-168).
 
 A question's answer that ends not delivered is the fleet's own word, as for any fixture session: `dev-fleet set
-dev-ask undelivered=<cause>` (C4.6). With CC-167 the question then comes back, since the record still holds the
-call pending.
+dev-ask undelivered=<cause>` (C4.6), which holds for an option's tap and for a typed Reply alike. With CC-167 the
+question then comes back, since the record still holds the call pending, a Reply's with his words on it.
 
 The session is there only between `ask` and `end`; a fleet written again lists none, and `ask` clears what an
 ended one left."""

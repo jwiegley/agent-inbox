@@ -588,8 +588,27 @@ def pi(session_id=SID, host="hera", **more):
                                status="waiting", **more)
 
 
+def stub_ctx(**fields):
+    """A reader's context that holds only what a case gives it, with runners that answer the reader's look at a
+    pending question's pane (CC-168; `tests.test_ask_editor`) as a look that saw nothing: a command that ends 1 on
+    this host, a step that failed on another. Any other command is the case's failure. So an error that the look
+    swallows in these files (`pinative.look_failed`) means something: none is expected."""
+    from agent_inbox.executors import native
+    from agent_inbox.readers.run import TextResult
+
+    async def no_look(argv, **more):
+        assert argv[:3] == ["tmux", "-u", "display-message"], f"no command is expected: {argv}"
+        return TextResult(1, "", False)
+
+    async def no_far_look(argv, *, stdin=None, **more):
+        assert stdin == native.REMOTE_STEP and "look" in argv, f"no command is expected: {argv}"
+        return RunResult(1, None, 0, "", False)
+    return types.SimpleNamespace(**{"cfg": types.SimpleNamespace(tmux_tmpdir=None), "run_text": no_look,
+                                    "run": no_far_look, **fields})
+
+
 def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
-    ctx = types.SimpleNamespace(catalog=Listing(sessions, **listing), clock=FakeClock(T0))
+    ctx = stub_ctx(catalog=Listing(sessions, **listing), clock=FakeClock(T0))
 
     async def refuse(argv, **more):
         raise AssertionError(f"no command is expected: {argv}")
@@ -704,7 +723,7 @@ def test_the_remote_command_is_bounded_in_its_time_and_in_the_bytes_taken_of_its
     async def runner(argv, *, stdin=None, timeout, env=None, max_stdout=None):
         seen.append((timeout, env, max_stdout))
         return answered({SID: part(header(), assistant(ask()))})
-    ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
+    ctx = stub_ctx(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0))
     run(PiNative(ctx, roots=(tmp_path,), run=runner).refresh_remotes())
     assert seen == [(30, None, pinative.REMOTE_OUTPUT_MOST)] and pinative.REMOTE_OUTPUT_MOST == 24 * 1024 * 1024
@@ -761,7 +780,7 @@ def test_a_remote_round_that_fails_proves_nothing_and_drops_what_was_read_before
 
 
 def test_with_no_runner_of_its_own_the_reader_calls_the_contexts_as_it_then_stands(tmp_path):
-    ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
+    ctx = stub_ctx(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0), run=None)
     reader = PiNative(ctx, roots=(tmp_path,))
     calls = []
@@ -830,7 +849,7 @@ def test_a_host_with_no_destination_is_failing_and_one_no_longer_read_is_forgott
 def test_a_runner_that_raises_proves_nothing(tmp_path):
     async def runner(argv, **more):
         raise OSError("no ssh")
-    ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
+    ctx = stub_ctx(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0))
     reader = PiNative(ctx, roots=(tmp_path,), run=runner)
     run(reader.refresh_remotes())

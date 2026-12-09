@@ -1285,7 +1285,8 @@ def dev_fleet_ask(args: argparse.Namespace, cfg: Config) -> int:
                                "archived=<true or false>, and for a session that has a pane queue=<on or off>, "
                                "whether it queues what it is sent as a working Claude session does, and "
                                "undelivered=<cause> or undelivered=none, the cause the development gateway keeps a "
-                               "tap's answer to it undelivered for (at_terminal ends its tries at once); then, last, "
+                               "tap's answer or a typed reply to it undelivered for (at_terminal ends its tries at "
+                               "once); then, last, "
                                "hold=<reason> or hold=none, the key "
                                "withheld from a session of hera's, every word after it the reason's; with "
                                "--remote, reachable=<true or false> alone; with --mail, paused=<true or false> "
@@ -1295,9 +1296,10 @@ def dev_fleet_ask(args: argparse.Namespace, cfg: Config) -> int:
 def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
     """Change the fixture fleet as the words say (`devfleet.fleet.set_words`; C4.6), fleet.json written whole: a
     session's row, of hera's or the remote's, with `queue=`, whether a session that has a pane queues what it is sent,
-    with `undelivered=`, the cause for which the development gateway keeps a tap's answer to the session from its
-    executor (C8.21), and with `hold=`, the key withheld from a session of hera's (C8.10); with `--remote`, whether
-    that remote can be reached; with `--mail`, whether hera's mail is paused. Print what was written as one line of
+    with `undelivered=`, the cause for which the development gateway keeps a tap's answer to the session, or a
+    typed Reply, from its executor (C8.21), and with `hold=`, the key withheld from a session of hera's (C8.10);
+    with `--remote`, whether that remote can be reached; with `--mail`, whether hera's mail is paused. Print what
+    was written as one line of
     JSON, the row, `{"session", "hold"}` for a line with `hold=`, `{"session", "queue"}` for one with `queue=`,
     `{"session", "undelivered"}` for one with `undelivered=`, `{"name", "reachable"}` or `{"paused"}`, and return 0,
     or say why not on stderr and return 1."""
