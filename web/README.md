@@ -7934,29 +7934,26 @@ needed and how can I help you to continue?`"
   of his that begins with `/` or `!` is refused by hera* as
   `confirm_command`, since Why sends it as no command; the line says her
   reason.
-- **A press leaves the Inbox empty.** hera makes a chat closed and out
-  of her stream, and her taking of a message of his puts it in, where it
-  waits on its agent: as a row it ended the empty Inbox at his first
-  press and took the summary, and every other line's links, away (the
-  first form, seen in a browser on 2026-12-09). Two things together keep
-  the summary standing for his next press. From the press on, the list
-  makes no row of that session's chat until its agent has said more than
-  it had said when hera was asked at the press (`quiet` of
-  `LocalState`; `arrange` of `src/core/stream/model.ts`); then it is the
-  row any chat is, which is where the answer to his question is read. A
-  second press on a session never moves what the first found. And once
-  hera has taken the message, the chat is closed by her own Done for now
-  with no hold (`POST /v1/chats/{id}/done`), which parks a chat whose
-  turn of his is unfinished and brings it back at its reply (C3.4): that
-  holds on every device and after a reload, which the list's own memory
-  does not outlast. It is asked for a chat she has just made, or serves
-  as standing in her stream; one that was there and is out of it, parked
-  or left for now before, stays out whatever he sends in it until its
-  agent's reply, and none is asked, nor after a message she refused. *What this costs:* one read of the chat at each
-  press, and one Done for now, which hera records as any other, for each
-  press that brings a chat into her stream. *What it does not cover:* a page loaded anew in the
-  moment between hera's taking of the message and of the Done for now
-  shows the chat's row until its session answers.
+- **A press leaves the Inbox empty.** hera's taking of a message of his
+  brought its chat into her stream, where it waited on its agent: as a
+  row it ended the empty Inbox at his first press and took the summary,
+  and every other line's links, away (the first form, seen in a browser
+  on 2026-12-09). The message now says `park` (C3.4, CC-180; `park` of
+  `MessageBody`, true from `quickSay` and false from every other
+  caller): hera puts the chat down as she takes the message, as Done for
+  now puts one down, on every device, and brings it back once: at the
+  session's reply, which is where the answer to his question is read, or
+  at a delivery that did not reach the session, so that a line the
+  summary said was sent and that did not go is shown him, with hera's
+  word under it in the chat. While the press's two calls are out, the
+  list makes no row of that session's chat, whatever frame of it comes
+  before hera's answer (`quiet` of `LocalState`; `arrange` of
+  `src/core/stream/model.ts`); once they are answered the chat is a row
+  wherever hera lists it. Until CC-180 the page parked the chat itself,
+  by a read of the chat and a Done for now after the message (5ed6b566);
+  both are gone. Beside the list the summary stays when that row comes,
+  as it stays though any item comes (J201); in one column it gives way
+  to it.
 - **Nothing moves under the finger.** A line that has changed its place
   or its colour takes no press on a link for 600 ms (`GLANCE_STILL_MS`):
   the press on a line that has just come under his pointer sends
@@ -7981,11 +7978,11 @@ needed and how can I help you to continue?`"
   no link can be given 32 px of height without either overlapping the
   line under it or making every line taller.
 
-Held by `e2e/glance-links.spec.ts`, eight cases, in chromium-desktop,
-webkit-phone, webkit-desktop and Firefox: the Pi session of the two that
-type is the fixture fleet's own (`dev-warden`, `dev-fleet warden
---steer`), and a goal's state is stood in on the page's read of the fleet
-everywhere, since no session of the fixture fleet has a goal
+Held by `e2e/glance-links.spec.ts`, nine cases: the Pi session of the
+three that type is the fixture fleet's own (`dev-warden`, `dev-fleet
+warden --steer`), the delivery that fails in one of them is the fleet's
+own one-use switch, and a goal's state is stood in on the page's read of
+the fleet everywhere, since no session of the fixture fleet has a goal
 (`e2e/support/glancePage.ts`, which says what `dev-fleet` lacks for one).
 And by `test/core/app/sessionQuickSay.test.ts`,
 `test/core/settings/why.test.ts`, `test/core/stream/glance.test.ts` and

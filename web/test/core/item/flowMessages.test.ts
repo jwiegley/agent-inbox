@@ -379,7 +379,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect(Object.hasOwn((await recordsIn(w.db))[0] as object, "shown_message_id")).toBe(false);
     f.on("POST", POST, { status: 202, json: ACCEPTED });
     await flow.flush();
-    expect(new TextDecoder().decode(f.requests.at(-1)!.body)).toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + M + '","shown_message_id":null,"text":"And the cache size?"}');
+    expect(new TextDecoder().decode(f.requests.at(-1)!.body)).toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + M + '","park":false,"shown_message_id":null,"text":"And the cache size?"}');
   });
 
   it("aMessageOlderThanTenMinutesReturnsToItsComposer", async () => {
@@ -644,7 +644,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     f.on("POST", POST, { status: 202, json: ACCEPTED });
     await flow.flush();
     expect([posts().length, sentBody(0), await outbox.all()]).toEqual([1, { message_id: M, text: WORDS, as_command: false, confirm: null, hold_ms: 3000,
-      shown_message_id: "m-2004" }, []]);
+      shown_message_id: "m-2004", park: false }, []]);
     expect(flow.strip.get()).toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: H });
   });
 
@@ -974,7 +974,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
       calls.count += 1;
     };
     const posted = gate(f, "POST", POST, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:05.000Z" } });
-    const posting = flow.call(() => postMessage(CHAT, { message_id: M, text: WORDS, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null }, M));
+    const posting = flow.call(() => postMessage(CHAT, { message_id: M, text: WORDS, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null, park: false }, M));
     await arrived(f, 1);
     flow.holdsChanged([hold(w, H, "message", CHAT, "held"), hold(w, H, "message", CHAT, "applied")], null);
     posted.open();
@@ -1340,7 +1340,7 @@ describe("AnswerFlowContractTests.swift", () => {
     await flow.flush();
     const sent = posts()[0]!;
     expect([posts().length, sent.path]).toEqual([1, messagesOf(TALK)]);
-    expect(textOf(sent)).toBe("{\"as_command\":false,\"confirm\":null,\"hold_ms\":6000,\"message_id\":\"" + A + "\",\"shown_message_id\":null,\"text\":\"Keep it greppable.\"}");
+    expect(textOf(sent)).toBe("{\"as_command\":false,\"confirm\":null,\"hold_ms\":6000,\"message_id\":\"" + A + "\",\"park\":false,\"shown_message_id\":null,\"text\":\"Keep it greppable.\"}");
     expect([await outbox.all(), queued(w), sending(w), waiting(w)]).toEqual([[], [], [], []]);
     // The strip names the message's hold.
     expect(flow.strip.get()).toEqual({ text: TO_WORKER, undoable: true, tone: "neutral", target: TALK, untilMs: T0 + 3000, holdId: G });
@@ -1356,11 +1356,11 @@ describe("AnswerFlowContractTests.swift", () => {
     await clock.advance(240_000);                                    // four minutes in a tunnel, in which the session said m-2004
     f.on("POST", POST, { status: 202, json: ACCEPTED });
     await flow.flush();
-    expect(sentBody(0)).toEqual({ message_id: M, text: "And the cache size?", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: "m-2002" });
+    expect(sentBody(0)).toEqual({ message_id: M, text: "And the cache size?", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: "m-2002", park: false });
     expect(await outbox.all()).toEqual([]);
     expect(flow.strip.get()).toMatchObject({ text: "Message to archive-migrate \u00B7 Undo", undoable: true, holdId: H });
     // The Swift's line: the body as it goes, the message named at the tap in its place.
-    expect(textOf(posts()[0]!)).toBe("{\"as_command\":false,\"confirm\":null,\"hold_ms\":3000,\"message_id\":\"" + M + "\",\"shown_message_id\":\"m-2002\",\"text\":\"And the cache size?\"}");
+    expect(textOf(posts()[0]!)).toBe("{\"as_command\":false,\"confirm\":null,\"hold_ms\":3000,\"message_id\":\"" + M + "\",\"park\":false,\"shown_message_id\":\"m-2002\",\"text\":\"And the cache size?\"}");
   });
 
   // A message hera refuses for itself (400, 404, 409, 413, 422) leaves the

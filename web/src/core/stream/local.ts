@@ -18,13 +18,6 @@ export type Section = "questions" | "chats" | "notices";
 // The sections in the page's order.
 export const SECTIONS: readonly Section[] = ["questions", "chats", "notices"];
 
-// What the list knows of a session whose chat a press of the fleet's summary
-// wrote into (J198; `InboxSession.quickSay`): not yet what its agent had last
-// said when the press was made (`heard` false, from the press until hera has
-// been asked), or that word's time as hera served it then, null for a chat
-// whose agent had said nothing.
-export type QuietChat = { heard: false } | { heard: true; lastAgentAt: string | null };
-
 export interface LocalState {
   // The items with a write in flight: their rows leave the stream at once,
   // at John's press, until a snapshot settles them (S6.5; J100).
@@ -49,10 +42,10 @@ export interface LocalState {
   // she never had, and which he has neither opened nor answered since: the
   // row each came back as bears `Not sent` (row.ts; the flow's `returned`).
   returned: ReadonlySet<string>;
-  // The sessions whose chat a press of the fleet's summary wrote into, by
-  // the session's id: such a chat is no row of the Inbox until its agent has
-  // said more than it had said at the press (model.ts, `arrange`).
-  quiet: ReadonlyMap<string, QuietChat>;
+  // The sessions whose chat a press of the fleet's summary is writing into
+  // now (J198; `InboxSession.quickSay`), by the session's id: such a chat is
+  // no row of the Inbox while the press's calls are out (model.ts, `arrange`).
+  quiet: ReadonlySet<string>;
 }
 
 // A device with no marks of its own. A state made from it by a spread shares
@@ -66,7 +59,7 @@ export const NO_MARKS: LocalState = Object.freeze({
   sendingLines: new Map<string, string>(),
   reviewLines: new Map<string, string>(),
   returned: new Set<string>(),
-  quiet: new Map<string, QuietChat>(),
+  quiet: new Set<string>(),
 });
 
 // The run of the item: `rest` for a run this build does not know, so that a

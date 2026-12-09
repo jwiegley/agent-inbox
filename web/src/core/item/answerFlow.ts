@@ -4401,7 +4401,7 @@ export class AnswerFlow {
     let endpoint: Endpoint<HoldAccepted>;
     try {
       endpoint = postMessage(target, { message_id: id, text, as_command: false, confirm: null, hold_ms: entry.hold_ms,
-        shown_message_id: entry.shown_message_id }, id);
+        shown_message_id: entry.shown_message_id, park: false }, id);
     } catch {
       return went(refused(L.notSentSend), true, entryScope(id));
     }

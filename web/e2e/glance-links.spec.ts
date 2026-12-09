@@ -12,19 +12,21 @@
 //
 // WHAT IS THE FLEET'S AND WHAT IS STOOD IN (support/glancePage.ts). No session of the fixture fleet has a goal, so
 // a goal that reads paused or blocked is stood in on the page's own read of the fleet. The Pi session of the two
-// cases that type is the fleet's own, dev-warden at its prompt (`wardenHeld`): its chat, the message hera takes,
-// the Done for now, the line typed into its pane and written to its record, and the session's answer are all
-// real. In the other cases the sessions are the fleet's that have no pane to type into, made Pi's on the same
-// read, and the message, with the Done for now that follows it, is taken by the test in hera's place
-// (`takeMessages`): the chat and its reading are hera's own there too. Each case stands on a device of its own whose Inbox lists only what
-// the case declares (`ownList`), but the second, which lets the pressed session's chat through, to hold what a
-// press makes of the Inbox itself.
+// cases that type is the fleet's own, dev-warden at its prompt (`wardenHeld`): its chat, the message hera takes
+// and parks the chat by (CC-180), the line typed into its pane and written to its record, and the session's
+// answer are all real; and so is the delivery that fails in the third, by the fleet's own one-use switch
+// (`failNextSend`). In the other cases the sessions are the fleet's that have no pane to type into, made Pi's on
+// the same read, and the message is taken by the test in hera's place (`takeMessages`): the chat is hera's own
+// there too. Each case stands on a device of its own whose Inbox lists only what
+// the case declares (`ownList`), but the first and the third, which let the pressed session's chat through, to hold
+// what a press makes of the Inbox itself.
 //
 // What the file types and leaves, in a project: one line into dev-warden's pane in the first case and two in the
-// second, each answered by the session. The session's answer brings its chat into hera's stream, where it would
+// second, each answered by the session, and none in the third, whose one send the fleet's switch fails. The session's answer brings its chat into hera's stream, where it would
 // stand as a row for every spec after this one, hera keeping it when the session is taken away (seen 2026-12-09:
-// the row stood 90 s after `dev-fleet warden --end`): so each of the two cases ends by leaving that chat with Done
-// for now, from its own row, on a page that lists it, and dev-warden is then taken away whole. A chat is opened with
+// the row stood 90 s after `dev-fleet warden --end`), and so does the chat that a delivery which failed brings
+// back: so each of the three cases ends by leaving that chat with Done for now, from its own row, on a page that
+// lists it, and dev-warden is then taken away whole. A chat is opened with
 // dev-idle and with dev-doorbell, which hera makes closed and out of her stream, and nothing is typed into either. The page's
 // clock is the test's own in the case of a line that comes under his pointer, and the machine's again at its end.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
@@ -32,7 +34,7 @@ import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { endWardenDialog, wardenHeld } from "./support/fleet";
-import { boxes, glanceOf, lineBoxes, lineOf, linkOf, ownList, saidOf, standIn, takeMessages, titles, watched } from "./support/glancePage";
+import { boxes, failNextSend, glanceOf, lineBoxes, lineOf, linkOf, ownList, saidOf, standIn, takeMessages, titles, watched } from "./support/glancePage";
 import type { Standing, StoodIn } from "./support/glancePage";
 import { uniqueName } from "./support/gateway";
 import { FRAMES_MS, letPass, openStream, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, stopClock, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
@@ -115,13 +117,14 @@ function messages(seen: ReturnType<typeof watch>): { bodies: unknown[]; chats: s
   return { bodies: seen.bodies("POST", "/messages"), chats: seen.paths("POST").filter((path) => path.endsWith("/messages")).map((path) => decodeURIComponent(path.split("/")[3] ?? "")) };
 }
 
-// The first form's fault, seen in a browser on 2026-12-09: hera puts a chat that is opened into the stream at once,
-// so one press made a chat row of the session, the Inbox was empty no longer, and the summary left with every other
-// line's links before he could press a second. Here the pressed session's chat is let through to the Inbox as hera
-// serves it. One press of Why on the fleet's own Pi session: the line says Sending and then Sent, the summary never
-// leaves the document and the Inbox lists no row meanwhile; the question is typed into the session's pane and
-// stands in its record; and when the session has answered, its chat is a row of the Inbox, which is where the
-// answer is read, and the summary gives way to it as to any row.
+// The first form's fault, seen in a browser on 2026-12-09: hera's taking of a message brought its chat into the
+// stream, so one press made a chat row of the session, the Inbox was empty no longer, and the summary left with
+// every other line's links before he could press a second. Here the pressed session's chat is let through to the
+// Inbox as hera serves it. One press of Why on the fleet's own Pi session: the message says `park`, and no Done for
+// now follows it; the line says Sending and then Sent, the summary never leaves the document and the Inbox lists
+// no row meanwhile; the question is typed into the session's pane and stands in its record; and when the session
+// has answered, its chat is a row of the Inbox, which is where the answer is read. In one column the summary gives
+// way to it as to any row; beside the list it stays, as it stays though any item comes (J201).
 test("aPressLeavesTheInboxEmptyAndTheSummaryStandingAndTheSessionsAnswerComesAsItsChatsRow", async ({ fresh }, info) => {
   test.setTimeout(LINKS_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
@@ -145,20 +148,69 @@ test("aPressLeavesTheInboxEmptyAndTheSummaryStandingAndTheSessionsAnswerComesAsI
     // What hera was sent.
     const id = standing.ids.get(WARDEN) ?? "";
     expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
-    expect(messages(seen)).toEqual({ bodies: [{ message_id: expect.stringMatching(WRITE_ID), text: WHY, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null }], chats: ["chat:" + id] });
-    // A chat hera made at this press comes into her stream as she takes the message, and was closed by her own Done for now, which parks it; one
-    // that was there, as in a run's later projects, whose fleet has the chat from the first, stays out, and none was asked. No call was refused.
-    const made = seen.responses("POST", "/v1/chats").map((answer) => (answer.json as { created?: unknown } | null)?.created);
-    expect(seen.responses("POST", "/done").map((answer) => answer.status), "the Done for nows, for a chat that hera " + (made[0] === true ? "made" : "had")).toEqual(made[0] === true ? [202] : []);
-    // The session answers: its chat is a row of the Inbox, and the summary gives way to it.
+    expect(messages(seen)).toEqual({ bodies: [{ message_id: expect.stringMatching(WRITE_ID), text: WHY, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null,
+      park: true }], chats: ["chat:" + id] });
+    // hera parks the chat as she takes the message: the page asks for no Done for now, and no call of the press was refused.
+    expect([seen.bodies("POST", "/done"), seen.responses("POST", "/messages").map((answer) => answer.status)]).toEqual([[], [202]]);
+    // The session answers: its chat is a row of the Inbox. In one column the summary gives way to it; beside the list it stays (J201).
     const row = page.locator('[data-testid="row"][data-item="chat:' + id + '"]');
     await expect(row, "the session's answer, as its chat's row").toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(glanceOf(page), "no summary beside a row").toHaveCount(0);
+    await expect(glanceOf(page), phone ? "no summary under a list that has a row" : "the summary stays beside the list").toHaveCount(phone ? 0 : 1);
     // And that row came only after his question had been typed: it is the answer's, and no row of the press's own making.
     expect(((await read()).rowAt ?? 0) > typedAt, "the Inbox's first row came after the question was typed").toBe(true);
     expect(wardenReplies()).toEqual([WHY]);
     // The chat is left for now, so that no row of it stands in hera's stream for the specs after this one.
     await leftForNow(page, "chat:" + id, ROW_WAIT_MS);
+    await standing.end();
+  } finally {
+    endWardenDialog();
+  }
+});
+
+// A line that hera took and that did not reach its session (CC-180): he pressed a link and was told that it was
+// sent, and must learn that it did not go. The fleet's one-use switch is armed for its own Pi session, so that the
+// next line typed into its pane fails with nothing typed. One press of Resume: hera takes the message, the line
+// says Sent, and no row stands; then the delivery fails, and hera brings the chat back into her stream: it is a
+// row of the Inbox, though its agent has said nothing, the session's record holds no message of his, and the
+// chat's own screen says under his line, in hera's words, that it was not delivered.
+test("aLineThatDidNotReachItsSessionBringsItsChatBackAsARowWithHerasWordUnderIt", async ({ fresh }, info) => {
+  test.setTimeout(LINKS_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  wardenHeld();
+  try {
+    const { page, standing } = await atTheSummary(fresh, "Keep the fixture links of " + info.project.name + " undelivered at " + String(Date.now()), { [WARDEN]: { goal: "paused" } }, [WARDEN]);
+    const seen = watch(fresh);
+    const line = lineOf(page, WARDEN);
+    await expect(linkOf(line, "resume"), "the fleet's Pi session, listed, with its goal stood in").toBeVisible({ timeout: LISTED_WAIT_MS });
+    await expect(page.getByTestId("row"), "the Inbox lists nothing").toHaveCount(0);
+    const id = standing.ids.get(WARDEN) ?? "";
+    failNextSend(id);
+    await page.waitForTimeout(STILL_MS + 400);
+    const read = await watched(page, WARDEN);
+    await press(page, linkOf(line, "resume"), phone);
+    await expect(saidOf(line)).toHaveText(SENT, { timeout: WRITE_WAIT_MS });
+    expect((await read()).said, "hera took the message").toEqual([SENDING, SENT]);
+    expect([messages(seen).bodies.map((body) => [(body as Record<string, unknown>)["text"], (body as Record<string, unknown>)["park"]]), seen.responses("POST", "/messages").map((answer) => answer.status)])
+      .toEqual([[[GOAL_RESUME, true]], [202]]);
+    // The delivery fails: the chat is a row, and nothing was typed.
+    const row = page.locator('[data-testid="row"][data-item="chat:' + id + '"]');
+    await expect(row, "the chat of a line that did not go, as a row").toBeVisible({ timeout: ROW_WAIT_MS });
+    expect(wardenReplies(), "the session's record holds no message of his").toEqual([]);
+    // Its own screen says so under his line, in hera's words.
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const said = page.getByTestId("chat").getByTestId("delivery-line").last();
+    await expect(said, "hera's word under his line").toBeVisible({ timeout: RECORDED_WAIT_MS });
+    const word = (await said.textContent()) ?? "";
+    info.annotations.push({ type: "measured", description: "hera's word under a line that did not reach its session: " + word });
+    console.log("glance-links, " + info.project.name + ", hera's word under a line that did not reach its session: " + word);
+    expect(word, "it says that the line did not go, and never that it was sent").toMatch(/^(?:Not sent|Held|Not delivered)/);
+    await expect(page.getByTestId("chat")).toContainText(GOAL_RESUME);
+    // The chat is left for now, so that no row of it stands in hera's stream for the specs after this one.
+    const done = page.getByTestId("done-for-now");
+    await expect(done, "the chat's bottom offers Done for now").toBeEnabled({ timeout: RECORDED_WAIT_MS });
+    await done.click();
+    await expect(row, "the chat's row, left for now").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await page.waitForTimeout(4_000);
     await standing.end();
   } finally {
     endWardenDialog();
@@ -202,7 +254,7 @@ test("aPausedAndABlockedPiSessionsLinesHaveResumeAndWhyAndEachPressSendsItsLineO
     await press(page, linkOf(paused, "resume"), phone);
     await expect(saidOf(paused)).toHaveText(SENT, { timeout: WRITE_WAIT_MS });
     expect((await read()).said).toEqual([SENDING, SENT]);
-    const resume = { message_id: expect.stringMatching(WRITE_ID), text: GOAL_RESUME, as_command: true, confirm: null, hold_ms: 0, shown_message_id: null };
+    const resume = { message_id: expect.stringMatching(WRITE_ID), text: GOAL_RESUME, as_command: true, confirm: null, hold_ms: 0, shown_message_id: null, park: true };
     expect(messages(seen)).toEqual({ bodies: [resume], chats: ["chat:" + id] });
     expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
     await expect.poll(() => wardenReplies(), { message: "the session's record holds the command, once", timeout: WRITE_WAIT_MS }).toEqual([GOAL_RESUME]);
@@ -217,13 +269,13 @@ test("aPausedAndABlockedPiSessionsLinesHaveResumeAndWhyAndEachPressSendsItsLineO
     // Why is taken: his question, as no command.
     await press(page, linkOf(paused, "why"), phone);
     await expect.poll(() => messages(seen).bodies.length, { message: "the press of Why sent one message more", timeout: WRITE_WAIT_MS }).toBe(2);
-    expect(messages(seen)).toEqual({ bodies: [resume, { message_id: expect.stringMatching(WRITE_ID), text: WHY, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null }],
-      chats: ["chat:" + id, "chat:" + id] });
+    expect(messages(seen)).toEqual({ bodies: [resume, { message_id: expect.stringMatching(WRITE_ID), text: WHY, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null,
+      park: true }], chats: ["chat:" + id, "chat:" + id] });
     await expect.poll(() => wardenReplies(), { message: "the session's record holds both, in his order", timeout: WRITE_WAIT_MS }).toEqual([GOAL_RESUME, WHY]);
     await expect(saidOf(paused)).toHaveText(SENT, { timeout: WRITE_WAIT_MS });
-    // The summary stood throughout, and hera refused no call: a Done for now only for a chat that stood in the stream.
+    // The summary stood throughout, hera refused no call, and no Done for now was asked: each message parks its chat.
     expect((await read()).gone, "the summary never left the document").toBe(false);
-    expect(seen.responses("POST", "/done").map((answer) => answer.status).filter((status) => status !== 202), "the Done for nows hera did not take").toEqual([]);
+    expect(seen.bodies("POST", "/done"), "the Done for nows asked").toEqual([]);
     expect(seen.responses("POST", "/messages").map((answer) => answer.status)).toEqual([202, 202]);
     await standing.end();
     // The session's answers brought its chat into hera's stream, which this device's list leaves out: it is left for now on the worker's own
@@ -314,7 +366,7 @@ test("noOtherLineHasALink", async ({ fresh }, info) => {
 // (d) A message hera refuses: the line says her reason, as she gave it, where it said Sent; no line and no link
 // stands anywhere else than it stood; and the same link takes a new press at once. hera's refusal is stood in, in
 // her own form and words, for a session that stands in a question (`chat_under_question`); the chat the press
-// made is hera's own, closed and out of her stream as she makes one, and no Done for now is asked of it.
+// made is hera's own, closed and out of her stream as she makes one, and nothing more is asked of it.
 test("aLineHeraRefusesSaysHerReasonMovesNothingAndTakesANewPress", async ({ fresh, guard }, info) => {
   test.setTimeout(LINKS_TEST_MS);
   const phone = info.project.name.endsWith("-phone");

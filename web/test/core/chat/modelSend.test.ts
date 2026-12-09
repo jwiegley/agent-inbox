@@ -3464,7 +3464,7 @@ describe("ChatModelContractTests.swift", () => {
     model.typed("Skip them and migrate.");
     f.on("POST", POST, { status: 202, json: ACCEPTED });
     await model.send(drawn.takeAtTap());
-    expect(sentBody(-1)).toEqual({ message_id: M, text: "Skip them and migrate.", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: "m-2004" });
+    expect(sentBody(-1)).toEqual({ message_id: M, text: "Skip them and migrate.", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: "m-2004", park: false });
     const v = model.view.get();
     expect([v.draft, v.bottom, v.line, model.pendingHolds]).toEqual(["", { type: "next" }, null, 1]);
     expect(v.entries.at(-1)).toMatchObject({ type: "message", folded: false, message: { message_id: M, from: "john", via: "app", text: "Skip them and migrate.", at: "2026-11-07T22:20:05.000Z", delivery: { state: "in_hold", hold_id: H } } });
@@ -3481,7 +3481,7 @@ describe("ChatModelContractTests.swift", () => {
     await talk.send(tap(talk));
     expect([posts().length, posts().at(-1)!.path]).toEqual([2, TALK_POST]);
     const b = sentBody(-1), id = String(b.message_id);
-    expect(Object.keys(b).sort()).toEqual(["as_command", "confirm", "hold_ms", "message_id", "shown_message_id", "text"]);
+    expect(Object.keys(b).sort()).toEqual(["as_command", "confirm", "hold_ms", "message_id", "park", "shown_message_id", "text"]);
     expect([isUuid(id), b.as_command, b.confirm, b.hold_ms, b.shown_message_id]).toEqual([true, false, null, 6000, null]);
     expect([...String(b.text)]).toEqual([...text]);
     const echo = listedMessage(talk, id)!;
