@@ -86,7 +86,9 @@ from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.router import writable_copy  # the three routes' one check of the copy and the path
 from agent_inbox.launch import call_launcher, data_dir
+from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
@@ -558,6 +560,7 @@ def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: fl
             return given if stored is None else stored["delivery"]
         current = get_item(db, chat_id)
         put_message(db, {**stored, "delivery": given}, now, key, True if current is None else current["positron"])
+        back_undelivered(ctx, chat_id, writer_of(message), message["message_id"], given, now)
         repark(ctx, chat_id, now)
     return given
 
@@ -568,6 +571,58 @@ def unfinished(db: sqlite3.Connection, chat_id: str) -> bool:
     return db.execute("SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' "
                       "AND json_extract(data, '$.delivery.state') IN (SELECT value FROM json_each(?)) LIMIT 1",
                       (chat_id, json.dumps(UNFINISHED))).fetchone() is not None
+
+
+# C2.2's delivery states of a message of John's that hera cannot say reached its session (CC-180; the coordinator's
+# ruling of 2026-12-09): held before anything was typed; held where the text may or may not have landed, which no
+# reply is matched to after; and refused after its acceptance, a dropped hold's among them. With them
+# `session_stopped` under the line that says it was not sent (`_STOPPED_UNSENT`). Not among them: `held_no_reply` and
+# `session_stopped` under the line that says it was sent, which reached the session and got no reply; `cancelled`,
+# his own Undo; `replied`; and every state on its way (`UNFINISHED`), `not_picked_up` among those.
+UNDELIVERED = ("held_unsent", "held_uncertain", "refused")
+_STOPPED_UNSENT = DELIVERY[("session_stopped", "not-sent")].rpartition("}")[2]  # "; your message was not sent"
+_BACK = ("done_for_now", "resolved_elsewhere")  # the states that a chat is brought back from (`withdrawal._BROUGHT_BACK`)
+
+
+def undelivered(given: dict | None) -> bool:
+    """Whether the delivery `given` of a message of John's says that it did not reach its session, or that hera
+    cannot say that it did (`UNDELIVERED`; C2.2): the end that brings back a chat which the message parked
+    (`back_undelivered`)."""
+    if not given:
+        return False
+    stopped = given["state"] == "session_stopped" and (given["line"] or "").endswith(_STOPPED_UNSENT)
+    return given["state"] in UNDELIVERED or stopped
+
+
+def back_undelivered(ctx: Context, chat_id: str, device_id: str | None, message_id: str | None, given: dict | None,
+                     now: float) -> None:
+    """In the caller's transaction, once John's message that the store keeps under `device_id` and `message_id`
+    (`receipts.writer_of`) has been given the delivery `given`: where that says the message did not reach its
+    session (`undelivered`) and the message is one that parked its chat (C3.4's `park`, kept in its row of
+    `answers`; CC-180), the chat `chat_id`, out of the stream, comes back into its run, unparked (`lifecycle.reopen`),
+    so that the line under his message is seen: he pressed a link, and must learn that it did not go. A chat that
+    notifies as it then stands arrives again for the notifier, as one that a reply to his own message brings back
+    (`notify.policy.arrive_again`). Once for a message: its row is marked `park_back`, so that a delivery written
+    again in the same state, as the engine's shaping of a turn's row writes one, brings back no chat that he has
+    put down since. A message that parked nothing, a Send again's and a notification's reply among them, brings
+    nothing back, and a chat in the stream already is left as it is."""
+    if device_id is None or message_id is None or not undelivered(given):
+        return
+    row = ctx.db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park') END AS park, "
+                         "CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park_back') END AS back "
+                         "FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'message'",
+                         (device_id, message_id)).fetchone()
+    if row is None or row["park"] != 1 or row["back"] == 1:
+        return
+    chat = get_item(ctx.db, chat_id)
+    if chat is None or chat["chat"] is None or chat["state"] not in _BACK:  # in the stream already, or held
+        return
+    ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.park_back', json('true')) WHERE device_id = ? "
+                   "AND answer_id = ?", (device_id, message_id))
+    back = put_item(ctx.db, reopen(chat), now, ctx.tag_key)
+    if level_of(back) is not None:
+        arrive_again(ctx.db, chat_id, now)
+    log_event("park.undelivered", chat=chat_id, message=message_id, state=given["state"])
 
 
 def still_parked(db: sqlite3.Connection, chat: dict) -> bool:

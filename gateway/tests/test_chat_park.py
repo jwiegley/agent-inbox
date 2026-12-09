@@ -2,22 +2,27 @@
 """A message that parks its chat (C3.4, CC-180; John's J198 and J199 of 2026-12-08): `park` on John's message
 closes the chat as Done for now does, in the transaction that accepts the message, so that a message which only sets
 a session going lists no chat while the session works, and the session's reply brings the chat back once."""
+import dataclasses
 import json
 
 import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
+from agent_inbox.executors import discussion
 from agent_inbox.executors.conductor import match_replies
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.notify.policy import level_of
 from agent_inbox.store import events_after, get_item, get_messages, put_item, txn
 from agent_inbox.engine import Engine
+from agent_inbox.readers.catalog import Catalog
+from agent_inbox.server import startup
 from tests import test_discussion_chat as bound
 from tests.fakes import FakeSources
-from tests.helpers import client_for, enrol, run, signed
-from tests.test_conductor_route import answering, completed
-from tests.test_session_chats import (MID, NOW, WORKER, agent_deck_sends, calls, msg, records, setup, spend_typed)
+from tests.helpers import client_for, enrol, fake_runner, run, signed
+from tests.test_conductor_route import NOT_FOUND, answering, completed, failed
+from tests.test_session_chats import (LISTED, MID, NOW, SENT, STATUS, WORKER, WORKING, agent_deck_sends, an_engine,
+                                      calls, msg, records, result, setup, spend_typed, tick)
 
 CHAT = f"chat:{WORKER}"
 PATH = f"/v1/chats/{CHAT}/messages"
@@ -294,8 +299,274 @@ def test_the_messages_record_keeps_whether_it_parked_and_no_word_of_its_text(tmp
     assert json.loads(row["payload"])["park"] is kept
 
 
-# What a parked message leaves when it comes to nothing: as a chat that he put down by Done for now (UX-9).
+# A parked message that did not reach its session brings the chat back (the coordinator's ruling of 2026-12-09):
+# he pressed a link and saw it sent, and must learn that it did not go. C2.2's delivery states, each by its name.
 
+def johns(ctx, chat_id=CHAT):
+    (message,) = [m for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "john"]
+    return message["delivery"]
+
+
+def johns_seq(ctx, chat_id=CHAT):
+    (message,) = [m for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "john"]
+    return message["seq"]
+
+
+def stopped(ctx):
+    """The catalog read again, the worker's session stopped in agent-deck's listing."""
+    async def go():
+        listed = [dict(row, status="stopped") if row["id"] == WORKER else row for row in LISTED]
+        catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner({("list",): listed, ("conductor", "status"): STATUS}, []))
+        await catalog.refresh_local()
+        await catalog.refresh_conductors()
+        ctx.catalog = catalog
+    run(go())
+
+
+@pytest.mark.parametrize("sent,before,state,line", [
+    (WORKING, None, "held_unsent", "Not sent: the session is working"),          # agent-deck typed nothing
+    (failed(2, NOT_FOUND), None, "refused", "Not sent"),                         # a session agent-deck cannot find
+    (None, stopped, "session_stopped", "Session stopped 14:20; your message was not sent"),
+    (result({**SENT, "tagged": True}), None, "held_uncertain", "Held: input may have landed; check the session"),
+])
+@pytest.mark.parametrize("was", ["empty", "in the stream"])
+def test_a_parked_message_that_did_not_reach_its_session_brings_the_chat_back(tmp_path, sent, before, state, line, was):
+    ctx, d = opened(tmp_path)
+    if was == "in the stream":
+        in_the_stream(ctx)
+    if sent is not None:
+        ctx.sends.append(sent)
+    calls(ctx, d, (PATH, parking(hold_ms=3000)))
+    assert lifecycle(ctx) == ("done_for_now", None, "done_for_now", True)
+    if before is not None:
+        before(ctx)
+    calls(ctx, d, tick=NOW + 4)
+    assert (johns(ctx)["state"], johns(ctx)["line"]) == (state, line)
+    assert lifecycle(ctx) == ("open", "rest", None, False) and CHAT in listed(ctx, d)
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+    engine = an_engine(ctx)
+    for at in (NOW + 10.0, NOW + 70.0, NOW + 130.0):  # no rule of the engine's ticks takes it out again
+        tick(ctx, engine, at)
+        assert lifecycle(ctx) == ("open", "rest", None, False), at
+
+
+def test_a_parked_message_whose_hold_a_restart_drops_brings_the_chat_back(tmp_path):
+    ctx, d = opened(tmp_path)
+    calls(ctx, d, (PATH, parking(hold_ms=3000)))
+    assert lifecycle(ctx) == ("done_for_now", None, "done_for_now", True)
+    run(startup(ctx))
+    assert (johns(ctx)["state"], johns(ctx)["line"]) == ("refused", "Not sent: gateway restarted")
+    assert lifecycle(ctx) == ("open", "rest", None, False) and agent_deck_sends(ctx) == []
+
+
+def test_a_message_that_did_not_park_brings_no_chat_back_when_it_is_not_sent(tmp_path):
+    # Only the message that parked the chat brings it back: one sent into a chat that he had put down himself
+    # leaves it there, as before.
+    ctx, d = opened(tmp_path)
+    done = close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", NOW - 600, ctx.cfg.tz)
+    with txn(ctx.db):
+        put_item(ctx.db, done, float(NOW - 600), ctx.tag_key)
+    ctx.sends.append(failed(2, NOT_FOUND))
+    calls(ctx, d, (PATH, msg()), tick=NOW + 4)
+    assert johns(ctx)["state"] == "refused" and lifecycle(ctx) == ("done_for_now", None, "done_for_now", False)
+
+
+def test_a_parked_message_not_sent_brings_back_a_chat_that_had_left_for_another_reason(tmp_path):
+    ctx, d = opened(tmp_path)
+    left = close(in_the_stream(ctx), "resolved_elsewhere", "nothing_asked", NOW - 600, ctx.cfg.tz)
+    with txn(ctx.db):
+        put_item(ctx.db, left, float(NOW - 600), ctx.tag_key)
+    ctx.sends.append(failed(2, NOT_FOUND))
+    calls(ctx, d, (PATH, parking()), tick=NOW)
+    assert johns(ctx)["state"] == "refused" and lifecycle(ctx) == ("open", "rest", None, False)
+
+
+def test_the_chat_that_an_undelivered_parked_message_brings_back_arrives_for_the_notifier_where_it_notifies(tmp_path):
+    ctx, d = opened(tmp_path)
+    blocking = {"value": True, "how": "declared", "blocks": None}  # a chat that notifies, as a declaration makes one
+    with txn(ctx.db):
+        put_item(ctx.db, {**in_the_stream(ctx), "blocking": blocking}, float(NOW), ctx.tag_key)
+    ctx.sends.append(failed(2, NOT_FOUND))
+    calls(ctx, d, (PATH, parking(hold_ms=3000)))
+    assert arrivals(ctx) == 0
+    calls(ctx, d, tick=NOW + 4)
+    assert lifecycle(ctx)[:2] == ("open", "blocking")
+    assert [tuple(row) for row in ctx.db.execute("SELECT state, seen_at FROM ha_arrivals WHERE item_id = ?",
+                                                 (CHAT,))] == [("waiting", float(NOW))]  # the context's clock
+
+
+def test_an_undelivered_parked_message_of_a_chat_that_does_not_notify_arrives_nothing(tmp_path):
+    ctx, d = opened(tmp_path)
+    ctx.sends.append(failed(2, NOT_FOUND))
+    calls(ctx, d, (PATH, parking()), tick=NOW)
+    assert lifecycle(ctx) == ("open", "rest", None, False) and arrivals(ctx) == 0
+
+
+@pytest.mark.parametrize("state,line,says", [
+    ("held_unsent", "Held: nothing sent", True),
+    ("held_unsent", "Not sent: the session is working", True),
+    ("held_uncertain", "Held: input may have landed; check the session", True),
+    ("refused", "Not sent", True),
+    ("refused", "Not sent: gateway restarted", True),
+    ("session_stopped", "Session stopped 14:20; your message was not sent", True),
+    ("session_stopped", "Session stopped 14:20; sent; no reply", False),
+    ("held_no_reply", "Held: no reply yet; check the session", False),
+    ("cancelled", None, False),
+    ("replied", None, False),
+    ("in_hold", None, False), ("sending", "Sending", False), ("saved", "Saved", False),
+    ("waiting", "Waiting for your previous message", False),
+    ("not_picked_up", "Not yet picked up: check the bridge", False),
+    ("sent", "Sent; no reply matched yet", False),
+])
+def test_which_of_a_messages_deliveries_say_that_it_did_not_reach_its_session(state, line, says):
+    # C2.2's states, each by its name: the four that bring a parked chat back, and every other
+    assert discussion.undelivered(discussion.delivery(state, line)) is says
+
+
+def test_no_delivery_at_all_says_nothing():
+    assert discussion.undelivered(None) is False
+
+
+@pytest.mark.parametrize("meanwhile", ["in the stream", "held"])
+def test_an_undelivered_parked_message_leaves_a_chat_that_is_a_row_already_or_held_as_it_is(tmp_path, meanwhile):
+    ctx, d = opened(tmp_path)
+    ctx.sends.append(failed(2, NOT_FOUND))
+    calls(ctx, d, (PATH, parking(hold_ms=3000)))
+    blocking = {"value": True, "how": "declared", "blocks": None}
+    chat = {**get_item(ctx.db, CHAT), "blocking": blocking}
+    with txn(ctx.db):  # something else moved the chat during the hold
+        put_item(ctx.db, reopen(chat) if meanwhile == "in the stream" else {**chat, "state": "held", "reason": None},
+                 float(NOW + 1), ctx.tag_key)
+    before, seq = get_item(ctx.db, CHAT), newest_seq(ctx)
+    calls(ctx, d, tick=NOW + 4)
+    after = get_item(ctx.db, CHAT)
+    assert johns(ctx)["state"] == "refused" and arrivals(ctx) == 0
+    assert (after["state"], after["stream"], after["reason"]) == (before["state"], before["stream"], before["reason"])
+    assert streams_of(ctx, seq) in ([], [before["stream"]])  # at most its turn's own rewrite, in the same place
+
+
+# The discussion route: R2's refusal of the submit, and the director's row of the turn as the engine reads it.
+
+def bound_engine(tmp_path):
+    """A context whose bound chat stands in the stream on its opening question, with its engine and its sources."""
+    ctx, d = bound.setup(tmp_path)
+    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
+                       discussions=([bound.discussion()], []))
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    assert get_item(ctx.db, bound.CHAT)["stream"] is not None
+    return ctx, d, engine, fake
+
+
+def bound_parked(ctx, d):
+    """John's parked message accepted for the bound chat and its hold applied: the chat as that leaves it."""
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    chat = get_item(ctx.db, bound.CHAT)
+    return chat["state"], chat["stream"], chat["chat"]["parked"]
+
+
+def test_a_parked_message_that_r2_refuses_brings_the_chat_back(tmp_path):
+    ctx, d, _, _ = bound_engine(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": bound.saved_reply(d, status="refused", reason="discussion_inactive")},
+                          ctx.calls)
+    assert bound_parked(ctx, d) == ("open", "rest", False)
+    assert johns(ctx, bound.CHAT)["state"] == "refused"
+
+
+@pytest.mark.parametrize("row,state,back", [
+    ({"state": "held", "hold": "not-sent"}, "held_unsent", True),
+    ({"state": "held", "hold": "uncertain"}, "held_uncertain", True),
+    ({"state": "held", "hold": None}, "held_uncertain", True),            # a hold that says nothing reads uncertain
+    ({"state": "held", "hold": "no-reply", "sent_at": NOW + 5.0}, "held_no_reply", False),  # sent: silence is no failure
+    ({"state": "waiting", "sent_at": NOW + 5.0}, "sent", False),
+    ({"state": "received"}, "saved", False),
+])
+def test_a_parked_turn_that_the_director_holds_unsent_brings_the_chat_back_once(tmp_path, row, state, back):
+    ctx, d, engine, fake = bound_engine(tmp_path)
+    assert bound_parked(ctx, d) == ("done_for_now", None, True)
+    fake.now, fake.discussion_rows = float(NOW + 6), ([bound.discussion()], [bound.turn(d, **row)])
+    run(engine.tick())
+    chat = get_item(ctx.db, bound.CHAT)
+    assert johns(ctx, bound.CHAT)["state"] == state
+    assert (chat["stream"] is not None, chat["state"]) == (back, "open" if back else "done_for_now")
+    assert chat["chat"]["parked"] is (not back)  # a turn's row unparks nothing by itself, as before
+    if back:
+        fake.now = float(NOW + 66)
+        run(engine.tick())  # it stays for the hold's line: no rule of the tick takes it out again
+        assert get_item(ctx.db, bound.CHAT)["stream"] is not None
+        with txn(ctx.db):  # he puts it down himself: the same row of the turn brings it back no second time
+            put_item(ctx.db, close(get_item(ctx.db, bound.CHAT), "done_for_now", "done_for_now", NOW + 70,
+                                   ctx.cfg.tz), float(NOW + 70), ctx.tag_key)
+        again = bound.turn(d, **{**row, "created": NOW + 2.0})  # the row read anew: the message is written again
+        fake.now, fake.discussion_rows = float(NOW + 126), ([bound.discussion()], [again])
+        seq = johns_seq(ctx, bound.CHAT)
+        run(engine.tick())
+        assert johns_seq(ctx, bound.CHAT) > seq and johns(ctx, bound.CHAT)["state"] == state
+        assert get_item(ctx.db, bound.CHAT)["stream"] is None
+
+
+@pytest.mark.parametrize("row,line", [
+    ({"state": "received"}, "your message was not sent"),
+    ({"state": "waiting", "sent_at": NOW + 5.0}, "sent; no reply"),
+])
+def test_a_parked_turn_that_the_director_still_has_for_a_stopped_session_brings_no_chat_back(tmp_path, row, line):
+    # The discussion route's `session_stopped` is no end of the turn: the director has it still, and sends it when
+    # the session is back. A chat with such a turn leaves by its turn (C1.8's rule 10), parked or not, so nothing
+    # is brought in to leave at once: no event of the chat puts it into the stream.
+    ctx, d, engine, fake = bound_engine(tmp_path)
+    assert bound_parked(ctx, d) == ("done_for_now", None, True)
+    before = newest_seq(ctx)
+    gone = dataclasses.replace(bound.remote_session(), status="stopped")
+    fake.now, fake.sessions = float(NOW + 6), {bound.SID: gone}
+    fake.discussion_rows = ([bound.discussion()], [bound.turn(d, **row)])
+    run(engine.tick())
+    delivery = johns(ctx, bound.CHAT)
+    assert delivery["state"] == "session_stopped" and delivery["line"].endswith(line)
+    assert get_item(ctx.db, bound.CHAT)["stream"] is None
+    assert all(e["data"]["stream"] is None for e in events_after(ctx.db, before, 500)
+               if e["type"] == "item" and e["data"]["id"] == bound.CHAT)
+
+
+# A Positron session's chat (C1.6): parked and brought back as any, and nothing of its words in an event or a log.
+
+POSITRON = "9b8a7c6d-1794005000"  # the Positron group's session of the fixture listing
+
+
+@pytest.mark.parametrize("sent,ends", [(None, "replied"), (failed(2, NOT_FOUND), "refused")])
+def test_a_positron_sessions_chat_is_parked_and_brought_back_with_no_word_of_it_in_an_event_or_a_log(tmp_path, caplog,
+                                                                                                   sent, ends):
+    ctx, d = setup(tmp_path)
+    chat_id, asked, said = f"chat:{POSITRON}", "Why did the made-up kernel job stop?", "Made-up kernels wait on a rebase."
+    if sent is not None:
+        ctx.sends.append(sent)
+    with caplog.at_level("DEBUG"):
+        calls(ctx, d, ("/v1/chats", {"session": POSITRON}))
+        ((status, _),) = calls(ctx, d, (f"/v1/chats/{chat_id}/messages", parking(asked, hold_ms=3000)))
+        chat = get_item(ctx.db, chat_id)
+        assert status == 202 and chat["positron"] is True
+        assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, True)
+        calls(ctx, d, tick=NOW + 4)
+        if sent is None:
+            ctx.run = answering(ctx.calls, identity={"session": POSITRON, "tool": "claude", "thread": "t-1"},
+                                transcript=completed(said))
+            assert run(match_replies(ctx, NOW + 30)) == 1
+    chat = get_item(ctx.db, chat_id)
+    assert (chat["state"], chat["stream"] is not None, chat["chat"]["parked"]) == ("open", True, False)
+    stored = list(reversed(get_messages(ctx.db, chat_id, None, 100)[0]))
+    assert stored[0]["delivery"]["state"] == ends and stored[0]["text"] == asked  # stored whole, served withheld
+    events = events_after(ctx.db, 0, 500)
+    sent_messages = [e["data"] for e in events if e["type"] == "message"]
+    assert sent_messages and all(m["withheld"] and m["text"] is None for m in sent_messages)
+    told = json.dumps(events) + caplog.text + json.dumps(records(ctx, "message"))
+    assert "made-up" not in told.lower() and "kernel" not in told.lower()
+
+
+# What a parked message leaves when it comes to nothing by his own Undo, or was sent and got no reply: as a chat
+# that he put down by Done for now (UX-9). Silence is no failure, and the summary's links send with no hold.
 def test_an_undone_parked_message_leaves_the_chat_done_for_now_and_parked_no_longer(tmp_path):
     ctx, d = opened(tmp_path)
     in_the_stream(ctx)

@@ -175,8 +175,8 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
 from agent_inbox.currency import asks, johns_write
-from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, delivery, event_of, record_delivery,
-                                              still_parked, stored_message, turn_key, write_event)
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, back_undelivered, delivery, event_of,
+                                              record_delivery, still_parked, stored_message, turn_key, write_event)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
 from agent_inbox.launch import development_env
@@ -1515,7 +1515,8 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
     """In the caller's transaction: John's message that the send carries, if any, given the delivery of the send's
     outcome (`delivery_of`), on the message and on its row of `answers`, while the message is still `sending`, as its
     applier left it; a message settled meanwhile keeps what it was given, and its row of `answers` with it. A No, then
-    chat's message keeps its delivery on the message alone (`_rides_held_chat`)."""
+    chat's message keeps its delivery on the message alone (`_rides_held_chat`). Where the delivery says that a
+    message which parked its chat did not reach the session, the chat comes back (`discussion.back_undelivered`)."""
     if attempt.message_id is None or attempt.device_id is None:
         return
     given, kept = delivery_of(state, code, now, ctx.cfg.tz, remote_unproven=remote_unproven)
@@ -1529,6 +1530,8 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
     if stored is not None:
         chat = get_item(ctx.db, attempt.chat_id)
         put_message(ctx.db, {**stored, "delivery": given}, now, key, True if chat is None else chat["positron"])
+    # A message that parked its chat and was not sent brings the chat back, for its line to be seen (CC-180)
+    back_undelivered(ctx, attempt.chat_id, attempt.device_id, attempt.message_id, given, now)
 
 
 # The steward calls' sends (C3.3, C3.4): More, Drop, Digest and D-n undo.
