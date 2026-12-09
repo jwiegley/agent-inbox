@@ -66,7 +66,8 @@ which is all of its safety:
 5. the item's ask, context and options, as he was shown them, must be what the shaper makes of that reading
    now (`_shown`): so the page that stands is, line for line, the page that the item's content makes at that
    place;
-6. the answer is still the item's own, unsettled, and the walk is no older than WALK_MOST_S.
+6. from the second Enter on: the answer is still the item's own, unsettled, as it was seen to be before the
+   answer's first key, and the walk is no older than WALK_MOST_S.
 
 Any difference ends the walk there, with no further key. After an Enter on a page that is not the last, the
 next key waits until a look shows the same review at the next page; a dialog seen at the next page that does not
