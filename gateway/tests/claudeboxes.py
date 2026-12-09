@@ -112,11 +112,23 @@ def tabbed(questions: list[tuple[str, str, list[tuple[str, str | None]], list[st
     return [body[0], tabs_line([one[1] for one in questions], ticked), *body[2:-1], foot]
 
 
+READY = "Ready to submit your answers?"  # over the review's two rows, as Claude Code 2.1.336 draws it
+
+
 def review(questions: list[tuple], ticked: list[bool], answers: list[str], *, pointer: int = 1,
-           width: int = 200) -> list[str]:
+           width: int = 200, ready: bool = False) -> list[str]:
     """The review that the `Submit` tab shows: each question with its answer, and the two rows. A question of
-    several paragraphs is drawn as a capture of 2026-12-01 has it, at a width where no paragraph wraps."""
+    several paragraphs is drawn as a capture of 2026-12-01 has it, at a width where no paragraph wraps. With
+    `ready`, as Claude Code 2.1.336 was captured drawing it on 2026-12-09 (`fixtures/claude_checks.json`): every
+    question behind the review's bar, wrapped at the pane's width with its later lines set in under its first,
+    and the line READY between two blank lines over the two rows."""
     lines = [RULE * width, tabs_line([one[1] for one in questions], ticked), "", "Review your answers", ""]
+    if ready:
+        for (question, *_), answer in zip(questions, answers):
+            first, *later = textwrap.wrap(question, width - 5, break_on_hyphens=False)
+            lines += [f" {BAR}\u25cf {first}", *(f" {BAR}  {line}" for line in later), f"   \u2192 {answer}"]
+        return [*lines, "", READY, "", f"{POINTER if pointer == 1 else ' '} 1. Submit answers",
+                f"{POINTER if pointer == 2 else ' '} 2. Cancel"]
     for (question, *_), answer in zip(questions, answers):
         first, *later = question.split("\n\n")
         if later:  # several paragraphs: each line behind a bar of the review's own, the bar alone between two
