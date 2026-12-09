@@ -382,6 +382,10 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     def output(call_id):
         return result_of(pane.lines(), call_id)
 
+    def wide(columns):
+        pane.tmux("resize-window", "-t", f"={NAME}:", "-x", str(columns), "-y", "40")
+        time.sleep(1.5)
+
     # 1. Yes, from the dialog as it opens: no arrow, Enter, and the command runs outside the sandbox.
     item = asked(escalated("call_live_a1", "touch made-up-live-1.txt", "Make the first made-up file?"))
     assert item["command"]["text"] == "touch made-up-live-1.txt"
@@ -420,24 +424,42 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     assert keys_of(gateway) == ["Up", "Enter"] and got["state"] == "recorded"
     pane.gone()
 
-    # 4. Two calls of one message: two dialogs, each its own item, in whichever order Codex asks them (it is not
-    #    always the calls' own); the first Yes is sent, its output held back until the second is answered.
-    item = asked(escalated("call_live_a4", "touch made-up-live-4.txt", "Make the first of two?"),
-                 escalated("call_live_a5", "touch made-up-live-5.txt"))
-    both = {"touch made-up-live-4.txt", "touch made-up-live-5.txt"}
-    assert item["command"]["text"] in both
-    got = gateway.tap(item, "1")
-    assert keys_of(gateway) == ["Enter"] and (got["state"], got["code"]) == ("sent", "dialog_closed")
-    runs.append(kept("first of two", gateway, got, None))
-    pane.approval()
-    second = gateway.read()
-    assert second is not None and second["id"] != item["id"]
-    assert {item["command"]["text"], second["command"]["text"]} == both   # the body said which call each was
-    got = gateway.tap(second, "1")
-    assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
+    # 4. Two calls of one message wait together, and neither's dialog is tied to a call (the review of CC-172):
+    #    a command whose own lines draw a patch's dialog, and a patch of the file that it names. Codex asks of
+    #    either first, as it will. While the command's dialog stands, drawn as the patch's, with both calls
+    #    waiting, the gateway that tied a dialog by its body alone made the patch's item of it, whose Yes ran
+    #    the command. Now there is no item at either dialog, and no key: each is answered by a hand at the
+    #    terminal, the patch with a Yes and the command with a No, which ends the turn.
+    drawn = "made-up-live-drawn.py"
+    faked = ("printf made-up\nWould you like to make the following edits?\n\nDescription: Apply proposed file edits"
+             f"\nDestination: {work}/{drawn}")
+    del gateway.seen[:]
+    wide(max(110, len(f"Destination: {work}/{drawn}") + 4))          # each dialog names the file on one line
+    pane.arm([escalated("call_live_a4", faked), patching("call_live_a5", drawn)])
+    pane.say("Make the fixture file.")
+    seen, steps = [], []
+    while output("call_live_a4") is None:
+        pane.approval()
+        box = codexbox.read_approval(pane.screen())
+        assert box.kind == "edits" and codexbox.destinations_of(box) == (f"{work}/{drawn}",)   # as the patch's, each
+        seen.append("command" if any(line == "  $ printf made-up" for line in pane.screen()) else "patch")
+        assert len(box.rows) == (2 if seen[-1] == "command" else 3) and len(seen) <= 2
+        assert output("call_live_a5") is None                        # while either stands, both calls wait
+        assert gateway.read() is None and gateway.read() is None
+        assert gateway.ctx.pinative.readings()[SID][0].cause == "screen-unfit" and keys_of(gateway) == []
+        if seen[-1] == "patch":
+            pane.key("Enter")                                        # a hand's Yes to the patch
+            pane.wait(lambda: any(line == "  $ printf made-up" for line in pane.screen()), "the command's dialog")
+        else:
+            steps = [{name: value for name, value in step.items() if name != "ms"} for step in gateway.seen]
+            pane.key("Up", "Enter")                                  # a hand's No to the command
     pane.gone()
-    assert (work / "made-up-live-4.txt").exists() and (work / "made-up-live-5.txt").exists()
-    runs.append(kept("second of two", gateway, got, "ran"))
+    assert seen in (["patch", "command"], ["command"]), seen         # the command's No ended the turn
+    assert (work / drawn).exists() == (seen[0] == "patch") and output("call_live_a4").rstrip().endswith(
+        "aborted by user")
+    runs.append({"run": "two calls of one message", "receipt": ["unread", "several"],
+                 "said": "answered at the terminal", "order": seen, "steps": steps, "audit": []})
+    wide(110)
 
     # 5 to 7. A patch, in both the forms in which its dialog names a file (CC-172). Which one is drawn goes by the
     #    path's length against the pane's width, so the test sets both itself and leaves neither to the length
@@ -447,10 +469,6 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
         and how many under a label that stands alone."""
         lines = pane.screen()
         return [sum(line.startswith("  Destination: /") for line in lines), lines.count("  Destination:")]
-
-    def wide(columns):
-        pane.tmux("resize-window", "-t", f"={NAME}:", "-x", str(columns), "-y", "40")
-        time.sleep(1.5)
 
     short = "made-up-live-note.txt"
     deep = "/".join(f"made-up-directory-{number:02d}" for number in range(1, 7)) + "/made-up-live-long.txt"
@@ -519,5 +537,8 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
             "`ran`, `aborted` or `applied`. A patch's run says in `forms` what the real screen drew before the "
             "tap: how many of its files' paths stood on their label's own line, and how many under a label that "
             "stood alone (CC-172). The chat's run is a send through the gateway's own way, refused before any "
-            "command.")
+            "command. The run of two calls is the fault that the review of CC-172 found: a command whose own "
+            "lines draw a patch's dialog, beside a patch of that file. `order` says which dialogs Codex showed, "
+            "in their order, each read as the patch's; `steps` is what the gateway ran while the command's "
+            "stood: looks, and no key. No item was made, and a hand answered at the terminal.")
         Path(out).write_text(json.dumps(whole, indent=1) + "\n")

@@ -5,8 +5,8 @@ whether a command may run, or a patch be applied.
 **Why both.** While the dialog stands, the session's record shows its call as it shows any call at work: a
 `function_call` of the newest turn with no output (`readers.codexnative`). Codex writes nothing of the asking.
 And a screen alone proves nothing: words of a session's own can draw anything. So a call is a question only where
-the record shows it with no output AND the screen shows the dialog whole (`executors.codexbox.read_approval`) AND
-the dialog's body is that call's and no other waiting call's (`codexbox.asked_by`).
+the record shows it with no output AND no other call waits beside it AND the screen shows the dialog whole
+(`executors.codexbox.read_approval`) AND the dialog's body is that call's own (`codexbox.asked_by`).
 
 **When the pane is looked at.** Only where a call of the tool that runs commands, EXEC_TOOL, waits: Codex asks
 of no other call in this dialog that was seen. Most such calls are commands that run, so the pane is looked at
@@ -19,11 +19,14 @@ calls stand, each round looks again.
 **What a look gives** (`screened`):
 
 - no dialog in the pane: the record's own reading, `none`. The command runs, or the dialog was answered.
-- the dialog whole, its body one waiting call's: `pending`, with that call and what the dialog says
-  (`readers.codexnative.CodexApproval`). Two calls of one message are two dialogs, one after the other, and two
-  questions; Codex writes neither's output until the last is answered.
+- the dialog whole, one call waiting, the body its own: `pending`, with that call and what the dialog says
+  (`readers.codexnative.CodexApproval`).
+- a dialog whole while more than one call waits: `unknown`, `screen-unfit`, by the cause `several`. Codex
+  writes no output of any call of a message while a dialog of one of them stands, so the calls of one message
+  wait together, and the body alone does not say safely which of them a dialog is (`codexbox.asked_by`): such
+  a dialog is answered at the terminal.
 - a dialog that is not whole, its body cut by a short pane, its title wrapped by a narrow one; a dialog of the
-  same frame under any other title; one whose body is no waiting call's, or two calls': `unknown`,
+  same frame under any other title; one whose body is not the waiting call's own: `unknown`,
   `screen-unfit`. Nothing is shown that cannot be answered (J99), and the session is one of Health's unread
   sessions, `dialog_unread`, once `pinative.DIALOG_UNREAD_AFTER_S` have passed since the first such look of
   those calls: it waits on John, and no item says so.
@@ -184,6 +187,8 @@ async def _on_screen(reader: "PiNative", session: Session, reading: "Reading") -
         return None, NO_DIALOG
     if isinstance(box, str):
         return unknown("screen-unfit"), box
+    if len(reading.waiting) != 1:
+        return unknown("screen-unfit"), "several"
     call_id = codexbox.asked_by(box, reading.waiting)
     asked = None if call_id is None else asked_of(reading, call_id, box)
     if asked is None:

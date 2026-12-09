@@ -639,246 +639,59 @@
    "audit": []
   },
   {
-   "run": "first of two",
+   "run": "two calls of one message",
    "receipt": [
-    "sent",
-    "dialog_closed"
+    "unread",
+    "several"
    ],
-   "said": null,
+   "said": "answered at the terminal",
+   "order": [
+    "command"
+   ],
    "steps": [
     {
-     "by": "answer",
+     "by": "reader",
      "does": "process",
      "program": "tmux",
      "ok": true
     },
     {
-     "by": "answer",
+     "by": "reader",
      "does": "process",
      "program": "ps",
      "ok": true
     },
     {
-     "by": "answer",
+     "by": "reader",
      "does": "process",
      "program": "lsof",
      "ok": true
     },
     {
-     "by": "answer",
+     "by": "reader",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "reader",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "reader",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    },
+    {
+     "by": "reader",
      "does": "look",
      "shows": 1
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": 1
-    },
-    {
-     "by": "answer",
-     "does": "key",
-     "key": "Enter"
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": 1
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": 1
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
     }
    ],
-   "audit": [
-    [
-     "calling",
-     null,
-     null,
-     null
-    ],
-    [
-     "answered",
-     null,
-     0,
-     0
-    ]
-   ]
-  },
-  {
-   "run": "second of two",
-   "receipt": [
-    "recorded",
-    null
-   ],
-   "said": "ran",
-   "steps": [
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": 1
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": 1
-    },
-    {
-     "by": "answer",
-     "does": "key",
-     "key": "Enter"
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": null
-    },
-    {
-     "by": "answer",
-     "does": "look",
-     "shows": null
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "tmux",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "ps",
-     "ok": true
-    },
-    {
-     "by": "answer",
-     "does": "process",
-     "program": "lsof",
-     "ok": true
-    }
-   ],
-   "audit": [
-    [
-     "calling",
-     null,
-     null,
-     null
-    ],
-    [
-     "answered",
-     null,
-     0,
-     0
-    ]
-   ]
+   "audit": []
   },
   {
    "run": "a patch",
@@ -1246,5 +1059,5 @@
    "audit": []
   }
  ],
- "approvals_about": "The same test's second case, of Codex's approval dialogs (C8.28), run by hand on 2026-12-08 against the Codex CLI 0.172.0 that the system installs and kept as the question's runs are: a look says the pointer's row in an approval's dialog whole, `cut` for one whose body a short pane cut, or null for none; `said` is what the session's record and the scratch directory then showed of the command, `ran`, `aborted` or `applied`. A patch's run says in `forms` what the real screen drew before the tap: how many of its files' paths stood on their label's own line, and how many under a label that stood alone (CC-172). The chat's run is a send through the gateway's own way, refused before any command."
+ "approvals_about": "The same test's second case, of Codex's approval dialogs (C8.28), run by hand on 2026-12-08 against the Codex CLI 0.172.0 that the system installs and kept as the question's runs are: a look says the pointer's row in an approval's dialog whole, `cut` for one whose body a short pane cut, or null for none; `said` is what the session's record and the scratch directory then showed of the command, `ran`, `aborted` or `applied`. A patch's run says in `forms` what the real screen drew before the tap: how many of its files' paths stood on their label's own line, and how many under a label that stood alone (CC-172). The chat's run is a send through the gateway's own way, refused before any command. The run of two calls is the fault that the review of CC-172 found: a command whose own lines draw a patch's dialog, beside a patch of that file. `order` says which dialogs Codex showed, in their order, each read as the patch's; `steps` is what the gateway ran while the command's stood: looks, and no key. No item was made, and a hand answered at the terminal."
 }

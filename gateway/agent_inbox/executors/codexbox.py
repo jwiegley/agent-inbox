@@ -147,7 +147,10 @@ _APPROVAL_ROW = re.compile(rf"({POINTER}| ) (\d)\. (\S.*)")
 ENVIRONMENT, REASON, COMMAND = "Environment: ", "Reason: ", "$ "
 DESCRIPTION, DESTINATION = "Description: ", "Destination:"
 PATCH_BEGIN, PATCH_END = "*** Begin Patch", "*** End Patch"
-_PATCH_COMMAND = re.compile(r"\s*apply_patch\b")
+# The whole of a command that applies one patch: `apply_patch <<'WORD'`, the patch from its first line to its
+# last, the word alone on the line after it, and nothing before, between or after but white space
+_PATCH_WHOLE = re.compile(r"\s*apply_patch[ \t]*<<[ \t]*(['\"])(\w+)\1[ \t]*\n\*\*\* Begin Patch[ \t]*\n(?:.*\n)?"
+                          r"\*\*\* End Patch[ \t]*\n\2\s*", re.DOTALL)
 _PATCH_FILE = re.compile(r"\*\*\* (?:Add|Update|Delete) File: (\S.*)")
 _PATCH_MOVE = "*** Move to: "
 FILES_MOST = 6  # the files of a patch whose dialog is matched to it
@@ -231,8 +234,9 @@ def destinations_of(box: Approval) -> tuple[str, ...] | None:
     what stands after the label on the label's own line, and every line under that one up to the next label,
     put together with nothing between them. A blank at which the pane broke a line is in no line, and so not in
     the path: a path is only ever compared with all white space taken out (`says_call`). A line that begins
-    with the label is a file's first, always: where a file's own name holds the label, no reader can tell its
-    lines from two files' (`asked_by`). None for a body that is not in that form."""
+    with the label is a file's first, always: where a name holds the label, of a file or of its directory, no
+    reader can tell its lines from two files', which is one reason why a dialog is tied to a call only where
+    no other call waits (`asked_by`). None for a body that is not in that form."""
     said = list(box.said)
     if box.kind != "edits" or len(said) < 2 or not said[0].startswith(DESCRIPTION):
         return None
@@ -253,10 +257,12 @@ def destinations_of(box: Approval) -> tuple[str, ...] | None:
 
 def files_of(cmd: object) -> tuple[str, ...] | None:
     """The files of the patch that the command `cmd` applies, as its own lines name them, in their order: a
-    command that is `apply_patch` with one patch as its input, each file one that it adds, updates or deletes.
-    None for any other command, for a patch that moves a file, whose dialog was not seen, and for one of no
-    file or of more than FILES_MOST."""
-    if not isinstance(cmd, str) or _PATCH_COMMAND.match(cmd) is None or cmd.count(PATCH_BEGIN) != 1 \
+    command that is `apply_patch` with one patch as its quoted here-document and nothing else (_PATCH_WHOLE),
+    each file one that the patch adds, updates or deletes. None for any other command: for a patch with a word
+    of shell before it, after it or on its first line, which Codex draws as a command or under another
+    directory (captured, `tie_after_title`, `tie_cd`), since the item of a patch shows the patch alone; for a
+    patch that moves a file, whose dialog was not seen; and for one of no file or of more than FILES_MOST."""
+    if not isinstance(cmd, str) or _PATCH_WHOLE.fullmatch(cmd) is None or cmd.count(PATCH_BEGIN) != 1 \
             or cmd.count(PATCH_END) != 1:
         return None
     files = []
@@ -293,24 +299,19 @@ def says_call(box: Approval, tool: object, arguments: object) -> bool:
             and _squeezed(said[1]) == _squeezed(reason if isinstance(reason, str) else None))
 
 
-def _names_label(arguments: object) -> bool:
-    """Whether a call's input names a file by a name that holds the dialog's own label: a line of a patch's own,
-    one that begins `*** `, with DESTINATION in it, wherever in the input it stands: in its words where the
-    input is its words, and else in any text of it. A file's own lines, which a patch writes after `+`, `-` or
-    a blank, and a command that is no patch name no file so."""
-    texts = [arguments] if isinstance(arguments, str) else list(arguments.values()) \
-        if isinstance(arguments, dict) else []
-    return any(line.lstrip().startswith("*** ") and DESTINATION in line
-               for text in texts if isinstance(text, str) for line in text.split("\n"))
-
-
 def asked_by(box: Approval, calls: tuple[tuple[str, object, object], ...]) -> str | None:
-    """The id of the one call among `calls`, each its id, its tool and its input, that the dialog `box` asks
-    about (`says_call`); None where it is none of them, and where it could be two. A patch's dialog is no
-    call's while any of `calls` names a file by a name that holds the dialog's own label (`_names_label`): the
-    lines of such a file are drawn as two files' are (the capture `dest_label/w090`), so that the dialog of
-    such a call could be read as another call's."""
-    if box.kind == "edits" and any(_names_label(arguments) for _, _, arguments in calls):
+    """The id of the call that the dialog `box` asks about: the one call of `calls`, each its id, its tool and
+    its input, where `calls` is one call alone and the dialog is its own (`says_call`); None for a dialog that
+    is not that call's, and None wherever more than one call waits, whatever the body says.
+
+    A dialog's body is drawn from its own call, and a call's own dialog need not be read as that call's: a
+    patch that `files_of` does not read as Codex does, a path drawn under a directory of the call's, a name with
+    a character that is not drawn, a command whose own lines draw another dialog's title and body under its
+    own (all captured, `tie_*`). Beside such a call, any other waiting call whose files end the drawn paths, or
+    whose command the drawn one is, would be the one that matches: its item, and a Yes on the other's dialog.
+    With one call waiting the dialog on the screen can only be that call's, so that what does not match it is
+    no question at all."""
+    if len(calls) != 1:
         return None
-    mine = [call_id for call_id, tool, arguments in calls if says_call(box, tool, arguments)]
-    return mine[0] if len(mine) == 1 else None
+    [(call_id, tool, arguments)] = calls
+    return call_id if says_call(box, tool, arguments) else None
