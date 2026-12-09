@@ -3690,3 +3690,228 @@ describe("the item whose screen says that an earlier answer did not go", () => {
     expect(lost.flow.earlierNotSent(YESNO)).toBe(true);
   });
 });
+
+// CC-176 (John's choice of 2026-12-08, "One Confirm"): one Confirm of a task list's whole review has hera turn every page at the terminal, some
+// twenty seconds for a long one, and her receipt says the page she is at, anew at each: `sending`, under the code `turning`, `Confirming: page 4
+// of 18`. Until then the strip kept the write's own line, `Answered ...`, for AFTER_HOLD_MS past its hold and was then empty for the rest of the
+// walk, and the bar of the item said the page's own `Sending 1`. A `sending` receipt that has a code has her word of how far the sending has
+// come: the strip says it in the place of the write's line, each word in the place of the one before, and so does the item's bar.
+describe("an answer that hera delivers a step at a time", () => {
+  const turning = (page: number): Receipt => ({ state: "sending", code: "turning", text: "Confirming: page " + String(page) + " of 18", at: null });
+  const walking = (id: string, page: number, target: string = POLL): Item => withAnswer(sample(target, { stream: null, state: "sending" }), turning(page), id);
+  const progress = (w: World, text: string, target: string = POLL): Strip => ({ text, undoable: false, tone: "neutral", target, untilMs: w.clock.now() + AFTER_HOLD_MS, holdId: null });
+  const lineOf = (w: World, id: string = POLL): string | undefined => w.flow.marks.get().sendingLines.get(id);
+
+  // A world whose answer of option 1 to the poll is held under H; with `applied`, 3 s on, its hold over and its line kept without the Undo.
+  async function answered(applied: boolean): Promise<{ w: World; id: string }> {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    const id = firstAnswerId(w.f);
+    if (applied) {
+      await w.clock.advance(3_000);
+      w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+      expect(w.flow.strip.get()).toEqual(progress(w, withoutUndo(POLL_LINE)));
+    }
+    return { w, id };
+  }
+
+  it("herWordOfHowFarItHasComeStandsInTheStripAndOnTheItemsLineEachInThePlaceOfTheOneBefore", async () => {
+    const { w, id } = await answered(true);
+    // Sent, with no code: no word of how far, and the write's own line stands, as for every answer.
+    w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null, state: "sending" }), { state: "sending", code: null, text: "Sending 1", at: null }, id)], null);
+    expect([w.flow.strip.get()?.text, lineOf(w)]).toEqual([withoutUndo(POLL_LINE), "Sending 1"]);
+    // Each page: her line, in the strip with no Undo and in no tone, and on the item's own line; the item is on its way throughout.
+    for (let page = 2; page <= 18; page += 1) {
+      await w.clock.advance(1_100);
+      w.flow.tick(w.clock.now());
+      w.flow.itemsChanged([walking(id, page)], null);
+      const said = "Confirming: page " + String(page) + " of 18";
+      expect([w.flow.strip.get(), lineOf(w), sending(w)], said).toEqual([progress(w, said), said, [POLL]]);
+      // The bar of the item, where a screen of this device shows it: her line, and no answer.
+      expect(bar(w, walking(id, page), walking(id, page)), said).toEqual({ type: "settled", line: said });
+    }
+    // The walk took longer than a write's line is kept past its hold, and the strip was never empty: each word renews its time.
+    expect(17 * 1_100).toBeGreaterThan(AFTER_HOLD_MS);
+    // The outcome takes the last word's place.
+    w.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
+    expect([w.flow.strip.get(), sending(w), lineOf(w)]).toEqual([outcome(w, RECORDED, POLL, "success"), [], undefined]);
+  });
+
+  it("itsLastWordGoesWhereNothingFollowsAndTheItemsLineKeepsIt", async () => {
+    const { w, id } = await answered(true);
+    w.flow.itemsChanged([walking(id, 2)], null);
+    const said = w.clock.now();
+    await w.clock.advance(AFTER_HOLD_MS - 1); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toEqual({ ...progress(w, "Confirming: page 2 of 18"), untilMs: said + AFTER_HOLD_MS });
+    await w.clock.advance(1); w.flow.tick(w.clock.now());
+    expect([w.flow.strip.get(), sending(w), lineOf(w)]).toEqual([null, [POLL], "Confirming: page 2 of 18"]);
+    // Her next word comes into the empty strip.
+    w.flow.itemsChanged([walking(id, 3)], null);
+    expect(w.flow.strip.get()).toEqual(progress(w, "Confirming: page 3 of 18"));
+  });
+
+  // hera sends it: its hold is over, whatever the device's clock says and though the frame of the hold's end has not come. The Undo goes, as at
+  // an applied hold, and the line is hers. The hold's own frame, when it comes, changes nothing.
+  it("aWordThatComesWhileTheUndoStillStandsEndsTheUndoAsTheHoldsEndDoes", async () => {
+    const { w, id } = await answered(false);
+    expect(w.flow.strip.get()?.undoable).toBe(true);
+    w.flow.itemsChanged([walking(id, 2)], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([progress(w, "Confirming: page 2 of 18"), [POLL]]);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([progress(w, "Confirming: page 2 of 18"), [POLL]]);
+    // And where the page's tick had taken the Undo already.
+    const t = await answered(false);
+    await t.w.clock.advance(3_000); t.w.flow.tick(t.w.clock.now());
+    expect(t.w.flow.strip.get()?.undoable).toBe(false);
+    t.w.flow.itemsChanged([walking(t.id, 2)], null);
+    expect(t.w.flow.strip.get()).toEqual(progress(t.w, "Confirming: page 2 of 18"));
+  });
+
+  // The strip is another write's: his answer to the next item, with its Undo. No word of the walk takes that line's place; the item's own line
+  // has each. Once the strip is free, the next word has it.
+  it("itTakesNoOtherLinesPlaceAndComesIntoAStripThatIsFree", async () => {
+    const { w, id } = await answered(true);
+    w.flow.itemsChanged([walking(id, 2)], null);
+    w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "held", holdId: H2 });
+    const newer = w.flow.strip.get();
+    expect([newer?.undoable, newer?.target]).toEqual([true, YESNO]);
+    w.flow.itemsChanged([walking(id, 3)], null);
+    expect([w.flow.strip.get(), lineOf(w)]).toEqual([newer, "Confirming: page 3 of 18"]);
+    // That answer's hold applied and its outcome said: the outcome has its 2 s, through a word of the walk.
+    w.flow.holdsChanged([hold(w, H2, YESNO, "applied")], null);
+    w.flow.itemsChanged([settled(YESNO, String(bodyOf(w.f, posts(w.f)[1] ?? -1).answer_id), "recorded", RECORDED)], null);
+    w.flow.itemsChanged([walking(id, 4)], null);
+    expect(w.flow.strip.get()).toEqual(outcome(w, RECORDED, YESNO, "success"));
+    await w.clock.advance(2_000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toBeNull();
+    w.flow.itemsChanged([walking(id, 5)], null);
+    expect(w.flow.strip.get()).toEqual(progress(w, "Confirming: page 5 of 18"));
+  });
+
+  // The line that says another answer did not go is his to read before any word of the walk: where it waits behind her word, her next word
+  // gives it the strip, and no word comes while it stands.
+  it("aLineThatSaysAnAnswerDidNotGoHasTheStripBeforeAnyWordOfTheWalk", async () => {
+    const { w, id } = await answered(true);
+    w.flow.itemsChanged([walking(id, 2)], null);
+    // He answers the next item, and its call gets no reply: the line of that has the strip, and her next word leaves it there.
+    const began = w.clock.now();
+    w.f.on("POST", answerOf(YESNO), { fail: true });
+    await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    expect(w.flow.strip.get()).toEqual(standing(w, noReplyLine(sample(YESNO), "1"), YESNO));
+    w.flow.itemsChanged([walking(id, 3)], null);
+    expect([w.flow.strip.get()?.text, lineOf(w)]).toEqual([noReplyLine(sample(YESNO), "1"), "Confirming: page 3 of 18"]);
+    // His act ends it, and her next word has the free strip.
+    await w.clock.advance(1_000);
+    w.flow.acted(w.clock.now());
+    w.flow.itemsChanged([walking(id, 4)], null);
+    expect(w.flow.strip.get()).toEqual(progress(w, "Confirming: page 4 of 18"));
+    // hera, heard a minute on, never took that answer: the line that says so waits behind her word, as behind any line, and has the strip at her next.
+    w.flow.streamHeard([sample(YESNO)], began + 70_000);
+    expect(w.flow.strip.get()).toEqual(progress(w, "Confirming: page 4 of 18"));
+    w.flow.itemsChanged([walking(id, 5)], null);
+    const back = standing(w, notSentLine(sample(YESNO), "1", "it did not reach hera: the question is back in the list"), YESNO);
+    expect([w.flow.strip.get(), lineOf(w)]).toEqual([back, "Confirming: page 5 of 18"]);
+    w.flow.itemsChanged([walking(id, 6)], null);
+    expect(w.flow.strip.get()).toEqual(back);
+  });
+
+  it("aWordOfAnAnswerThatIsNotThisFlowsSaysNothingInTheStrip", async () => {
+    // Another device's Confirm, as this device's stream shows it: nothing of the flow's, in the strip or in its marks.
+    const other = await world();
+    other.flow.itemsChanged([walking(A, 4)], null);
+    expect([other.flow.strip.get(), sending(other), lineOf(other)]).toEqual([null, [], undefined]);
+    // And beside a write of this flow's to the same item under another answer id.
+    const { w, id } = await answered(true);
+    expect(id).not.toBe(A);
+    w.flow.itemsChanged([walking(A, 4)], null);
+    expect([w.flow.strip.get()?.text, lineOf(w)]).toEqual([withoutUndo(POLL_LINE), "Sending 1"]);
+    // A word without words is none.
+    w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null, state: "sending" }), { state: "sending", code: "turning", text: null, at: null }, id)], null);
+    w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null, state: "sending" }), { state: "sending", code: "turning", text: "", at: null }, id)], null);
+    expect([w.flow.strip.get()?.text, lineOf(w)]).toEqual([withoutUndo(POLL_LINE), "Sending 1"]);
+  });
+});
+
+// And where the walk stops: a page that is not as the item showed it, or the review ended at the terminal under her. hera closes the item in
+// that step, and the receipt of his Confirm is `refused` under `review_stopped` or `review_finished`, with her line of where she stopped. No row
+// comes back to say it, and the page's own item of the review's next page is listed only some seconds later. So the line is said as the line of
+// an answer that did not go is: in the danger's tone, standing until his next act and never ended by a clock; in her words alone, since they
+// say what he is to do; and with no control, since its item is closed and nothing is to be answered there.
+describe("a walk of a task list's review that stopped", () => {
+  const STOPPED = "Stopped at page 3 of 18: nothing was confirmed. Go on a page at a time, or finish at the terminal";
+  const FINISHED = "Stopped at page 3 of 18: the review was kept at the terminal";
+  const turning = (page: number): Receipt => ({ state: "sending", code: "turning", text: "Confirming: page " + String(page) + " of 18", at: null });
+  // The poll as hera closes it when a walk stops: out of the stream under `reason`, the answer `id` refused under `code` with `text`.
+  const stoppedItem = (id: string, code: string, text: string, reason: string = "superseded"): Item =>
+    withAnswer(sample(POLL, { stream: null, state: "resolved_elsewhere", reason: { code: reason, text: reason === "superseded" ? "Superseded" : "Answered at the terminal",
+      at: "2026-11-07T22:20:10.000Z" } }),
+      { state: "refused", code, text, at: null }, id);
+  // The strip of such a line: as the line of an answer that did not go, and shut, which draws no control.
+  const shut = (w: World, text: string): Strip => ({ ...standing(w, text, POLL), shut: true });
+
+  // A world whose Confirm of the poll hera walks, at page 2, its line in the strip.
+  async function walked(): Promise<{ w: World; id: string }> {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const id = firstAnswerId(w.f);
+    await w.clock.advance(3_000);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null, state: "sending" }), turning(2), id)], null);
+    expect(w.flow.strip.get()?.text).toBe("Confirming: page 2 of 18");
+    await w.clock.advance(1_100);
+    return { w, id };
+  }
+
+  it("isSaidInHerWordsInTheDangersToneAndStandsUntilHisNextActWithNoControl", async () => {
+    for (const [code, text, reason] of [["review_stopped", STOPPED, "superseded"], ["review_finished", FINISHED, "answered_in_pane"]] as const) {
+      const { w, id } = await walked();
+      w.flow.itemsChanged([stoppedItem(id, code, text, reason)], null);
+      const came = w.clock.now();
+      expect([w.flow.strip.get(), sending(w)], code).toEqual([shut(w, text), []]);
+      // No clock ends it: the page's own item of the next page may be ten seconds away, and he may look later still.
+      for (const ms of [2_000, 8_000, 20_000, 290_000]) {
+        await w.clock.advance(ms); w.flow.tick(w.clock.now());
+        expect(w.flow.strip.get(), code).toEqual({ ...shut(w, text), sinceMs: came });
+      }
+      // It has no control: nothing is opened from it, and it stands.
+      expect([w.flow.opened(w.clock.now()), w.flow.strip.get()?.text], code).toEqual([null, text]);
+      // His act ends it.
+      w.flow.acted(w.clock.now());
+      expect(w.flow.strip.get(), code).toBeNull();
+      // Its item is no item an answer to which is his to give again: no row says `Not sent`, and no screen that an earlier answer did not go.
+      expect([[...w.flow.marks.get().returned], w.flow.earlierNotSent(POLL)], code).toEqual([[], false]);
+    }
+  });
+
+  it("restsAsEveryLineThatComesByItselfAndWaitsForAnotherWritesUndo", async () => {
+    // An act within the rest time of its coming was aimed before he could have read it.
+    const r = await walked();
+    r.w.flow.itemsChanged([stoppedItem(r.id, "review_stopped", STOPPED)], null);
+    await r.w.clock.advance(599);
+    r.w.flow.acted(r.w.clock.now());
+    expect(r.w.flow.strip.get()?.text).toBe(STOPPED);
+    await r.w.clock.advance(1);
+    r.w.flow.acted(r.w.clock.now());
+    expect(r.w.flow.strip.get()).toBeNull();
+    // He went on and answered the next item meanwhile: its Undo keeps the strip, its outcome has its 2 s, and then the line stands.
+    const { w, id } = await walked();
+    w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+    await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    w.flow.itemsChanged([stoppedItem(id, "review_stopped", STOPPED)], null);
+    expect([w.flow.strip.get()?.undoable, w.flow.strip.get()?.target, sending(w)]).toEqual([true, YESNO, [YESNO]]);
+    w.flow.holdsChanged([hold(w, H2, YESNO, "applied")], null);
+    w.flow.itemsChanged([settled(YESNO, String(bodyOf(w.f, posts(w.f)[1] ?? -1).answer_id), "recorded", RECORDED)], null);
+    expect(w.flow.strip.get()?.text).toBe(RECORDED);
+    await w.clock.advance(2_000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toEqual(shut(w, STOPPED));
+  });
+
+  it("anyOtherRefusedReceiptIsSaidForItsTwoSecondsAsBefore", async () => {
+    const { w, id } = await walked();
+    w.flow.itemsChanged([stoppedItem(id, "later_code", "Refused: something a later gateway says")], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([outcome(w, "Refused: something a later gateway says", POLL), []]);
+  });
+});

@@ -5,7 +5,9 @@
 // the text is a text node.
 //
 // The elements, and no other: `p`; `h3` to `h6`, a heading two below its
-// level, since the screen's own headings stand over it; `pre` with `code`;
+// level, since the screen's own headings stand over it; `pre` with `code`,
+// and in the `code` of a block that hangs a `span` for each line with two
+// more for its parts (below);
 // `ul` with `li`; `blockquote`, the look's quote; `hr`; `table` with `thead`,
 // `tbody`, `tr`, `th` and `td`; and inline `strong`, `em`, `code`, and `a`
 // with a `span` after it; they stand in whatever element their caller gives
@@ -23,10 +25,22 @@
 // the text of its label, as a link the rule refuses is, with no anchor and
 // no host. The message opened whole draws the anchor.
 //
+// A text whose blocks of code wrap with each line's indent kept (`hang`;
+// CC-176, a task list's whole review) has each such block drawn a line an
+// element, `span.md-line`: in it the line's indent, `span.md-indent`, and
+// the rest of the line, `span.md-rest`, which the sheet lays out side by
+// side (item.css), so that the rest wraps in a box of its own and a long
+// line goes on under its own first character. The parts are the text's own
+// characters (core/markdown/hang.ts), and each line but the last ends with
+// the line feed it had: the block's text is the code, character for
+// character, to a reader of the page and to a copy of it. Nothing of the
+// text is counted into an attribute or a style.
+//
 // It is a function of its props and keeps nothing.
 import type { ComponentChildren, VNode } from "preact";
 import { parseBlocks } from "../../core/markdown/blocks";
 import type { MarkdownBlock } from "../../core/markdown/blocks";
+import { hangLines } from "../../core/markdown/hang";
 import { inlineText, parseInline } from "../../core/markdown/inline";
 import type { InlineSpan } from "../../core/markdown/inline";
 import { linkTarget, setLinkTarget } from "../../core/markdown/links";
@@ -38,6 +52,18 @@ export interface MarkdownProps {
   origin: string;
   // Whether the text is one line of a block, read for its inline Markdown alone and drawn in no block element, a link in it as the text of its label.
   inlineOnly?: boolean;
+  // Whether each block of code is drawn a line an element, its indent apart, so that it wraps with each line under its own indent.
+  hang?: boolean;
+}
+
+// The lines of the block `code`, each an element of its two parts; every line but the last ends with its line feed, which core leaves in its rest.
+function hung(code: string): VNode[] {
+  return hangLines(code).map((line, at) => (
+    <span key={at} class="md-line">
+      <span class="md-indent">{line.indent}</span>
+      <span class="md-rest">{line.rest}</span>
+    </span>
+  ));
 }
 
 // The spans of a block's text, as nodes. Where `anchors` is false no link is an anchor: each is the text of its label.
@@ -82,7 +108,7 @@ const NUMBERED = /^\d+\. /;
 // another. A list whose every item brings its own number says so
 // (`data-numbered`), so that a sheet can leave out the bullets that would
 // stand before the numbers.
-function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
+function drawn(blocks: readonly MarkdownBlock[], origin: string, hang: boolean): VNode[] {
   const out: VNode[] = [];
   let items: VNode[] = [];
   // Whether every item of the list under way begins with a number of its own, as `1. `.
@@ -103,7 +129,7 @@ function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
     switch (block.type) {
       case "paragraph": out.push(<p key={key}>{inline(parseInline(block.text), origin)}</p>); break;
       case "heading": out.push(heading(key, block.level, inline(parseInline(block.text), origin))); break;
-      case "code": out.push(<pre key={key}><code>{block.text}</code></pre>); break;
+      case "code": out.push(hang ? <pre key={key} data-hang="true"><code>{hung(block.text)}</code></pre> : <pre key={key}><code>{block.text}</code></pre>); break;
       case "quote": out.push(<blockquote key={key} class="quote">{inline(parseInline(block.text), origin)}</blockquote>); break;
       case "rule": out.push(<hr key={key} />); break;
       case "table":
@@ -124,6 +150,6 @@ function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
   return out;
 }
 
-export function Markdown({ text, origin, inlineOnly }: MarkdownProps): VNode {
-  return <>{inlineOnly === true ? inline(parseInline(text), origin, false) : drawn(parseBlocks(text), origin)}</>;
+export function Markdown({ text, origin, inlineOnly, hang }: MarkdownProps): VNode {
+  return <>{inlineOnly === true ? inline(parseInline(text), origin, false) : drawn(parseBlocks(text), origin, hang === true)}</>;
 }

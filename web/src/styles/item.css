@@ -253,6 +253,43 @@
   overflow-wrap: anywhere;
 }
 
+/* The block of a task list's whole review (Context.tsx; Markdown.tsx's
+   `hang`; CC-176), which he reads to confirm it: it wraps inside its box as
+   a hold's commands do, and each of its lines under its own indent. The
+   block is drawn a line an element, and a line is a row of two parts: its
+   indent, the line's own spaces, which keeps its width, and the rest, which
+   has what is left of the box and wraps in it, so that a long line goes on
+   under its own first character and a subtask's second half never reads as
+   a task. An indent is never more than half the box, so that the deepest
+   line still has room to be read; and a line of nothing is as tall as a
+   line. On a phone the fixture's lines of 64 characters were 182 px past
+   the box's edge, to be dragged into view. */
+.item-context pre[data-hang] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.item-context pre[data-hang] > code {
+  display: block;
+}
+
+.md-line {
+  display: flex;
+  min-height: calc(var(--lh-ui) * 1em);
+}
+
+.md-indent {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.md-rest {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 /* Code in a line of the context: the mono face, at the line's own height. */
 .item-context code {
   font-family: var(--font-mono);

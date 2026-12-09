@@ -8274,6 +8274,78 @@ and what its cases found.
   and the head as drawn, with the sheet's order and tokens, by
   `test/ui/history.test.ts`.
 
+### A task list's whole review, since CC-176
+
+John, 2026-12-08, "One Confirm": pi-goal-x reviews a proposed task list in
+its terminal a page at a time, four lines a page, and until then each page
+was an item he answered from his phone. Where hera can tell the review
+beforehand she now makes ONE item of it (the gateway's `shape.goalask`;
+`gateway/README.md`, "pi-goal-x's questionnaire and its task list"): its
+context holds the whole review in one fenced block, and its `Confirm task
+list` has her turn every page at the terminal, each checked against what
+the item showed. What the page does for it, and for nothing else:
+
+- **The review's block wraps, each line under its own indent.** A fenced
+  block keeps its lines and scrolls sideways in itself; the fixture's
+  review of eighteen pages, whose longest line is 64 characters, was 182
+  px past its box on a phone 390 wide. The block of a whole review, told by
+  the rule its risk stands on and the id of its call (`isWholeReview` of
+  `src/core/item/goalReview.ts`; a page's own item stands on the same rule
+  and is none), is drawn a line an element (`hang` of
+  `src/ui/markdown/Markdown.tsx`, `hangLines` of
+  `src/core/markdown/hang.ts`): the line's own spaces in one part, which
+  keeps its width, and the rest beside it, which wraps in a box of its
+  own, so that a long line goes on under its own first character and a
+  subtask's second half never reads as a task. The parts are the text's
+  characters, the line feeds among them: the block's text is the review,
+  character for character, and nothing of it is made an attribute or a
+  style. An indent is never more than half the box. The answers stand
+  pinned over what scrolls, as a risky item's do (J124).
+- **Her word of each page, in one place.** While she walks, the receipt of
+  his answer is `sending` under the code `turning`, `Confirming: page 4 of
+  18`, anew at each page, up to 59 times. Until then the strip kept
+  `Answered Confirm task list` for ten seconds past its hold and was then
+  empty for the rest of the walk, 8 s of a walk of 19. A `sending` receipt
+  that has a code and words is her word of how far the sending has come
+  (`progressOf` of `src/core/item/answerFlow.ts`): the strip says it in the
+  place of the write's own line, each word in the place of the one
+  before, for `AFTER_HOLD_MS` from its coming, so the strip is not empty
+  while she goes on saying; and the bar of the item says it in the place
+  of `Sending 1`. A word takes the place of no line that is not its own
+  write's: another answer's Undo and its outcome have their time. A
+  `sending` with no code, every other answer's, reads as before.
+- **A walk that stopped is said until he acts.** Where a page is not as
+  the item showed it she stops, closes the item in that step, and the
+  receipt is `refused` under `review_stopped`: `Stopped at page 3 of 18:
+  nothing was confirmed. Go on a page at a time, or finish at the
+  terminal`; that page's own item is listed up to ten seconds later, and
+  each page after it likewise. Where the review ended at the terminal
+  under her it is `review_finished`: `Stopped at page 3 of 18: the review
+  was kept at the terminal`. As an outcome the line had the strip for 2 s
+  in no tone, and for up to seven seconds after it nothing on the page
+  said that his Confirm had confirmed nothing; the closed item's own
+  screen and its row of Read said `Superseded`. The line is now said as
+  the line of an answer that did not go is (John's word of 2026-12-05;
+  `showStopped`): in the danger's tone, for no set time, until his next
+  act, waiting where the strip is another line's. It is hers alone and has
+  no control (`shut` of `src/core/item/strip.ts`): its item is closed, and
+  her 97 characters are two lines of a phone's strip whole, at 390 and at
+  375, and are cut beside a control. The closed item's bar and its row of
+  Read say the same line (`walkEndedOf`), whatever reason it closed under.
+- **Nothing else moves.** The item's `rev` moves at each page; no row is
+  sorted, moved or marked for it, on the device that answered or on
+  another.
+
+Held by `e2e/goal-review.spec.ts`, six cases on the fleet's own session
+(`dev-fleet goal-tasks`, with `--long`, `--slow` and `--differs-at`;
+`e2e/support/goalReview.ts`), two of them with a stand-in for what that
+session cannot bring about, a review of 240 lines with lines of 110
+characters and more, and a review that ended at its terminal under her
+walk. By `test/core/item/goalReview.test.ts`,
+`test/core/markdown/hang.test.ts`, `test/ui/goalReview.test.ts`, and the
+two groups `an answer that hera delivers a step at a time` and `a walk of
+a task list's review that stopped` of `test/core/item/answerFlow.test.ts`.
+
 ## W3: what is built
 
 W3 is the plan `docs/superpowers/plans/2026-11-17-web-client-chat.md`: the

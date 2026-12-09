@@ -45,7 +45,11 @@
 // is drawn as ready meanwhile, as a row's is in its settle time. The line
 // has no time: it stands until his next act, a click or a key that is not on
 // the strip (`actedOffTheStrip`, which the page's root asks of each), or the
-// control's own press.
+// control's own press. hera's line of a walk of a task list's review that
+// stopped is such a line with no control (`shut`; CC-176): its item is
+// closed, and her words, which say what he is to do, have the line's whole
+// width, where they are two lines of a phone whole. It follows her word of
+// the page she was at with no break, and stands in that word's place.
 //
 // The frame places it (Frame.tsx; J95): in the foot band, after the notice,
 // at the foot of the one pane under 700 CSS pixels and of the detail from
@@ -117,7 +121,9 @@ export interface StripRegionProps {
 // its room, as tall as the button and as wide as nothing. So the words do
 // not move as the Undo and the bar go (John's word of 2026-12-02).
 export function StripRegion({ strip, bar, onUndo, holding, kept, onOpen, rests }: StripRegionProps): VNode {
-  const opens = strip?.opens;
+  // The item that the control beside a line that says an answer did not go opens; none for a line that has no control, hera's of a walk that
+  // stopped among them, whose item is closed (`shut`).
+  const opens = strip?.shut === true ? undefined : strip?.opens;
   // The control stands where the Undo stood: with it there, the Undo's room is the control's own.
   const follows = kept === true && strip !== null && !strip.undoable && opens === undefined;
   return (

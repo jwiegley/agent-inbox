@@ -24,7 +24,10 @@
 //
 // The same way serves any other shape that a fleet session's open question
 // is to stand in for (`standsIn`, with what makes the shape): a Codex
-// approval of a patch of a given size is one (support/patch.ts).
+// approval of a patch of a given size is one (support/patch.ts). And it
+// serves a state that the fleet cannot bring an item to (`standsInBy`, with
+// what changes hera's answer): a task list's review that ended at its
+// terminal under hera's walk is one (support/goalReview.ts).
 import type { BrowserContext } from "@playwright/test";
 import { digestOf } from "./digest";
 
@@ -96,7 +99,13 @@ function wrapStream(name: string): void {
 }
 
 // For every page of `context` loaded from now on: the open question of the session titled `title` has the shape that `reshape` makes of it.
-export async function standsIn(context: BrowserContext, title: string, reshape: Reshape): Promise<void> {
+export function standsIn(context: BrowserContext, title: string, reshape: Reshape): Promise<void> {
+  return standsInBy(context, (heras) => reshaped(heras, title, reshape));
+}
+
+// For every page of `context` loaded from now on: whatever hera serves of items, by each of the three ways, is what `change` makes of it. One
+// such stand-in for a context: the function that changes a frame's line is given to its pages under one name.
+export async function standsInBy(context: BrowserContext, change: (heras: unknown) => Promise<unknown>): Promise<void> {
   // A sync's events, and a read of one item or of several: hera's own answer, changed on its way. A page that is closed while an answer of
   // hera's is on its way takes none, and the answer is then gone from under the route (`disposed`, `closed`): the test is over, and that is
   // no failure of it. Anything else that fails here is thrown.
@@ -113,7 +122,7 @@ export async function standsIn(context: BrowserContext, title: string, reshape: 
       }
       if (heras === undefined) return await route.fulfill({ response });
       const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
-      return await route.fulfill({ status: response.status(), headers, body: JSON.stringify(await reshaped(heras, title, reshape)) });
+      return await route.fulfill({ status: response.status(), headers, body: JSON.stringify(await change(heras)) });
     } catch (error) {
       if (!gone(error)) throw error;
     }
@@ -121,7 +130,7 @@ export async function standsIn(context: BrowserContext, title: string, reshape: 
   // A line of a frame, `data:` and its JSON: the same with its JSON changed; a line that is no JSON as it is.
   await context.exposeFunction(CHANGE_LINE, async (text: string): Promise<string> => {
     try {
-      return "data: " + JSON.stringify(await reshaped(JSON.parse(text.slice(5)), title, reshape));
+      return "data: " + JSON.stringify(await change(JSON.parse(text.slice(5))));
     } catch {
       return text;
     }
