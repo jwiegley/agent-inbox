@@ -9,6 +9,7 @@
 //   it, its Undo inside the hold, and the answer delivered: hera's receipt, and the pane saying what was chosen;
 // - the form: its step of boxes, whose button is the step's Next; its step of one option; and its review, which
 //   hera submits;
+// - a Submit whose reply is lost: sent once more with the same body, and delivered once;
 // - boxes already checked at the terminal when his answer comes: hera's own line of it is what he reads.
 // On a stand-in (support/choice.ts), for what that session cannot draw, four options of two lines each and one
 // that cannot be chosen: that checking a box moves nothing, the option that is off, the order of Tab, and that
@@ -20,7 +21,7 @@ import { SEVERAL_ASK, SEVERAL_OPTIONS, severalAsked } from "./support/choice";
 import { readEnv } from "./support/env";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HOLD_S, openStream, option, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, SETTLE_MS, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { HOLD_S, loseAnswerOnce, openStream, option, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, SETTLE_MS, takeCutLines, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The fleet's session that asks, and whose question stands in for what its own cannot draw.
@@ -286,6 +287,44 @@ test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheRevie
     if (phone && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
     await expect(page.getByTestId("stream")).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its review submitted").toHaveCount(0, { timeout: ROW_WAIT_MS });
+  } finally {
+    endOwnCall();
+  }
+});
+
+// The reply to his Submit is lost on its way back: hera has the answer, and the page heard nothing. An answer of several waits in no
+// outbox, so the page sends it once more at once, and the second body is the first, byte for byte, `choices` among it, under the one
+// answer id: hera replays what she holds and acts once. The answer is delivered once, and the pane says what was chosen.
+test("aSubmitWhoseReplyIsLostGoesAgainWithTheSameBodyAndIsDeliveredOnce", async ({ fresh, guard }) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "question" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
+    await expect(submit).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+    await item.locator('[data-testid="check-row"][data-key="1"]').click();
+    await item.locator('[data-testid="check-row"][data-key="2"]').click();
+    await expect(submit).toHaveText("Submit 2");
+    const lost = loseAnswerOnce(page, "/answer");
+    await submit.click();
+    const first = (await lost).body;
+    await expect.poll(() => answersSent(seen).length, { message: "the answer, sent once more", timeout: WRITE_WAIT_MS }).toBe(2);
+    const [one, two] = answersSent(seen);
+    expect([Reflect.get(Object(one), "choices"), Reflect.get(Object(one), "choice")], "the first body's choices and its choice").toEqual([["1", "2"], null]);
+    expect([JSON.stringify(two), JSON.stringify(first)], "the second body, and the one hera took first").toEqual([JSON.stringify(one), JSON.stringify(one)]);
+    // The lost request has no answer here: the one answer is the second's, and hera says that it is the first's again.
+    await expect.poll(() => seen.responses("POST", "/answer"), { message: "hera's word on the answer sent again", timeout: WRITE_WAIT_MS })
+      .toEqual([{ status: 202, json: expect.objectContaining({ replayed: true, answer_id: Reflect.get(Object(one), "answer_id") }) }]);
+    await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+    await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: DELIVERED_MS }).toContain("Noted: Alpha notes, Beta ledger.");
+    expect(answersSent(seen).length, "the answers sent in all").toBe(2);
+    // The browser's own line for the one reply that was lost is the test's doing: at the most one, and none in WebKit.
+    expect(takeCutLines(guard)).toBeLessThanOrEqual(1);
   } finally {
     endOwnCall();
   }
