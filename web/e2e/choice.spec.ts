@@ -12,14 +12,20 @@
 // - a Submit whose reply is lost: sent once more with the same body, and delivered once;
 // - boxes already checked at the terminal when his answer comes: the question is back with hera's line of it and his
 //   box, and is delivered once the terminal's box is cleared;
-// - a dialog that moved at the terminal between hera's two looks: the question is back with her line of that.
+// - a dialog that moved at the terminal between hera's two looks: the question is back with her line of that;
+// - an answer of two boxes that stops after its first at the terminal, and one after whose first key the pane cannot be
+//   read (the fixture's `--fault stuck` and `--fault dark`): the question is back with her line of each, his boxes
+//   checked still, and the pane's dialog is not submitted.
+// On the fleet's question served to the page without its `select`, as a page from before such questions reads it: one
+// option answered alone is refused by hera with her own words, the pane is not answered, and the page loaded anew
+// has the boxes, by which it is answered.
 // On a stand-in (support/choice.ts), for what that session cannot draw, four options of two lines each and one
 // that cannot be chosen: that checking a box moves nothing, the option that is off, the order of Tab, and that
 // Submit is in reach in a phone's smallest window. It sends nothing.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, pairIn, test } from "./fixtures";
+import { expect, pairIn, takeLines, test } from "./fixtures";
 import { formStep } from "../src/core/lines";
-import { SEVERAL_ASK, SEVERAL_OPTIONS, severalAsked } from "./support/choice";
+import { oneAskedAsBefore, SEVERAL_ASK, SEVERAL_OPTIONS, severalAsked } from "./support/choice";
 import { readEnv } from "./support/env";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
@@ -37,6 +43,14 @@ const BANNER_ASK = "And which banner shall the index page take, of the two that 
 // (the gateway's `vocab`, `boxes_checked` and `dialog_moved`), as the receipt of an answer that was not delivered says them.
 const BOXES_CHECKED = /^Not delivered: boxes are already checked at the terminal/;
 const DIALOG_MOVED = /^Not delivered: the dialog changed at the terminal while it was read/;
+// Her lines of an answer that stopped with a box checked at the terminal, and of one after whose key the pane could not be read
+// (`boxes_left`, `box_unseen`).
+const BOXES_LEFT = /^Not delivered: stopped with 1 checked; finish or clear it at the terminal/;
+const BOX_UNSEEN = /^Not delivered: a box may be checked; finish or clear it at the terminal/;
+// Her words for one option answered alone to a question that takes several (`page_outdated`, 422).
+const PAGE_OUTDATED = "This question takes several options. Reload the page to answer it.";
+// What a browser's own line for hera's 422 begins with; the status's name after it is the engine's.
+const REFUSED_422 = "Failed to load resource: the server responded with a status of 422";
 // How long hera may take beyond a receipt's own wait to check the boxes in the pane's dialog and see the call answered.
 const DELIVERED_MS = 40_000;
 // How long a case may take: hera's reading of the call, the page's waits, an answer's delivery, and the fleet's taking the session away.
@@ -447,6 +461,159 @@ test("anAnswerWhoseDialogMovedAtTheTerminalWhileItWasReadComesBackWithHerasLineO
     await expect(item.getByTestId("item-not-delivered")).toHaveText(DIALOG_MOVED);
     expect(await boxes(page), "his boxes on the question that came back").toEqual([["1", false], ["2", false], ["3", true]]);
     expect(answersSent(seen).length, "the answers sent").toBe(1);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// The question whose answer ended not delivered is back while its call waits: its row says `line` of hers, and the head of its screen,
+// which is opened, says it too. On a phone the list is come back to first. Given back: what the row says of it, whole.
+async function backWith(page: Page, id: string, phone: boolean, line: RegExp): Promise<string> {
+  const back = page.locator('[data-testid="row"][data-item="' + id + '"]'), item = page.getByTestId("item");
+  await expect(async () => {
+    if (phone && !(await page.getByTestId("stream").isVisible()) && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
+    await expect(back.getByTestId("row-not-delivered")).toHaveText(line, { timeout: 2_000 });
+  }, "her line on the row of the question that came back").toPass({ timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+  const said = String(await back.getByTestId("row-not-delivered").textContent());
+  await expect(async () => {
+    if ((await item.getAttribute("data-item").catch(() => null)) !== id && await back.isVisible()) await back.getByTestId("row-open").click({ position: ROW_START });
+    await expect(item).toHaveAttribute("data-item", id, { timeout: 2_000 });
+  }, "the screen of the question that came back").toPass({ timeout: ROW_WAIT_MS });
+  await expect(item.getByTestId("item-not-delivered")).toHaveText(line);
+  return said;
+}
+
+// An answer of two boxes stops after its first at the terminal: in the fixture's pane every digit is lost once a box is checked
+// (`--fault stuck`), so hera's first digit checks its box and her second turns nothing. She stops there and does not submit. The answer
+// ends not delivered; the question comes back, its row and the head of its screen saying her line with her count of what stands checked
+// at the terminal, and his two boxes are checked still.
+test("anAnswerOfTwoBoxesThatStopsAfterItsFirstAtTheTerminalComesBackWithHerasCountAndHisBoxes", async ({ fresh }, info) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "question", fault: "stuck" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
+    await expect(submit).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+    await item.locator('[data-testid="check-row"][data-key="1"]').click();
+    await item.locator('[data-testid="check-row"][data-key="3"]').click();
+    await expect(submit).toHaveText("Submit 2");
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    const said = await backWith(page, id, phone, BOXES_LEFT);
+    expect(said, "what he had answered, beside her line").toContain("Your answer: 1, 3 \u00B7 Alpha notes, Gamma index");
+    const read = "what he reads of an answer that stopped with a box checked at the terminal, on the row: " + said;
+    info.annotations.push({ type: "read", description: read });
+    console.log("read [" + info.project.name + "] " + read);
+    await expect(submit).toHaveText("Submit 2");
+    expect(await boxes(page), "his boxes on the question that came back").toEqual([["1", true], ["2", false], ["3", true]]);
+    expect(paneText(OWN).includes("Noted:"), "the pane's dialog was not submitted").toBe(false);
+    expect(answersSent(seen).length, "the answers sent").toBe(1);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// The pane cannot be read after hera's first key: the fixture's pane is drawn empty from the first digit on (`--fault dark`), the dialog
+// standing behind it as it was left. She cannot see whether her key checked a box, sends no other, and does not submit. The answer ends
+// not delivered; the question comes back, its row and the head of its screen saying her line of it, and his box is checked still.
+test("anAnswerAfterWhoseFirstKeyThePaneCannotBeReadComesBackWithHerasLineAndHisBox", async ({ fresh }, info) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "question", fault: "dark" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
+    await expect(submit).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+    await item.locator('[data-testid="check-row"][data-key="2"]').click();
+    await expect(submit).toHaveText("Submit 1");
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    const said = await backWith(page, id, phone, BOX_UNSEEN);
+    expect(said, "what he had answered, beside her line").toContain("Your answer: 2 \u00B7 Beta ledger");
+    const read = "what he reads of an answer after whose key the pane could not be read, on the row: " + said;
+    info.annotations.push({ type: "read", description: read });
+    console.log("read [" + info.project.name + "] " + read);
+    await expect(submit).toHaveText("Submit 1");
+    expect(await boxes(page), "his boxes on the question that came back").toEqual([["1", false], ["2", true], ["3", false]]);
+    expect(paneText(OWN).includes("Noted:"), "the pane's dialog was not submitted").toBe(false);
+    expect(answersSent(seen).length, "the answers sent").toBe(1);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// A page from before such questions answers one option alone: the fleet's question of boxes is served to this page without its
+// `select` (support/choice.ts), so it draws the options as an ordinary question's, and his press on the first sends that one `choice`.
+// hera refuses it, 422, with her own words, which he reads; the pane is not answered. The page loaded anew, the question hera's own
+// again, has the boxes, and his Submit of one is delivered.
+test("oneOptionAnsweredAloneToAQuestionOfSeveralIsRefusedWithHerasWordsAndThePageLoadedAnewAnswersIt", async ({ fresh, guard }, info) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const before = await oneAskedAsBefore(fresh, OWN);
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "question" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(item.getByTestId("bar-checks"), "no boxes on the page from before").toHaveCount(0);
+    await expect(option(page, "1")).toBeEnabled({ timeout: ROW_WAIT_MS });
+    await waitedOut(page, SETTLE_MS);
+    await option(page, "1").click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the one option", timeout: WRITE_WAIT_MS }).toEqual([422]);
+    const sent = Object(answersSent(seen)[0]);
+    expect([Reflect.get(sent, "choice"), "choices" in sent], "the answer's choice, and whether its body names choices").toEqual(["1", false]);
+    // Her words are the strip's, after what he pressed. The screen has gone on, as after any answer; the question is open still.
+    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Alpha notes \u00B7 " + OWN + " \u00B7 " + PAGE_OUTDATED, { timeout: WRITE_WAIT_MS });
+    await page.waitForTimeout(3_000);
+    expect(paneText(OWN).includes("Noted:"), "the pane's dialog was not answered").toBe(false);
+    expect(answersSent(seen).length, "the answers sent by the page from before").toBe(1);
+    // Where the list is beside the screen, its row stands as it was: a refusal is no answer that was not delivered, and the row says none.
+    if (!info.project.name.endsWith("-phone")) {
+      await expect(row).toHaveCount(1);
+      await expect(row.getByTestId("row-not-delivered")).toHaveCount(0);
+    }
+    // The browser's own line for hera's 422 is the test's doing: one at the most, by whatever name the engine gives the status.
+    const refused = [...new Set(guard.console.filter((line) => line.startsWith(REFUSED_422)))];
+    expect(refused.map((line) => takeLines(guard, line)).reduce((sum, taken) => sum + taken, 0), "the browser's lines for hera's 422").toBeLessThanOrEqual(1);
+
+    // The page loaded anew, as her words say, with the question hera's own again: the boxes, and his Submit of one is delivered.
+    before.on = false;
+    await page.reload();
+    const again = page.locator('[data-testid="row"][data-item="' + id + '"]');
+    await expect(async () => {
+      if ((await item.getAttribute("data-item", { timeout: 1_000 }).catch(() => null)) !== id) {
+        if (await again.isVisible()) await again.getByTestId("row-open").click({ position: ROW_START });
+        else if (await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
+      }
+      await expect(item).toHaveAttribute("data-item", id, { timeout: 2_000 });
+    }, "the question's screen on the page loaded anew").toPass({ timeout: ROW_WAIT_MS + DELIVERED_MS });
+    const submit = item.getByTestId("bar-submit");
+    await expect(submit).toBeVisible();
+    expect(await boxes(page), "the boxes on the page loaded anew").toEqual([["1", false], ["2", false], ["3", false]]);
+    await waitedOut(page, SETTLE_MS);
+    await item.locator('[data-testid="check-row"][data-key="1"]').click();
+    await expect(submit).toHaveText("Submit 1");
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer of the page loaded anew", timeout: WRITE_WAIT_MS }).toEqual([422, 202]);
+    await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+    await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: DELIVERED_MS }).toContain("Noted: Alpha notes.");
   } finally {
     endOwnCall();
   }
