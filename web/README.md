@@ -7162,20 +7162,26 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `theHeadSaysWhatHeraSaysIsNotShownOfACodexPatchAndTheContextKeepsItUnderThePatch`
   and the two pins of the block's scroll in `test/ui/item.test.ts`, and
   in a browser by `e2e/patch-size.spec.ts`, in chromium-desktop,
-  webkit-desktop, Firefox, webkit-phone and chromium-phone. Every case
-  rides on a stand-in (`e2e/support/patch.ts`): the fleet has no Codex
-  session that asks an approval of a patch of a given size yet, so the
-  open question of dev-approve is given the approval's shape on its way
-  to the page. An answer would carry the digest of the item as changed,
-  so no case presses one. A finger is drawn over the patch in phone
-  Chromium alone, the one engine that lets a test move one; in phone
-  WebKit the screen is scrolled by the test's own hand.
+  webkit-desktop, Firefox, webkit-phone and chromium-phone. Two cases
+  are on the fleet's own Codex session, dev-codex, with nothing on a
+  stand-in (`dev-fleet codex --approval --patch-lines`, CC-177): a patch
+  of 400 lines of 99 characters, which hera shows whole and whose Yes
+  the page sends and she delivers into Codex's dialog; and one of 401,
+  which she cuts. Two ride on a stand-in (`e2e/support/patch.ts`) for
+  what that session cannot draw, a patch of 40,000 characters with
+  lines of 320 and a command in a directory of 170 characters:
+  dev-approve's open question is given the approval's shape on its way
+  to the page, and no answer of it is pressed, since its digest would
+  not be hera's. A finger is drawn over the patch in phone Chromium
+  alone, the one engine that lets a test move one; in phone WebKit the
+  screen is scrolled by the test's own hand.
 
   | Test | Holds |
   |---|---|
-  | `aPatchOf400LinesIsDrawnAtOnceAndItsAnswersStayInReachWhileItIsRead` | a patch of 400 lines and 40,000 characters, lines of 320 among them: its row says the question and nothing of the patch; the screen is drawn within 500 ms of his press with no frame over 300 ms, its panel in one layout from the first frame; the two answers take a press, stand inside the window and are the controls under their own middles; a wheel down over the patch (the three desktops) and a finger drawn up over it (phone Chromium) scroll the screen, and sideways the patch in itself, the page never; at the patch's end the panel's controls have not moved; each file's whole path is whole and inside the screen; a step to the next question and back is as quick; on a phone, the same answers in a window of 375 by 667, with 180 px or more of the patch under them |
-  | `aPatchOf401LinesIsForItsTerminalAndSaysWhatIsNotShownOverThePatch` | the same patch with one line more: no row; opened by its link, `Answer at the terminal` in its bar and no answer; its files named; the first 400 lines and `...`; hera's line in the head, inside the window, over the bar's reason and over the patch, and where it stood when the patch is at its end; and under the patch, in view there |
-  | `aCommandApprovalsDirectoryIsDrawnWholeAndWrapsInsideTheScreen` | an approval of a command whose directory is one word of 170 characters: the command in its place, the directory whole in its code span, every line of it inside the context's box, nothing cut and nothing sideways; on a phone, in the small window too |
+  | `aPatchOf400LinesOfTheFleetsCodexSessionIsReadWholeAndHisYesIsDelivered` | dev-codex asks an approval of a patch of 400 lines: its row comes at the list's end and no row that stood moves or reads otherwise; the row says the question and nothing of the patch; the screen is drawn within 500 ms of his press with no frame over 300 ms, its panel in one layout from the first frame; the patch is hera's, character for character; the two answers take a press, stand inside the window and are the controls under their own middles; a wheel down over the patch (the three desktops) and a finger drawn up over it (phone Chromium) scroll the screen, and sideways the patch in itself, the page never; at the patch's end the panel's controls have not moved; the file's whole path is whole and inside the screen; a step to the next question and back is as quick; on a phone, the same answers in a window of 375 by 667, with 180 px or more of the patch under them; his Yes on the item's screen is recorded, and beside the list the row leaves with no row over it moved |
+  | `aPatchOf40000CharactersWithLinesOf320IsDrawnAtOnceAndItsAnswersStayInReachWhileItIsRead` | on the stand-in, a patch of 400 lines and 40,000 characters, lines of 320 among them, and two files, one of a path of 160 characters: all of the above but the row's coming and the answer; the patch is wider than its box by more than 1,000 px and scrolls in itself to its longest line's end |
+  | `aPatchOf401LinesOfTheFleetsCodexSessionIsForItsTerminalAndSaysWhatIsNotShownOverThePatch` | dev-codex asks an approval of a patch of 401 lines: no row; opened by its link, `Answer at the terminal` in its bar; no control of the screen says an answer, and the two that are listed are off, with her reason once; its file named; the first 400 lines and `...`; hera's line in the head, inside the window, over the bar's reason and over the patch, and where it stood when the patch is at its end; and under the patch, in view there |
+  | `aCommandApprovalsDirectoryIsDrawnWholeAndWrapsInsideTheScreen` | on the stand-in, an approval of a command whose directory is one word of 170 characters: the command in its place, the directory whole in its code span, every line of it inside the context's box, nothing cut and nothing sideways; on a phone, in the small window too |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list
