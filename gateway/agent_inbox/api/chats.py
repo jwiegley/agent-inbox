@@ -40,6 +40,16 @@ request's signature and the hold's id, which no record of the hold's own names (
 device's journal is never told a message id as an answer's). The chat itself stays where it is: replying does not take
 it out of the stream (§7.3).
 
+A message that parks its chat (C3.4, CC-180; John's J198 and J199 of 2026-12-08). The body's `park`, true, is for a
+message that only sets a session going or asks it one thing, sent from outside the chat's own screen: the accepting
+transaction closes the chat as Done for now does (`_park`, `close_done`), so that no row of it stands in the stream
+while the session works, on any device, and nothing notifies of his own message; the reply to it brings the chat
+back once, as it brings back a chat that he put down himself (`executors.conductor.match_replies`, withdrawal's rule
+5). False, null and no key at all are a message as ever (C0.2), anything else is `malformed`. It is no part of the
+binding tuple, so a replay answers as the first call did and parks nothing anew; a message that is refused parks
+nothing; and the `message` record and the row of `answers` keep its value. A chat that `POST /v1/chats` has just
+made needs no flag of that call: it is empty and out of the stream already.
+
 What the chat showed (C3.4, CC-74). A message's body and a Send again's may carry `shown_message_id`, the newest agent
 message that the chat listed at the tap: `m-` and a seq, or null for none, anything else `malformed`, checked with the
 body's shape on either route; a body without the key is accepted, and is not read as null (`_shown_given`). On the
@@ -375,15 +385,18 @@ def _kept_route(bound: sqlite3.Row, op: str) -> str | None:
 
 def _message_given(body: dict) -> dict:
     """C3.4's body of a message: `message_id` a lowercase UUID v4, `text` text, `as_command` a boolean, `confirm`
-    text or null and `shown_message_id` in its form (`_shown_given`), else `malformed`; then `hold_ms` (`_hold_ms`).
-    A key the body lacks reads as null (CC-3), but `shown_message_id`, whose absence is kept as `shown` gives it."""
-    message_id, text, as_command, confirm = (body.get(name) for name in ("message_id", "text", "as_command", "confirm"))
+    text or null, `park` a boolean or null (CC-180) and `shown_message_id` in its form (`_shown_given`), else
+    `malformed`; then `hold_ms` (`_hold_ms`). A key the body lacks reads as null (CC-3), so that a body without
+    `park` parks nothing, as one that says false or null; but `shown_message_id`, whose absence is kept as `shown`
+    gives it."""
+    message_id, text, as_command, confirm, park = (body.get(name) for name in (
+        "message_id", "text", "as_command", "confirm", "park"))
     if not (_uuid(message_id) and isinstance(text, str) and isinstance(as_command, bool)
-            and (confirm is None or isinstance(confirm, str))):
+            and (confirm is None or isinstance(confirm, str)) and (park is None or isinstance(park, bool))):
         raise GatewayError("malformed")
     shown = _shown_given(body)
     return {"message_id": message_id, "text": text, "as_command": as_command, "confirm": confirm, "shown": shown,
-            "hold_ms": _hold_ms(body)}
+            "park": park is True, "hold_ms": _hold_ms(body)}
 
 
 def _shown_given(body: dict) -> tuple[bool, str | None]:
@@ -497,8 +510,8 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
     `answers`, bound to its tuple, with the route that carries it, which its applier, the settles and a replay
     read, and its delivery's state, and in a chat that a discussion binds with what the chat showed, `shown` and
     `shown_kind`, `captured`, read against the chat's binding before the route's checks and kept here and never
-    after (`captured_of`; C3.4); and the `message` record, with the request's signature and the hold's id. C3.1's
-    202 body."""
+    after (`captured_of`; C3.4); the chat parked, for a message that says `park` (`_park`; CC-180); and the `message`
+    record, with the request's signature, the hold's id and whether it parked. C3.1's 202 body."""
     sig, db, message_id = request_sig(request), ctx.db, given["message_id"]
     with txn(db):
         hold = ctx.holds.place(device_id, "message", chat["id"], given["hold_ms"], now, request_sig=sig)
@@ -507,14 +520,35 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
         message.update(via="app", device_id=device_id, text=text, delivery=held,
                        binding=chat["chat"]["binding"] if route == "discussion" else None)
         put_message(db, message, now, turn_key(app_event(device_id, message_id)), chat["positron"])
+        if given["park"]:
+            _park(ctx, chat["id"], now)
         payload = {"route": route, "as_command": given["as_command"], "confirm": given["confirm"],
-                   "hold_ms": given["hold_ms"], **(captured or {})}
+                   "hold_ms": given["hold_ms"], "park": given["park"], **(captured or {})}
         bind_write(db, device_id, message_id, "message", chat["id"], binding, hold["hold_id"],
                    new_receipt(held["state"], None, None, now), payload, sig, now)
         append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
-                                    target=chat["id"], hold_id=hold["hold_id"], verdict="accepted"), now)
+                                    target=chat["id"], hold_id=hold["hold_id"], park=given["park"],
+                                    verdict="accepted"), now)
     ctx.bus.notify()
     return _accepted(hold["hold_id"], hold["due_at"], "message", chat["id"], message_id, replayed=False)
+
+
+def _park(ctx: Context, chat_id: str, now: float) -> None:
+    """In the transaction that accepts a message which says `park` (C3.4, CC-180), the message stored already: the
+    chat `chat_id` put down as Done for now puts one down, and parked on that message, his turn unfinished
+    (`discussion.unfinished`). A chat in its run of the stream, and one that a call made empty, which the message's
+    applier would else bring into its run (`_apply_message`), is closed by Done for now's own close (`close_done`):
+    `done_for_now`, `Done for now {time}`, out of the stream. A chat done for now already keeps its reason and is
+    parked. One that left the stream for another reason stays as it left: it is no row, and what brings it back is
+    that reason's own. The turn's end unparks it as it unparks any (`discussion.repark`), and the reply to the
+    message brings it back once."""
+    chat = get_item(ctx.db, chat_id)
+    if chat is None or chat["chat"] is None:
+        return
+    if chat["stream"] is not None or (chat["state"] == "done_for_now" and chat["reason"] is None):
+        close_done(ctx, chat, now)
+    elif chat["state"] == "done_for_now" and not chat["chat"]["parked"]:
+        put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": unfinished(ctx.db, chat_id)}}, now, ctx.tag_key)
 
 
 def _accepted(hold_id: str, due_at: str | None, op: str, target: str, message_id: str, *, replayed: bool) -> dict:
