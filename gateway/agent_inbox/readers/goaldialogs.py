@@ -52,6 +52,19 @@ a script's own output can draw a border or a rule, and that is no alarm. (`ask_u
 script reaches: pi-ask-user registers it for the model alone, and Pi answers such a script at once with an
 error; read from pi-ask-user 0.17.2's source and captured, `tests/fixtures/goal_script_dialog.json`.)
 
+**Whose dialog** (the review of CC-171, 2026-12-08). Two things the screen cannot say of a task list's dialog,
+and the reader therefore refuses. *A script's call beside a direct one.* Staged on a real Pi under a scripted
+provider: of one message that holds a `codemode` call whose script calls `set_goal_tasks` and a direct
+`set_goal_tasks` call, the first call's dialog stands while both calls show no result, the script's where it
+is the first, and the other's opens when the first is answered. A page of the goal's own tasks, and a whole
+list past the lines that its box shows, hold none of a call's words; so the script's dialog could be taken for
+the direct call's, and an item would show one list while its answer confirmed another. So wherever a script's
+call waits too, a task list's dialog whole is `script`, whatever it shows, and is tied to no call. *Two
+direct calls.* A page is tied only where one `set_goal_tasks` call waits: with two, a page that fits one of
+them by its place, or even by its words, where the goal's own tasks read as the other's proposal does, is
+`match`, and so Health's, until one call waits alone. The whole list's dialog is tied by the lines that it
+shows, as it was, to the one call whose lines they are.
+
 **What a question is here.** For the questionnaire, the tab that the dialog shows now: a call of several
 questions is several questions one after another, each with an id of its own, and then its review. The session's
 own record says nothing of which tab stands, so nothing is kept of it: the screen says it at every look. And
@@ -363,7 +376,8 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
     two (the module's docstring): the reading to keep and why it is no question, None where it is one; and no
     reading, by NO_DIALOG, where the pane shows neither dialog or no such call waits. And for a dialog whole
     under a waiting script's call, `unknown` by the cause `script` (the module's "A dialog that a script
-    opened")."""
+    opened"), the task list's also where a direct call of its tool waits beside the script's (the module's
+    "Whose dialog")."""
     from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
     calls = [(call_id, QUEST_TOOL, _one(arguments)) if tool == OLD_QUEST_TOOL else (call_id, tool, arguments)
              for call_id, tool, arguments in reading.waiting
@@ -374,8 +388,15 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
         if isinstance(box, str):
             return unfit, box
         if box is not None:
+            # Whose dialog it is, where the screen cannot say (the module's "Whose dialog"): a script's, wherever a
+            # script's call waits too; and no call's, for a page while more than one list waits.
+            if any(tool == SCRIPT_TOOL for _, tool, _ in reading.waiting):
+                return unfit, "script"
+            lists = [(call_id, arguments) for call_id, tool, arguments in calls if tool == TASKS_TOOL]
+            if box.page is not None and len(lists) != 1:
+                return unfit, "match"
             tied = _tasks if box.page is None else _page
-            found = [asked for call_id, tool, arguments in calls if tool == TASKS_TOOL
+            found = [asked for call_id, arguments in lists
                      for asked in [tied(call_id, reading.waiting_at, arguments, box)] if asked is not None]
             return (Reading("pending", found[0]), None) if len(found) == 1 else (unfit, "match")
     if any(tool == QUEST_TOOL for _, tool, _ in calls):

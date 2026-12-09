@@ -148,9 +148,9 @@ async def _after(terminal: Terminal, reading: pinative.Reading,
         if isinstance(box, questbox.Box) and box.tabs is not None and len(box.tabs) == asked.of \
                 and box.tabs[asked.step - 1] and not (cause is None and found.asked == asked):
             return False, True
+        # A page is tied only where one task list waits (`readers.goaldialogs`): the page seen is that call's.
         if isinstance(asked, TasksAsked) and asked.page is not None and cause is None \
-                and isinstance(found.asked, TasksAsked) and found.asked.page == asked.page + 1 \
-                and goaldialogs.call_of(found.asked.call_id) == goaldialogs.call_of(asked.call_id):
+                and isinstance(found.asked, TasksAsked) and found.asked.page == asked.page + 1:
             return False, True
     return False, False
 

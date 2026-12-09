@@ -621,9 +621,9 @@ def test_no_key_but_down_up_and_enter_is_ever_sent_to_a_page(tmp_path):
         assert set(pane.keys) <= set(nativegoalask.KEYS) and pane.keys.count("Enter") == 1, (at, choice)
 
 
-def test_a_page_is_seen_turned_only_by_the_same_calls_next_page():
-    """Two task lists of one message: the page after the item's, of the other call's review, is no turning of
-    this one's."""
+def test_a_page_is_seen_turned_only_by_the_one_waiting_calls_next_page():
+    """After Enter the page after the item's is its turning; and no page is anything while two task lists of
+    one message wait, the other call's next page least of all."""
     from agent_inbox.readers.goaldialogs import on_screen
     from agent_inbox.readers.pinative import Reading
     from tests.goalpanes import THIRTY
@@ -640,13 +640,31 @@ def test_a_page_is_seen_turned_only_by_the_same_calls_next_page():
                    waiting_at=T0)
     seventeen, cause = on_screen(Reading("none", waiting=both.waiting[:1], waiting_at=T0), paged("long-17"))
     assert cause is None and (seventeen.asked.page, seventeen.asked.pages) == (17, 18)
-    assert run(nativegoalask._after(Looks(paged("long-18")), both, seventeen.asked)) == (False, True)
+    alone = Reading("none", waiting=both.waiting[:1], waiting_at=T0)
+    assert run(nativegoalask._after(Looks(paged("long-18")), alone, seventeen.asked)) == (False, True)
+    assert run(nativegoalask._after(Looks(paged("long-17")), alone, seventeen.asked)) == (False, False)  # it stands
+    assert run(nativegoalask._after(Looks(paged("first-kept")), alone, seventeen.asked)) == (False, False)  # page 1
     theirs = dataclasses.replace(seventeen.asked, call_id=f"{PAGE_CALL}17#s2")   # the other call's page, as an item's
-    assert run(nativegoalask._after(Looks(paged("long-18")), both, theirs)) == (False, False)
-    assert run(nativegoalask._after(Looks(paged("long-17")), both, seventeen.asked)) == (False, False)   # it stands
-    assert run(nativegoalask._after(Looks(paged("first-kept")), both, seventeen.asked)) == (False, False)  # page 1
+    for asked in (seventeen.asked, theirs):
+        assert run(nativegoalask._after(Looks(paged("long-18")), both, asked)) == (False, False)
     whole = Reading("none", waiting=((other["id"], other["name"], other["arguments"]),), waiting_at=T0)
     standing, cause = on_screen(whole, screen("tasks-open"))                   # the whole list's dialog has no page
     assert cause is None and standing.asked.page is None
     assert run(nativegoalask._after(Looks(screen("tasks-open")), whole, standing.asked)) == (False, False)
     assert run(nativegoalask._after(Looks(screen("cancelled")), whole, standing.asked)) == (True, False)
+
+
+def test_his_own_enter_at_the_terminal_before_the_gateways_makes_next_page_a_confirm_and_the_answer_uncertain(tmp_path):
+    """The window that C8.29 writes down: between the gateway's last look at the page before the last and its
+    Enter, an Enter of his own at the terminal opens the last page, and the gateway's Enter confirms the list.
+    No next page is seen, so the answer is never a success."""
+    ctx, pane, item = paged_made(tmp_path, "first-2")
+    assert item["id"] == page_id(2) and item["options"][0]["label"] == "Next page"
+
+    def his(key):
+        if key == "Enter" and pane.at == "first-2":
+            pane.at = "first-3"                                                # his Enter, a moment before this one
+    pane.on_key = his
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and pane.entries[-1]["message"]["content"][0]["text"] == SET
+    assert receipt(ctx)["state"] == "uncertain" and state(ctx, page_id(2))[0] != "answered"

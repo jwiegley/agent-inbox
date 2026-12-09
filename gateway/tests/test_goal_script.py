@@ -106,10 +106,14 @@ def test_a_part_of_a_dialog_under_a_script_is_no_alarm():
     assert tasksbox.read(half) == "frame" and on_screen(waiting(script()), half) == (None, "no-dialog")
 
 
-def test_a_call_of_the_tool_itself_beside_a_script_is_still_that_calls_question():
-    reading, cause = on_screen(waiting(script(), tasks("s1")), screen("tasks-open"))
+def test_a_task_list_beside_a_script_is_the_scripts_whatever_a_call_of_the_tool_itself_says():
+    """Turned by the review of CC-171 (2026-12-08): until then a call of the tool itself beside a script was
+    still that call's question. On a real Pi the script's dialog stands while a direct call of the same message
+    waits too, where the script's call is the first; so the task list's dialog is tied to no call there."""
+    for blocks in ((script(), tasks("s1")), (tasks("s1"), script()), (script(), tasks("s1", TASKS[:2]))):
+        assert on_screen(waiting(*blocks), screen("tasks-open")) == (UNFIT, "script")
+    reading, cause = on_screen(waiting(tasks("s1")), screen("tasks-open"))    # and with no script, that call's
     assert cause is None and reading.asked.call_id == TASKS_CALL + "s1"
-    assert on_screen(waiting(script(), tasks("s1", TASKS[:2])), screen("tasks-open")) == (UNFIT, "match")
 
 
 def test_no_other_tools_call_makes_these_dialogs_anything():

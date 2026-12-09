@@ -26,7 +26,7 @@ from tests.goalpanes import (EXTENSION, FIRST_KEYS, MANY, MANY_KEYS, ONE, ONE_KE
 from tests.helpers import CTX_NOW, make_ctx, run
 from tests.test_native_answer import Catalog
 from tests.test_piasks import PI, SID
-from tests.wardenboxes import call, ran
+from tests.wardenboxes import call, calling, ran
 
 AT = 1796004600.0
 
@@ -442,6 +442,7 @@ def test_a_page_is_the_calls_by_its_place_and_by_every_line_of_the_proposal_that
     longer = [{"id": "t0", "title": "One more"}, *TASKS]                   # its last line is the page's, a line too far
     assert paged_seen("first-3", tasks("s1", longer))[1] == "match"
     assert paged_seen("first-1", tasks("s1"), tasks("s2"))[1] == "match"      # which call's it is
+    assert paged_seen("first-1", tasks("s1"), tasks("s1"))[1] == "match"      # nor two calls of one id
     assert paged_seen("first-1", tasks("s1", "x"))[1] == "match"
     assert paged_seen("first-1", quest("q1"))[1] == "no-dialog"
 
@@ -521,6 +522,63 @@ def test_a_page_that_is_not_whole_and_a_page_under_a_scripts_call_are_unfit_by_t
     script = call("c1", "codemode", code="await tools.set_goal_tasks({})")
     assert on_screen(waiting(script), paged("first-2")) == (pinative.unknown("screen-unfit"), "script")
     assert on_screen(waiting(script), paged("allwide-confirmed")) == (None, "no-dialog")
+
+
+# Whose dialog it is, where the record cannot say (the review of CC-171, 2026-12-08). Staged on a real Pi under a
+# scripted provider: of one message that holds a `codemode` call whose script calls set_goal_tasks and a direct
+# set_goal_tasks call, the first call's dialog stands while BOTH calls show no result, the script's where it is first.
+
+SCRIPT = call("k1", "codemode", code="const r = await tools.set_goal_tasks({tasks: []});\nreturn r;")
+UNFIT = pinative.unknown("screen-unfit")
+
+
+def test_a_task_dialog_is_a_scripts_wherever_a_scripts_call_waits_too_and_is_tied_to_no_direct_call():
+    for blocks in ((SCRIPT, tasks("s1")), (tasks("s1"), SCRIPT)):             # in either order of the message
+        for name in ("long-2", "long-17", "first-1", "first-3"):              # by its place alone, and by its words
+            assert paged_seen(name, *blocks) == (UNFIT, "script"), name
+    assert paged_seen("long-18", SCRIPT, tasks("s1", THIRTY)) == (UNFIT, "script")
+    assert paged_seen("long-18", tasks("s1", THIRTY))[1] is None              # the same page, with no script waiting
+    # the whole list's dialog too: of a list over fourteen lines the box shows the first alone
+    assert seen("tasks-confirmed-then-long", SCRIPT, tasks("s1", THIRTY)) == (UNFIT, "script")
+    assert seen("tasks-open", tasks("s1"), SCRIPT) == (UNFIT, "script")
+    assert seen("tasks-open", tasks("s1"), call("k2", "bash", command="ls"))[1] is None     # any other tool's call
+    assert seen("cancelled", SCRIPT, tasks("s1")) == (None, "no-dialog")      # and no dialog is no dialog
+    broken = [line.replace("(1/3)", "(4/3)") for line in paged("first-1")]
+    assert on_screen(waiting(SCRIPT, tasks("s1")), broken) == (UNFIT, "title")   # not whole: by its own cause
+    assert seen("one-open", SCRIPT, quest("q1"))[1] is None                   # a question's tab is tied by every word
+
+
+def test_a_page_is_no_question_while_two_task_lists_wait_whichever_it_would_be_tied_to():
+    more = [*THIRTY, *({"id": f"u{n}", "title": "One more made-up step"} for n in range(6))]
+    assert paged_seen("long-2", tasks("s1", THIRTY))[1] is None
+    assert paged_seen("long-2", tasks("s2", more))[1] == "match"
+    assert paged_seen("long-2", tasks("s1", THIRTY), tasks("s2", more)) == (UNFIT, "match")   # one fits, by its place
+    assert paged_seen("long-4", tasks("s1", THIRTY), tasks("s2", more)) == (UNFIT, "match")   # and by its words
+    assert paged_seen("long-18", tasks("s2"), tasks("s1", THIRTY)) == (UNFIT, "match")
+    assert paged_seen("first-1", tasks("s1"), tasks("s2", THIRTY)) == (UNFIT, "match")
+    # the whole list's dialog is tied by the lines that it shows, as it was: of two lists, the one whose lines they are
+    reading, cause = seen("tasks-open", tasks("s1"), tasks("s2", THIRTY))
+    assert cause is None and reading.asked.call_id == TASKS_CALL + "s1"
+    assert seen("tasks-open", tasks("s1"), tasks("s2"))[1] == "match"
+
+
+def test_a_scripts_review_beside_a_direct_call_makes_no_item_and_reaches_health(tmp_path):
+    """The reviewer's sequence: one message holds a script's call and a direct call of three tasks, and the pane
+    shows the last page of another list's review, as the script's own dialog would. No item of the direct call."""
+    ctx, pane = made(tmp_path, tasks("s1"), FIRST_KEYS, "long-18", draft=False, screens=paged)
+    pane.entries[-1] = calling(SCRIPT, tasks("s1"))
+    pane.save()
+    assert read(ctx) == UNFIT
+    run(ctx.engine.tick())
+    assert open_items(ctx.db) == [] and ctx.pinative.unread_sessions(ctx.clock.now()) == []
+    pane.at = "long-2"                                                        # nor at a page of the goal's own tasks
+    assert read(ctx, 1) == UNFIT
+    ctx.clock.advance(DIALOG_UNREAD_AFTER_S)
+    read(ctx, 1)
+    run(ctx.engine.tick())
+    assert open_items(ctx.db) == []
+    assert [(one["session_id"], one["cause"]) for one in ctx.pinative.unread_sessions(ctx.clock.now())] == [
+        (SID, DIALOG_UNREAD)]
 
 
 def test_the_reader_keeps_a_pages_question_and_its_item_shows_the_page_and_the_whole_proposal(tmp_path):
