@@ -27,6 +27,7 @@
 //   `Recorded`, and no row of the list moves or reads otherwise meanwhile;
 //   on a second device whose screen shows the item, the line over its head
 //   says the same, the answers stand where they stood and take no press,
+//   the Next beside that line stands at one place whatever the line reads,
 //   and the review he may be reading is scrolled by nothing.
 // - Keep current tasks: one answer, and the pane says that the list stays.
 // - A walk that stops (`--differs-at 3`): hera's line of it, `Stopped at
@@ -383,9 +384,12 @@ test("oneConfirmOfEighteenPagesSaysEachPageInTheSamePlaceAndMovesNothing", async
     expect([...new Set(framesSecond.map((frame) => JSON.stringify([frame.item?.context, frame.item?.scroll])))], "the review stands where he had scrolled it, " + String(scrolled)).toHaveLength(1);
     expect(framesSecond[0]?.item?.scroll, "which is where the test left it").toBe(scrolled);
     expect(rowsChanged(framesSecond, [id]), "no row of its list moved or read otherwise").toEqual([]);
+    // The Next beside that line stands at one place while the line reads `Answered`, `Sending`, each page and what came of it: no control moves under a pointer.
     const nexts = [...new Set(over.map((frame) => frame.item?.next))];
+    expect([nexts.length, typeof nexts[0]], "the Next beside the line stood at one place, whatever the line read: " + JSON.stringify(nexts)).toEqual([1, "number"]);
+    expect(new Set(lines.map((one) => one.length)).size, "though the line was of several lengths").toBeGreaterThan(3);
     measured("the second device's screen: its line at " + JSON.stringify(over[0]?.item?.wasBox?.slice(0, 2)) + " said " + String(pagesSecond.length) + " pages; the Next beside it stood at left "
-      + JSON.stringify(nexts) + " as the line's length changed; the review stayed scrolled at " + String(scrolled));
+      + JSON.stringify(nexts) + " throughout; the review stayed scrolled at " + String(scrolled));
   } finally {
     await ended(page);
   }
@@ -445,6 +449,7 @@ test("aWalkThatStopsSaysSoUntilHeActsAndThePagesOwnItemsFollow", async ({ fresh,
     expect([last?.id, last?.was], "the closed review's own screen says her line, and not the reason it closed under").toEqual([id, STOPPED]);
     expect((last?.wasBox?.[1] ?? 0) + (last?.wasBox?.[3] ?? 0), "that line ends over the first answer").toBeLessThanOrEqual(last?.answers[0]?.[3] ?? 0);
     expect(framesSecond.filter((frame) => frame.item?.was === "Superseded").length, "in no frame does it read Superseded").toBe(0);
+    expect([...new Set(framesSecond.filter((frame) => frame.item?.was != null).map((frame) => frame.item?.next))].length, "the Next beside it stood at one place through every line").toBe(1);
     expect([...new Set(framesSecond.map((frame) => JSON.stringify([frame.item?.answers.map((one) => [one[0], ...one.slice(2)]), frame.item?.context, frame.item?.scroll])))],
       "its answers and the review stand where they stood").toHaveLength(1);
     measured("the second device's screen at the stop: her line's box " + JSON.stringify(last?.wasBox) + ", the first answer at top " + String(last?.answers[0]?.[3]));

@@ -919,3 +919,14 @@
 .item-was > .item-bar > * + * {
   margin-top: 0;
 }
+
+/* The line there has the room that its controls leave, whatever it reads:
+   so a control beside it, the Next above all, stands at the bar's far end
+   and does not move as the line's length changes. Until 2026-12-09 it
+   stood directly after the line's words, and hera's word of each page she
+   turns (CC-176) moved it 9 px as the page passed nine, under a pointer
+   that may rest on it. A line longer than its room wraps in it. */
+.item-was > .item-bar > .quote {
+  flex: 1 1 0;
+  min-width: 0;
+}

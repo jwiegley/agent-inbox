@@ -8455,6 +8455,15 @@ the item showed. What the page does for it, and for nothing else:
   every item whose bar is kept, a form's step among them, and is the one
   place where the screen writes a scroller's place.
 
+- **No control moves with her words.** On a device whose screen shows
+  the item while another answers it, the line over the item's head says
+  each page, and a Next stands beside it. It stood directly after the
+  line's words, and moved 9 px as the page she was at passed nine. The
+  line over an item's head now has the room its controls leave, whatever
+  it reads (`.item-was > .item-bar > .quote` of `src/styles/item.css`): the
+  Next stands at the bar's far end, for every item whose bar is kept, and
+  a line longer than its room wraps in it.
+
 Held by `e2e/goal-review.spec.ts`, six cases on the fleet's own session
 (`dev-fleet goal-tasks`, with `--long`, `--slow` and `--differs-at`;
 `e2e/support/goalReview.ts`), in chromium-desktop, webkit-phone,
@@ -8467,11 +8476,6 @@ groups `an answer that hera delivers a step at a time` and `a walk of a
 task list's review that stopped` of `test/core/item/answerFlow.test.ts`,
 and `where a scroller stands once a kept bar is drawn` of
 `test/core/item/layout.test.ts`.
-
-Not held: on a second device's screen of the item, the Next beside the
-line over its head stands directly after the line's words and moves
-sideways as the line's length changes, 9 px as the page she is at passes
-nine (the layout of that line for every item, as it was).
 
 ## W3: what is built
 
