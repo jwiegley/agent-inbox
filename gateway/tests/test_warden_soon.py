@@ -205,7 +205,7 @@ def test_a_reading_that_a_round_made_while_the_timer_looked_is_not_written_over(
     ctx, pane = made(tmp_path)
     local = pane.local
 
-    async def answered_meanwhile(argv, *, timeout, env=None):
+    async def answered_meanwhile(argv, *, timeout, env=None, quiet=False):
         shown = await local(argv, timeout=timeout, env=env)          # the timer's look sees the dialog
         if ctx.pinative._warden_soon:                                # and before it is back, the dialog is answered
             pane.choose(1)

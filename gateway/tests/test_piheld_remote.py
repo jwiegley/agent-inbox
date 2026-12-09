@@ -392,12 +392,18 @@ HOSTS = {"hera": HostState(True, 0.0, T0), "clio": HostState(True, 0.0, T0)}
 
 class Remote:
     """What ssh to the far host answers the reader's command with: by session id, the part that the script would
-    print for the look it was asked for, `calls` the words of each command."""
+    print for the look it was asked for, `calls` the words of each command. The reader's look at the pane of a
+    pending question (CC-168; `tests.test_ask_editor`) is another command, one step of the answer's own script:
+    it is counted apart, `looks`, and answered as a look that saw nothing."""
 
     def __init__(self):
-        self.parts, self.calls = {}, []
+        self.parts, self.calls, self.looks = {}, [], 0
 
     async def run(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        if stdin == native.REMOTE_STEP:
+            assert argv == native.remote_step_argv("builder@clio", "look", NAME, "-", None)
+            self.looks += 1
+            return answered({"state": "failed"})
         assert stdin == REMOTE_SCRIPT and argv[:10] == remote_argv("builder@clio", {})[:10]
         self.calls.append(argv[10:])
         return answered({word.split(":")[0]: self.parts[word.split(":")[0]] for word in argv[10:]})
@@ -417,6 +423,7 @@ def test_the_reader_asks_a_remote_for_the_look_and_reads_the_record_that_a_sessi
     assert remote.calls == [[f"{SID}::={NAME}"]]
     reading, at = reader.readings()[SID]
     assert reading.state == "pending" and reading.asked.call_id == "call_9" and at == T0
+    assert remote.looks == 1                                         # the pending question's pane, by its own step
     remote.parts[SID] = {"file": ["/far/elsewhere/live.jsonl", ""], "state": "unchanged", "size": 4096,
                          "look": "held", "pid": "510", "beside": [OLD, ""]}
     ctx.clock.t = T0 + 30

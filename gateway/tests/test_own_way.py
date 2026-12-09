@@ -253,7 +253,7 @@ class Pane:
     def __init__(self, screen=AT_REST):
         self.screen, self.keys, self.looks, self.on_enter, self.fail = list(screen), [], 0, None, set()
 
-    async def run_text(self, argv, *, timeout, env=None):
+    async def run_text(self, argv, *, timeout, env=None, quiet=False):
         assert argv[:2] == ["tmux", "-u"]
         if argv[2] == "display-message":
             self.looks += 1

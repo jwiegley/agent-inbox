@@ -190,9 +190,9 @@ class Gateway:
         ctx.holds.attach(ctx.engine)
         ctx.device = enrol(ctx)
 
-    async def ran(self, argv, *, timeout, env=None):
+    async def ran(self, argv, *, timeout, env=None, quiet=False):
         assert argv[:2] == ["tmux", "-u"] and env is not None and env["TMUX"] == ""
-        result = await run_text(argv, timeout=timeout, env=env)
+        result = await run_text(argv, timeout=timeout, env=env, quiet=quiet)   # a standing look's is a quiet one
         step = {"by": self.who, "ms": round((time.monotonic() - self.began) * 1000)}
         if argv[2] == "display-message":
             step.update(does="look", screen=None if result.text is None else result.text.split("\n")[:-1])

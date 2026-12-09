@@ -40,7 +40,7 @@ class Tmux:
     def __init__(self, names=(), *, code=0, far=False):
         self.names, self.code, self.far, self.calls = list(names), code, far, []
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, quiet=False):
         self.calls.append(list(argv))
         assert not self.far and argv == names_argv() and timeout == native.TMUX_TIMEOUT_S
         return TextResult(self.code, "".join(name + "\n" for name in self.names) if self.code == 0 else "", False)

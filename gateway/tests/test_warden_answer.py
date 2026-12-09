@@ -73,7 +73,7 @@ class Held:
     def look(self):
         return [f"0 0 {PANE}", *self.screen]
 
-    async def local(self, argv, *, timeout, env=None):
+    async def local(self, argv, *, timeout, env=None, quiet=False):
         self.calls.append((list(argv), None))
         assert argv[:3] == ["tmux", "-u", "display-message"], argv   # a look, and never a key
         assert argv in (look_argv(target_of(NAME)), look_argv(PANE))

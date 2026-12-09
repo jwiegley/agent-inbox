@@ -168,7 +168,7 @@ def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_runs_nothing_without_i
 
 def test_the_gateways_mail_reader_reads_the_topics_and_the_pause_through_the_wrapper(tmp_path):
     wrapper_python(); ctx = make_ctx(tmp_path, "dev"); fleet.write_fleet(ctx.cfg); mail = MailReader(ctx); calls = []
-    async def run_the_wrapper(argv, *, timeout, env=None):  # the reader's own call, given a loaded hera's time to start
+    async def run_the_wrapper(argv, *, timeout, env=None, quiet=False):  # the reader's own call, given a loaded hera's time to start
         calls.append((argv, timeout, env))
         return await run_text(argv, timeout=60, env=env)
     ctx.run_text = run_the_wrapper

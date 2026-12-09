@@ -356,7 +356,8 @@ def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Calla
     `argv[1]`, agent-mail's call, from `replies` as they stand at the call: a string as a program that exits 0 and
     prints it, a TextResult as it is, for an exit other than 0, a timeout, a program never started or text that is not
     UTF-8. A call that no key answers is a KeyError: the test's mistake, never a program's failure."""
-    async def fake(argv: list[str], *, timeout: float, env: dict[str, str] | None = None) -> TextResult:
+    async def fake(argv: list[str], *, timeout: float, env: dict[str, str] | None = None,
+                   quiet: bool = False) -> TextResult:
         calls.append((list(argv), timeout, env))
         if len(argv) < 2 or argv[1] not in replies:
             raise KeyError(tuple(argv[1:]))

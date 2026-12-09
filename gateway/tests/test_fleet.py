@@ -816,7 +816,7 @@ def test_the_loop_reads_each_again_on_its_period_until_the_stop(tmp_path, monkey
 def test_the_stop_cancels_a_read_in_flight_and_closes_the_said_reads(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); stop = asyncio.Event(); never = asyncio.Event()
     begun, cancelled = [], []
-    async def hung_mail(argv, *, timeout, env=None):
+    async def hung_mail(argv, *, timeout, env=None, quiet=False):
         begun.append(argv[1])
         try:
             await never.wait()
