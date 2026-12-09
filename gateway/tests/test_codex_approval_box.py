@@ -4,8 +4,9 @@ everything else is named by why it is not, and a dialog is a call's only where i
 import pytest
 
 from agent_inbox.executors import codexbox
-from agent_inbox.executors.codexbox import (APPROVAL_FOOT, NO, YES, Approval, asked_by, command_of, destinations_of,
-                                            files_of, read, read_approval, says_call)
+from agent_inbox.executors.codexbox import (APPROVAL_FOOT, NO, YES, Approval, asked_by, command_of, destination,
+                                            destinations_of, directory_of, files_of, placed, read, read_approval,
+                                            says_call)
 from agent_inbox.readers.codexnative import judge
 from tests.codexboxes import DESTINATIONS, LABEL, MADE, approval, approval_screen, width_of
 from tests.codexrecords import APPROVALS, FIX, approval_lines, approval_record
@@ -500,3 +501,72 @@ def test_a_sub_agents_dialog_in_its_parents_pane_is_not_the_frame_that_is_read()
     assert asked_by(read_approval(approval_lines("sub_two/first")), parent) == "call_fixture_v2"
     assert judge(approval_record("sub_two/second/parent"), whole=True).waiting == ()   # its turn over: no look at all
     assert judge(approval_record("sub_child/first/parent"), whole=True).waiting == ()
+
+
+# Where a call acts (CC-174): the record's directory, and the screen's whole paths.
+
+def where_of(name):
+    """The directory that the captured record `name` names for its newest turn."""
+    return judge(approval_record(name), whole=True).where
+
+
+def test_the_real_record_names_its_turns_directory_and_a_call_acts_under_it():
+    assert where_of("dest_fit/open") == where_of("tie_cmd_plain/open") == MADE
+    assert where_of("tie_link/open") == MADE                         # started through a link: where the link leads
+    assert said("tie_link/open")[1] == f"Destination: {MADE}/made-up-k.txt"
+    assert where_of("patch/open") is None                            # the records of 2026-12-06 hold the line cut
+    plain, under = waiting("tie_cmd_plain/open")[0][2], waiting("tie_cmd_workdir/open")[0][2]
+    assert "workdir" not in plain and under["workdir"] == f"{MADE}/sub"
+    assert directory_of(plain.get("workdir"), MADE) == MADE and directory_of(under["workdir"], MADE) == f"{MADE}/sub"
+    for name in ("tie_cmd_plain/open", "tie_cmd_workdir/open"):       # and a command's dialog draws no directory
+        assert command_of(read_approval(approval_lines(name)))[0] == "local"
+        assert not any("sub" in line or "Directory" in line for line in read_approval(approval_lines(name)).said)
+    relative = waiting("tie_workdir_rel/open")[0][2]
+    assert relative["workdir"] == "sub" and directory_of("sub", MADE) == f"{MADE}/sub"
+    assert said("tie_workdir_rel/open")[1] == f"Destination: {MADE}/sub/made-up-z.txt"   # as Codex takes it
+    assert directory_of("sub", None) == "sub" and directory_of(None, None) is None and directory_of("", MADE) == MADE
+    assert directory_of("  ", MADE) == MADE and directory_of(7, MADE) == MADE and directory_of("/x", None) == "/x"
+    assert directory_of("sub", MADE + "/") == f"{MADE}/sub"
+
+
+@pytest.mark.parametrize("name", [name for name in WHOLE if name.split("/")[0] != "dest_label"]
+                         + ["tie_workdir/open", "tie_workdir_rel/open", "tie_link/open"])
+def test_each_file_of_a_captured_patch_is_placed_at_its_whole_path_as_the_record_has_it(name):
+    scenario = name.split("/")[0]
+    box = read_approval(approval_lines(name))
+    [(call_id, _, arguments)] = waiting(f"{scenario}/open")
+    files, cwd = files_of(arguments["cmd"]), where_of(f"{scenario}/open")
+    paths = placed(destinations_of(box), files)
+    assert paths is not None and sorted(paths) == sorted(destinations_of(box)) and len(paths) == len(files)
+    directory = directory_of(arguments.get("workdir"), cwd)
+    assert cwd == MADE and directory in (MADE, f"{MADE}/sub")
+    shown = [destination(path, file, directory) for path, file in zip(paths, files)]
+    assert shown == [f"{directory}/{file}" for file in files]         # whole, blanks and all, in the patch's order
+    # And with no directory in the record, the screen's own: its directory holds no blank here, and the file is
+    # the record's, so it is the same whole path
+    assert [destination(path, file, None) for path, file in zip(paths, files)] == shown
+    assert [destination(path, file, "/elsewhere") for path, file in zip(paths, files)] == shown
+
+
+def test_a_destination_is_the_screens_where_the_record_names_another_directory_or_none():
+    assert destination("/w/sub/a.txt", "a.txt", "/w/sub") == "/w/sub/a.txt"
+    assert destination("/w/made-updir/a b.txt", "a b.txt", "/w/made-up dir") == "/w/made-up dir/a b.txt"
+    assert destination("/w/made-updir/ab.txt", "a b.txt", None) == "/w/made-updir/a b.txt"
+    assert destination("/w/sub/a.txt", "a.txt", "/elsewhere") == "/w/sub/a.txt"       # not the record's: the screen's
+    assert destination("/w/sub/a.txt", "sub/a.txt", "/w/") == "/w/sub/a.txt"
+    assert destination("/w/made-updir/a.txt", "a.txt", "/w/made-up dir/") == "/w/made-up dir/a.txt"
+    assert destination("/w/dir /a.txt", "a.txt", None) == "/w/dir /a.txt"            # a blank that the screen holds
+    assert destination("/etc/made-up.conf", "/etc/made-up.conf", "/w") == "/etc/made-up.conf"   # a whole path itself
+    assert destination("/etc/made-up.conf", "/etc/made-up.conf", None) == "/etc/made-up.conf"
+    assert placed(("/w/a.txt", "/w/sub/a.txt"), ("sub/a.txt", "a.txt")) == ("/w/sub/a.txt", "/w/a.txt")
+    assert placed(("/w/sub/a.txt", "/w/a.txt"), ("a.txt", "sub/a.txt")) == ("/w/a.txt", "/w/sub/a.txt")
+    assert placed(("/w/a.txt",), ("a.txt", "b.txt")) is None and placed(("/w/a.txt", "/w/b.txt"), ("a.txt",)) is None
+    assert placed((), ()) == () and placed(("/w/a.txt", "/w/a.txt"), ("a.txt", "a.txt")) == ("/w/a.txt", "/w/a.txt")
+
+
+def test_a_file_named_through_two_dots_is_drawn_without_them_and_is_no_call_that_is_read():
+    [(call_id, tool, arguments)] = alone = waiting("tie_dotdot/open")
+    assert files_of(arguments["cmd"]) == ("sub/../made-up-dd.txt",)
+    box = read_approval(approval_lines("tie_dotdot/open"))
+    assert destinations_of(box) == (f"{MADE}/made-up-dd.txt",)
+    assert placed(destinations_of(box), ("sub/../made-up-dd.txt",)) is None and asked_by(box, alone) is None

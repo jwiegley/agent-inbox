@@ -240,6 +240,10 @@ class Reading:
     # over results with no calls before them, which reads `none` and may hide a call that pi-warden held. A
     # longer tail would say more (`_read`, STEP_MOST). No part of what a reading is compared by.
     short: bool = dataclasses.field(default=False, compare=False)
+    # A Codex record's alone: the directory of its newest turn, as that turn's own line of the record names it
+    # (`readers.codexnative.Turn.where`), None where the lines read hold none. No part of what a reading is
+    # compared by.
+    where: str | None = dataclasses.field(default=None, compare=False)
 
 
 UNKNOWN = Reading("unknown")

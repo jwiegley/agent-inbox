@@ -71,6 +71,8 @@ def line(kind: str, payload: dict, now: float) -> dict:
     return {"timestamp": stamp, "ordinal": 0, "type": kind, "payload": payload}
 
 
+DIRECTORY = "/home/dev/made-up-project"  # the directory that the drawn session's turn names, a made-up one
+
 def asking(call_id: str, turn: str, now: float, question: dict = QUESTION) -> list[dict]:
     """The lines of a turn that begins with John's request and stops in the question's call."""
     return [line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn}, now),
@@ -98,6 +100,7 @@ def approving(call_id: str, turn: str, now: float) -> list[dict]:
     outside the sandbox, which Codex asks an approval for."""
     arguments = {"cmd": COMMAND, "sandbox_permissions": "require_escalated", "justification": REASON}
     return [line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn}, now),
+            line("turn_context", {"turn_id": turn, "cwd": DIRECTORY}, now),  # the turn's own directory (CC-174)
             line("response_item", {"type": "message", "role": "user",
                                    "content": [{"type": "input_text", "text": APPROVAL_REQUEST}]}, now),
             line("response_item", {"type": "function_call", "id": "fc_" + call_id, "name": EXEC_TOOL,

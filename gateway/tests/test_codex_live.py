@@ -389,7 +389,8 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     # 1. Yes, from the dialog as it opens: no arrow, Enter, and the command runs outside the sandbox.
     item = asked(escalated("call_live_a1", "touch made-up-live-1.txt", "Make the first made-up file?"))
     assert item["command"]["text"] == "touch made-up-live-1.txt"
-    assert item["context"] == "Reason: Make the first made-up file?\n\nEnvironment: local"
+    assert item["context"] == (f"Reason: Make the first made-up file?\n\nEnvironment: local\n\n"
+                               f"Directory: `{work}`")              # where it runs, by the record's own turn (CC-174)
     got = gateway.tap(item, "1")
     assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
     pane.gone()
@@ -480,7 +481,7 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     item = asked(patching("call_live_p1", short), said="Write the fixture note.")
     assert f"  Destination: {work}/{short}" in pane.screen() and forms() == [1, 0]
     assert item["ask"] == "Would you like to make the following edits?" and item["command"] is None
-    assert item["context"].startswith(f"Files:\n\n- {short}\n\n")
+    assert item["context"].startswith(f"Files:\n\n- `{work}/{short}`\n\n")   # its whole path, as the dialog has it
     got = gateway.tap(item, "1")
     assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
     pane.gone()
@@ -493,7 +494,7 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     wide(110)
     (work / deep).parent.mkdir(parents=True)
     item = asked(patching("call_live_p2", deep), said="Write the fixture note.")
-    assert forms() == [0, 1] and item["context"].startswith(f"Files:\n\n- {deep}\n\n")
+    assert forms() == [0, 1] and item["context"].startswith(f"Files:\n\n- `{work}/{deep}`\n\n")   # though cut there
     got = gateway.tap(item, "1")
     assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
     pane.gone()

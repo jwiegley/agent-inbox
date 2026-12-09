@@ -286,12 +286,44 @@ def files_of(cmd: object) -> tuple[str, ...] | None:
     return tuple(files) if 1 <= len(files) <= FILES_MOST else None
 
 
-def _one_for_one(paths: tuple[str, ...], files: tuple[str, ...]) -> bool:
-    """Whether each of `paths` ends with one of `files` as its last parts, each file for one path."""
-    if not paths:
-        return not files
-    return any(_squeezed(paths[0]).endswith("/" + _squeezed(file).lstrip("/"))
-               and _one_for_one(paths[1:], files[:index] + files[index + 1:]) for index, file in enumerate(files))
+def placed(paths: tuple[str, ...], files: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The one of `paths` that is each of `files`', in the files' order: each path ends with its file as its
+    last parts, each file for one path and each path for one file. None where they do not pair so; of several
+    pairings, the first by the paths' order."""
+    if not files:
+        return None if paths else ()
+    for index, path in enumerate(paths):
+        if _squeezed(path).endswith("/" + _squeezed(files[0]).lstrip("/")):
+            rest = placed(paths[:index] + paths[index + 1:], files[1:])
+            if rest is not None:
+                return (path, *rest)
+    return None
+
+
+def directory_of(workdir: object, cwd: str | None) -> str | None:
+    """The directory that a call acts in, by the record: its `workdir` where it gives one, taken under `cwd`,
+    the turn's own, where it is no whole path (captured, `tie_workdir`, `tie_workdir_rel`); else `cwd`. None
+    where the record names neither. A `workdir` that is no whole path, under a turn that names no directory,
+    is said as it stands."""
+    if not isinstance(workdir, str) or not workdir.strip():
+        return cwd
+    return workdir if workdir.startswith("/") or cwd is None else cwd.rstrip("/") + "/" + workdir
+
+
+def destination(path: str, file: str, directory: str | None) -> str:
+    """Where a patch's `file` lands, as the item says it: the whole path that the dialog draws for it, `path`.
+    Where the record names the directory and the two agree, every character but white space, it is said as
+    the record has it, `directory` and `file`, since a blank at which the pane broke a line is in no line of
+    the screen's. Else it is the screen's own: the path up to its file, as its lines hold it, and the file as
+    the record names it."""
+    whole = None if directory is None else directory.rstrip("/") + "/" + file
+    if whole is not None and _squeezed(whole) == _squeezed(path):
+        return whole
+    left, at = len(_squeezed("/" + file.lstrip("/"))), len(path)
+    while left and at:
+        at -= 1
+        left -= not path[at].isspace()
+    return path[:at] + "/" + file.lstrip("/")
 
 
 def says_call(box: Approval, tool: object, arguments: object) -> bool:
@@ -303,7 +335,7 @@ def says_call(box: Approval, tool: object, arguments: object) -> bool:
         return False
     if box.kind == "edits":
         paths, files = destinations_of(box), files_of(arguments["cmd"])
-        return paths is not None and files is not None and len(paths) == len(files) and _one_for_one(paths, files)
+        return paths is not None and files is not None and placed(paths, files) is not None
     said = command_of(box)
     reason = arguments.get("justification")
     return (said is not None and _squeezed(said[2]) == _squeezed(arguments["cmd"]) != ""

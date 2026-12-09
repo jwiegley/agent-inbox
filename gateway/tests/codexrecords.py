@@ -56,6 +56,11 @@ def started(turn: str = "turn-1") -> bytes:
     return line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn})
 
 
+def context(cwd: str = "/home/dev/scratch/work", turn: str = "turn-1") -> bytes:
+    """The line in which a turn names its directory (CC-174), as the captures of 2026-12-08 have one."""
+    return line("turn_context", {"turn_id": turn, "root_turn_id": turn, "cwd": cwd, "approval_policy": "on-request"})
+
+
 def complete(turn: str = "turn-1") -> bytes:
     return line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": "Done."})
 
