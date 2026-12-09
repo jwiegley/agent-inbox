@@ -77,7 +77,10 @@ so that the History lists what went through.
 - of which exactly one approves and the other declines, in either order: each by its label's first word or
   words, whatever their case (APPROVING, DECLINING), ended there (`Approved` and `Okay` begin with no word of
   either list). Two that approve, two that decline, a label that begins with neither list: never. The answer is
-  the approving option's key;
+  the approving option's key. To authorize is to approve here (John's J193 of 2026-12-08: "auto-answer not just
+  questions of 'approve or not' but also those that ask 'authorize or not'"): `Authorize` and `Authorise` begin
+  an approving label as `Approve` does, `Authorized` and `Authorization` as little as `Approved` does, and the
+  feature keeps its one name, its setting, its audit's word and its closing line;
 - `routine` or `risky`, by name: never `protected`, and never a level that this build does not know;
 - with no `marks.needs_pane`, and not a conductor's or a steward's, as above;
 - and untouched: with no answer on it, his or the gateway's, however that answer ended, and not one that came
@@ -130,9 +133,13 @@ APPROVE_OP = "auto-approve"  # the audit's record of a question that the gateway
 # The words a label begins with. `ready`, `run` and `prepare`, and `do not` with its two short forms, are John's of
 # 2026-12-06 (J178): he chose them from a tally of the first words of the two-option questions that the lists had
 # left out since he turned Auto-approve on ("Ready / Defer", "Prepare / Wait", "Run / Stop", "Run / Pause",
-# "Allow / Do not"). A question is still taken only where its other option begins with a word of the other list.
+# "Allow / Do not"). `authorize` and `authorise` are his of 2026-12-08 (J193; CC-173): "Expand the auto-approve logic
+# so that it auto-answer not just questions of 'approve or not' but also those that ask 'authorize or not'. So it
+# would be both auto-approve (and this kept as the name of the feature) and auto-authorize." DECLINING gained nothing
+# by it: "Do not authorize", "Don't authorize", "Deny", "Decline", "Hold" and "Not yet" begin with words that it had.
+# A question is still taken only where its other option begins with a word of the other list.
 APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "continue", "ok", "accept", "ready", "run",
-             "prepare")
+             "prepare", "authorize", "authorise")
 DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decline", "stop", "skip", "abort",
              "defer", "pause", "do not", "don't", "don\u2019t")
 _LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know

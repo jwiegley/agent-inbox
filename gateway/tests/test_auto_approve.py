@@ -19,7 +19,7 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native, ownsubmit
 from agent_inbox.executors.ownsubmit import APPROVE_OP, approve_only
-from agent_inbox.readers import claudenative
+from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.readers.claudenative import Question
 from agent_inbox.readers.pinative import judge
 from agent_inbox.limits import make_kill_switch
@@ -237,9 +237,11 @@ def labelled(first, second):
 
 # The last three of AFFIRMS and of DECLINES are John's of 2026-12-06 (J178, by a tally of the two-option questions the
 # rule had left out since he turned Auto-approve on: "Ready / Defer", "Prepare / Wait", "Run / Stop", "Run / Pause",
-# "Allow / Do not"). The last of DECLINES is "Don't" with a typographic apostrophe.
+# "Allow / Do not"). The last of DECLINES is "Don't" with a typographic apostrophe. The last two of AFFIRMS are his of
+# 2026-12-08 (J193; CC-173): "auto-answer not just questions of 'approve or not' but also those that ask 'authorize
+# or not'", in its two spellings.
 AFFIRMS = ("Approve", "Yes", "Proceed", "Allow", "Go ahead", "Confirm", "Continue", "OK", "Accept", "Ready", "Run",
-           "Prepare")
+           "Prepare", "Authorize", "Authorise")
 DECLINES = ("No", "Deny", "Reject", "Cancel", "Hold", "Wait", "Not yet", "Decline", "Stop", "Skip", "Abort", "Defer",
             "Pause", "Do not", "Don't", "Don\u2019t")
 
@@ -264,7 +266,9 @@ def test_every_word_of_the_two_lists_is_read_at_a_labels_start_whatever_its_case
 def test_no_word_is_of_both_lists_and_a_label_that_read_as_both_would_be_no_ones(monkeypatch):
     assert not any(ownsubmit._DECLINES.match(word) for word in ownsubmit.APPROVING)
     assert not any(ownsubmit._APPROVES.match(word) for word in ownsubmit.DECLINING)
-    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (12, 16)
+    assert (len(ownsubmit.APPROVING), len(ownsubmit.DECLINING)) == (len(AFFIRMS), len(DECLINES)) == (14, 16)
+    assert ownsubmit.APPROVING[-2:] == ("authorize", "authorise")              # J193's two, and DECLINING as it was
+    assert ownsubmit.DECLINING == tuple(word.lower() for word in DECLINES)
     assert approve_only(labelled("Yes", "Something else")) is None
     # J178's words begin a label and end there: a choice between two things to run is no approval, nor is "Do it" a decline
     assert approve_only(labelled("Run the first", "Run the second")) is None
@@ -359,6 +363,125 @@ def test_no_near_miss_is_approved(tmp_path, near):
             return ownsubmit.take(ctx, item, ctx.clock.now())
     assert run(taken()) is None
     assert ctx.ha_tasks == {} and records(ctx, APPROVE_OP) == []
+
+
+# "Authorize or not" (CC-173; John, 2026-12-08, J193): the same rule with two words more in its approving list, and
+# every other gate of "Which question" as it stood.
+
+AUTHORIZE = {"question": "May the fixture's notes go to the archive store as written?", "header": "Notes",
+             "multiSelect": False, "options": [{"label": "Authorize", "description": "Send them as written."},
+                                               {"label": "Do not authorize", "description": "Send nothing."}]}
+
+
+@pytest.mark.parametrize("first, second, key", [
+    ("Authorize", "Do not authorize", "1"), ("Authorize the push", "Deny", "1"), ("Authorize", "Hold", "1"),
+    ("Authorise", "Decline", "1"), ("authorize: send them", "No", "1"), ("AUTHORIZE", "not yet", "1"),
+    ("Authorize-all", "Cancel", "1"), ("Do not authorize", "Authorize", "2"), ("Don't authorise", "Authorise it", "2"),
+    ("Don\u2019t authorize", "Authorize", "2"), ("Deny", "Authorize the push", "2"), ("Wait", "authorise", "2"),
+])
+def test_a_question_of_authorize_or_not_is_taken_as_one_of_approve_or_not(first, second, key):
+    assert approve_only(labelled(first, second)) == key
+    assert approve_only(asked(AUTHORIZE)) == "1" and asked(AUTHORIZE)["risk"]["level"] == "routine"
+    risky = asked(AUTHORIZE)
+    assert approve_only({**risky, "risk": {**risky["risk"], "level": "risky", "rule": "prose-yesno"}}) == "1"
+
+
+@pytest.mark.parametrize("first, second", [
+    ("Authorize", "Authorize later"), ("Authorize", "Authorise"), ("Authorize", "Yes"),   # two that approve
+    ("Do not authorize", "Deny"), ("Don't authorize", "Not yet"),                         # two that decline
+    ("Authorize", "Stay"), ("Authorize", "Unauthorized"), ("Authorize", "Do nothing"),    # the other: neither list
+    ("Authorize", "Withhold authorization"), ("Authorize", "Revoke"), ("Authorize", ""),
+    ("Authorized already", "No"), ("Authorization needed", "No"), ("Authorizes it", "No"),  # no word of the list
+    ("Authorised", "Deny"), ("Authorising", "Deny"), ("Authorizer", "No"), ("Authorize_it", "No"),
+    ("Reauthorize", "No"), ("Unauthorize", "No"), ("I authorize", "No"), (" Authorize", "No"), ("Author", "No"),
+    ("Authorize", "Not authorized"), ("Authorize", "Never"),
+])
+def test_no_near_miss_of_authorize_is_taken(first, second):
+    assert approve_only(labelled(first, second)) is None and approve_only(labelled(second, first)) is None
+
+
+# Every gate of "Which question", each over a question that reads Authorize / Do not authorize: none is loosened.
+_WORDED = ("three options", "two that approve", "two that decline", "a protected question",
+           "a label that both approves and is the other's too")   # NEAR's own that word their own labels
+
+
+GATES = {
+    **{name: near for name, near in NEAR.items() if name not in _WORDED and " list" not in name
+       and not name.startswith(("a word ", "an empty label", "a label that begins", "a label whose",
+                                "a declining word"))},
+    "three options": lambda item: {**item, "options": [*item["options"], {**item["options"][1], "key": "3",
+                                                                          "label": "Authorize later"}]},
+    "a protected question": lambda item: {**item, "risk": {"level": "protected", "rule": "vocab:deploy",
+                                                           "context_word": None}},
+    "the shaper's own protected question": lambda item: {**asked({**AUTHORIZE, "question": PROTECTED["question"]}),
+                                                         "options": item["options"]},
+    "Codex's approval of a command or a patch": lambda item: {**item, "native": {
+        **item["native"], "tool_use_id": codexnative.APPROVAL_CALL + "call_1"}},
+    "a tab of pi-goal-x's questionnaire": lambda item: {**item, "native": {
+        **item["native"], "tool_use_id": goaldialogs.QUEST_CALL + "q1"}},       # by its head, with no mark of a screen
+    "pi-goal-x's task list": lambda item: {**item, "native": {
+        **item["native"], "tool_use_id": goaldialogs.TASKS_CALL + "s1"}},
+    "a page of pi-goal-x's task list": lambda item: {**item, "native": {
+        **item["native"], "tool_use_id": goaldialogs.PAGE_CALL + "1.s1"}},
+}
+
+
+def test_the_gates_that_are_held_with_an_authorize_label_are_every_gate_the_lead_named():
+    assert len(GATES) >= 50 and not any(name in GATES for name in ("two that approve", "two that decline"))
+    for name in ("one option", "no option", "a disabled option", "a disabled approving option",
+                 "keys that are no digits of the box", "the options in another order than their keys",
+                 "a level this build does not know", "no level", "one that needs the pane", "a steward's",
+                 "a conductor's", "a steward's by its source", "a step of a form", "a form's review",
+                 "a question read from a screen", "a router card", "a declared poll", "a scanner's page",
+                 "one that came back after he marked it read", "one that its steward says is still open",
+                 "an answer on it that is held", "an answer on it that is refused", "an item held"):
+        assert name in GATES, name
+
+
+@pytest.mark.parametrize("gate", GATES.values(), ids=GATES.keys())
+def test_an_authorize_label_passes_no_gate_that_an_approve_label_does_not(tmp_path, gate):
+    base = asked(AUTHORIZE)
+    assert [one["label"] for one in base["options"]] == ["Authorize", "Do not authorize"] and approve_only(base) == "1"
+    item = gate(base)
+    assert item != base and approve_only(item) is None
+    ctx = make_ctx(tmp_path)
+    switch(ctx, True)
+
+    async def taken():
+        with txn(ctx.db):
+            return ownsubmit.take(ctx, item, ctx.clock.now())
+    assert run(taken()) is None
+    assert ctx.ha_tasks == {} and records(ctx, APPROVE_OP) == []
+
+
+def test_while_it_is_on_a_question_that_asks_to_authorize_is_answered_by_the_gateway_under_the_same_name(tmp_path):
+    ctx, pane = made(tmp_path, AUTHORIZE)
+    assert pane.keys == ["Down", "Up", "Enter"] and not pane.open
+    assert answers_of(pane) == {AUTHORIZE["question"]: "Authorize"}
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("answered", None, "answered")
+    assert item["reason"]["text"].startswith("Auto-approved 1 \u00b7 ") and len(item["reason"]["text"]) == 23
+    answer = item["answer"]
+    assert (answer["by"], answer["device_id"], answer["choice"], answer["hold_id"], answer["receipt"]["state"]) == (
+        "policy", None, "1", None, "recorded")
+    assert versions(ctx) == [("sending", None), ("answered", None)]  # never open: no row, no count, no card
+    (accepted,) = records(ctx, APPROVE_OP)                           # the audit's op keeps the feature's name
+    assert APPROVE_OP == "auto-approve" and (accepted["verdict"], accepted["target"]) == ("accepted", ID)
+    assert "uthori" not in json.dumps(records(ctx) + records(ctx, APPROVE_OP))   # and names no word of a label
+    assert settings.auto_approve(ctx.db)["enabled"] is True          # the setting is the one that was there
+
+
+def test_the_authorizing_option_is_taken_wherever_it_stands_and_nothing_while_the_setting_is_off(tmp_path):
+    turned = {**AUTHORIZE, "options": AUTHORIZE["options"][::-1]}
+    ctx, pane = made(tmp_path / "turned", turned)
+    assert pane.keys == ["Down", "Enter"] and answers_of(pane) == {AUTHORIZE["question"]: "Authorize"}
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["answer"]["choice"]) == ("answered", "2")
+    assert item["reason"]["text"].startswith("Auto-approved 2 \u00b7 ")
+    ctx, pane = made(tmp_path / "off", AUTHORIZE, on=False)
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["stream"], item["answer"]) == ("open", "blocking", None) and pane.keys == []
+    assert [one["label"] for one in item["options"]] == ["Authorize", "Do not authorize"]
 
 
 def test_the_shape_alone_is_never_taken_while_the_setting_is_off(tmp_path):
