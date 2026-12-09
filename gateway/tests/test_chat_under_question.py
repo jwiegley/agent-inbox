@@ -51,8 +51,36 @@ def offered(ctx, chat_id=CHAT):
     return chat["marks"]["needs_pane"], chat["escapes"]["chat"]
 
 
-def test_the_line_is_plain():
+SAID = ("chat_under_question", CHAT_UNDER_QUESTION + ".")           # the refusal of a write to such a chat (C11.1)
+
+
+def refused(body):
+    return body["error"]["code"], body["error"]["reason"]
+
+
+def test_the_line_is_plain_and_the_refusal_says_the_same():
+    from agent_inbox.vocab import REFUSALS
     assert CHAT_UNDER_QUESTION == "A question is open in the session: answer it first"
+    assert REFUSALS["chat_under_question"] == (422, "A question is open in the session: answer it first.")
+
+
+def test_a_write_to_a_chat_is_refused_in_the_words_of_whatever_mark_the_chat_carries(tmp_path):
+    from tests.test_session_chats import RESEND, an_engine, pane_chat, relisted
+    ctx, d = setup(tmp_path)
+    reads(ctx, None)                                                 # nothing known: each chat keeps what it has
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}))
+    marked = copy.deepcopy(get_item(ctx.db, CHAT))
+    marked["marks"]["needs_pane"], marked["escapes"]["chat"] = CHAT_UNDER_QUESTION, OFF
+    put_item(ctx.db, marked, NOW, ctx.tag_key)
+    ((status, body),) = calls(ctx, d, (f"/v1/chats/{CHAT}/messages", msg()))
+    assert (status, body["error"]["reason"]) == (422, CHAT_UNDER_QUESTION + ".")
+    # The one other mark that a chat carries, the terminal's, of a chat with no text path: its refusal says its
+    # line too, as it did
+    pane = pane_chat(ctx, an_engine(ctx))
+    run(relisted(ctx, andoria=[]))
+    assert get_item(ctx.db, pane["id"])["marks"]["needs_pane"] == ANSWER_IN_PANE
+    ((status, body),) = calls(ctx, d, (f"/v1/chats/{pane['id']}/messages", msg(mid=RESEND)))   # another message
+    assert (status, refused(body)) == (422, ("needs_pane", ANSWER_IN_PANE + "."))
 
 
 # What the reader knows.
@@ -79,7 +107,7 @@ def test_a_chat_opened_while_its_session_stands_in_a_dialog_takes_no_message_and
     ((status, _),) = calls(ctx, d, ("/v1/chats", {"session": WORKER}))
     assert status == 200 and offered(ctx) == (CHAT_UNDER_QUESTION, OFF)
     ((status, body),) = calls(ctx, d, (f"/v1/chats/{CHAT}/messages", msg()))
-    assert (status, body["error"]["code"]) == (422, "needs_pane")
+    assert (status, refused(body)) == (422, SAID)                    # in the chat's own words, not the terminal's
     assert holds(ctx) == 0 and agent_deck_sends(ctx) == []           # nothing held, nothing typed
 
 
@@ -110,7 +138,7 @@ def test_a_mark_that_stands_is_kept_while_the_reader_proves_nothing(tmp_path):
     calls(ctx, d, ("/v1/chats", {"session": WORKER}))
     reads(ctx, unknown("unread"))
     ((status, body),) = calls(ctx, d, (f"/v1/chats/{CHAT}/messages", msg()))
-    assert (status, body["error"]["code"]) == (422, "needs_pane") and offered(ctx) == (CHAT_UNDER_QUESTION, OFF)
+    assert (status, refused(body)) == (422, SAID) and offered(ctx) == (CHAT_UNDER_QUESTION, OFF)
 
 
 def test_a_discussions_chat_is_left_to_the_director_who_keeps_a_message_until_the_dialog_is_gone(tmp_path):
@@ -134,7 +162,7 @@ def test_a_dialog_that_opens_under_a_message_on_its_way_refuses_it_as_ever_and_i
     assert sent["line"] == "Not sent: a menu or a draft is open in the session" and sent["resend"] is True
     assert agent_deck_sends(ctx) == []                               # by the same rule as the chat's mark: no key
     ((status, body),) = calls(ctx, d, (resend_path(CHAT), AGAIN))
-    assert (status, body["error"]["code"]) == (422, "needs_pane") and offered(ctx) == (CHAT_UNDER_QUESTION, OFF)
+    assert (status, refused(body)) == (422, SAID) and offered(ctx) == (CHAT_UNDER_QUESTION, OFF)
     assert holds(ctx) == 1                                           # the first message's own, settled; no second
     reads(ctx, NONE)
     ((status, _),) = calls(ctx, d, (resend_path(CHAT), AGAIN))

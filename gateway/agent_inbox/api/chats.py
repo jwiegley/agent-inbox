@@ -22,8 +22,9 @@ message goes by the direct route, the gateway's own way (`_check_switches`; C8.1
 the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
 body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
 coordinator's ruling on Task 29), and one with no text path, `needs_pane`: a `pane` route, and a discussion route that
-binds no discussion or whose copy lacks R2 (C8.9), and a chat of the direct route whose session the reader reads
-standing in a call's dialog, as the chat itself says beforehand (`executors.conductor.under_question`; CC-170); on
+binds no discussion or whose copy lacks R2 (C8.9); a chat of the direct route whose session the reader reads
+standing in a call's dialog, `chat_under_question`, whose line is the mark's own that the chat says beforehand
+(`executors.conductor.under_question`; CC-170); on
 the direct route, a session whose host's last listing failed, `host_unreachable` (C3.4); the text, as it would be
 typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
 one whose first non-blank character is `!` or `/` without `as_command`, `confirm_command` (§7.4), for every session
@@ -93,7 +94,7 @@ session is under way, its winner that Chat (C3.3); `resend_unavailable` unless t
 offers `resend` and no Send again of it stands (`executors.conductor.sent_again`: one accepted and neither undone
 nor dropped); then the route's own, as a first send's are: for a discussion's, `needs_pane` while the approved copy
 lacks R2 (C8.9), and for the direct route's, `resend_needs_pane` for a session that the catalog no longer lists, a
-context with no catalog listing none, `needs_pane` while its session stands in a call's dialog (CC-170), and
+context with no catalog listing none, `chat_under_question` while its session stands in a call's dialog (CC-170), and
 `host_unreachable` while the catalog's last listing of the chat's host
 failed; and last the device's rate. Accepted, in one transaction: its hold, op `resend`, on the chat; the new message,
 John's, stored at once under `resend_id` with the original's text, `in_hold` with the hold, its `binding` the
@@ -439,7 +440,8 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float, route:
     chat's session under way (`dialog.held_chat_of`), `already_answered` with that Chat as the winner, so that no text
     of John's reaches the open menu or dialog (C3.3); no text path, `needs_pane`: a
     chat whose route is `pane`, or `discussion` with no discussion bound or while the approved copy lacks R2 (C8.9),
-    or the direct route's while the chat is marked as under a question of its session (CC-170), which the app's
+    and `chat_under_question`, in the mark's own words, for the direct route's while the chat is marked as under
+    a question of its session (CC-170), which the app's
     composer showed him beforehand; but not with `told` false, for a reply from a notification's card, which showed
     no such mark and whose words a refusal would drop: it is kept, and refused at its send as ever (`menu`); on
     the direct route, `host_unreachable` while the catalog's last listing of the chat's host failed (C3.4), after the
@@ -465,7 +467,8 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float, route:
         raise GatewayError("needs_pane")
     if route == "conductor":
         if told and chat["marks"]["needs_pane"] == CHAT_UNDER_QUESTION:
-            raise GatewayError("needs_pane")  # its session stands in a call's dialog, read anew at this call (`_chat`)
+            # its session stands in a call's dialog, read anew at this call (`_chat`): refused in the mark's own words
+            raise GatewayError("chat_under_question")
         _check_host(ctx, chat)
     text = outbound(given["text"])
     if looks_like_command(text) and not given["as_command"]:
@@ -629,7 +632,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     (`executors.conductor.sent_again`); then the route's own checks, as a first send has them: for a discussion's
     turn, `needs_pane` while the approved copy lacks R2 (C8.9), the discussion being the original's own, whose state
     R2 judges at the submit; for the direct route's, the session, `resend_needs_pane` while the catalog does not
-    list it, `needs_pane` while the chat is marked as under a question of its session (CC-170), and the host,
+    list it, `chat_under_question` while the chat is marked as under a question of its session (CC-170), and the host,
     `host_unreachable` (`_check_host`); and last the device's rate. Nothing is awaited, so that the checks that
     read the store and the write see one state of it."""
     resend_id = _uuid(body.get("resend_id"))
@@ -669,7 +672,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
         if ctx.catalog is None or ctx.catalog.session(chat["chat"]["session_id"]) is None:
             raise GatewayError("resend_needs_pane")
         if chat["marks"]["needs_pane"] == CHAT_UNDER_QUESTION:
-            raise GatewayError("needs_pane")  # as a first send's: nothing is typed into a dialog's box (CC-170)
+            raise GatewayError("chat_under_question")  # as a first send's: nothing goes into a dialog's box (CC-170)
         _check_host(ctx, chat)
         if isinstance(original[1].get("binding"), str):  # accepted for its discussion, with none of the direct route's
             steward = steward_of(ctx, chat["chat"]["session_id"], chat)

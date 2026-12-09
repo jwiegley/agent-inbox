@@ -66,6 +66,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     # router is not approved`, which named a thing he could not act on). `{where}` is the session and its host.
     "not_answerable": (422, "Answer at the terminal: {where}."),
     "needs_pane": (422, "Answer at the terminal."),
+    # A message, or a Send again, to a session's chat that is marked as under a question of its session (C3.4;
+    # CC-170): the mark's own line, so that the refusal reads what the chat itself says, and not `needs_pane`'s.
+    "chat_under_question": (422, "A question is open in the session: answer it first."),
     "steward_not_ready": (422, "Answer at the terminal or on Discord: the steward has not read the app's label yet."),
     "invalid_choice": (422, "Not one of its options."),
     "choice_needs_pane": (422, "This option needs the terminal."),
@@ -172,7 +175,8 @@ EDITOR_OPEN = REFUSALS["editor_open"][1].removesuffix(".")
 EDITOR_HOLDS = REFUSALS["editor_holds"][1].removesuffix(".")
 # C3.4, C1.2 (CC-170): the mark of a session's chat of the direct route, and the reason of its Chat, while the
 # reader reads the session standing in a call's dialog, where typed text would go into the dialog's box.
-CHAT_UNDER_QUESTION = "A question is open in the session: answer it first"
+# It is the line of the refusal that a write to such a chat meets, without its period (`chat_under_question`).
+CHAT_UNDER_QUESTION = REFUSALS["chat_under_question"][1].removesuffix(".")
 # C8.15, C8.16, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type
 # into a Pi session's box or a Claude session's dialog, by what stopped it (`executors.native`): each says that
 # nothing was sent, and why. The lines of an arrow are a Claude session's alone, whose dialog takes no digit.
