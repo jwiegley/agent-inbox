@@ -96,12 +96,18 @@ export interface StoodIn { tool?: string; goal?: string | null; waits?: boolean;
 export interface Standing { of: Map<string, StoodIn>; ids: Map<string, string>; end: () => Promise<void> }
 
 // From now on each read of the fleet by `page` is hera's own answer with `of` stood in, as it holds at that
-// answer: a case changes the map, and the page's next read, every 30 s at the least, draws by it.
-export async function standIn(page: Page, of: Map<string, StoodIn> = new Map()): Promise<Standing> {
+// answer: a case changes the map, and the page's next read, every 30 s at the least, draws by it. With `still`,
+// the sessions of hera's first answer are those of every later one too, so that no line of the summary changes for
+// what a session of the fleet does meanwhile: for a case that holds where the lines stand over some seconds in
+// which a session answers a poll.
+export async function standIn(page: Page, of: Map<string, StoodIn> = new Map(), still: boolean = false): Promise<Standing> {
   const ids = new Map<string, string>();
+  let first: unknown[] | null = null;
   const end = await alter(page, "**/v1/fleet*", (json) => {
     const fleet = objectOf(json);
-    return { ...fleet, sessions: (Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : []).map((one) => {
+    const served = Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : [];
+    if (first === null) first = served;
+    return { ...fleet, sessions: (still ? first : served).map((one) => {
       const session = objectOf(one), served = String(session["title"]), stood = of.get(served);
       ids.set(served, String(session["id"]));
       if (stood === undefined) return one;

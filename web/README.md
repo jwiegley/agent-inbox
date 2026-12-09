@@ -7854,6 +7854,26 @@ actually 'need' me. Don't show them in the status list."
   against 319): it stands in the pane all the same, one rule for a
   layout. An item's screen and a screen pushed over the list keep the
   pane while they stand.
+- **Beside the list it stays though items come, since J201.** John,
+  2026-12-09: "If I've answered everything in the inbox and then I see
+  the list of sessions with their status icons, and then a new item
+  appears in the inbox, do not change the view of the items with their
+  statuses. I haven't selected one of the new items from the inbox yet,
+  so I want to stay on the list of items so that I can click Resume or Y
+  as I wish. Only when I have clicked a newly appearing inbox item
+  should my view on the right change". In two columns and in three the
+  summary comes when the list reads clear and then stands in the pane,
+  on the stream's own route, until an item's screen or another route
+  takes the pane (`glanceStays` of `src/core/stream/glance.ts`; the
+  root keeps what it last said, `glanceHeld` of `src/ui/App.tsx`); no
+  line of it moves as a row comes, and its links take a press
+  meanwhile. In one column it is the list's own and leaves when the
+  list has a row, as before. Held by
+  `besideAListTheSummaryStaysThoughAnItemComesUntilHeOpensItAndItsLinksTakeAPressMeanwhile`
+  of `e2e/glance.spec.ts`, in the desktop projects and Firefox; two
+  cases of that file that held the opposite for the desktop were turned
+  to it, `theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough` and
+  `besideAListTheSummaryComesInThePaneThatTheLastAnswerEmptied`.
 - **It is a view of the fleet while it stands** (`FleetGlance`'s effect;
   `FleetModel.show`): the snapshot is read when it comes, at a `fleet`
   frame of another revision, every 30 s, on a return to the front and

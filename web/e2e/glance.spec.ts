@@ -19,7 +19,7 @@ import { IDLE_PURGE_MS } from "../src/core/positron/purge";
 import { declaredPoll, KEEP, PROSE } from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { restoreFleet, setFleet } from "./support/fleetPage";
-import { glanceOf, ownList } from "./support/glancePage";
+import { boxes, glanceOf, lineOf as lineTitled, linkOf, ownList, saidOf, standIn, takeMessages } from "./support/glancePage";
 import { uniqueName } from "./support/gateway";
 import { alter, FRAMES_MS, HAND_MS, letPass, openStream, option, rowButton, rowOf, ROW_WAIT_MS, stopClock } from "./support/page";
 
@@ -163,11 +163,14 @@ test("theFleetStandsAtAGlanceUnderAnInboxAnsweredThrough", async ({ fresh }, inf
   const head = (await page.getByTestId("fleet-glance-head").textContent()) ?? "";
   expect((head.match(/\d+/g) ?? []).reduce((sum, one) => sum + Number(one), 0), "the head's counts: " + head).toBe(titles.length);
 
-  // An item arrives: the summary leaves, and comes back when it is answered.
+  // An item arrives. In one column the summary leaves, since the list it stands in has a row, and comes back when the item is answered. Beside
+  // the list it stays where it stands until he opens something (John's J201 of 2026-12-09: "do not change the view of the items with their
+  // statuses. I haven't selected one of the new items from the inbox yet"); until then this case held that it left there too.
   const first = declaredPoll(mine + ", its first row?");
   const row = rowOf(page, first);
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(glanceOf(page), "no summary while a row is listed").toHaveCount(0);
+  await expect(glanceOf(page), phone ? "no summary under a list that has a row" : "the summary stays beside the list though an item came").toHaveCount(phone ? 0 : 1);
+  expect(await stands(page)).toEqual(phone ? [0, 0] : [0, 1]);
   const keep = rowButton(row, "answer:A");
   await expect(keep).toHaveText(KEEP);
   await expect(keep).toBeEnabled({ timeout: ROW_WAIT_MS });
@@ -197,7 +200,9 @@ test("besideAListTheSummaryComesInThePaneThatTheLastAnswerEmptied", async ({ fre
   const only = declaredPoll(mine + ", its one row?");
   const row = rowOf(page, only);
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(glanceOf(page)).toHaveCount(0);
+  // The item has come and he has opened nothing: the summary stays in the pane (J201; until then this case held that it left as the row came).
+  await expect(glanceOf(page), "the summary stays beside the list though an item came").toHaveCount(1);
+  expect(await stands(page)).toEqual([0, 1]);
   // Opened beside the list, and answered there.
   await row.getByTestId("row-open").click();
   const item = page.getByTestId("item");
@@ -213,6 +218,75 @@ test("besideAListTheSummaryComesInThePaneThatTheLastAnswerEmptied", async ({ fre
   await expect(item, "the item's screen is cleared from the pane").toHaveCount(0, { timeout: CLEARED_WAIT_MS });
   await expect(glanceOf(page), "the summary, in the pane the last answer emptied").toBeVisible({ timeout: LIVE_WAIT_MS });
   expect(await stands(page)).toEqual([0, 1]);
+});
+
+// John, 2026-12-09 (J201): "If I've answered everything in the inbox and then I see the list of sessions with their status
+// icons, and then a new item appears in the inbox, do not change the view of the items with their statuses. I haven't
+// selected one of the new items from the inbox yet, so I want to stay on the list of items so that I can click Resume or Y
+// as I wish. Only when I have clicked a newly appearing inbox item should my view on the right change, and then I would
+// lose my list of sessions with the icons." Beside the list, in three columns and in two: the Inbox reads clear and the
+// summary stands in the pane, with a paused Pi session's two links (its goal and its tool stood in, and its message taken
+// in hera's place, as e2e/glance-links.spec.ts has it). A new item comes to the list: the summary stays, no part of any
+// line of it stands elsewhere than it stood, to a hundredth of a pixel, and a press of Resume is taken and sends its
+// command. He opens the item: its screen has the pane, and the summary is gone. He answers it, the list reads clear, and
+// the page clears the pane: the summary is back.
+test("besideAListTheSummaryStaysThoughAnItemComesUntilHeOpensItAndItsLinksTakeAPressMeanwhile", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a detail beside the list");
+  test.setTimeout(GLANCE_TEST_MS);
+  const mine = "Keep the fixture glance of " + info.project.name + " held at " + String(Date.now());
+  await ownList(fresh, mine);
+  const { page } = await pairIn(fresh, uniqueName("glance"));
+  // The fleet's sessions are held as hera first served them: dev-prose answers each poll of this case, and its line would change with it.
+  const standing = await standIn(page, new Map([[IDLE, { tool: "pi", goal: "paused" }]]), true);
+  const { taken, end } = await takeMessages(page);
+  try {
+    for (const [width, layout] of [[1440, "three"], [900, "two"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await openStream(page);
+      await expect(page.getByTestId("app")).toHaveAttribute("data-layout", layout);
+      await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+      await expect(glanceOf(page)).toBeVisible({ timeout: CLEARED_WAIT_MS });
+      const line = lineTitled(page, IDLE);
+      await expect(linkOf(line, "resume")).toBeVisible({ timeout: LIVE_WAIT_MS });
+      await expect(saidOf(line), layout + ": the line says nothing of an earlier press").toHaveText("", { timeout: 25_000 });
+      expect(await stands(page), layout).toEqual([0, 1]);
+      const stood = await boxes(page);
+
+      // A new item comes to the list: the summary stays, and no part of any line has moved.
+      const came = declaredPoll(mine + ", in " + layout + " columns?");
+      const row = rowOf(page, came);
+      await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+      await page.waitForTimeout(HAND_MS);
+      expect(await stands(page), layout + ": the summary, with a row in the list").toEqual([0, 1]);
+      expect(await boxes(page), layout + ": every part of every line of the summary, with a row in the list").toEqual(stood);
+
+      // Its links take a press meanwhile.
+      const sent = taken.length;
+      await linkOf(line, "resume").click();
+      await expect(saidOf(line), layout).toHaveText("Sent", { timeout: LIVE_WAIT_MS });
+      expect(taken.slice(sent).map((one) => [one.chat, one.body["text"], one.body["as_command"]]), layout).toEqual([["chat:" + (standing.ids.get(IDLE) ?? ""), "/goal-resume", true]]);
+      await expect(row, layout + ": the item is a row still").toBeVisible();
+      expect(await stands(page), layout).toEqual([0, 1]);
+
+      // He opens the item: its screen has the pane. He answers it: the list reads clear, the pane is cleared, and the summary is back.
+      await row.getByTestId("row-open").click();
+      const item = page.getByTestId("item");
+      await expect(item).toHaveAttribute("data-item", came);
+      await expect(glanceOf(page), layout + ": no summary while an item's screen has the pane").toHaveCount(0);
+      const keep = option(page, "A");
+      await expect(keep).toBeEnabled({ timeout: ROW_WAIT_MS });
+      await page.waitForTimeout(HAND_MS);
+      await keep.click();
+      await expect(row).toHaveCount(0);
+      await expect(page.getByTestId("stream-clear")).toBeVisible();
+      await expect(item, layout + ": the item's screen is cleared from the pane").toHaveCount(0, { timeout: CLEARED_WAIT_MS });
+      await expect(glanceOf(page), layout + ": the summary is back").toBeVisible({ timeout: LIVE_WAIT_MS });
+      expect(await stands(page), layout).toEqual([0, 1]);
+    }
+  } finally {
+    await end();
+    await standing.end();
+  }
 });
 
 // An empty Inbox of the test's own on `fresh`, with the summary drawn: the page, live, on the stream.
