@@ -7192,7 +7192,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   - **Its screen** draws a box for each option, every one however many,
     on a line with its key, its label and its description, in a group
     that the question names, and one Submit, which says how many are
-    checked (`Submit 2`) and is off with none. A press on a line checks
+    checked (`Submit 2`) and is off with none; on a step of a form it
+    is the step's Next (`Next 2`). A press on a line checks
     its box or clears it; so does the option's digit, whatever has the
     focus, and Space on the box that has it. Nothing is sent but by
     Submit, once, under the hold, and the screen then goes on as from
@@ -7206,18 +7207,38 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
     chat's pinned questions) draws the options as words under one line;
     and the answer's flow refuses an answer of one option for it, as it
     refuses one of several for any other question.
+  - **Checking a box moves nothing.** The bar stands in one layout from
+    its first frame through every box he checks and clears: Submit has
+    the width of its longest words from the start, and the line that
+    says his boxes were cleared has its room always. Measured on the
+    stand-in, four options of two lines each: at 390 by 844 the panel is
+    pinned and Submit stands at y 552 to 596; at 375 by 667 the item
+    flows as one page and Submit is on screen at the same place, with
+    nothing scrolled.
   - **Not yet**: such an answer does not wait in the outbox, and is
-    refused while hera is out of reach as a risky answer is; a step of
-    a form that takes several is drawn so (its button `Next 2`) and is
-    held by no case; the page's digest of an item does not cover
-    `select`.
-  Held by `test/core/item/several.test.ts`, three cases of
+    refused while hera is out of reach as a risky answer is; the send
+    key (Cmd-Return, Ctrl-Return) is a sheet's and a field's and submits
+    no boxes, since giving it to the item's screen is a row of the key
+    map and of its help; the page's digest of an item does not cover
+    `select`; and hera's own line of an answer of several is shown as
+    she sends it, with no label put in a key's place.
+  Held by `test/core/item/several.test.ts`, five cases of
   `test/core/item/screenModel.test.ts` and four of `test/ui/item.test.ts`
-  under "takes several", and in a browser by `e2e/choice.spec.ts`, on a
-  stand-in (`e2e/support/choice.ts`): the fleet has no session that asks
-  such a question yet, so dev-approve's open question is given `select`
-  `many` and four options on its way to the page, and the page's answer
-  is answered in hera's place by her 202 of a held write.
+  under "takes several" (a question served anew with the same options
+  and with others, and a form's step, among the five), and in a browser
+  by `e2e/choice.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
+  and webkit-phone, on a stand-in (`e2e/support/choice.ts`): the fleet
+  has no session that asks such a question yet, so dev-approve's open
+  question is given `select` `many` and four options on its way to the
+  page, and the page's answer is answered in hera's place by her 202 of
+  a held write, as the Undo of its hold is. A delivered answer, a
+  question that hera serves anew and a form's step are the fleet's own
+  session's to show.
+
+  | Test | Holds |
+  |---|---|
+  | `aChoiceOfSeveralIsCheckedBoxByBoxAndSubmitSendsWhatIsCheckedOnce` | the row: the question, the mark `choose several`, no answer's button; the screen: a group named by the question, a box for each of four options with its label and its description, none checked, Submit off; a press on a line, the option's digit and Space on a focused box check and clear, and send nothing; Submit says its count, sends one answer whose `choices` are the checked keys in order and whose `choice` is null, and the strip names the labels, joined; his Undo inside the hold brings the question back with his boxes |
+  | `theBoxesStandStillWhileHeChecksThemAndSubmitIsInReachInAPhonesSmallestWindow` | with the fourth option off: four checkboxes for a reader, the fourth disabled and described by hera's reason; a press on its line and its digit change nothing; the bar in one layout through every box checked and cleared; Tab from box to box, past the one that is off, to Submit (Chromium, Firefox); Submit inside the window, under its own middle, nothing scrolled, in the project's window and at 375 by 667; nothing sent |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list
