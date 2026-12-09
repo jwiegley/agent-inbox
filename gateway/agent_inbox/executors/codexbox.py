@@ -148,11 +148,13 @@ ENVIRONMENT, REASON, COMMAND = "Environment: ", "Reason: ", "$ "
 DESCRIPTION, DESTINATION = "Description: ", "Destination:"
 PATCH_BEGIN, PATCH_END = "*** Begin Patch", "*** End Patch"
 # The whole of a command that applies one patch: `apply_patch <<'WORD'`, the patch from its first line to its
-# last, the word alone on the line after it, and nothing before, between or after but white space
-_PATCH_WHOLE = re.compile(r"\s*apply_patch[ \t]*<<[ \t]*(['\"])(\w+)\1[ \t]*\n\*\*\* Begin Patch[ \t]*\n(?:.*\n)?"
-                          r"\*\*\* End Patch[ \t]*\n\2\s*", re.DOTALL)
+# last, the word alone on the line after it, and nothing before, between or after but blanks and line ends
+_PATCH_WHOLE = re.compile(r"[ \t\n]*apply_patch[ \t]*<<[ \t]*(['\"])([A-Za-z0-9_]+)\1[ \t]*\n\*\*\* Begin Patch[ \t]*\n"
+                          r"(?:.*\n)?\*\*\* End Patch[ \t]*\n\2[ \t\n]*", re.DOTALL)
+# A line of the patch's own marks, wherever it begins: Codex reads one that is indented as the mark it is
+_PATCH_MARK = re.compile(r"\*\*\* (?:(?:Add|Update|Delete) File:|Move to:|Begin Patch|End Patch|End of File)")
+_PATCH_EOF = "*** End of File"
 _PATCH_FILE = re.compile(r"\*\*\* (?:Add|Update|Delete) File: (\S.*)")
-_PATCH_MOVE = "*** Move to: "
 FILES_MOST = 6  # the files of a patch whose dialog is matched to it
 
 
@@ -258,20 +260,29 @@ def destinations_of(box: Approval) -> tuple[str, ...] | None:
 def files_of(cmd: object) -> tuple[str, ...] | None:
     """The files of the patch that the command `cmd` applies, as its own lines name them, in their order: a
     command that is `apply_patch` with one patch as its quoted here-document and nothing else (_PATCH_WHOLE),
-    each file one that the patch adds, updates or deletes. None for any other command: for a patch with a word
-    of shell before it, after it or on its first line, which Codex draws as a command or under another
-    directory (captured, `tie_after_title`, `tie_cd`), since the item of a patch shows the patch alone; for a
-    patch that moves a file, whose dialog was not seen; and for one of no file or of more than FILES_MOST."""
-    if not isinstance(cmd, str) or _PATCH_WHOLE.fullmatch(cmd) is None or cmd.count(PATCH_BEGIN) != 1 \
-            or cmd.count(PATCH_END) != 1:
+    each file one that the patch adds, updates or deletes. None for any other command, since the item of a patch
+    shows the patch alone:
+
+    - a patch with a word of shell before it, after it or on its first line, which Codex draws as a command or
+      under another directory (captured, `tie_after_title`, `tie_cd`);
+    - a patch one of whose lines is the here-document's own end word, with white space about it or none: for
+      the shell the document ends there, and what follows is shell (captured, `tie_endword`);
+    - a patch with a line that begins with its marks, `***`, and is none of the four that are read, a file
+      added, updated or deleted and `*** End of File`: a move, whose dialog names two paths (captured,
+      `tie_move`), and any other; and one with a mark's line indented, which Codex reads as the mark (captured,
+      `tie_indent`) and a reader of lines cannot tell from a line of a file;
+    - a patch of no file, or of more than FILES_MOST."""
+    whole = _PATCH_WHOLE.fullmatch(cmd) if isinstance(cmd, str) else None
+    if whole is None or cmd.count(PATCH_BEGIN) != 1 or cmd.count(PATCH_END) != 1:
         return None
     files = []
-    for line in cmd[cmd.index(PATCH_BEGIN):cmd.index(PATCH_END)].split("\n"):
-        if line.startswith(_PATCH_MOVE):
-            return None
+    for line in cmd[cmd.index(PATCH_BEGIN) + len(PATCH_BEGIN):cmd.index(PATCH_END)].split("\n"):
         named = _PATCH_FILE.fullmatch(line.rstrip())
         if named is not None:
             files.append(named[1].strip())
+        elif line.strip() == whole[2] or (line.startswith("***") and line.rstrip() != _PATCH_EOF) \
+                or (line[:1] in " \t" and _PATCH_MARK.match(line.lstrip()) is not None):
+            return None
     return tuple(files) if 1 <= len(files) <= FILES_MOST else None
 
 

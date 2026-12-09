@@ -8,12 +8,13 @@ Its lines are JSON objects, `{"timestamp", "ordinal", "type", "payload"}`; the f
 is read of them:
 
 - a turn's bounds: `event_msg` lines whose `payload.type` is `task_started`, `task_complete` or `turn_aborted`;
-- a call: a `response_item` whose `payload.type` is `function_call` (`name`, `arguments`, a JSON text, `call_id`)
-  or `custom_tool_call` (`name`, `input`, `call_id`), written when the model has made it and before it runs;
+- a call: a `response_item` whose `payload.type` is `function_call` (`name`, `arguments`, a JSON text, `call_id`),
+  `custom_tool_call` (`name`, `input`, `call_id`) or `local_shell_call` (`action`, `call_id`, and no name; captured,
+  `local_shell` of the approvals' fixture), written when the model has made it and before it runs;
 - its output: a `response_item` of `function_call_output` or `custom_tool_call_output` with the call's `call_id`.
 
 Every other line is the program's own, the megabyte ones among them (`compacted`, `world_state`), and is passed
-over unparsed: a line is parsed only where it holds one of those seven words as a `"type"` (SPOKEN), and then
+over unparsed: a line is parsed only where it holds one of those eight words as a `"type"` (SPOKEN), and then
 only its own `type` and its payload's say what it is. Words of the session's own that spell such a line stand in
 a JSON text, their quotes escaped, and are no such line.
 
@@ -29,7 +30,8 @@ began after it leave nothing of the earlier one open, whatever the record goes o
   record does not tell apart. Nothing of John's is typed into a session that shows any
   (`executors.conductor._mid_call`), since a dialog takes a typed character for its answer.
 - **Unknown**: the lines read do not show where the newest turn began (TURN_UNREAD), or a line of the
-  conversation among them could not be read (LINE_UNREAD), until a turn begins after it.
+  conversation among them could not be read, or was a call under the id of a call that waits, so that two calls
+  would count as one (LINE_UNREAD), until a turn begins after it.
 
 **How far it is read.** Never a fixed tail: a turn of a real record was 7.9 MB long, and a call may stand at its
 beginning. The first read of a record looks back from its end for the line at which the newest turn began, in
@@ -95,11 +97,12 @@ HEADER_MOST = 1024 * 1024  # the most of a file's first line that is read
 DAYS_MOST = 4096  # the day's directories, of every home together, in which a name is looked for
 TURN_UNREAD, LINE_UNREAD = "turn-unread", "line-unread"
 NO_FILE = "no-file"  # no record anywhere: Health's `no_record` (`readers.pinative.unread_cause`)
-_CALLS = {"function_call": "arguments", "custom_tool_call": "input"}  # a call's type, and where its input stands
+# A call's type, and where its input stands
+_CALLS = {"function_call": "arguments", "custom_tool_call": "input", "local_shell_call": "action"}
 _OUTPUTS = ("function_call_output", "custom_tool_call_output")
 _BOUNDS = ("task_started", "task_complete", "turn_aborted")
 SPOKEN = re.compile(rb'"type"\s*:\s*"(?:' + "|".join((*_CALLS, *_OUTPUTS, *_BOUNDS)).encode() + rb')"')
-# What the head of a line of the program's own says it is: such a line, too long to parse, is none of the seven
+# What the head of a line of the program's own says it is: such a line, too long to parse, is none of the eight
 _OWN = re.compile(rb'"type"\s*:\s*"(?:compacted|world_state|session_meta|turn_context|token_usage_record|'
                   rb'retained_context)"')
 _OWN_HEAD = 256
@@ -199,7 +202,9 @@ class Turn:
             self.began, self.unread, self.calls = True, False, {}
         elif kind == "response_item" and isinstance(payload, dict) and isinstance(payload.get("call_id"), str) \
                 and payload["call_id"]:
-            if inner in _CALLS:
+            if inner in _CALLS and payload["call_id"] in self.calls:
+                self.unread = True  # two calls under one id: which of them waits is not known
+            elif inner in _CALLS:
                 at = entry.get("timestamp")
                 self.calls[payload["call_id"]] = (payload.get("name"), payload.get(_CALLS[inner]),
                                                   zoned_seconds(at) if isinstance(at, str) else None)

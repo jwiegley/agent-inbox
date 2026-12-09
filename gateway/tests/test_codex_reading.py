@@ -13,7 +13,8 @@ from agent_inbox.readers.codexnative import (ASK_CALL, HELD, LINE_UNREAD, TURN_U
                                              read_record, result_of)
 from agent_inbox.readers.pinative import NONE, PiNative, unknown
 from agent_inbox.readers.run import TextResult
-from tests.codexrecords import (CODEX_ID, COLOUR, NAME, OTHER_ID, SIZE, aborted, ask, call, captured, chosen, complete,
+from tests.codexrecords import (APPROVALS, CODEX_ID, COLOUR, NAME, OTHER_ID, SIZE, aborted, ask, call, captured, chosen,
+                                complete,
                                 custom, custom_output, line, meta, other, output, started, write)
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, make_ctx, run
@@ -63,6 +64,35 @@ def test_an_output_ends_its_call_by_the_calls_id_whatever_stands_between():
              custom_output("call_c")]
     assert [one[0] for one in judge(lines, whole=True).waiting] == ["call_b"]
     assert judge([*lines, output("call_b")], whole=True) == NONE
+
+
+def test_a_call_whose_id_another_waiting_call_has_proves_nothing_until_a_turn_begins_after_it():
+    """Two calls under one id would be counted as one, holding the later's input (the second review of CC-172):
+    a record that says so says nothing of which call waits."""
+    twice = [started(), call("call_a", cmd="touch made-up-one.txt"), call("call_a", cmd="touch made-up-two.txt")]
+    assert judge(twice, whole=True) == unknown(LINE_UNREAD)
+    assert judge([*twice, output("call_a")], whole=True) == unknown(LINE_UNREAD)
+    assert judge([started(), custom("call_a"), call("call_a")], whole=True) == unknown(LINE_UNREAD)   # of any kind
+    assert judge([*twice, complete(), started("turn-2"), call("call_a")], whole=True).waiting[0][0] == "call_a"
+    again = [started(), call("call_a"), output("call_a"), call("call_a", cmd="touch made-up-two.txt")]
+    assert judge(again, whole=True).waiting == (("call_a", "exec_command", {"cmd": "touch made-up-two.txt"}),)
+
+
+def test_a_local_shell_call_is_a_call_that_waits():
+    """Captured (`local_shell/later` of the approvals' fixture): Codex CLI 0.172.0 writes a `local_shell_call`
+    that its provider sent to the record, with a `call_id`, and wrote no output of it. It is a call of the turn
+    with no output, as any other: counted, so that no dialog is tied to a call beside it."""
+    shell = line("response_item", {"type": "local_shell_call", "id": "lsc_1", "call_id": "call_l", "status": "completed",
+                                   "action": {"type": "exec", "command": ["touch", "made-up-local.txt"]}})
+    one = judge([started(), shell], whole=True)
+    assert one.state == "none" and one.waiting == (
+        ("call_l", None, {"type": "exec", "command": ["touch", "made-up-local.txt"]}),)
+    assert [call_id for call_id, _, _ in judge([started(), shell, call("call_a")], whole=True).waiting] == [
+        "call_l", "call_a"]
+    assert judge([started(), shell, output("call_l")], whole=True) == NONE
+    real = [one.encode() for one in APPROVALS["records"]["local_shell/later"]]
+    assert sum(b'"type":"local_shell_call"' in one for one in real) == 1 and judge(real, whole=True) == NONE
+    assert [call_id for call_id, _, _ in judge(real[:-1], whole=True).waiting] == ["call_fixture_l1"]   # till its turn ended
 
 
 @pytest.mark.parametrize("end", [complete(), aborted(), started("turn-2")])
