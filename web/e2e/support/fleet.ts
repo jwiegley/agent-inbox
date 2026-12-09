@@ -80,6 +80,30 @@ export function endOwnCall(): void {
   if (done.status !== 0) throw new Error("dev-fleet own-call --end failed; it printed:\n" + said(done));
 }
 
+// A patch of `lines` lines that dev-codex, the fleet's Codex session, asks
+// an approval for (`dev-fleet codex --approval --patch-lines`; CC-177): the
+// session stopped in Codex's dialog of a patch, its record ending in the
+// call that applies it. The lines are counted from the patch's first to its
+// last, as hera's bound counts them; the patch adds one made-up file, each
+// of whose lines is 99 characters. The development gateway reads the call
+// itself, makes its item once the call has waited, and answers it in the
+// pane. The session is no part of the fleet that `up` starts: it is there
+// from this call until `endCodex`. The fleet refuses while a question of
+// the session's is still open, which is thrown. Given back: the patch's
+// characters, as the fleet counts them.
+export function codexPatch(lines: number): number {
+  const done = fleet(["codex", "--approval", "--patch-lines", String(lines)]);
+  const told = /a patch of (\d+) lines \((\d+) characters\) waits for approval/.exec(done.stdout);
+  if (done.status !== 0 || told === null || Number(told[1]) !== lines) throw new Error("dev-fleet codex --approval --patch-lines failed; it printed:\n" + said(done));
+  return Number(told[2]);
+}
+
+// dev-codex taken away whole, whatever stands in its pane, with its record; nothing where there is none.
+export function endCodex(): void {
+  const done = fleet(["codex", "--end"]);
+  if (done.status !== 0) throw new Error("dev-fleet codex --end failed; it printed:\n" + said(done));
+}
+
 // A fresh goal draft of dev-goal's, the fleet's one Pi session with a pane,
 // stopped in pi-goal-x's dialog (the contracts' C8.23; gateway/README.md,
 // "A goal draft to confirm"): a new goal's, or with `form` a `tweak`'s,
