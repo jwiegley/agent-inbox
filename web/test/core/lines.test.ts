@@ -157,6 +157,7 @@ const constants: [string, string][] = [
   ["typedMark", "type an answer"],
   ["typedWaits", "The session waits for your typed answer."],
   ["typedAnswer", "Your answer"],
+  ["typedAgain", "Your reply was not delivered: type it again."],
   ["typedTooLong", "Too long: at most 500 characters."],
   ["answersPaused", "Answers paused on hera"],
   ["answersPausedBreaker", "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset."],

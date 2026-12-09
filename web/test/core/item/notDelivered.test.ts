@@ -1,7 +1,7 @@
 // A session's own question whose answer was not delivered comes back (CC-167): which item says so, and what it
 // says. The client's own; the gateway's side is redelivery.py and its tests.
 import { describe, expect, it } from "vitest";
-import { notDelivered, TEXT_KEY } from "../../../src/core/item/notDelivered";
+import { notDelivered, TEXT_KEY, wordsLost } from "../../../src/core/item/notDelivered";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Answer, Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -26,11 +26,25 @@ describe("a question that came back, its answer not delivered", () => {
     // Words of his own are named as hera names a typed answer, and as the notice of an undelivered answer does.
     expect(readText(repoRoot + "/gateway/agent_inbox/vocab.py")).toContain('\nTEXT_KEY = "' + TEXT_KEY + '"\n');
     expect(notDelivered(poll({ answer: answer({ choice: null, path: "text", text: "Use the staging lock." }) }))?.yours).toBe("Your answer: (text)");
+    // hera gives a Reply a choice too, the number of the row his words were typed into, which is no option's key and names no option: seen on the
+    // fixture, 2026-12-08, where the Reply to a question with no option came back with the choice `1`. And so for one whose text she withholds.
+    expect(notDelivered(poll({ answer: answer({ choice: "1", path: "text", text: "Use the staging lock." }) }))?.yours).toBe("Your answer: (text)");
+    expect(notDelivered(poll({ answer: answer({ choice: "4", path: "text", text: null }) }))?.yours).toBe("Your answer: (text)");
     // hera's line is said as it stands, whatever it is: the box at its typed answer (CC-168).
     expect(notDelivered(poll({ answer: answer({}, "undelivered", "Not delivered: the box is at its typed answer; reply in words") }))?.said)
       .toBe("Not delivered: the box is at its typed answer; reply in words \u00B7 Your answer: 1 \u00B7 " + String(first.label));
     // An answer by another hand of his, a notification's, is his answer too.
     expect(notDelivered(poll({ kind: "yesno", answer: answer({ by: "ha", device_id: null, answer_id: null }) }))?.answerId).toBeNull();
+  });
+
+  // The lead's word of 2026-12-08: a Positron item's words cannot come back, hera serving none of them (C1.6), and its field says that the reply
+  // is to be typed again. That is such a question, by the item alone: back, its answer words of his own, and no text on it.
+  it("saysThatItsWordsAreLostWhereTheAnswerWasWordsAndHeraServesNone", () => {
+    const words = (text: string | null): Item => poll({ answer: answer({ choice: null, path: "text", text }) });
+    expect([wordsLost(words(null)), wordsLost(words("Use the staging lock.")), wordsLost(poll({ answer: answer() })), wordsLost(poll())]).toEqual([true, false, false, false]);
+    expect(wordsLost(poll({ answer: answer({ choice: "1", path: "text", text: null }) }))).toBe(true);
+    // Not of a question that did not come back.
+    expect([wordsLost({ ...words(null), stream: null, state: "undelivered" }), wordsLost(poll({ answer: answer({ choice: null, path: "text", text: null }, "retrying") }))]).toEqual([false, false]);
   });
 
   it("isAnOpenQuestionInTheStreamWhoseReceiptIsUndeliveredAndNoOther", () => {

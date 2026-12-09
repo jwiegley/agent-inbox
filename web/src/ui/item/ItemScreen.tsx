@@ -114,6 +114,7 @@ import { chatAction, chatPush, replyAction } from "../../core/item/escapeAction"
 import { ItemOver } from "../../core/item/over";
 import type { OpenSheet as Open } from "../../core/item/over";
 import { ItemScreenModel } from "../../core/item/screenModel";
+import { wordsLost } from "../../core/item/notDelivered";
 import { typedState } from "../../core/item/replyText";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
@@ -388,8 +389,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const versionOf = useRef<() => Shown<Item> | null>(() => null);
   versionOf.current = () => current?.view.get().shown ?? null;
   const purged = signalOf(session.purges).value;
-  const typed = useMemo(() => (wordsBar && shownId !== null ? new TextSheet(session.flow, "reply", () => versionOf.current()) : null),
-    [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);
+  const typed = useMemo(() => {
+    if (!wordsBar || shownId === null) return null;
+    // His words follow a question that its session asks again (core/item/carried.ts): they are this item's before its draft is read.
+    const asked = versionOf.current()?.item ?? null;
+    if (asked !== null) session.carryWords(asked);
+    return new TextSheet(session.flow, "reply", () => versionOf.current());
+  }, [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);
   useEffect(() => () => typed?.end(), [typed]);
   const typedNow = typed === null ? null : signalOf(typed.state).value;
   // The list asked for this item's field, by its row's Reply or by R (core's FieldAsked): the field takes the focus,
@@ -615,8 +621,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     });
     return true;
   };
+  // Under the empty field of a question that came back whose words hera serves none of, a Positron item's: that the reply is to be typed again.
+  const backWithoutWords = view?.screen?.item !== undefined && wordsLost(view.screen.item);
+  const typedAgainLine = typedNow !== null && typedNow.text === "" && backWithoutWords ? L.typedAgain : null;
   const field: TypedField | undefined = typed === null || typedNow === null ? undefined : {
-    text: typedNow.text, sending: typedNow.sending, state: typedState(typedNow.text, typedNow.asksCommand ? null : typedNow.line, typedNow.sending),
+    text: typedNow.text, sending: typedNow.sending, state: typedState(typedNow.text, typedNow.asksCommand ? null : typedNow.line ?? typedAgainLine, typedNow.sending),
     command: typedNow.asksCommand ? typedNow.line ?? L.sendAsCommand : null,
     onType: (text) => {
       typed.type(text);

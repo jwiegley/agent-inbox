@@ -6932,8 +6932,28 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   text is the item's own; and a draft he typed since, in the store, is
   preferred. Until then a Reply's text came back for a refusal, a drop
   and an Undo alone, and one that hera took and could not deliver was
-  let go. A Positron item's answer carries no text (C1.6) and gives none
-  back.
+  let go. An answer is words of his own where it went by the Reply's
+  path or carries a text: hera gives a Reply a choice too, the number of
+  the row his words were typed into, which names no option (seen on the
+  fixture, where the stand-in of the first form had none). A Positron
+  item's answer carries no text (C1.6) and gives none back: under the
+  empty field of such a question that came back stands `Your reply was
+  not delivered: type it again.` (`wordsLost`, `typedAgain`).
+  *A Reply that meets a call that is over.* A session can end its call
+  and ask the same question again while the question is on his screen:
+  hera makes a new item of the new call, and the old one stands up to a
+  round of her reader longer. A Reply sent to the old one meanwhile is
+  held, and hera then types nothing and says `That question changed or
+  was answered locally. No input sent.`; the flow puts his words back
+  into the old item's sheet with that line, as after any refusal, and
+  the old item leaves the list. As the screen comes to a question that
+  only his words answer and that has no draft, the words of a Reply
+  that came back with a line, kept for an item that the same session
+  asked with the same words and that has left the stream, are that
+  question's from then on, line and all (`carriedFrom` of
+  `src/core/item/carried.ts`, the flow's `adoptDraft`; the lead's word
+  of 2026-12-08). A draft he only typed, one of a question that still
+  stands, of another session's or of other words stays where it is.
   *A notice that goes under him.* Where a notice of the answer stood and
   the question then comes back, the notice's row stands as a row of
   what was, as any row hera takes does. An act of the notice made before
@@ -6950,27 +6970,27 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   of `test/core/item/flowText.test.ts`,
   `anActOfANoticeWhoseQuestionCameBackSaysWhereTheQuestionIs` and
   `theHeadOfAQuestionThatCameBackSaysWhyUntilHeAnswersItAgain` of
-  `test/core/item/screenModel.test.ts`,
+  `test/core/item/screenModel.test.ts`, `test/core/item/carried.test.ts`,
+  `theWordsOfAReplyThatCameBackAreGivenToTheQuestionTheSessionAsksNow` of
+  `test/core/item/flowText.test.ts`,
   `theHeadOfAQuestionThatCameBackSaysWhyAndKeepsItsRoomOnceHeHasAnsweredAgain`
   of `test/ui/item.test.ts`,
   `aRowOfAQuestionThatCameBackSaysWhyUnderItsQuestion` of
   `test/ui/stream.test.ts`, and in a browser by
   `e2e/not-delivered.spec.ts`, in chromium-desktop, webkit-desktop,
-  Firefox and webkit-phone. The first case is the whole sequence on the
-  fleet's own session, dev-ask (`e2e/support/ask.ts`). The fleet's word
-  that ends an answer not delivered holds for a tap and not for a Reply,
-  so the second stands on a stand-in on the way to the page (`standsIn`
-  of `e2e/support/typedRow.ts`): dev-ask's question with no options,
-  hera's own item, given the answer that such a Reply leaves, which is
-  no part of the item's digest; the Reply sent from the field is then
-  hera's to take, and she types it into the session's form. The notice
-  that goes under him is held by the unit case alone: the fleet draws
-  no notice for a question that comes back.
+  Firefox and webkit-phone. Every case is the whole sequence on the
+  fleet's own session, dev-ask (`e2e/support/ask.ts`), and none rides on
+  a stand-in: since dc4a888b the fleet's word that ends an answer not
+  delivered holds for a typed Reply as for a tap. The notice that goes
+  under him is held by the unit case alone, the fleet drawing no notice
+  for a question that comes back; and the Positron question's line by
+  unit cases, the fleet's own question being no Positron item.
 
   | Test | Holds |
   |---|---|
   | `aQuestionWhoseAnswerWasNotDeliveredComesBackSaysWhyAndTakesANewAnswer` | dev-ask asks with three options and the fleet ends the next tap not delivered: his answer by the row's button, the row gone at his press, the strip's `Answered` with its Undo; then hera's line on the strip and the same item's row back, last in the list under NEW, no row that stood moved, no notice; the row's line of why and what he had answered, its three options live; the same line at its screen's head; answered again with the fleet's word plain, `Answered` and then `Recorded`, the row gone and still gone a round later; hera's two answers 202 |
-  | `theWordsOfAnAnswerThatWasNotDeliveredStandInTheFieldOfTheQuestionThatCameBack` | on the stand-in: the row's line with `Your answer: (text)`; Reply opens the item with the field holding the focus and his words in it, the head saying why, no line under the field; Send, which hera takes (202): `Replied \u00B7 dev-ask` with its Undo, then `Recorded`, the row gone; the Reply's text his words |
+  | `theWordsOfAnAnswerThatWasNotDeliveredStandInTheFieldOfTheQuestionThatCameBack` | dev-ask asks with no options and the fleet ends the next answer not delivered: his words by the field's Send, `Replied \u00B7 dev-ask` with its Undo, then hera's line; the row back with `Your answer: (text)`; Reply opens the item with the field holding the focus and his words in it, as hera serves them, the head saying why, no line under the field; sent again with the fleet's word plain: `Replied`, then `Recorded`, the row gone; two Replies, both 202, both his words |
+  | `aReplyThatMeetsACallThatIsOverKeepsHisWordsForTheQuestionTheSessionAsksAgain` | his words typed in the field, then `pi-ask --end` and `pi-ask`, then Send: hera's line `That question changed or was answered locally. No input sent.` on the strip; the new call's row on the list; Reply opens it with the field holding the focus, his words in it and hera's line under them; Send: `Replied`, then `Recorded`, the row gone; two Replies, both his words |
 - **A box at its typed answer is answered in words** (CC-168). hera's
   reader now looks at the pane of a session's own question, and the same
   item changes between three faces as the box does, a round after it.

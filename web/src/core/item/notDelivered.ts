@@ -14,7 +14,7 @@
 // a typed answer, `(text)`, as the notice of an undelivered answer names
 // it. An answer made again is an ordinary answer, and replaces the receipt.
 import { notDeliveredLine, yourAnswer } from "../lines";
-import type { Item } from "../wire/item";
+import type { Answer, Item } from "../wire/item";
 
 // The key hera gives a typed answer where an answer is named by its key (the gateway's `vocab.TEXT_KEY`).
 export const TEXT_KEY = "(text)";
@@ -26,6 +26,19 @@ export const TEXT_KEY = "(text)";
 // - answerId: the answer's id, by which a screen tells this answer from a later one; null for one that names none.
 export interface NotDelivered { line: string; yours: string; said: string; answerId: string | null }
 
+// Whether `item` is a question that came back whose answer was words of his own of which hera serves none: a
+// Positron item's answer carries no text (C1.6), so the flow has nothing to put back into the question's field
+// (answerFlow's `#undelivered`), and the field says that the reply is to be typed again (`typedAgain` of lines.ts).
+export function wordsLost(item: Item): boolean {
+  return notDelivered(item) !== null && item.answer !== null && wereWords(item.answer) && item.answer.text === null;
+}
+
+// Whether `answer` was words of his own: one made by the Reply's path, `text`, or that carries a text. hera gives
+// such an answer a choice too, the number of the row that the words were typed into, which is no option's key.
+function wereWords(answer: Answer): boolean {
+  return answer.path === "text" || answer.text !== null;
+}
+
 // What `item` says of an answer of his that was not delivered, where it is a question that came back: a poll or
 // a yes/no that is open and in the stream, whose answer's receipt is `undelivered` with a line. Null for every
 // other item: one whose answer is still tried or was delivered, one that has left the stream, and a notice.
@@ -34,7 +47,7 @@ export function notDelivered(item: Item): NotDelivered | null {
   if ((item.kind !== "poll" && item.kind !== "yesno") || item.stream === null || item.state !== "open" || answer === null) return null;
   const line = answer.receipt.text;
   if (answer.receipt.state !== "undelivered" || line === null || line === "") return null;
-  const key = answer.choice;
+  const key = wereWords(answer) ? null : answer.choice;
   const label = key === null ? null : item.options?.find((option) => option.key === key)?.label ?? null;
   const yours = yourAnswer(key ?? TEXT_KEY, label);
   return { line, yours, said: notDeliveredLine(line, yours), answerId: answer.answer_id };

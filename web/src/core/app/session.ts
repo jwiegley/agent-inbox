@@ -182,6 +182,7 @@ import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
+import { carriedFrom } from "../item/carried";
 import { FieldAsked } from "../item/fieldAsked";
 import { deviceCanAct } from "../item/canAct";
 import { submitOnly } from "../stream/submits";
@@ -819,6 +820,15 @@ export class InboxSession {
   // The newest snapshot seen of the item, in the stream or out of it; null for one the session has not seen.
   stored(id: string): Item | null {
     return this.#inStream.get(id) ?? this.#departed.get(id) ?? null;
+  }
+
+  // His words follow a question that its session asks again (item/carried.ts): where the words of a Reply that came
+  // back are kept for an item that the session of `to` asked with the same words and that has left the stream, they
+  // are `to`'s from now on. What the screen of a question that only his words answer asks as it comes to the item,
+  // before it reads the item's draft.
+  carryWords(to: Item): void {
+    const from = carriedFrom(this.flow.sheetDrafts.get(), (id) => this.stored(id), to);
+    if (from !== null) this.flow.adoptDraft(from, to);
   }
 
   // How often the session has marked the item `id` as superseded: hera held

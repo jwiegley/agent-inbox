@@ -3269,6 +3269,42 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     }
   });
 
+  // His words follow a question that its session asks again (item/carried.ts, which says when; the lead's word of
+  // 2026-12-08). A Reply that met a call that was over comes back into the old item's sheet with hera's line; the flow
+  // then gives those words to the question the session asks now: under a new message id and against no digest, with
+  // the line, and the old item keeps none, in memory or in the store. Not where the new one has a draft, and not a
+  // Positron item's words.
+  it("theWordsOfAReplyThatCameBackAreGivenToTheQuestionTheSessionAsksNow", async () => {
+    const CHANGED = "That question changed or was answered locally. No input sent.", NEW = "qna:0c0c0c0c0c0c";
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(dialog(POLL)), "Use the staging lock.");
+    const first = keptDraft(w, POLL);
+    w.flow.itemsChanged([answered(first.messageId, "Use the staging lock.", "refused", { code: "changed", line: CHANGED })], null);
+    const back = keptDraft(w, POLL);
+    expect(back).toMatchObject({ text: "Use the staging lock.", line: CHANGED });
+    const now = { ...dialog(POLL), id: NEW };
+    expect(w.flow.adoptDraft(POLL, now)).toBe(true);
+    expect([draftOf(w, POLL), keptDraft(w, NEW)]).toMatchObject([null, { form: "reply", text: "Use the staging lock.", line: CHANGED, digest: "", positron: false }]);
+    expect([back.messageId, first.messageId]).not.toContain(keptDraft(w, NEW).messageId);
+    await settle();
+    // The store follows: a flow made anew finds the words under the new item, and none under the old.
+    const later = await world({}, w.db);
+    later.flow.sheetDraft(now, "reply");
+    later.flow.sheetDraft(dialog(POLL), "reply");
+    await settle();
+    expect([draftOf(later, NEW)?.text ?? null, draftOf(later, POLL)]).toEqual(["Use the staging lock.", null]);
+    // Nothing is given where there is nothing, where the new one has a draft, or of a Positron item's words.
+    expect(w.flow.adoptDraft(POLL, now)).toBe(false);
+    const g = await world();
+    g.flow.keepTyping("His earlier words", dialog(POLL), "reply");
+    g.flow.keepTyping("What he typed since", now, "reply");
+    expect([g.flow.adoptDraft(POLL, now), keptDraft(g, NEW).text, keptDraft(g, POLL).text]).toEqual([false, "What he typed since", "His earlier words"]);
+    const p = await world();
+    p.flow.keepTyping("gpu-3 first", dialog(POLL, { positron: true }), "reply");
+    expect([p.flow.adoptDraft(POLL, now), p.flow.adoptDraft(POLL, { ...now, positron: true }), draftOf(p, NEW)]).toEqual([false, false, null]);
+  });
+
   // The store holds no text of a Positron item after each of this task's
   // flows on one: a Reply refused offline, typed on, lost, and put back by
   // an Undo.

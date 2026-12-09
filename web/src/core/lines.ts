@@ -593,6 +593,11 @@ export function notDeliveredLine(line: string, yours: string): string {
   return line + " \u00B7 " + yours;
 }
 
+// The lead's word of 2026-12-08: under the empty field of a question that came back, where the answer that was not
+// delivered was words of his own and hera serves none of them, as of a Positron item's (C1.6): that they are gone and
+// what to do.
+export const typedAgain = "Your reply was not delivered: type it again.";
+
 // Lines.swift.
 export const context = "Context";
 

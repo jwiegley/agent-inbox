@@ -1512,6 +1512,21 @@ export class AnswerFlow {
     });
   }
 
+  // The Reply's words kept for the item `from` become `to`'s (item/carried.ts, which says when): under a new
+  // message id and against no digest, since they have been sent to `to` in no version, with the line they came back
+  // with; `from` keeps none, in memory or in the store. It says whether it did: not while a write marks either
+  // item, where `to` has a draft already, or for a Positron item's words, which are moved nowhere.
+  adoptDraft(from: string, to: Item): boolean {
+    if (this.#closed) return false;
+    return this.#changing(() => {
+      const draft = this.#drafts.get(from);
+      if (draft === undefined || draft.form !== "reply" || draft.positron || to.positron || this.#drafts.has(to.id) || this.#isMarked(from) || this.#isMarked(to.id)) return false;
+      this.#dropDraft(from);
+      this.#setDraft({ ...draft, messageId: this.#newId(), digest: "", positron: false }, to.id);
+      return true;
+    });
+  }
+
   // Clears the line under the field of `itemId`'s sheet, keeping its text and
   // its message id: the line repeats a question the sheet asks by itself,
   // `Send as a command?`, and would stay under the field however John closed

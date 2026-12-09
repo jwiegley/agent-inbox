@@ -1015,8 +1015,13 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       all(away, (el) => el.props.class === "item-typed").length]).toEqual([["bar", "bar-line"], "true", [["Use the staging lock.", true, undefined]], 1]);
     // The screen keeps the field's value for the item it shows, and lets a Positron item's go at a purge of Positron text (C1.6), as its sheet goes.
     const wiring = readText("src/ui/item/ItemScreen.tsx");
-    expect(wiring).toContain('const typed = useMemo(() => (wordsBar && shownId !== null ? new TextSheet(session.flow, "reply", () => versionOf.current()) : null),\n'
-      + "    [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);");
+    expect(wiring).toContain('    return new TextSheet(session.flow, "reply", () => versionOf.current());\n  }, [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);');
+    // His words follow a question that its session asks again (core/item/carried.ts): they are the item's before the field's value reads its draft.
+    expect(wiring).toContain("    if (asked !== null) session.carryWords(asked);\n    return new TextSheet(");
+    // And under the empty field of a question that came back whose words hera serves none of, the reply is to be typed again (the lead, 2026-12-08).
+    expect(wiring).toContain('  const typedAgainLine = typedNow !== null && typedNow.text === "" && backWithoutWords ? L.typedAgain : null;');
+    expect(wiring).toContain("state: typedState(typedNow.text, typedNow.asksCommand ? null : typedNow.line ?? typedAgainLine, typedNow.sending),");
+    expect(typedState("", "Your reply was not delivered: type it again.", false)).toEqual({ count: null, line: "Your reply was not delivered: type it again.", canSend: false });
     expect(wiring).toContain("  const purged = signalOf(session.purges).value;\n");
     expect(wiring).toContain("    if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;\n    fieldOf()?.focus();");
     expect(wiring).toContain("    if (shownId !== null) session.fieldAsked.forget(shownId);\n  }, [session, shownId]);");

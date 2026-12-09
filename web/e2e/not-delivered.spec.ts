@@ -9,28 +9,25 @@
 // line and what he had answered; and an answer made again is an ordinary
 // answer, which hera takes.
 //
-// The first case is the whole sequence on the fleet's own session, dev-ask
-// (support/ask.ts): `dev-fleet set dev-ask undelivered=at_terminal` ends the
-// next tap's answer not delivered at once, and the question is back within
-// a round of hera's reader, with no notice. That word of the fleet's holds
-// for a tap and not for a Reply, so the second case, of words of his own
-// that were not delivered, stands on a stand-in on the way to the page
-// (support/typedRow.ts, `standsIn`): dev-ask's question with no options is
-// hera's own item, given the answer that such a Reply leaves, which is no
-// part of the item's digest; the Reply he then sends from the field is
-// hera's to take, and she types it into the session's form.
+// Every case is the whole sequence on the fleet's own session, dev-ask
+// (support/ask.ts), and nothing rides on a stand-in: `dev-fleet set dev-ask
+// undelivered=at_terminal` ends the next answer not delivered at once, a
+// tap's and a typed Reply's, and the question is back within a round of
+// hera's reader, with no notice; in the last case the session ends its call
+// and asks again while his Reply is on its way.
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { ASK, askedDevice, endAsk, pressReply } from "./support/ask";
+import { ASK, askedDevice, askRows, endAsk, pressReply } from "./support/ask";
 import { readEnv } from "./support/env";
 import { fleet } from "./support/fleet";
 import { HOLD_S, LIST_SETTLE_MS, ROW_START, ROW_WAIT_MS, rowOf, sectionOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { watchRows } from "./support/still";
-import { standsIn } from "./support/typedRow";
 
 // hera's line for the receipt of an answer that the fleet ends not delivered at the terminal (the gateway's vocabulary).
 const NOT_DELIVERED = "Not delivered: answer at the terminal";
-// What he types, in the second case.
+// hera's line for an answer that met a call that was over (the gateway's vocabulary).
+const CHANGED = "That question changed or was answered locally. No input sent.";
+// What he types.
 const SAID = "Use the staging lock, and keep the index.";
 // How long a case may take; how long hera may take to end an answer's tries and to bring the question back, a hold and a round of her reader; how
 // long she may take to deliver an answer; and how long a list is read after what was awaited has come.
@@ -122,42 +119,104 @@ test("aQuestionWhoseAnswerWasNotDeliveredComesBackSaysWhyAndTakesANewAnswer", as
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), "hera's answers to his two answers").toEqual([202, 202]);
 });
 
-// Words of his own that were not delivered. The question is dev-ask's, with
-// no options, and comes to the page with the answer such a Reply leaves:
-// his words, the receipt `undelivered`, hera's line. Its row says why it is
-// back, with `(text)` for what he had answered, and offers Reply; Reply
-// opens the item with the field holding the focus and his words in it, the
-// head saying why, and no line of refusal under the field. Send is the
-// Reply's own call, which hera takes: she types his words into the
+// Words of his own that were not delivered. dev-ask asks a question with no
+// options, and the fleet is told to end the next answer not delivered. He
+// types his answer into the field and sends it: one Reply, held, which the
+// strip says with its Undo; the tries end, the strip says hera's line, and
+// the question's row is back, saying why, with `(text)` for what he had
+// answered, and offering Reply. Reply opens the item with the field holding
+// the focus and his words in it, as hera serves them on the item's answer,
+// the head saying why and no line of refusal under the field. Sent again,
+// with the fleet's word plain, hera takes them: she types them into the
 // session's form, and the strip says `Recorded`.
 test("theWordsOfAnAnswerThatWasNotDeliveredStandInTheFieldOfTheQuestionThatCameBack", async ({ fresh }, info) => {
   test.setTimeout(BACK_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
-  const left = { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "0f0e0d0c-0b0a-4908-8706-050403020100", via: null, path: "text", choice: null, condition: null,
-    text: SAID, given_at: "2026-12-08T20:00:00.000Z", hold_id: null, due_at: null, decision: null,
-    receipt: { state: "undelivered", code: "at_terminal", text: NOT_DELIVERED, at: "2026-12-08T20:00:10.000Z" } };
-  // Only while hera holds no answer of the item: the Reply he sends below is hers to say of from then on.
-  await standsIn(fresh, ASK, (whole) => (Array.isArray(whole["options"]) && whole["options"].length === 0 && whole["answer"] === null ? { ...whole, answer: left } : whole));
   const { page, seen, id } = await askedDevice(fresh);
+  expect(fleet(["set", ASK, "undelivered=at_terminal"]).status, "dev-fleet set dev-ask undelivered=at_terminal").toBe(0);
   const row = rowOf(page, id);
   await expect(row).toBeVisible();
-  const why = NOT_DELIVERED + " \u00B7 Your answer: (text)";
-  await expect(row.getByTestId("row-not-delivered")).toHaveText(why);
   await waitedOut(page, LIST_SETTLE_MS);
   await pressReply(page, row, phone);
   const item = page.locator('[data-testid="item"][data-item="' + id + '"]'), field = item.getByTestId("bar-text");
+  await expect(field).toBeFocused();
+  await page.keyboard.type(SAID);
+  await waitedOut(page, SETTLE_MS);
+  await item.getByTestId("bar-send").click();
+  await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 " + ASK);
+  // The tries end: hera's line, and the question is back, saying why.
+  await expect(page.getByTestId("strip-line")).toHaveText(NOT_DELIVERED, { timeout: BACK_MS });
+  if (phone && (await page.getByTestId("item").count()) > 0) await page.getByTestId("item").getByTestId("item-back").click();
+  const why = NOT_DELIVERED + " \u00B7 Your answer: (text)";
+  await expect(row.getByTestId("row-not-delivered")).toHaveText(why, { timeout: BACK_MS });
+  await waitedOut(page, LIST_SETTLE_MS);
+  await pressReply(page, row, phone);
   await expect(item).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(item.getByTestId("item-not-delivered")).toHaveText(why);
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(SAID, { timeout: WRITE_WAIT_MS });
   await expect(item.getByTestId("bar-text-line")).toHaveCount(0);
+  // Sent again, the fleet's word plain: hera takes it.
+  expect(fleet(["set", ASK, "undelivered=none"]).status, "dev-fleet set dev-ask undelivered=none").toBe(0);
   await waitedOut(page, SETTLE_MS);
   await expect(item.getByTestId("bar-send")).toBeEnabled();
   await item.getByTestId("bar-send").click();
-  await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
-  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 " + ASK);
+  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 " + ASK, { timeout: WRITE_WAIT_MS });
   await expect(page.getByTestId("strip-line")).toContainText("Recorded", { timeout: TAKEN_MS });
   await expect(rowOf(page, id), "the row, its question answered").toHaveCount(0);
-  expect(seen.responses("POST", "/reply").map((answer) => answer.status), "hera's answers to the Reply").toEqual([202]);
-  expect(seen.bodies("POST", "/reply").map((body) => (body as Record<string, unknown>)["text"]), "the text of the Reply").toEqual([SAID]);
+  await expect.poll(() => seen.responses("POST", "/reply").map((answer) => answer.status), "hera's answers to the two Replies").toEqual([202, 202]);
+  expect(seen.bodies("POST", "/reply").map((body) => (body as Record<string, unknown>)["text"]), "the text of each Reply").toEqual([SAID, SAID]);
+});
+
+// A Reply that meets a call that is over. He has typed his answer into the
+// question's field when the session ends its call and asks the same
+// question again: hera makes a new item of the new call, and the old one
+// stands a round longer. He sends: the Reply goes to the old item, hera
+// types nothing, and her line says so. The new question's row is on the
+// list; Reply opens it with the field holding the focus, his words in it
+// and her line under them, so that he reads what became of them. Sent from
+// there, hera takes them: `Recorded`, and the row is gone.
+test("aReplyThatMeetsACallThatIsOverKeepsHisWordsForTheQuestionTheSessionAsksAgain", async ({ fresh }, info) => {
+  test.setTimeout(BACK_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen, id } = await askedDevice(fresh);
+  const row = rowOf(page, id);
+  await expect(row).toBeVisible();
+  await waitedOut(page, LIST_SETTLE_MS);
+  await pressReply(page, row, phone);
+  const first = page.locator('[data-testid="item"][data-item="' + id + '"]');
+  await expect(first.getByTestId("bar-text")).toBeFocused();
+  await page.keyboard.type(SAID);
+  await waitedOut(page, SETTLE_MS);
+  // The session ends its call and asks again; he sends before hera's reader has looked.
+  fleet(["pi-ask", "--end"]);
+  expect(fleet(["pi-ask"]).status, "dev-fleet pi-ask, again").toBe(0);
+  await first.getByTestId("bar-send").click();
+  await expect(page.getByTestId("strip-line")).toHaveText(CHANGED, { timeout: BACK_MS });
+  // The screen went on from the old question at his Send: he is left on no screen of a call that is over.
+  await expect(first, "the old question's screen").toHaveCount(0);
+  if (phone && (await page.getByTestId("item").count()) > 0) await page.getByTestId("item").getByTestId("item-back").click();
+  // The question the session asks now: another item's row.
+  let next = "";
+  await expect.poll(async () => {
+    next = (await askRows(page)).find((one) => one !== id) ?? "";
+    return next;
+  }, { message: "the row of the question asked again", timeout: ROW_WAIT_MS }).not.toBe("");
+  const again = rowOf(page, next);
+  await expect(again).toBeVisible();
+  await waitedOut(page, LIST_SETTLE_MS);
+  await pressReply(page, again, phone);
+  const item = page.locator('[data-testid="item"][data-item="' + next + '"]'), field = item.getByTestId("bar-text");
+  await expect(item).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(SAID, { timeout: WRITE_WAIT_MS });
+  await expect(item.getByTestId("bar-text-line")).toHaveText(CHANGED);
+  await waitedOut(page, SETTLE_MS);
+  await expect(item.getByTestId("bar-send")).toBeEnabled();
+  await item.getByTestId("bar-send").click();
+  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 " + ASK, { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("strip-line")).toContainText("Recorded", { timeout: TAKEN_MS });
+  await expect(rowOf(page, next), "the row, its question answered").toHaveCount(0);
+  expect(seen.bodies("POST", "/reply").map((body) => (body as Record<string, unknown>)["text"]), "the text of each Reply").toEqual([SAID, SAID]);
 });
