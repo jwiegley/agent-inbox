@@ -34,6 +34,7 @@ import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { endWardenDialog, wardenHeld } from "./support/fleet";
+import { logLines } from "./support/log";
 import { boxes, failNextSend, glanceOf, lineBoxes, lineOf, linkOf, ownList, saidOf, standIn, takeMessages, titles, watched } from "./support/glancePage";
 import type { Standing, StoodIn } from "./support/glancePage";
 import { uniqueName } from "./support/gateway";
@@ -104,8 +105,17 @@ async function leftForNow(page: Page, chatId: string, within: number): Promise<v
     return;
   }
   await row.getByTestId("row-open").click({ position: ROW_START });
-  const done = page.getByTestId("done-for-now");
-  await expect(done, "the chat's bottom offers Done for now").toBeEnabled({ timeout: RECORDED_WAIT_MS });
+  await leftFromItsScreen(page, row);
+}
+
+// The chat whose screen `page` shows, and whose row of the Inbox is `row`, left with Done for now: one press of the
+// bottom's Done for now, once it takes one, and the row is gone. Where the bottom offers Next in its place, hera
+// holds the chat out of her stream already, and nothing is asked of her.
+async function leftFromItsScreen(page: Page, row: Locator): Promise<void> {
+  const chat = page.getByTestId("chat"), done = page.getByTestId("done-for-now");
+  await expect(chat).toHaveAttribute("data-bottom", /^(?:doneForNow|next)$/, { timeout: RECORDED_WAIT_MS });
+  await expect.poll(async () => (await chat.getAttribute("data-bottom")) === "next" || await done.isEnabled(), { message: "the chat's bottom takes a press", timeout: RECORDED_WAIT_MS }).toBe(true);
+  if ((await chat.getAttribute("data-bottom")) === "next") return;
   await done.click();
   await expect(row, "the chat's row, left for now").toHaveCount(0, { timeout: WRITE_WAIT_MS });
   // The hold of the device over, hera has closed the chat.
@@ -194,7 +204,13 @@ test("aLineThatDidNotReachItsSessionBringsItsChatBackAsARowWithHerasWordUnderIt"
       .toEqual([[[GOAL_RESUME, true]], [202]]);
     // The delivery fails: the chat is a row, and nothing was typed.
     const row = page.locator('[data-testid="row"][data-item="chat:' + id + '"]');
-    await expect(row, "the chat of a line that did not go, as a row").toBeVisible({ timeout: ROW_WAIT_MS });
+    try {
+      await expect(row, "the chat of a line that did not go, as a row").toBeVisible({ timeout: ROW_WAIT_MS });
+    } catch (error) {
+      // What hera's own log says of the chat and of the send, for whoever reads the failure.
+      const said = logLines().filter((line) => JSON.stringify(line).includes(id) || String(line["event"]).startsWith("park.")).slice(-25).map((line) => JSON.stringify(line));
+      throw new Error((error instanceof Error ? error.message : String(error)) + "\nhera's log of the session, its newest lines:\n" + said.join("\n") + "\nthe session's record holds: " + JSON.stringify(wardenReplies()));
+    }
     expect(wardenReplies(), "the session's record holds no message of his").toEqual([]);
     // Its own screen says so under his line, in hera's words.
     await row.getByTestId("row-open").click({ position: ROW_START });
@@ -206,11 +222,7 @@ test("aLineThatDidNotReachItsSessionBringsItsChatBackAsARowWithHerasWordUnderIt"
     expect(word, "it says that the line did not go, and never that it was sent").toMatch(/^(?:Not sent|Held|Not delivered)/);
     await expect(page.getByTestId("chat")).toContainText(GOAL_RESUME);
     // The chat is left for now, so that no row of it stands in hera's stream for the specs after this one.
-    const done = page.getByTestId("done-for-now");
-    await expect(done, "the chat's bottom offers Done for now").toBeEnabled({ timeout: RECORDED_WAIT_MS });
-    await done.click();
-    await expect(row, "the chat's row, left for now").toHaveCount(0, { timeout: WRITE_WAIT_MS });
-    await page.waitForTimeout(4_000);
+    await leftFromItsScreen(page, row);
     await standing.end();
   } finally {
     endWardenDialog();
