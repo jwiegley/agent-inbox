@@ -560,9 +560,11 @@ function isSentForGood(receipt: Receipt): boolean {
   return isChosenStep(receipt) || (receipt.state === "sent" && SENT_FOR_GOOD.includes(receipt.code));
 }
 
-// Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (S9.5).
+// Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (S9.5); and no answer to a question that takes
+// several of its options (CC-179), since an entry of the outbox holds one option's key and would be sent as one. Such an answer is refused
+// while hera is out of reach, and one whose call got no reply is tried once more under its own id, with the same body, or is uncertain.
 function mayWait(item: Item): boolean {
-  return item.risk.level === "routine" && !item.positron;
+  return item.risk.level === "routine" && !item.positron && !takesSeveral(item);
 }
 
 // What a refusal of the outbox's flush can name, each as one text: a host, a
@@ -2586,8 +2588,8 @@ export class AnswerFlow {
     const parts: AnswerParts = { answer_id: answerId ?? this.#newId(), choice: key, condition, given_at: formatWireTime(nowMs),
       hold_ms: this.#deps.holdMs(), outbox: false, path, ...(several === undefined ? {} : { choices: [...several] }) };
     if (this.#deps.offline()) {
-      // An answer of several does not wait in the outbox, whose entry holds one option's key: it is his to give when hera is heard.
-      if (!mayWait(item) || several !== undefined) return done(this.#refuse(L.riskyOutbox, item.id));
+      // An answer of several does not wait in the outbox, whose entry holds one option's key (`mayWait`): it is his to give when hera is heard.
+      if (!mayWait(item)) return done(this.#refuse(L.riskyOutbox, item.id));
       return { type: "entering", entered: this.#queue(shown, parts) };
     }
     // A form's step says what it is, in the device's own words, which stand through the hold: a question's choice and

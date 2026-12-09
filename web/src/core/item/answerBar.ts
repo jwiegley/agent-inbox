@@ -388,7 +388,8 @@ export function overTheHead(bar: AnswerBar): AnswerBar {
 export function offlineLine(bar: AnswerBar, item: Item, offline: boolean): string | null {
   // A question that only his words answer offers no option: its typed answer is a Reply, which waits in no outbox and is kept as his draft instead.
   if (!offline || bar.type !== "options" || bar.words === true) return null;
-  return item.risk.level === "routine" && !item.positron ? L.offlineSends : L.riskyOutbox;
+  // An answer of several options waits in no outbox either (CC-179), and is refused offline as a risky one is.
+  return item.risk.level === "routine" && !item.positron && !takesSeveral(item) ? L.offlineSends : L.riskyOutbox;
 }
 
 // The option buttons the panel shows on an options bar (S6.2, S6.4, S6.7):

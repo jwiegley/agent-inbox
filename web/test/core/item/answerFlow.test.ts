@@ -3439,6 +3439,30 @@ describe("an answer's one more try", () => {
     expect([w.flow.strip.get()?.text, w.flow.strip.get()?.holdId, w.flow.strip.get()?.undoable]).toEqual([L.answered("Yes", stripTitle(sample(YESNO))), H, true]);
   });
 
+  // CC-179: an answer of several options waits in no outbox, a routine question's too, since an entry there holds one option's key. So its
+  // call that got no reply goes again at once, and the second body is the first, byte for byte, its `choices` among it: hera replays the
+  // first where she had it, and takes the second where she had not, under the one answer id.
+  it("anAnswerOfSeveralWhoseCallGotNoReplyGoesAgainWithTheSameBodyAndNeverToTheOutbox", async () => {
+    const w = await world();
+    const many = sample(POLL, { select: "many" });
+    const lost = gate(w.f, "POST", ANSWER, { fail: true });
+    const answering = w.flow.answer(show(many), "1, 3", null, "screen", undefined, ["1", "3"]);
+    await arrived(w.f, 1);
+    const second = gate(w.f, "POST", ANSWER, accepted(H, { target: POLL }));
+    lost.open();
+    await arrived(w.f, 2);
+    second.open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    const [first, again] = posts(w.f).map((at) => bodyOf(w.f, at));
+    expect([posts(w.f).length, again, first?.choices, first?.choice, first?.outbox]).toEqual([2, first, ["1", "3"], null, false]);
+    expect([...w.flow.marks.get().queued], "nothing of it waits in the outbox").toEqual([]);
+    // Two calls with no reply: uncertain, and still nothing queued, where a routine answer of one option is queued at its first.
+    const none = await world();
+    none.f.on("POST", ANSWER, { fail: true });
+    expect(await none.flow.answer(show(many), "1, 3", null, "screen", undefined, ["1", "3"])).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([posts(none.f).length, [...none.flow.marks.get().queued], sending(none)]).toEqual([2, [], [POLL]]);
+  });
+
   it("twoCallsWithNoReplyAreSaidAndNoThirdIsMade", async () => {
     const w = await world();
     w.f.on("POST", answerOf(YESNO), { fail: true });
