@@ -1063,25 +1063,38 @@ def dev_fleet_warden(args: argparse.Namespace, cfg: Config) -> int:
                             "the session away",
          (("--approval",), {"action": "store_true", "help": "a command's call in Codex's approval dialog, in "
                                                             "place of a question"}),
+         (("--patch-lines",), {"type": int, "metavar": "N", "help": "with --approval: a patch of N lines in place "
+                                                                    "of the command, N from its first line to "
+                                                                    "its last, four at the least"}),
          (("--end",), {"action": "store_true", "help": "take dev-codex away whole: its pane, its row and its record"}))
 def dev_fleet_codex(args: argparse.Namespace, cfg: Config) -> int:
     """Open a fresh question on the fixture fleet's Codex session, dev-codex (`devfleet.codexfleet.ask`; C8.27):
     the session is started where the fleet has none. Print `dev-codex: a question waits for an answer` and
     return 0. With `--approval`, open a command's call that Codex asks an approval for, in its dialog (C8.28), and
-    print `dev-codex: a command waits for approval`. With `--end`, take the session away
-    (`devfleet.codexfleet.end`), print `dev-codex: ended` and return 0. `--end` with `--approval` is refused,
+    print `dev-codex: a command waits for approval`. With `--patch-lines N` beside it (CC-177), the call applies
+    a made-up patch of N lines, from its first to its last as the item's bound counts them, and the line printed
+    is `dev-codex: a patch of N lines (C characters) waits for approval`; without `--approval`, and under four
+    lines, it is refused. With `--end`, take the session away
+    (`devfleet.codexfleet.end`), print `dev-codex: ended` and return 0. `--end` with `--approval` or
+    `--patch-lines` is refused,
     `dev-fleet codex takes --end alone`, before anything is written; that and every refusal of the fleet's is said
     on stderr with a return of 1."""
     def act() -> int:
-        if args.end and args.approval:
+        if args.end and (args.approval or args.patch_lines is not None):
             raise fleet.FleetError("dev-fleet codex takes --end alone")
         if args.end:
             codexfleet.end(cfg)
             print(f"{codexfleet.CODEX.title}: ended")
             return 0
-        codexfleet.ask(cfg, approval=args.approval)
-        print(f"{codexfleet.CODEX.title}: " + ("a command waits for approval" if args.approval
-                                               else "a question waits for an answer"))
+        codexfleet.ask(cfg, approval=args.approval, patch_lines=args.patch_lines)
+        waits = "a question waits for an answer"
+        if args.patch_lines is not None:
+            patch = codexfleet.codexpanes.patch_of(args.patch_lines)
+            size = patch.index("*** End Patch") + len("*** End Patch") - patch.index("*** Begin Patch")
+            waits = f"a patch of {args.patch_lines} lines ({size} characters) waits for approval"
+        elif args.approval:
+            waits = "a command waits for approval"
+        print(f"{codexfleet.CODEX.title}: {waits}")
         return 0
     return _dev_fleet(act)
 
