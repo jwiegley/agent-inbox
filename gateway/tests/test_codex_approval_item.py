@@ -19,7 +19,7 @@ from agent_inbox.shape.codexask import (APPROVAL_RULE, COMMAND_MOST, STOPS, is_a
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
-from tests.codexboxes import ApprovalPane, approval, approval_screen, patch
+from tests.codexboxes import LABEL, LONG, SHORT, ApprovalPane, approval, approval_screen, patch
 from tests.codexrecords import APPROVALS, custom
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, make_ctx, run
@@ -223,3 +223,38 @@ def test_a_patchs_dialog_is_read_as_its_calls_own(tmp_path):
         "edits", ("made-up-a.txt", "sub/made-up-b.txt"), None, None)
     run(ctx.engine.tick())
     assert get_item(ctx.db, ID)["ask"] == "Would you like to make the following edits?"
+
+
+@pytest.mark.parametrize("files, work, one_line", [
+    (("made-up-note.txt",), SHORT, 1),                               # the usual: a path that fits after its label
+    (("made-up-c.txt", "made-up-a.txt", "sub/made-up-b.txt"), SHORT, 3),
+    (("made-up-a.txt", LONG, "made-up dir/made-up b.txt"), SHORT, 2),   # both forms in one dialog
+    (("made-up dir/" + "made-up word " * 7 + "note.txt",), SHORT, 1),   # the label's line holds its first words
+    (("made-up-note.txt",), "/home/dev/" + "w" * 66, 1),             # the line ends at the dialog's margin
+    (("made-up-note.txt",), "/home/dev/" + "w" * 67, 0),             # one column more: under its label
+])
+def test_a_patchs_dialog_is_read_whichever_way_the_pane_draws_its_destinations(tmp_path, files, work, one_line):
+    ctx, pane = reader(tmp_path, ("call_a", {"cmd": patch(*files)}), work=work)
+    drawn = pane.shown()
+    assert sum(line.startswith("  Destination: /") for line in drawn) == one_line
+    assert drawn.count("  Destination:") == len(files) - one_line and max(map(len, drawn)) <= 110 - 2
+    if len(work) == 76:                                              # the line that ends at the dialog's margin
+        assert max(map(len, drawn)) == 110 - 2 == len(f"  Destination: {work}/{files[0]}")
+    asked = rounds(ctx, 2).asked
+    assert (asked.call_id, asked.kind, asked.files) == (APPROVAL_CALL + "call_a", "edits", files)
+    run(ctx.engine.tick())
+    item = get_item(ctx.db, ID)
+    assert item["state"] == "open" and item["marks"]["needs_pane"] is None
+    assert ctx.pinative.unread_sessions(CTX_NOW + 600) == []
+
+
+def test_a_patch_of_a_file_whose_name_holds_the_dialogs_label_makes_no_item_and_health_says_so(tmp_path, caplog):
+    ctx, pane = reader(tmp_path, ("call_a", {"cmd": patch(LABEL)}), work=SHORT)
+    with caplog.at_level(logging.INFO, logger="agent_inbox"):
+        assert rounds(ctx, 3) == unknown("screen-unfit")
+    said = [record.getMessage() for record in caplog.records if "codexnative.dialog_unseen" in record.getMessage()]
+    assert len(said) == 1 and "match" in said[0] and "made-up" not in said[0]
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID) is None and pane.keys == []
+    assert ctx.pinative.unread_sessions(CTX_NOW + pinative.DIALOG_UNREAD_AFTER_S) == [
+        {"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": CTX_NOW}]

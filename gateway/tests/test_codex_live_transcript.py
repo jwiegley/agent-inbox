@@ -1,7 +1,8 @@
 """What the gateway's own executor did to a REAL Codex's dialog (the contracts' C8.27), held at every run of the
-suite: `fixtures/codex_live.json` is the transcript of `test_codex_live.py`, run by hand on 2026-12-06 against
-Codex CLI 0.172.0 under a scripted provider, with no model. The live run itself is repeated only where it is asked
-for; this holds what it showed."""
+suite: `fixtures/codex_live.json` is the transcript of `test_codex_live.py`, run by hand against Codex CLI 0.172.0
+under a scripted provider, with no model: the question's runs on 2026-12-06, the approvals' on 2026-12-08, when
+a patch's two forms were added to them (CC-172). The live run itself is repeated only where it is asked for; this
+holds what it showed."""
 import json
 from pathlib import Path
 
@@ -108,8 +109,24 @@ def test_two_dialogs_of_one_message_were_each_answered_by_one_enter():
     assert second["said"] == "ran"
 
 
-def test_a_patch_was_applied_at_a_yes_and_a_dialog_cut_by_a_short_pane_got_no_key():
-    assert approval_keys("a patch") == ["Enter"] and APPROVALS["a patch"]["said"] == "applied"
+def test_a_patch_was_answered_in_both_forms_of_its_dialog():
+    """CC-172: which form a file's path is drawn in goes by its length against the pane's width, and the run
+    says what the real screen drew before each tap: the paths on their label's own line, and those under it."""
+    assert [one["run"] for one in LIVE["approvals"]][5:8] == ["a patch", "a patch of a long path",
+                                                             "a patch of both forms"]
+    assert [APPROVALS[name]["forms"] for name in ("a patch", "a patch of a long path", "a patch of both forms")] == [
+        [1, 0], [0, 1], [1, 1]]
+    for name in ("a patch", "a patch of a long path"):               # a Yes: no arrow, and the file was written
+        assert approval_keys(name) == ["Enter"] and approval_looks(name)[:2] == [1, 1]
+        assert APPROVALS[name]["said"] == "applied" and APPROVALS[name]["receipt"][0] in ("recorded", "sent")
+    both = APPROVALS["a patch of both forms"]                        # a No: round to the last row, and nothing written
+    assert approval_keys("a patch of both forms") == ["Up", "Enter"]
+    assert approval_looks("a patch of both forms")[:3] == [1, 3, 3]
+    assert both["receipt"] == ["recorded", None] and both["said"] == "aborted"
+    assert all("forms" not in one for one in LIVE["approvals"] if "patch" not in one["run"])
+
+
+def test_a_dialog_cut_by_a_short_pane_got_no_key():
     short = APPROVALS["a short pane"]
     assert approval_keys("a short pane") == [] and short["receipt"] == ["retrying", "other_box"]
-    assert approval_looks("a short pane") == ["cut"]
+    assert approval_looks("a short pane") == ["cut"] and len(LIVE["approvals"]) == 9

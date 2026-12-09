@@ -142,6 +142,45 @@ YES, NO = "Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"
 WORK = APPROVALS["screens"]["patch/open"]["lines"][-9][2:] + APPROVALS["screens"]["patch/open"]["lines"][-8][2:]
 WORK = WORK.removesuffix("/made-up-note.txt")  # the captures' own directory, as long as the real one was
 WIDTH = 110
+# The captures of 2026-12-08 (`dest_*`): a patch's dialog at many widths of the pane, from a directory short enough
+# for a file's path to stand on its label's own line. Each scenario's files, in its patch's own order.
+MADE = "/homes/devel/scratch0/a-made-up-directory-name-000/fixture/work"  # those captures' own directory
+ONCE = "made-up-directory-one/made-up-directory-two/made-up-directory-three/made-up-once.txt"
+LONG = "/".join(f"made-up-directory-{number:02d}" for number in range(1, 13)) + "/made-up-long.txt"
+SPACES = "/".join(f"made-up directory {number:02d}" for number in range(1, 9)) + "/made-up spaced note.txt"
+MIXED = ("made-up-a.txt", ONCE, "made-up dir/made-up b.txt", LONG, "zz-made-up-z.txt")
+LABEL = "made-up-x Destination: /made-up-y/made-up-z.txt"  # a file's name that holds the dialog's own label
+DESTINATIONS = {
+    "dest_fit": ("made-up-note.txt",), "dest_space": ("made-up dir/made-up note.txt",), "dest_once": (ONCE,),
+    "dest_long": (LONG,), "dest_spaces": (SPACES,), "dest_mixed": MIXED,
+    "dest_short_files": ("made-up-c.txt", "made-up-a.txt", "sub/made-up-b.txt"), "dest_fresh_60": MIXED,
+    "dest_fit_fresh_60": ("made-up-note.txt",), "dest_fresh_40": MIXED, "dest_label": (LABEL,)}
+SHORT = "/home/dev/w"  # a made-up directory in which a short file's path stands on its label's line
+
+
+def width_of(name: str) -> int:
+    """The width of the pane of the captured look `name`, in columns."""
+    return int(APPROVALS["screens"][name]["flags"].split()[2].split("x")[0])
+
+
+def wrapped(text: str, room: int) -> list[str]:
+    """`text` as the dialog wraps one line of its body into `room` columns, as the captures show: broken at a
+    blank where the next word does not fit, the blank dropped; a word longer than a line begun on a line of its
+    own and cut at every `room` characters, the words after it going on after its last part."""
+    lines, line = [], ""
+    for word in text.split(" "):
+        if line and len(line) + 1 + len(word) <= room:
+            line += " " + word
+            continue
+        if line:
+            lines.append(line)
+        while len(word) > room:
+            lines.append(word[:room])
+            word = word[room:]
+        line = word
+    return [*lines, line]
+
+
 RUNNING = "\u2022 Running "
 ABORTED = "Wall time: 1.0 seconds\naborted by user"
 RAN = "Chunk ID: 1e4011\nWall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
@@ -171,15 +210,16 @@ def approval_rows(arguments: dict, pointer: int | None) -> list[str]:
 
 
 def approval(arguments: dict, pointer: int | None = 1, *, title: str | None = None, foot: str = APPROVAL_FOOT,
-             width: int = WIDTH) -> list[str]:
+             width: int = WIDTH, work: str = WORK) -> list[str]:
     """An approval dialog's lines for a call of `exec_command` with `arguments`, from its title to its keys'
-    line, in a pane wide enough for every line of a command; a patch's path is cut at the pane's width as the
-    real one is."""
+    line, in a pane of `width` columns, wide enough for every line of a command and for the dialog's own rows; a
+    patch's files are those of the directory `work`, each drawn as the real dialog wraps its line (`wrapped`):
+    the path on its label's line where it fits there, and under it where it does not."""
     cmd = arguments["cmd"]
     if "*** Begin Patch" in cmd:
         body = ["  Description: Apply proposed file edits"]
-        for path in sorted(f"{WORK}/{file}" for file in patched(cmd)):
-            body += ["  Destination:", *(f"  {path[at:at + width - 4]}" for at in range(0, len(path), width - 4))]
+        for path in sorted(f"{work}/{file}" for file in patched(cmd)):
+            body += [f"  {line}" for line in wrapped(f"Destination: {path}", width - 4)]
         head = EDIT_TITLE
     else:
         reason = arguments.get("justification")

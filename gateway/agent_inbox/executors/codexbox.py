@@ -120,10 +120,14 @@ def says(box: Box, question: Question) -> bool:
 # spaces in; a blank line; and the keys' line, APPROVAL_FOOT, with nothing under it but blank lines. A command's
 # body is a line `Environment: <word>`, a blank line, where the call gave a reason `Reason: <its words>` and a
 # blank line, then `$ ` and the command, as many lines as it has and as the pane wraps. A patch's body is
-# `Description: Apply proposed file edits`, then for each file a line `Destination:` and the file's whole path
-# under it, cut at the pane's width wherever that falls, the files in the order of their paths. The first row is
-# YES and the last NO; between them stand the rows that give a standing permission, which no reader of this
-# module ever names as a row to take.
+# `Description: Apply proposed file edits`, then for each file `Destination: <the file's whole path>`, the files
+# in the order of their paths. Each of those is wrapped by itself as one line of words into the pane's width less
+# four columns (the captures of 2026-12-08, `dest_*`): a path that fits after its label stands on the label's
+# line, which is what a short path in a pane of an ordinary width does; one that does not fit there stands
+# under its label, which is then alone on its line, and is cut at every full line; and a path with blanks in it
+# is broken at a blank wherever its next word does not fit, the blank dropped, so that the label's line may hold
+# its first words alone. The first row is YES and the last NO; between them stand the rows that give a standing
+# permission, which no reader of this module ever names as a row to take.
 #
 # **What is refused** (`read_approval`): a body that a short pane cut, which the dialog itself says by a line
 # `[... n lines] ^a view all` (`cut`); a keys' line that is not APPROVAL_FOOT whole and last (`foot`); a dialog of
@@ -223,16 +227,24 @@ def command_of(box: Approval) -> tuple[str | None, str | None, str] | None:
 
 
 def destinations_of(box: Approval) -> tuple[str, ...] | None:
-    """The files that a patch's dialog names, each its whole path with what the pane cut it into put together
-    again, in the dialog's order. None for a body that is not in that form."""
+    """The files that a patch's dialog names, in the dialog's order, each its whole path as its lines hold it:
+    what stands after the label on the label's own line, and every line under that one up to the next label,
+    put together with nothing between them. A blank at which the pane broke a line is in no line, and so not in
+    the path: a path is only ever compared with all white space taken out (`says_call`). A line that begins
+    with the label is a file's first, always: where a file's own name holds the label, no reader can tell its
+    lines from two files' (`asked_by`). None for a body that is not in that form."""
     said = list(box.said)
-    if box.kind != "edits" or len(said) < 3 or not said[0].startswith(DESCRIPTION) or said[1] != DESTINATION:
+    if box.kind != "edits" or len(said) < 2 or not said[0].startswith(DESCRIPTION):
         return None
     paths: list[str] = []
     for line in said[1:]:
-        if line == DESTINATION:
+        if line == DESTINATION:                                      # the path is under its label
             paths.append("")
-        elif line.strip() and not line.startswith(" "):
+        elif line.startswith(DESTINATION + " "):                     # the path, or its first words, after its label
+            paths.append(line[len(DESTINATION) + 1:])
+            if paths[-1].startswith(" "):
+                return None
+        elif paths and line.strip() and not line.startswith(" "):
             paths[-1] += line
         else:
             return None
@@ -281,8 +293,24 @@ def says_call(box: Approval, tool: object, arguments: object) -> bool:
             and _squeezed(said[1]) == _squeezed(reason if isinstance(reason, str) else None))
 
 
+def _names_label(arguments: object) -> bool:
+    """Whether a call's input names a file by a name that holds the dialog's own label: a line of a patch's own,
+    one that begins `*** `, with DESTINATION in it, wherever in the input it stands: in its words where the
+    input is its words, and else in any text of it. A file's own lines, which a patch writes after `+`, `-` or
+    a blank, and a command that is no patch name no file so."""
+    texts = [arguments] if isinstance(arguments, str) else list(arguments.values()) \
+        if isinstance(arguments, dict) else []
+    return any(line.lstrip().startswith("*** ") and DESTINATION in line
+               for text in texts if isinstance(text, str) for line in text.split("\n"))
+
+
 def asked_by(box: Approval, calls: tuple[tuple[str, object, object], ...]) -> str | None:
     """The id of the one call among `calls`, each its id, its tool and its input, that the dialog `box` asks
-    about (`says_call`); None where it is none of them, and where it could be two."""
+    about (`says_call`); None where it is none of them, and where it could be two. A patch's dialog is no
+    call's while any of `calls` names a file by a name that holds the dialog's own label (`_names_label`): the
+    lines of such a file are drawn as two files' are (the capture `dest_label/w090`), so that the dialog of
+    such a call could be read as another call's."""
+    if box.kind == "edits" and any(_names_label(arguments) for _, _, arguments in calls):
+        return None
     mine = [call_id for call_id, tool, arguments in calls if says_call(box, tool, arguments)]
     return mine[0] if len(mine) == 1 else None

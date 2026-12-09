@@ -18,7 +18,8 @@ from agent_inbox.readers.pinative import PiNative
 from agent_inbox.shape.codexask import is_approval
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
-from tests.codexboxes import ABORTED, RAN, ApprovalPane, approval, approval_screen, patch
+from tests.codexboxes import (ABORTED, DESTINATIONS, LONG, MADE, RAN, SHORT, ApprovalPane, approval, approval_screen,
+                              patch, width_of)
 from tests.codexrecords import APPROVALS, call, meta, started
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
@@ -84,6 +85,19 @@ def test_the_drawing_is_the_captured_dialog_line_for_line():
                         ("patch_two_files/open", ["made-up-a.txt", "sub/made-up-b.txt"])):
         drawn = approval(dict(cmd=patch(*files)))
         assert captured[name]["lines"][-len(drawn):] == drawn        # the dialog, from its title to its end
+    # A patch's destinations at every captured width that leaves the dialog's rows whole: each path on its
+    # label's line where it fits there, under it where it does not, broken at a blank where it has one
+    seen = 0
+    for name, shot in captured.items():
+        scenario, look = name.split("/")
+        if scenario in DESTINATIONS and width_of(name) >= 60 and look != "declined":
+            drawn = approval(dict(cmd=patch(*DESTINATIONS[scenario])), 3 if look == "on_no" else 1,
+                             width=width_of(name), work=MADE)
+            assert shot["lines"][-len(drawn):] == drawn, name
+            seen += 1
+    assert seen >= 30
+    assert approval(dict(cmd=patch("made-up-note.txt")), work=SHORT)[2:4] == [
+        "  Description: Apply proposed file edits", f"  Destination: {SHORT}/made-up-note.txt"]
 
 
 def test_the_scripted_pane_moves_as_the_real_one_was_seen_to_move(tmp_path):
@@ -141,6 +155,24 @@ def test_the_pointer_is_brought_from_where_it_is_seen_by_one_arrow_at_the_most(t
     answer(ctx, item, choice)
     assert pane.keys == keys and pane.took == {"call_a": took} and receipt(ctx)["state"] == "recorded"
     assert "standing" not in pane.took.values()
+
+
+@pytest.mark.parametrize("files", [("made-up-note.txt",), ("made-up-a.txt", "sub/made-up-b.txt", LONG),
+                                   ("made-up dir/made-up note.txt", "made-up-a.txt")])
+@pytest.mark.parametrize("stands, choice, keys, rows, took", [
+    (1, "1", ["Enter"], [], "yes"), (1, "2", ["Up", "Enter"], [3], "no"), (3, "1", ["Down", "Enter"], [1], "yes"),
+    (2, "2", ["Down", "Enter"], [3], "no"), (2, "1", ["Up", "Enter"], [1], "yes"), (3, "2", ["Enter"], [], "no")])
+def test_a_patch_whose_path_stands_on_its_labels_line_is_answered_on_the_same_rows(tmp_path, files, stands, choice,
+                                                                                   keys, rows, took):
+    """The usual patch of an ordinary project directory: its dialog names a file as `Destination: <path>` on one
+    line, and the answer goes by the dialog's rows and its pointer alone, whatever its body's lines are."""
+    ctx, pane, item = made(tmp_path, ("call_a", {"cmd": patch(*files)}), stands=stands, work=SHORT)
+    assert any(line.startswith("  Destination: /") for line in pane.shown())
+    assert is_approval(item) and item["marks"]["needs_pane"] is None and all(one["enabled"] for one in item["options"])
+    answer(ctx, item, choice)
+    assert pane.keys == keys and pane.rows == rows and pane.took == {"call_a": took}
+    assert receipt(ctx)["state"] == "recorded" and state(ctx) == ("answered", None, "answered")
+    assert result_of(pane.record, "call_a") == (RAN if took == "yes" else ABORTED)
 
 
 @pytest.mark.parametrize("rows", [2, 3, 4])
