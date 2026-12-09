@@ -76,6 +76,17 @@ describe("a task list's whole review, drawn", () => {
     expect(declsOf(".md-rest")).toEqual({ "flex": "1 1 0", "min-width": "0" });
   });
 
+  // The line laid over an item's head while the bar he saw is kept says hera's word of each page on a second device, and a Next stands beside it:
+  // the line has the room its controls leave, whatever it reads, so that the Next stands at the bar's far end and moves under no pointer as the
+  // line's length changes (the lead's word of 2026-12-09). In a browser: e2e/goal-review.spec.ts.
+  it("givesTheLineOverAnItemsHeadTheRoomItsControlsLeaveSoThatNoControlMovesWithItsWords", () => {
+    const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === null)?.decls;
+    expect(declsOf(".item-was > .item-bar > .quote")).toEqual({ "flex": "1 1 0", "min-width": "0" });
+    expect(declsOf(".item-was > .item-bar")).toMatchObject({ "display": "flex", "flex-wrap": "wrap", "align-items": "center" });
+    // The line is the look's quote, and the Next stands after it in the bar.
+    expect(readText("src/ui/item/AnswerBar.tsx")).toContain('return <p class="quote" role="status" data-testid="bar-line">{line}</p>;');
+  });
+
   // The strip's line of a walk that stopped (core/item/strip.ts, `shut`): the danger's tone and hera's words, with no control, since its item is
   // closed; and where it followed a line that stood beside the Undo with no break, it stands in that line's place, the Undo's room kept.
   it("saysAWalkThatStoppedInTheDangersToneWithNoControlAndInThePlaceOfTheLineBefore", () => {
