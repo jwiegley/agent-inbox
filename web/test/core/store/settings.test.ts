@@ -8,7 +8,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { committed, openDb, requested } from "../../../src/core/store/db";
 import {
-  DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, SettingsStore, THEMES, quickReplyRefusal, readSettings,
+  DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, SettingsStore, THEMES, WHY_QUESTION_MAX_CHARS, quickReplyRefusal, readSettings,
 } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
 import { parseWireTime } from "../../../src/core/wire/time";
@@ -18,7 +18,7 @@ import { T0 } from "../../support/keys";
 const UNCHANGED: Settings = {
   hold_seconds: 3, full_swipe: "automatic", double_hold: false,
   full_swipe_tripped_at: null, full_swipe_trip_corrected: null, full_swipe_trip_answers: null,
-  theme: "system", quick_replies: [],
+  theme: "system", quick_replies: [], why_question: null,
 };
 
 // The record under the key `settings` of the store `settings`, as it is kept.
@@ -192,6 +192,47 @@ describe("the theme and the quick replies as they are read (the look's addendum,
   });
 });
 
+// John, 2026-12-09 (J200): "This is the text for the "why" question, although it should be customizable in the Settings".
+describe("the Why link's question as it is read (J200)", () => {
+  it("theQuestionIsTheBuildsOwnUntilHeWritesOneAndARecordKeptWithoutTheKeyReadsSo", async () => {
+    expect(DEFAULT_SETTINGS.why_question).toBeNull();
+    expect(readSettings({}).why_question).toBeNull();
+    // As a build before the key kept them: every other key, and none of this one.
+    const before = { hold_seconds: 4, full_swipe: "off", double_hold: true, full_swipe_tripped_at: null, full_swipe_trip_corrected: null,
+      full_swipe_trip_answers: null, theme: "dark", quick_replies: ["On it"] };
+    expect(readSettings(before)).toEqual({ ...before, why_question: null });
+    const db = await openDb(new IDBFactory());
+    await plant(db, before);
+    expect(await new SettingsStore(db).read()).toEqual({ ...before, why_question: null });
+    // Kept as null, or with no value, it is the build's own too.
+    expect(readSettings({ why_question: null }).why_question).toBeNull();
+    expect(readSettings({ why_question: undefined }).why_question).toBeNull();
+  });
+
+  it("aQuestionOfHisOwnIsOneTrimmedTextOfOneToFiveHundredCharactersOnOneLineOrSeveral", () => {
+    expect(WHY_QUESTION_MAX_CHARS).toBe(500);
+    for (const own of ["Why?", "x", "What stops you?\nAnd what do you need of me?", "a\r\nb", "caf\u00e9 \u{1F642}", "x".repeat(500), "\u{1F642}".repeat(500)])
+      expect(readSettings({ why_question: own }).why_question, JSON.stringify(own).slice(0, 40)).toBe(own);
+    for (const bad of ["", " ", "\n", " Why?", "Why? ", "Why?\n", "\tWhy?", "x".repeat(501), "\u{1F642}".repeat(501), 7, true, ["Why?"], { text: "Why?" }])
+      expect(() => readSettings({ why_question: bad }), JSON.stringify(bad).slice(0, 40)).toThrow();
+    // One that cannot be read is not made good by the other keys.
+    expect(() => readSettings({ ...UNCHANGED, why_question: " Why?" })).toThrow();
+  });
+
+  it("aQuestionOfHisOwnIsKeptInTheOneRecordAndOneThatCouldNotBeReadBackIsNotWritten", async () => {
+    const db = await openDb(new IDBFactory());
+    const store = new SettingsStore(db);
+    await store.write({ ...UNCHANGED, why_question: "What stops you?" });
+    expect(await store.read()).toEqual({ ...UNCHANGED, why_question: "What stops you?" });
+    expect(await kept(db)).toEqual({ ...UNCHANGED, why_question: "What stops you?" });
+    await expect(store.write({ ...UNCHANGED, why_question: "" })).rejects.toThrow();
+    await expect(store.write({ ...UNCHANGED, why_question: "x".repeat(501) })).rejects.toThrow();
+    expect(await store.read()).toEqual({ ...UNCHANGED, why_question: "What stops you?" });
+    await store.write({ ...UNCHANGED, why_question: null });
+    expect(await kept(db)).toEqual(UNCHANGED);
+  });
+});
+
 describe("the settings in their store (7.3)", () => {
   it("theSettingsAreKeptInTheStoresSettingsKey", async () => {
     const db = await openDb(new IDBFactory());
@@ -216,21 +257,21 @@ describe("the settings in their store (7.3)", () => {
     const store = new SettingsStore(db);
     const tripped: Settings = {
       hold_seconds: 5, full_swipe: "automatic", double_hold: true, full_swipe_tripped_at: "2026-11-07T22:20:05.000Z",
-      full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60, theme: "system", quick_replies: [],
+      full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60, theme: "system", quick_replies: [], why_question: "What stops you?\nAnd what do you need of me?",
     };
     await store.write(tripped);
     expect(await store.read()).toEqual(tripped);
     expect(await kept(db)).toEqual(tripped);
   });
 
-  it("the record holds the eight settings and nothing else", async () => {
+  it("the record holds the nine settings and nothing else", async () => {
     const db = await openDb(new IDBFactory());
     const store = new SettingsStore(db);
     const more = { ...UNCHANGED, hold_seconds: 1, ask: "Write the migration?" };
     await store.write(more);
     expect(Object.keys((await kept(db)) as object).sort()).toEqual([
       "double_hold", "full_swipe", "full_swipe_trip_answers", "full_swipe_trip_corrected", "full_swipe_tripped_at", "hold_seconds",
-      "quick_replies", "theme",
+      "quick_replies", "theme", "why_question",
     ]);
   });
 
@@ -243,7 +284,7 @@ describe("the settings in their store (7.3)", () => {
     expect(await requested(db.transaction("settings").objectStore("settings").getAllKeys())).toEqual(["settings"]);
     expect(Object.keys((await kept(db)) as object).sort()).toEqual([
       "double_hold", "full_swipe", "full_swipe_trip_answers", "full_swipe_trip_corrected", "full_swipe_tripped_at", "hold_seconds",
-      "quick_replies", "theme",
+      "quick_replies", "theme", "why_question",
     ]);
     expect(await kept(db)).toEqual({ ...UNCHANGED, theme: "dark", quick_replies: ["Go ahead"] });
   });

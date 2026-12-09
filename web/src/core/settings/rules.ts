@@ -11,9 +11,11 @@
 // new: the native app clamps it at each write alone (item/hold.ts carries
 // that), and here the record itself stays in its range too.
 import * as L from "../lines";
+import { WHY_QUESTION_MAX_CHARS } from "../store/settings";
 import type { Settings } from "../store/settings";
 import type { TimingRecord } from "../store/timing";
 import { fullSwipeEnabled, fullSwipeTally } from "../stream/fullSwipe";
+import { WHY_TEXT } from "../stream/glance";
 import type { Device } from "../wire/device";
 import type { Health } from "../wire/health";
 import { formatWireTime, parseWireTime } from "../wire/time";
@@ -35,17 +37,31 @@ export function withoutTrip(settings: Settings): Settings {
   return { ...settings, full_swipe_tripped_at: null, full_swipe_trip_corrected: null, full_swipe_trip_answers: null };
 }
 
+// What a text comes to as the Why link's question of John's own (J200), as
+// the settings keep it: trimmed; none, null, where nothing is left of it, and
+// where it is the build's own question, which is then sent as whatever build
+// runs has it; and at most WHY_QUESTION_MAX_CHARS code points, a longer one
+// cut there and what the cut leaves trimmed. It may be of several lines.
+export function whyQuestionKept(text: string | null): string | null {
+  if (text === null) return null;
+  const trimmed = text.trim(), points = Array.from(trimmed);
+  const kept = points.length > WHY_QUESTION_MAX_CHARS ? points.slice(0, WHY_QUESTION_MAX_CHARS).join("").trim() : trimmed;
+  return kept === "" || kept === WHY_TEXT ? null : kept;
+}
+
 // What `next` comes to as John's settings, `previous` being the ones in
 // force: the hold a whole number of seconds from 0 to 5, the nearest to the
-// one asked, and the hold in force for one that is no number at all; and,
-// where the full-swipe setting changed, no trip and no counts, so that
-// `automatic` judges afresh (S5.6). Settings this leaves alone are `next`
-// itself, and no copy.
+// one asked, and the hold in force for one that is no number at all; the Why
+// link's question as `whyQuestionKept` has it; and, where the full-swipe
+// setting changed, no trip and no counts, so that `automatic` judges afresh
+// (S5.6). Settings this leaves alone are `next` itself, and no copy.
 export function settingsChanged(previous: Settings, next: Settings): Settings {
   const asked = Number.isNaN(next.hold_seconds) ? previous.hold_seconds : next.hold_seconds;
   const hold = Math.min(Math.max(Math.round(asked), 0), HOLD_MAX_SECONDS);
   const held = Object.is(hold, next.hold_seconds) ? next : { ...next, hold_seconds: hold };
-  return held.full_swipe === previous.full_swipe ? held : withoutTrip(held);
+  const why = whyQuestionKept(held.why_question);
+  const asking = why === held.why_question ? held : { ...held, why_question: why };
+  return asking.full_swipe === previous.full_swipe ? asking : withoutTrip(asking);
 }
 
 // `settings` after the full-swipe rule has read `records`, the log's last 30
@@ -75,14 +91,14 @@ export function fullSwipeTripLine(settings: Settings): string | null {
   return L.fullSwipeTripped(corrected, answers);
 }
 
-// Whether `a` and `b` are the same settings: each of the eight keys the same,
+// Whether `a` and `b` are the same settings: each of the nine keys the same,
 // and the quick replies the same texts in the same order. The session asks it
 // of the record the store held and the one it writes, so that only a write
 // that changed the record is told to the other tabs.
 export function sameSettings(a: Settings, b: Settings): boolean {
   return a.hold_seconds === b.hold_seconds && a.full_swipe === b.full_swipe && a.double_hold === b.double_hold
     && a.full_swipe_tripped_at === b.full_swipe_tripped_at && a.full_swipe_trip_corrected === b.full_swipe_trip_corrected
-    && a.full_swipe_trip_answers === b.full_swipe_trip_answers && a.theme === b.theme
+    && a.full_swipe_trip_answers === b.full_swipe_trip_answers && a.theme === b.theme && a.why_question === b.why_question
     && a.quick_replies.length === b.quick_replies.length && a.quick_replies.every((reply, at) => reply === b.quick_replies[at]);
 }
 

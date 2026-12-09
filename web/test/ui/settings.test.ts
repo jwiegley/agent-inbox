@@ -35,6 +35,7 @@ import { PushBlock } from "../../src/ui/settings/PushControl";
 import { QuickReplies } from "../../src/ui/settings/QuickReplies";
 import type { QuickRepliesProps } from "../../src/ui/settings/QuickReplies";
 import { SettingsView } from "../../src/ui/settings/SettingsScreen";
+import { WhyQuestion } from "../../src/ui/settings/WhyQuestion";
 import type { SettingsViewProps } from "../../src/ui/settings/SettingsScreen";
 import { TestClock } from "../support/clock";
 import { expectDecls, rules } from "../support/css";
@@ -79,20 +80,50 @@ function viewOf(screen: SettingsScreenModel, more: Partial<SettingsViewProps> = 
 describe("Settings' view (section 8)", () => {
   it("theViewIsTheScreensOneValueDrawnInItsOrderTheThemeFirst", () => {
     const replies = h("div", { "data-testid": "the-replies" }), push = h("div", { "data-testid": "the-push" }), reload = h("div", { "data-testid": "the-reload" });
+    const why = h("div", { "data-testid": "the-why" });
     const health = decodeHealth(parseJson(JSON.stringify({ ...(JSON.parse(fixture("stream-basic")) as { health: { notifier: object } }).health,
       notifier: { state: "ok", since: null, sent_today: 0, limit: 500, mode: "normal", device: "Phone Safari" } })));
-    const { nodes } = viewOf(model({ settings: TRIPPED, health }), { replies, push, reload });
+    const { nodes } = viewOf(model({ settings: TRIPPED, health }), { replies, why, push, reload });
     const [root] = nodes;
     expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "settings", "settings"]);
-    expect(ids(nodes)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark", "the-replies", "hold-value", "hold", "double-hold", "full-swipe",
+    expect(ids(nodes)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark", "the-replies", "the-why", "hold-value", "hold", "double-hold", "full-swipe",
       "full-swipe-footer", "full-swipe-trip", "roster", "device-row", "device-name", "device-line", "device-key", "device-row", "device-name", "device-line", "device-key",
       "settings-storage", "the-push", "ha-path", "ha-device", "ha-state", "install-hint", "export-times", "the-reload"]);
     // Each setting is the look's setting: a section of that class, or what a slot hands.
     expect((root!.children as El[]).map((part) => [part.tag, part.props.class ?? part.props["data-testid"]])).toEqual([["section", "setting"], ["div", "the-replies"],
-      ["section", "setting"], ["section", "setting"], ["section", "setting"], ["section", "setting"], ["div", "the-push"], ["section", "setting"], ["section", "setting"],
+      ["div", "the-why"], ["section", "setting"], ["section", "setting"], ["section", "setting"], ["section", "setting"], ["div", "the-push"], ["section", "setting"], ["section", "setting"],
       ["section", "setting"]]);
     // The screen draws no heading of the root's: that is the frame's.
     expect(all(nodes, (el) => el.tag === "h1")).toEqual([]);
+  });
+
+  // John, 2026-12-09 (J200): "This is the text for the "why" question, although it should be customizable in the Settings".
+  it("theWhyQuestionIsALabelledFieldOfSeveralLinesWithWhatItIsForAndAWayBackToTheDefault", () => {
+    const noted: Noted = [];
+    const drawn = (text: string, own: boolean): El[] => expand(WhyQuestion({ drawn: { text, own }, onTyped: (typed) => void noted.push(["typed", typed]),
+      onChanged: (left) => void noted.push(["changed", left]), onDefault: () => void noted.push(["default"]) })) as El[];
+    const nodes = drawn("What stops you?", true);
+    const [block] = nodes;
+    expect([nodes.length, block!.tag, block!.props.class, ids(nodes)]).toEqual([1, "section", "setting", ["why-question", "why-text", "why-says", "why-default"]]);
+    const field = byTestId(nodes, "why-text"), says = byTestId(nodes, "why-says"), back = byTestId(nodes, "why-default");
+    // The look's field, of three rows and at most the 500 characters a question has, holding the text core drew.
+    expect([field.tag, field.props.class, field.props.rows, field.props.maxLength, field.props.value, field.props.autocomplete])
+      .toEqual(["textarea", "field", 3, 500, "What stops you?", "off"]);
+    // Its label names it, by its id, and the line under it says more of it.
+    const [label] = all(nodes, (el) => el.tag === "label");
+    expect([label!.props.class, textOf(label!), label!.props.for === field.props.id, typeof field.props.id]).toEqual(["label", "Why question", true, "string"]);
+    expect([says.tag, says.props.class, field.props["aria-describedby"] === says.props.id, textOf(says)]).toEqual(["p", "field-status", true,
+      "What the Why link sends a paused or blocked Pi session, from the fleet's summary. For this device only; left empty, it is the default again."]);
+    // Each key is told, and the field's change, when he leaves it, is what keeps the text.
+    (field.props.onInput as (event: unknown) => void)({ currentTarget: { value: "What st" } });
+    (field.props.onChange as (event: unknown) => void)({ currentTarget: { value: "What stops you? " } });
+    expect([back.tag, back.props.type, back.props.class, textOf(back), back.props.disabled]).toEqual(["button", "button", "btn", "Use the default", undefined]);
+    (back.props.onClick as (event: unknown) => void)({});
+    expect(noted).toEqual([["typed", "What st"], ["changed", "What stops you? "], ["default"]]);
+    // With no question of his own the way back is there all the same, disabled: nothing of the block comes or goes.
+    const plain = drawn("Why are you blocked, or paused? What is needed and how can I help you to continue?", false);
+    expect([ids(plain), byTestId(plain, "why-default").props.disabled, byTestId(plain, "why-text").props.value]).toEqual([ids(nodes), true,
+      "Why are you blocked, or paused? What is needed and how can I help you to continue?"]);
   });
 
   it("theThemesSettingShowsTheChoiceInForceAndHandsAChoiceOn", () => {
@@ -614,7 +645,7 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
     expect(sheet).not.toMatch(/url\(|@import/);
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
     const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/PushControl.tsx",
-      "src/ui/settings/AutoApprove.tsx"];
+      "src/ui/settings/AutoApprove.tsx", "src/ui/settings/WhyQuestion.tsx"];
     const drawn = files.map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(settings[\w-]*)/g)].map((match) => match[1]!)))].sort();
     expect(laid).toEqual(["settings", "settings-check", "settings-device", "settings-devices", "settings-replies", "settings-said", "settings-status"]);
@@ -646,7 +677,7 @@ describe("Settings' screen and its push control: their wiring", () => {
     expect(screen).toContain("onHold={(value) => save((current) => holdChosen(current, value))} onDouble={(doubled) => save((current) => doubleChosen(current, doubled))}");
     expect(screen).toContain("onSwipe={(value) => save((current) => swipeChosen(current, value))}");
     // The settings are written by the session alone: the editor's saves and these, and nothing writes the store.
-    expect(screen.match(/session\.saveSettings\(/g)).toHaveLength(2);
+    expect(screen.match(/session\.saveSettings\(/g)).toHaveLength(3);
     expect(screen).not.toMatch(/SettingsStore|\.write\(|indexedDB/);
   });
 
@@ -660,6 +691,17 @@ describe("Settings' screen and its push control: their wiring", () => {
     expect(screen).toContain("useSettled(() => (editor === null ? null : editor.waitsFor()));");
     expect(screen).toContain("onExport={() => void log?.run()}");
     expect(screen).toContain("exporting={log === null ? null : signalOf(log.busy).value}");
+  });
+
+  // J200. The Why question's editor is the session's, as the quick replies' is: a text he leaves in the field is one save of the whole settings.
+  it("theWhyQuestionsEditorIsKeyedOnTheSessionToldOfEachDrawingAndKeepsWhatStandsTypedWhenTheScreenGoes", () => {
+    expect(screen).toMatch(/const asker = useMemo\(\(\) => \(session === null \? null : new WhyEditor\(\{\n\s+save: \(question\) => session\.saveSettings\(\{ \.\.\.session\.settings\.get\(\), why_question: question \}\), onFault: \(error\) => session\.fault\(error\),\n\s+\}\)\), \[session\]\);/);
+    expect(screen).toContain("if (asker !== null) void signalOf(asker.changes).value;");
+    expect(screen).toContain("const why = asker === null || settings === null ? null : asker.drawn(settings.why_question);");
+    expect(screen.indexOf("asker.drawn(")).toBeLessThan(screen.indexOf("<SettingsView "));
+    expect(screen).toContain("<WhyQuestion drawn={why} onTyped={(text) => asker.typed(text)} onChanged={(text) => void asker.changed(text)} onDefault={() => void asker.reset()} />");
+    // A screen that goes while a text stands typed, by the browser's Back or a key of the page's, keeps it: no change of the field is told then.
+    expect(screen).toContain("  useEffect(() => () => void asker?.left(), [asker]);");
   });
 
   it("aChoiceOfThemeGoesToTheControllerAndIsToldThroughTheSessionOnceKept", () => {
@@ -703,7 +745,7 @@ describe("Settings' screen and its push control: their wiring", () => {
   });
 
   it("noFileOfTheScreenMakesMarkupOfAStringOrSetsAnAddressButTheSave", () => {
-    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "PushControl.tsx"])
+    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "PushControl.tsx", "WhyQuestion.tsx"])
       expect(readText("src/ui/settings/" + file), file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown|href|setAttribute/);
     expect(readText("src/ui/settings/saveFile.ts").match(/setAttribute\("href"/g)).toHaveLength(1);
   });

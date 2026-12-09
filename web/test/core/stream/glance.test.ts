@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glance, glanceActs, glanceColour, glanceHead, glanceWord, GOAL_RESUME, WHY_TEXT } from "../../../src/core/stream/glance";
+import { glance, glanceActs, glanceColour, glanceHead, glanceWord, whyText, GOAL_RESUME, WHY_TEXT } from "../../../src/core/stream/glance";
 import type { FleetRow } from "../../../src/core/side/rows";
 import { readText } from "../../support/node";
 
@@ -44,6 +44,22 @@ describe("the fleet at a glance (J158)", () => {
     expect(glance([paused, old], new Map([["1", "pi"], ["2", "pi"]])).lines.map((line) => [line.title, line.acts.map((act) => act.kind)]))
       .toEqual([["atlas", ["resume", "why"]], ["old", []]]);
     expect(glance([paused], new Map([["1", "claude"]])).lines[0]?.acts).toEqual([]);
+  });
+
+  // J200: "This is the text for the "why" question, although it should be customizable in the Settings".
+  it("theWhyLinksQuestionIsTheSettingsWhereHeHasWrittenOneAndTheBuildsOwnWhereHeHasNot", () => {
+    expect(whyText({ why_question: null })).toBe("Why are you blocked, or paused? What is needed and how can I help you to continue?");
+    expect(whyText({ why_question: "What stops you?" })).toBe("What stops you?");
+    const goal = { state: "blocked", since: "2026-12-04T19:27:00.000Z", wait: null };
+    const blocked = { ...row("1", "atlas", "idle"), goal } as FleetRow, tools = new Map([["1", "pi"]]);
+    expect(glance([blocked], tools, whyText({ why_question: "What stops you?" })).lines[0]?.acts.map((act) => [act.kind, act.text, act.asCommand]))
+      .toEqual([["resume", "/goal-resume", true], ["why", "What stops you?", false]]);
+    expect(glance([blocked], tools, whyText({ why_question: null })).lines[0]?.acts[1]?.text).toBe(WHY_TEXT);
+    // The summary reads it of the device's settings at each drawing, so that a change in Settings is the next press's text.
+    const screen = readText("src/ui/stream/FleetGlance.tsx");
+    expect(screen).toContain("  const why = whyText(signalOf(session.settings).value);");
+    expect(screen).toContain("new Map(snapshot.sessions.map((one) => [one.id, one.tool])), why);");
+    expect(screen.indexOf("const why = whyText(")).toBeLessThan(screen.indexOf("if (snapshot === null) return null;"));
   });
 
   it("gives each of the nine statuses its colour, and grey to one it does not know", () => {

@@ -15,11 +15,12 @@
 // middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { DAY_MS, TIME_LOG_FILE, deviceRows, fullSwipeTripLine, homeAssistantPath, judged, sameSettings, settingsChanged,
-  withoutTrip } from "../../../src/core/settings/rules";
+  whyQuestionKept, withoutTrip } from "../../../src/core/settings/rules";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled, fullSwipeTally } from "../../../src/core/stream/fullSwipe";
+import { WHY_TEXT } from "../../../src/core/stream/glance";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
 import { parseJson } from "../../../src/core/wire/json";
@@ -171,14 +172,41 @@ describe("Settings' rules: this client's own", () => {
       expect(fullSwipeTripLine({ ...TRIPPED, ...without }), JSON.stringify(without)).toBeNull();
   });
 
-  it("twoSettingsAreTheSameWhenEachOfTheirEightKeysIs", () => {
+  // John, 2026-12-09 (J200): the Why link's question "should be customizable in the Settings".
+  it("theWhyQuestionIsKeptTrimmedAndABlankOneOrTheBuildsOwnIsNone", () => {
+    expect(whyQuestionKept(null)).toBeNull();
+    expect(whyQuestionKept("  What stops you? \n")).toBe("What stops you?");
+    expect(whyQuestionKept("What stops you?\n\nAnd what do you need of me?")).toBe("What stops you?\n\nAnd what do you need of me?");
+    // Nothing left of it, and the build's own text, are no question of his: the build's own is sent, whatever a later build makes of it.
+    for (const none of ["", " ", " \n\t ", WHY_TEXT, "  " + WHY_TEXT + "\n"]) expect(whyQuestionKept(none), JSON.stringify(none)).toBeNull();
+    // At most 500 characters, counted by code point after trimming: a longer one is cut there, and what the cut leaves is trimmed.
+    expect(whyQuestionKept("x".repeat(500))).toBe("x".repeat(500));
+    expect(whyQuestionKept("  " + "x".repeat(500) + "  ")).toBe("x".repeat(500));
+    expect(whyQuestionKept("x".repeat(501))).toBe("x".repeat(500));
+    expect(whyQuestionKept("\u{1F642}".repeat(501))).toBe("\u{1F642}".repeat(500));
+    expect(whyQuestionKept("x".repeat(499) + " yy")).toBe("x".repeat(499));
+  });
+
+  it("aSaveKeepsTheWhyQuestionByThatRuleAndLeavesAKeptOneAsGiven", () => {
+    const asked = (text: string | null): string | null => settingsChanged(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, why_question: text }).why_question;
+    expect([asked("  What stops you? "), asked("   "), asked(""), asked(WHY_TEXT), asked(null), asked("x".repeat(600))])
+      .toEqual(["What stops you?", null, null, null, null, "x".repeat(500)]);
+    // What the rule leaves alone is the settings given, and no copy; and the rest of a save is kept beside a question it changed.
+    const own: Settings = { ...TRIPPED, why_question: "What stops you?" };
+    expect(settingsChanged(TRIPPED, own)).toBe(own);
+    expect(settingsChanged(own, { ...own, why_question: " ", hold_seconds: 9, full_swipe: "on" })).toEqual({ ...DEFAULT_SETTINGS, hold_seconds: 5, full_swipe: "on" });
+  });
+
+  it("twoSettingsAreTheSameWhenEachOfTheirNineKeysIs", () => {
     const chosen: Settings = { ...TRIPPED, hold_seconds: 1, double_hold: true, theme: "dark", quick_replies: ["On it", "Later"] };
-    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(8);
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(9);
     expect(sameSettings(chosen, { ...chosen, quick_replies: ["On it", "Later"] })).toBe(true);
     expect(sameSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, quick_replies: [] })).toBe(true);
     const others: Partial<Settings>[] = [{ hold_seconds: 2 }, { full_swipe: "off" }, { double_hold: false }, { full_swipe_tripped_at: null },
       { full_swipe_tripped_at: "2026-11-07T22:20:05.001Z" }, { full_swipe_trip_corrected: 3 }, { full_swipe_trip_answers: null }, { theme: "system" },
-      { quick_replies: ["On it"] }, { quick_replies: ["Later", "On it"] }, { quick_replies: ["On it", "Later", "Now"] }, { quick_replies: [] }];
+      { quick_replies: ["On it"] }, { quick_replies: ["Later", "On it"] }, { quick_replies: ["On it", "Later", "Now"] }, { quick_replies: [] }, { why_question: "What stops you?" }];
+    expect(sameSettings({ ...chosen, why_question: "Why?" }, { ...chosen, why_question: "Why?" })).toBe(true);
+    expect(sameSettings({ ...chosen, why_question: "Why?" }, { ...chosen, why_question: "Why? " })).toBe(false);
     for (const other of others) {
       expect(sameSettings(chosen, { ...chosen, ...other }), JSON.stringify(other)).toBe(false);
       expect(sameSettings({ ...chosen, ...other }, chosen), JSON.stringify(other)).toBe(false);

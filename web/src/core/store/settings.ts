@@ -1,9 +1,11 @@
 // What John sets in the page (the design, 7.3 and section 8; the look's
 // addendum, 2.2 and section 8): the hold, the full swipe with the trip that
-// turned it off, whether the hold is doubled, the theme, and his own quick
-// replies. It is one record, under the key `settings` of the store `settings`,
-// with the keys below. It holds nothing secret and no text of an item: the
-// quick replies are John's own words, the one text of his a store keeps.
+// turned it off, whether the hold is doubled, the theme, his own quick
+// replies, and his own question for the Why link of the fleet's summary. It
+// is one record, under the key `settings` of the store `settings`, with the
+// keys below. It holds nothing secret and no text of an item: the quick
+// replies and that question are John's own words, the two texts of his a
+// store keeps.
 //
 // A record kept without one of its keys, as by a build before that key was
 // added, reads with that key at its default, so that John's settings survive a
@@ -21,6 +23,9 @@ export const THEMES: readonly Theme[] = Object.freeze(["system", "light", "dark"
 // How many quick replies the list holds at most, and how long one is at most, in code points.
 export const QUICK_REPLIES_MAX = 12;
 export const QUICK_REPLY_MAX_CHARS = 40;
+
+// How long his own question for the Why link is at most, in code points.
+export const WHY_QUESTION_MAX_CHARS = 500;
 
 export interface Settings {
   // How long hera holds each write before it takes effect, in seconds.
@@ -43,6 +48,12 @@ export interface Settings {
   // at most QUICK_REPLIES_MAX of them, each one trimmed line of 1 to
   // QUICK_REPLY_MAX_CHARS code points, no two the same.
   quick_replies: string[];
+  // The question the Why link of a paused or blocked session's line sends
+  // (John, 2026-12-09, J200: "it should be customizable in the Settings"):
+  // his own, one trimmed text of 1 to WHY_QUESTION_MAX_CHARS code points, on
+  // one line or several; null while he has written none, when the build's own
+  // is sent (WHY_TEXT of stream/glance.ts), whatever a later build makes of it.
+  why_question: string | null;
 }
 
 // The quick replies of the settings John has not changed: none. The list is
@@ -51,7 +62,8 @@ const NO_QUICK_REPLIES: string[] = [];
 Object.freeze(NO_QUICK_REPLIES);
 
 // The settings John has not changed: a hold of 3 s, the full swipe on
-// automatic, the hold not doubled, no trip, the system's theme and no quick reply.
+// automatic, the hold not doubled, no trip, the system's theme, no quick reply
+// and no question of his own for the Why link.
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   hold_seconds: 3,
   full_swipe: "automatic",
@@ -61,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   full_swipe_trip_answers: null,
   theme: "system",
   quick_replies: NO_QUICK_REPLIES,
+  why_question: null,
 });
 
 // The store, and its one record's key.
@@ -102,6 +115,14 @@ function isQuickReplies(value: unknown): value is string[] {
   return true;
 }
 
+// Whether a kept value is the Why link's question as the settings hold one:
+// null for none of his own, or a text that is trimmed, not empty, and of no
+// more than WHY_QUESTION_MAX_CHARS code points. It may be of several lines.
+function isWhyQuestion(value: unknown): value is string | null {
+  if (value === null) return true;
+  return typeof value === "string" && value !== "" && value === value.trim() && Array.from(value).length <= WHY_QUESTION_MAX_CHARS;
+}
+
 // Why `text` cannot join the quick replies of `list`, or null when it can. It
 // is judged trimmed, as it would be added, and the first reason that holds is
 // the one given: nothing left of it, more than QUICK_REPLY_MAX_CHARS code
@@ -116,8 +137,9 @@ export function quickReplyRefusal(list: readonly string[], text: string): "empty
 }
 
 // The settings that a kept record spells. A key that is missing, or kept with
-// no value, takes its default, and so does one of the first six kept as null;
-// the theme and the quick replies kept as null are not read. A key kept with a
+// no value, takes its default, and so does one of the first six kept as null,
+// and the Why link's question, whose default is null; the theme and the quick
+// replies kept as null are not read. A key kept with a
 // value it cannot read throws a DecodeError, and so does anything that is no
 // record. A key the settings do not have is passed over. The result is a new
 // object each time, and its list of quick replies a new list.
@@ -147,6 +169,8 @@ export function readSettings(stored: unknown): Settings {
   if (!isTheme(theme)) throw unreadable("theme");
   const replies = unlessMissing("quick_replies");
   if (!isQuickReplies(replies)) throw unreadable("quick_replies");
+  const why = under("why_question");
+  if (!isWhyQuestion(why)) throw unreadable("why_question");
 
   return {
     hold_seconds: hold,
@@ -157,6 +181,7 @@ export function readSettings(stored: unknown): Settings {
     full_swipe_trip_answers: answers,
     theme,
     quick_replies: [...replies],
+    why_question: why,
   };
 }
 
@@ -174,7 +199,7 @@ export class SettingsStore {
     return readSettings(kept === undefined ? {} : kept);
   }
 
-  // Keeps the settings, in place of the ones kept before: their eight keys and
+  // Keeps the settings, in place of the ones kept before: their nine keys and
   // nothing else. Settings that could not be read back are not written, and reject.
   async write(settings: Settings): Promise<void> {
     const record = readSettings(settings);
