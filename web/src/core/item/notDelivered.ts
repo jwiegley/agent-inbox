@@ -13,6 +13,7 @@
 // option's key with its label or, for words of his own, the key hera gives
 // a typed answer, `(text)`, as the notice of an undelivered answer names
 // it. An answer made again is an ordinary answer, and replaces the receipt.
+import { answerKey, answerLabel } from "./several";
 import { notDeliveredLine, yourAnswer } from "../lines";
 import type { Answer, Item } from "../wire/item";
 
@@ -47,8 +48,9 @@ export function notDelivered(item: Item): NotDelivered | null {
   if ((item.kind !== "poll" && item.kind !== "yesno") || item.stream === null || item.state !== "open" || answer === null) return null;
   const line = answer.receipt.text;
   if (answer.receipt.state !== "undelivered" || line === null || line === "") return null;
-  const key = wereWords(answer) ? null : answer.choice;
-  const label = key === null ? null : item.options?.find((option) => option.key === key)?.label ?? null;
+  // An answer of several options is said by their keys and their labels, joined (item/several.ts).
+  const key = wereWords(answer) ? null : answerKey(answer);
+  const label = key === null ? null : answerLabel(item, answer);
   const yours = yourAnswer(key ?? TEXT_KEY, label);
   return { line, yours, said: notDeliveredLine(line, yours), answerId: answer.answer_id };
 }

@@ -697,7 +697,7 @@ describe("the questions pinned over a chat's composer: what a tap answers", () =
     await drawn(chat);
     // The item as hera serves it with John's answer `id` of `choice`, under `receipt`, and the keys of `over`.
     const answeredBy = (id: string, choice: string, receipt: { state: string; text: string }, over: Partial<Item>): Item => poll({ stream: null, ...over,
-      answer: { answer_id: id, by: "app", device_id: DEVICE, via: null, path: "screen", choice, condition: null, text: null, given_at: "2026-11-07T22:20:05.000Z",
+      answer: { answer_id: id, by: "app", device_id: DEVICE, via: null, path: "screen", choice, choices: null, condition: null, text: null, given_at: "2026-11-07T22:20:05.000Z",
         hold_id: receipt.state === "held" ? H : null, due_at: receipt.state === "held" ? "2026-11-07T22:20:08.000Z" : null,
         receipt: { state: receipt.state, code: null, text: receipt.text, at: "2026-11-07T22:20:05.000Z" }, decision: null } });
     f.on("POST", ANSWER, { status: 202, json: ANSWERED });
@@ -1125,7 +1125,7 @@ describe("the questions pinned over a chat's composer: DeclaredPollContractTests
       const answerId = String(sentBody(-1).answer_id);
       const dropped: Hold = { hold_id: H, device_id: DEVICE, op: "answer", target: DECLARED_POLL, targets: null, state: "dropped",
         due_at: "2026-11-07T22:20:08.000Z", reason: { code: "resolved", text: NOT_SENT, at: "2026-11-07T22:20:07.000Z" } };
-      const closed = closedBy(open, { answer: { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "A", condition: null, text: null,
+      const closed = closedBy(open, { answer: { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "A", choices: null, condition: null, text: null,
         given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt: { state: "dropped", code: "resolved", text: NOT_SENT, at: "2026-11-07T22:20:07.000Z" },
         decision: null } });
       f.on("GET", wholeOf(DECLARED_POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("declared-poll")) as Record<string, unknown>),

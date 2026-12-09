@@ -328,7 +328,7 @@ function queuedStrip(w: World, target: string): Strip {
 // The item `id` of stream-basic out of the stream, with the app's answer `answerId` standing at `state`, whose line is `text`.
 function settled(id: string, answerId: string | null, state: string, text: string | null): Item {
   const receipt: Receipt = { state, code: null, text, at: null };
-  const answer: Answer = { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+  const answer: Answer = { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
     given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt, decision: null };
   return { ...sample(id, { stream: null }), answer };
 }

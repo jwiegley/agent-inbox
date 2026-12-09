@@ -239,8 +239,12 @@ export type AnswerPath = "screen" | "swipe" | "keyboard";
 export interface AnswerParts {
   // A new lowercase UUID v4, under which the answer is bound and replayed (C3.1).
   answer_id: string;
-  // An enabled option's key.
+  // An enabled option's key; for an answer of several options (`choices`), the key that the flow says and carries it by, their keys
+  // joined (core/item/several.ts), which the body does not send.
   choice: string;
+  // The keys of the options he checked, ascending in the options' order, at least one and none twice, for an answer to a question
+  // that takes several (CC-179; J202). Left out of every other answer, whose body is then as it ever was.
+  choices?: readonly string[];
   // A steward question's one line, which may only narrow the option; null anywhere else.
   condition: string | null;
   // When John gave it, a timestamp of C0.3.
@@ -252,8 +256,12 @@ export interface AnswerParts {
   path: AnswerPath;
 }
 
-// The body of `POST /v1/items/{item_id}/answer` (C3.3), every key present (C0.2).
-export interface AnswerBody extends AnswerParts {
+// The body of `POST /v1/items/{item_id}/answer` (C3.3), every key present (C0.2). An answer of several options names them in
+// `choices`, and its `choice` is null (CC-179); every other answer has its option's key in `choice` and no `choices` at all, as before
+// hera took an answer of several.
+export interface AnswerBody extends Omit<AnswerParts, "choice" | "choices"> {
+  choice: string | null;
+  choices?: string[];
   display_digest: string;
 }
 
@@ -298,7 +306,7 @@ export interface PresenceBody {
 export function answerBody(parts: AnswerParts, digest: string): AnswerBody {
   return {
     answer_id: parts.answer_id,
-    choice: parts.choice,
+    ...(parts.choices === undefined ? { choice: parts.choice } : { choice: null, choices: [...parts.choices] }),
     condition: parts.condition,
     display_digest: digest,
     given_at: parts.given_at,

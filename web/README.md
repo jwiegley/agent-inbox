@@ -7182,6 +7182,42 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aPatchOf40000CharactersWithLinesOf320IsDrawnAtOnceAndItsAnswersStayInReachWhileItIsRead` | on the stand-in, a patch of 400 lines and 40,000 characters, lines of 320 among them, and two files, one of a path of 160 characters: all of the above but the row's coming and the answer; the patch is wider than its box by more than 1,000 px and scrolls in itself to its longest line's end |
   | `aPatchOf401LinesOfTheFleetsCodexSessionIsForItsTerminalAndSaysWhatIsNotShownOverThePatch` | dev-codex asks an approval of a patch of 401 lines: no row; opened by its link, `Answer at the terminal` in its bar; no control of the screen says an answer, and the two that are listed are off, with her reason once; its file named; the first 400 lines and `...`; hera's line in the head, inside the window, over the bar's reason and over the patch, and where it stood when the patch is at its end; and under the patch, in view there |
   | `aCommandApprovalsDirectoryIsDrawnWholeAndWrapsInsideTheScreen` | on the stand-in, an approval of a command whose directory is one word of 170 characters: the command in its place, the directory whole in its code span, every line of it inside the context's box, nothing cut and nothing sideways; on a phone, in the small window too |
+- **A choice of several** (J202, John's word of 2026-12-09: "a set of
+  checkboxes where I check all of the items that I want ... and then a
+  submit button that submits the items that I've checked"; CC-179). hera
+  says of an item how many of its options an answer takes, `select`:
+  `one`, or `many`. An answer to a question that takes several names
+  each option he chose, `choices`, its `choice` null; the body of every
+  other answer is as it ever was, with no `choices` at all.
+  - **Its screen** draws a box for each option, every one however many,
+    on a line with its key, its label and its description, in a group
+    that the question names, and one Submit, which says how many are
+    checked (`Submit 2`) and is off with none. A press on a line checks
+    its box or clears it; so does the option's digit, whatever has the
+    focus, and Space on the box that has it. Nothing is sent but by
+    Submit, once, under the hold, and the screen then goes on as from
+    any answer. His boxes are kept by the question for the session
+    (`core/item/checks.ts`): an Undo brings the question back with them.
+    Where hera serves the question with other options they are cleared,
+    and the bar says so until he checks one.
+  - **Nothing that names one option answers it**: its row has no
+    answer's button, no swipe and no key, lists its options in words
+    and bears the mark `choose several`; a panel that keeps no boxes (a
+    chat's pinned questions) draws the options as words under one line;
+    and the answer's flow refuses an answer of one option for it, as it
+    refuses one of several for any other question.
+  - **Not yet**: such an answer does not wait in the outbox, and is
+    refused while hera is out of reach as a risky answer is; a step of
+    a form that takes several is drawn so (its button `Next 2`) and is
+    held by no case; the page's digest of an item does not cover
+    `select`.
+  Held by `test/core/item/several.test.ts`, three cases of
+  `test/core/item/screenModel.test.ts` and four of `test/ui/item.test.ts`
+  under "takes several", and in a browser by `e2e/choice.spec.ts`, on a
+  stand-in (`e2e/support/choice.ts`): the fleet has no session that asks
+  such a question yet, so dev-approve's open question is given `select`
+  `many` and four options on its way to the page, and the page's answer
+  is answered in hera's place by her 202 of a held write.
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

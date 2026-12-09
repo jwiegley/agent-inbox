@@ -443,6 +443,7 @@
 }
 
 .item-option-head > .item-option-key,
+.item-check .item-option-key,
 .btn:not(.btn--danger) .item-option-key {
   background-color: var(--accent-soft);
   color: var(--accent);
@@ -455,6 +456,7 @@
 
 /* The star of the recommended option, on its line: the accent's. */
 .panel-options .item-option-mark,
+.item-checks .item-option-mark,
 .item-sheet-options .item-option-mark {
   color: var(--accent);
 }
@@ -493,6 +495,7 @@
 }
 
 .panel-options .item-option-detail,
+.item-checks .item-option-detail,
 .item-sheet-options .item-option-detail {
   font-weight: 400;
   font-size: var(--fs-meta);
@@ -638,6 +641,77 @@
 
 .item-typed-note > .field-label[data-tone="danger"] {
   color: var(--danger);
+}
+
+/* The boxes of a choice of several (AnswerBar.tsx, Several; CC-179, J202):
+   the options as lines of the options' own kind, ruled as they are, each
+   with a box before its key. The group brings no frame, no margin and no
+   least width of the browser's own. A line is a control's height at the
+   least, and the whole of it is what a press lands on, the box's label. The
+   box stands at the middle of the line's first row of text, and the key and
+   the words on one baseline, as on an option's button. A line whose option
+   cannot be chosen has its words in the muted text, and hera's reason under
+   it as under an option's button. */
+.item-checks {
+  min-width: 0;
+  margin-inline: 0;
+  margin-bottom: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.item-check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-4);
+  min-height: var(--control-min);
+  padding: var(--s-3);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+.item-check > .check {
+  align-self: flex-start;
+  margin-top: calc((var(--lh-ui) * 1em - 1.25rem) / 2);
+}
+
+.item-check[data-enabled="false"] .item-option-label,
+.item-check[data-enabled="false"] .item-option-key {
+  color: var(--text-muted);
+}
+
+.item-check:has(+ .option-reason) {
+  box-shadow: none;
+}
+
+.item-checks > .option-reason {
+  margin: 0;
+  padding: 0 var(--s-3) var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Under the boxes: Submit, and beside it the room of the one line that says
+   his boxes were cleared. Submit is as wide as its longest words from the
+   start, its count in columns, so that checking a box changes its words and
+   moves nothing; and the line's room is a line's height with words in it or
+   none. */
+.item-several-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+.item-several-foot > .btn {
+  flex: none;
+  min-width: 7.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.item-several-note {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(var(--lh-ui) * var(--fs-meta));
+  margin: 0;
 }
 
 /* The two answers to a question the sheet asks, side by side under it. */

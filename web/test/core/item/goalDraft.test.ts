@@ -56,7 +56,7 @@ function draft(kind: "goal" | "tweak" | "sisyphus" = "goal", over: Partial<Item>
 
 // John's answer of the row `choice` from the app, with the receipt hera gives it.
 function answered(choice: string, state: string, code: string | null, text: string): Answer {
-  return { answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", by: "app", device_id: "7c1e2b9a40d3", via: null, path: "screen", choice, condition: null, text: null,
+  return { answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", by: "app", device_id: "7c1e2b9a40d3", via: null, path: "screen", choice, choices: null, condition: null, text: null,
     given_at: "2026-11-07T22:19:00.000Z", hold_id: null, due_at: null, receipt: { state, code, text, at: "2026-11-07T22:19:09.000Z" }, decision: null };
 }
 

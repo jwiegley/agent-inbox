@@ -122,7 +122,7 @@ class Bench {
     this.items = this.items.filter((one) => one.id !== id);
     const at = formatWireTime(T0);
     this.stored.set(id, { ...item, stream: null, state, reason: reason === null ? null : { code: "not_delivered", text: reason, at },
-      answer: { answer_id: null, by: "app", device_id: "0123456789ab", via: null, path: "screen", choice: "1", condition: null, text: null, given_at: at, hold_id: null, due_at: null,
+      answer: { answer_id: null, by: "app", device_id: "0123456789ab", via: null, path: "screen", choice: "1", choices: null, condition: null, text: null, given_at: at, hold_id: null, due_at: null,
         receipt: { ...receipt, at }, decision: null } });
   }
 

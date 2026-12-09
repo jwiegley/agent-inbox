@@ -1034,6 +1034,27 @@ export function typedCount(count: number, most: number): string {
   return String(count) + " of " + String(most) + " characters";
 }
 
+// J202, CC-179 (John's word of 2026-12-09: "a set of checkboxes where I check all of the items that I want ... and then a
+// submit button that submits the items that I've checked"). A question of which several options may be chosen. The mark
+// of its row, in the row's own style, which offers no answer of one option; the line of whatever would send it one
+// option, a press or a key that the flow refuses, and of its options on a screen that keeps no boxes; and the line that
+// says his boxes were cleared because hera serves the question with other options.
+export const severalMark = "choose several";
+export const severalOnItsScreen = "More than one option may be chosen: open the question to choose.";
+export const severalChanged = "The options changed: choose again.";
+
+// J202, CC-179. The one button under the boxes, which sends what is checked: `Submit` while nothing is, which it then
+// cannot, and `Submit 2` with two checked. On a step of a form (`step`) the button is the step's Next, `Next 2`.
+export function submitSeveral(count: number, step: boolean): string {
+  const word = step ? "Next" : "Submit";
+  return count === 0 ? word : word + " " + String(count);
+}
+
+// J202, CC-179. That button's name for a reader of the page, which says the count in words: `Submit: 2 options chosen`.
+export function submitSeveralName(count: number, step: boolean): string {
+  return (step ? "Next" : "Submit") + ": " + (count === 0 ? "no option chosen" : count === 1 ? "1 option chosen" : String(count) + " options chosen");
+}
+
 // The chat (S7)
 
 // S7.7, C2.2; Lines.swift. The divider of a message that marks a restart (`restarted`, `binding-lost`). `time` is the {time} of C11.0, of the message's `at`.

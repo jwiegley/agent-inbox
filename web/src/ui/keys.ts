@@ -63,11 +63,24 @@ export function pressOf(event: { key: string; metaKey: boolean; ctrlKey: boolean
   return { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat, composing: event.isComposing };
 }
 
+// Where the boxes of a choice of several stand (ui/item/AnswerBar.tsx, `Several`).
+const BOXES = ".item-checks";
+
+// Whether what has the focus is a box of a choice of several (CC-179, J202): a checkbox among the boxes of an item's bar. It
+// takes one key of its own, Space, which checks it; every other key is its screen's, so that an option's digit checks that
+// option's box whichever box a press left the focus on.
+export function boxHasFocus(active: { tagName: string; type?: unknown; closest?: unknown } | null): boolean {
+  if (active === null || active.tagName !== "INPUT" || active.type !== "checkbox" || typeof active.closest !== "function") return false;
+  const among: unknown = active.closest.call(active, BOXES);
+  return among !== null && among !== undefined;
+}
+
 // Whether what has the focus takes keys as its own text or choice: an input,
-// a text area, a select, or content that can be edited. `active` is the
+// a text area, a select, or content that can be edited; but no box of a choice
+// of several, whose keys but Space are its screen's. `active` is the
 // document's active element.
 export function fieldHasFocus(active: { tagName: string; isContentEditable?: boolean } | null): boolean {
-  if (active === null) return false;
+  if (active === null || boxHasFocus(active)) return false;
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable === true;
 }
 
@@ -110,8 +123,10 @@ export function scrollHasFocus(active: ActiveElement | null): boolean {
 const PRESSED_BY_RETURN: readonly string[] = ["BUTTON", "A", "SUMMARY"];
 
 // Whether `press` is Return or Space made on a button, a link or a summary,
-// whatever is held with it: the keys a browser presses such a control by.
+// whatever is held with it: the keys a browser presses such a control by. And
+// Space made on a box of a choice of several, which checks it.
 function onControl(active: { tagName: string } | null, press: KeyPress): boolean {
+  if (active !== null && press.key === " " && boxHasFocus(active)) return true;
   return active !== null && (press.key === "Enter" || press.key === " ") && PRESSED_BY_RETURN.includes(active.tagName);
 }
 

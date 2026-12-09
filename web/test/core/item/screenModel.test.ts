@@ -23,6 +23,7 @@ import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { ItemScreenModel, sheetStands } from "../../../src/core/item/screenModel";
+import * as L from "../../../src/core/lines";
 import { ConditionSheet, TextSheet } from "../../../src/core/item/sheets";
 import { ItemOver } from "../../../src/core/item/over";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -288,7 +289,7 @@ describe("the item screen's model: the plan's own cases", () => {
     }
     // The app's answer `answerId` on an item, standing at `receipt`.
     function answer(answerId: string, receipt: { state: string; code: string | null; text: string | null }): Item["answer"] {
-      return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+      return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
         given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt: { ...receipt, at: "2026-11-07T22:20:08.000Z" }, decision: null };
     }
     // The item `of` as hera serves it whole, with `context`.
@@ -2006,7 +2007,7 @@ describe("the item screen's model: the notice of an answer that was not delivere
   // question came back, and nothing went wrong. The result is hera's refusal all the same.
   it("anActOfANoticeWhoseQuestionCameBackSaysWhereTheQuestionIs", async () => {
     const back = (): Item => item("c17-poll", { context: null, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: DEVICE, via: null, path: "screen",
-      choice: "1", condition: null, text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
+      choice: "1", choices: null, condition: null, text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
       receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" } } });
     await synced([notice(), back()]);
     f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
@@ -2026,7 +2027,7 @@ describe("the item screen's model: the notice of an answer that was not delivere
   // words are said no more and their place is kept; a question that did not come back has no such line.
   it("theHeadOfAQuestionThatCameBackSaysWhyUntilHeAnswersItAgain", async () => {
     const back = (): Item => item("c17-poll", { context: null, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: DEVICE, via: null, path: "screen",
-      choice: "1", condition: null, text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
+      choice: "1", choices: null, condition: null, text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
       receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" } } });
     const SAID = "Not delivered: answer at the terminal \u00B7 Your answer: 1 \u00B7 " + String(label());
     await synced([back(), item("permission-r8", { context: null })]);
@@ -3107,5 +3108,77 @@ describe("the item screen's model: an item on a host hera cannot reach", () => {
     await clock.advance(REST_MS);
     expect([m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([false, { type: "held", holdId: H }, 1]);
     m.close(); await settle();
+  });
+});
+
+// CC-179; J202, John's word of 2026-12-09: "a set of checkboxes where I check all of the items that I want ... and then a submit button
+// that submits the items that I've checked". A question of which hera says that several of its options may be chosen (`select`).
+describe("the item screen's model: a question that takes several of its options", () => {
+  const labels = (): string[] => session.stored(POLL)!.options!.map((one) => String(one.label));
+  const checked = (): string[] => session.checks.checked(session.stored(POLL)!);
+
+  beforeEach(async () => {
+    await synced([item("c17-poll", { context: null, select: "many" }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many" }));
+  });
+
+  it("aBoxIsCheckedByItsPressAndByItsDigitAndNothingIsSent", async () => {
+    const m = await opened(POLL);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && [bar.several, bar.buttons.map((one) => one.key)]).toEqual([true, ["1", "2", "3"]]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    // A digit checks its option's box, and again clears it; nothing is armed and nothing is sent.
+    expect([await m.key({ type: "choose", index: 0 }), checked(), m.view.get().armedKey]).toEqual([null, ["1"], null]);
+    expect([await m.key({ type: "choose", index: 0 }), checked()]).toEqual([null, []]);
+    // A press on a box, which takes it while the screen's other controls wait; none for a key that is no option's.
+    expect([m.toggleOption("3"), m.toggleOption("1"), m.toggleOption("9"), checked()]).toEqual([true, true, false, ["1", "3"]]);
+    // No button of one option answers, and Return confirms nothing.
+    expect([await m.tapOption("1"), await m.key({ type: "confirm" }), posts(), m.view.get().id]).toEqual([null, null, [], POLL]);
+    // Under a screen pushed over the item no box changes.
+    m.setCovered(true);
+    expect([m.toggleOption("2"), checked()]).toEqual([false, ["1", "3"]]);
+    m.close();
+  });
+
+  it("submitSendsWhatIsCheckedOnceAndItsUndoBringsTheQuestionBackWithHisBoxes", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    // With no box checked Submit sends nothing.
+    expect([await m.submitChecked(), posts()]).toEqual([null, []]);
+    m.toggleOption("3");
+    m.toggleOption("1");
+    expect(await m.submitChecked()).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+    expect(sentBody()).toMatchObject({ choice: null, choices: ["1", "3"], condition: null, path: "screen" });
+    // The strip names what he chose by its labels, joined; and the screen went on, as from any answer.
+    const [first, , third] = labels();
+    expect(session.flow.strip.get()?.text).toContain(L.optionSaid("1, 3", String(first) + ", " + String(third)));
+    expect([m.view.get().id, session.stream.orderedIds]).toEqual([PERMISSION, [PERMISSION, NOTICE]]);
+    // His Undo: the question is back, and his boxes are as he had them.
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect([m.view.get().id, checked(), posts().length]).toEqual([POLL, ["1", "3"], 1]);
+    m.close();
+  });
+
+  it("anAnswerOfOneOptionIsRefusedForItAndOneOfSeveralForAnyOtherQuestionWithNothingSent", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    // Whatever names one option: a row's button, a swipe, a notification, a panel that keeps no boxes.
+    expect(await session.flow.answer(fromItsRow(POLL), "1", null, "screen")).toEqual({ type: "refused", line: L.severalOnItsScreen });
+    expect(await session.flow.answer(fromItsRow(POLL), "2", null, "swipe")).toEqual({ type: "refused", line: L.severalOnItsScreen });
+    // Several for a question that takes one; no key; a key that is no option of the version, or twice, or out of the options' order.
+    expect(await session.flow.answer(fromItsRow(PERMISSION), "1, 2", null, "screen", undefined, ["1", "2"])).toEqual({ type: "refused", line: L.severalChanged });
+    for (const keys of [[], ["1", "9"], ["1", "1"], ["3", "1"]])
+      expect(await session.flow.answer(fromItsRow(POLL), keys.join(", "), null, "screen", undefined, keys), keys.join()).toEqual({ type: "refused", line: L.severalChanged });
+    expect(posts()).toEqual([]);
+    // With hera out of reach it does not wait in the outbox: it is his to give when she is heard.
+    session.connectionChanged("backoff", CONNECTION);
+    live = false;
+    m.refresh();
+    m.toggleOption("2");
+    expect(await m.submitChecked()).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect([posts(), session.flow.marks.get().queued.size, checked(), m.view.get().id]).toEqual([[], 0, ["2"], POLL]);
+    m.close();
   });
 });

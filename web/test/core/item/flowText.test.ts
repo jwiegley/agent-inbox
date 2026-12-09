@@ -289,7 +289,7 @@ function outcome(w: World, text: string, target: string, tone: StripTone = "neut
 
 // C1.2's Answer of this device under `receipt`, with the keys of `over` in place of its own.
 function answerOfDevice(answerId: string | null, receipt: Receipt, over: Partial<Answer> = {}): Answer {
-  return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+  return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
     given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt, decision: null, ...over };
 }
 

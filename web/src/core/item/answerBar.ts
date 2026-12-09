@@ -14,6 +14,7 @@ import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing, paneSession } from "./canAct";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { isTypedAnswer, takesWords } from "./replyText";
+import { answerKey, takesSeveral } from "./several";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
 // in the scrolling Options block (S6.2 to S6.4).
@@ -65,7 +66,12 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   protected item, on which a key arms an answer and Return confirms it
 //   (S6.7). `submit` is set, and only then present, for the review of a form
 //   that has one option, which submits what the steps chose (C8.18): the
-//   bar's one button is the step's one act, and is drawn as that.
+//   bar's one button is the step's one act, and is drawn as that. `several`
+//   is set, and only then present, for a question that takes several of its
+//   options (item/several.ts; CC-179, J202): `buttons` are then every
+//   option, however many, with no sheet of the rest, and none of them is a
+//   button that answers: the item's own screen draws a box for each and one
+//   Submit, and a screen that keeps no boxes draws them as words.
 // - stewardNotReady: a steward question whose steward has not read S2 and S3:
 //   its options disabled under `reason`, laid out in `style` as the options'
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
@@ -102,7 +108,7 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
@@ -294,7 +300,7 @@ function settledLine(item: Item): string {
 export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null, hostDown: boolean = false,
   refusedRead: string | null = null): AnswerBar {
   if (local.sending.has(item.id))
-    return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(appAnswerOnItsWay(item)?.choice ?? null) };
+    return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(sendingKey(item)) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
   if (shownVersion !== null && !sameServedDigest(shownVersion, item)) return { type: "changed" };
   if (!deviceCanAct(item)) {
@@ -314,7 +320,9 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   const options = item.options ?? [];
   const isSteward = item.source === "steward";
   const more = isSteward ? moreButton(item) : null;
-  const buttons = barButtons(options, item.kind === "yesno" && isRiskyOrProtected(item));
+  // A question that takes several lists every option, in the producer's order: each is a box to check, and none is left to a sheet.
+  const several = takesSeveral(item);
+  const buttons = several ? options.map(barButton) : barButtons(options, item.kind === "yesno" && isRiskyOrProtected(item));
   const first = options[0];
   if (isSteward && first !== undefined && options.every((option) => !option.enabled))
     return { type: "stewardNotReady", reason: first.disabled_reason ?? L.answerInThePane, buttons, more, style: styleOf(buttons, size) };
@@ -329,9 +337,23 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // (ui/item/AnswerBar.tsx). A screen that hands the bar no field, a chat's pinned panel and a detail's, draws its
   // Reply as before, which opens the sheet there.
   const words = takesWords(item) && reply !== null && reply.enabled;
-  const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply, chat: chatShown,
-    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}) };
+  const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply, chat: chatShown,
+    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
+    ...(several ? { several: true as const } : {}) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
+}
+
+// The key that the app's answer to `item` is said by while it is held or on its way, of an answer of several its keys joined; null with none.
+function sendingKey(item: Item): string | null {
+  const answer = appAnswerOnItsWay(item);
+  return answer === null ? null : answerKey(answer);
+}
+
+// Whether `bar` takes the boxes of a choice of several where a screen keeps them (`several`): the bar itself, or the one an
+// unreachable host's bar keeps the room of.
+export function takesBoxes(bar: AnswerBar): boolean {
+  const answers = bar.type === "unreachable" ? bar.answers : bar;
+  return answers !== null && answers.type === "options" && answers.several === true;
 }
 
 // Whether `bar` has the field of a typed answer in its answers' place where a screen keeps one (`words`): the bar

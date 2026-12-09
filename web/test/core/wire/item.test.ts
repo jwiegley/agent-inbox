@@ -104,6 +104,7 @@ const FULL_JSON = `
     {"key": "A", "label": "pin", "description": "Pins nixpkgs", "recommended": true, "enabled": false, "disabled_reason": "Not yet"},
     {"key": "B", "label": "follow unstable", "description": "Follows unstable", "recommended": false, "enabled": true, "disabled_reason": "Unused"}
   ],
+  "select": "many",
   "escapes": {"reply": {"enabled": true, "via": "steward-condition", "reason": "Reply reason"},
               "chat": {"enabled": false, "via": "no-then-chat", "reason": "Chat reason"},
               "more": {"enabled": true, "via": "conductor", "reason": "More reason"},
@@ -157,6 +158,7 @@ function full(): Item {
       { key: "A", label: "pin", description: "Pins nixpkgs", recommended: true, enabled: false, disabled_reason: "Not yet" },
       { key: "B", label: "follow unstable", description: "Follows unstable", recommended: false, enabled: true, disabled_reason: "Unused" },
     ],
+    select: "many",
     escapes: { reply: { enabled: true, via: "steward-condition", reason: "Reply reason" },
       chat: { enabled: false, via: "no-then-chat", reason: "Chat reason" },
       more: { enabled: true, via: "conductor", reason: "More reason" },
@@ -178,7 +180,7 @@ function full(): Item {
     state: "answered", stream: "rest",
     reason: { code: "answered", text: "Answered 1 \u00B7 3 s", at: "2026-11-07T22:30:00.000Z" },
     answer: { answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", by: "app", device_id: "7c1e2b9a40d3", via: "iphone", path: "swipe",
-      choice: "1", condition: "only after 18:00", text: "File (2) only", given_at: "2026-11-07T22:20:05.123Z",
+      choice: "1", choices: null, condition: "only after 18:00", text: "File (2) only", given_at: "2026-11-07T22:20:05.123Z",
       hold_id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", due_at: "2026-11-07T22:20:08.123Z",
       receipt: { state: "recorded", code: "recorded", text: "\u2713 Recorded", at: "2026-11-07T22:20:08.200Z" },
       decision: "D-12" },
@@ -221,7 +223,7 @@ describe("ItemTests.swift", () => {
     i.command = { text: "make test", warning: "Runs the suite", clipped: false };
     i.risk.rule = "prose-yesno";
     i.risk.context_word = "migration";
-    i.answer = { answer_id: null, by: "app", device_id: null, via: null, path: "screen", choice: "1", condition: "only after 18:00",
+    i.answer = { answer_id: null, by: "app", device_id: null, via: null, path: "screen", choice: "1", choices: null, condition: "only after 18:00",
       text: "File (2) only", given_at: "1970-01-01T00:00:00.000Z", hold_id: null, due_at: null,
       receipt: { state: "held", code: null, text: null, at: null }, decision: null };
     i.chat = { session_id: "48d63b54-1793914207", route: "discussion", binding: null, turn: "agent", parked: false,
@@ -261,10 +263,10 @@ describe("ItemContractTests.swift", () => {
   it("everyFieldDecodesFromItsWireKey", () => {
     const i = decodeItem(fullDocument());
     expect(i).toStrictEqual(full());
-    // C1.1's thirty-five keys, `about` among them since J90, and the page's own mark after them (`superseded`), which is no key of the wire.
-    expect(Object.keys(i).length).toBe(36);
+    // C1.1's thirty-six keys, `about` among them since J90 and `select` since CC-179, and the page's own mark after them (`superseded`), which is no key of the wire.
+    expect(Object.keys(i).length).toBe(37);
     expect(Object.keys(i).at(-1)).toBe("superseded");
-    expect(Object.keys(i).slice(0, 35)).toEqual(Object.keys(fullDocument()));
+    expect(Object.keys(i).slice(0, 36)).toEqual(Object.keys(fullDocument()));
   });
 
   it("theStewardFixtureIsC17sExample", () => {
@@ -478,7 +480,7 @@ describe("the item's decoder", () => {
   it("a key the document leaves out, or holds as null, is present and null after decoding", () => {
     // Every key Item.swift holds as an optional, at every depth of the poll.
     const optional = ["asker.session_id", "asker.title", "asker.tool", "asker.group", "asker.conductor", "asker.steward", "asker.topic",
-      "ask", "context", "context_format", "options", "escapes.reply", "escapes.chat", "escapes.more", "escapes.drop", "blocking.how",
+      "ask", "context", "context_format", "options", "select", "escapes.reply", "escapes.chat", "escapes.more", "escapes.drop", "blocking.how",
       "blocking.blocks", "time_sensitive.how", "deadline", "default", "risk.rule", "risk.context_word", "command", "fingerprint",
       "native.router_id", "native.router_status", "native.question_index", "native.tool_use_id", "native.steward", "native.q_id",
       "native.request_id", "native.dedupe_key", "native.location", "form", "chat", "stream", "reason", "answer", "marks.needs_pane",
@@ -486,7 +488,7 @@ describe("the item's decoder", () => {
     const expected: Item = {
       id: "qna:2b3b5c56de32", seq: 1042, rev: 1, kind: "poll", source: "menu", shape: "derived", positron: false, withheld: false,
       asker: { session_id: null, title: null, tool: null, host: "hera", group: null, conductor: null, steward: null, topic: null },
-      since: "2026-11-07T22:08:10.000Z", ask: null, context: null, context_format: null, options: null,
+      since: "2026-11-07T22:08:10.000Z", ask: null, context: null, context_format: null, options: null, select: null,
       escapes: { reply: null, chat: null, more: null, drop: null }, blocking: { value: true, how: null, blocks: null },
       time_sensitive: { value: false, how: null }, deadline: null, default: null, risk: { level: "routine", rule: null, context_word: null },
       command: null, fingerprint: null, display_digest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a",

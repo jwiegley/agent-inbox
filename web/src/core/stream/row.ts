@@ -6,10 +6,11 @@
 // withheld (C1.6): the row then reads `POLL`, `Positron item`, the host and
 // the age, and no line.
 import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
-  rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
+  rereadMark, riskSpoken, rowSpoken, severalMark, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
 import { underQuestion } from "../chat/underQuestion";
 import { notDelivered } from "../item/notDelivered";
 import { takesWords } from "../item/replyText";
+import { takesSeveral } from "../item/several";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -36,7 +37,7 @@ import type { LocalState } from "./local";
 // - typed: the item is a question that only his words answer, which hera
 //   types for him (`takesWords` of item/replyText.ts; J189, CC-166).
 export type RowMark = { kind: "step"; text: string } | { kind: "deadline"; when: string } | { kind: "timeSensitive" } | { kind: "check" } | { kind: "notApplied" }
-  | { kind: "stillOpen" } | { kind: "reread"; time: string } | { kind: "queued" } | { kind: "needsPane" } | { kind: "typed" };
+  | { kind: "stillOpen" } | { kind: "reread"; time: string } | { kind: "queued" } | { kind: "needsPane" } | { kind: "typed" } | { kind: "several" };
 
 // The words the row shows for a mark and a screen reader reads.
 export function markText(mark: RowMark): string {
@@ -51,6 +52,7 @@ export function markText(mark: RowMark): string {
     case "queued": return queuedMark;
     case "needsPane": return needsPaneMark;
     case "typed": return typedMark;
+    case "several": return severalMark;
   }
 }
 
@@ -179,6 +181,8 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   // comes and goes by no act of his, the question is a row of its own, and nothing of it is answered at a terminal.
   if ((item.marks.needs_pane !== null && !underQuestion(item)) || hasUnknownValues(item)) marks.push({ kind: "needsPane" });
   else if (takesWords(item) && item.stream !== null) marks.push({ kind: "typed" });
+  // A question that takes several of its options (item/several.ts; CC-179, J202), which its row never answers: `choose several`.
+  else if (takesSeveral(item) && item.stream !== null) marks.push({ kind: "several" });
   return marks;
 }
 

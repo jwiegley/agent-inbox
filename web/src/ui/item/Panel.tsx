@@ -47,7 +47,7 @@ import type { VNode } from "preact";
 import type { CollapsedPanel, ShownScreen } from "../../core/item/itemScreen";
 import { commandClipped } from "../../core/lines";
 import { AnswerBar } from "./AnswerBar";
-import type { BarActions, TypedField } from "./AnswerBar";
+import type { BarActions, Boxes, TypedField } from "./AnswerBar";
 import type { KeptBar } from "../../core/item/screenModel";
 import type { Busy } from "../look/Button";
 
@@ -80,14 +80,16 @@ export interface PanelProps {
   kept?: KeptBar | null;
   // The field of a typed answer, where the screen keeps one for the item (AnswerBar's `field`). The kept bar draws it as it stood, inert.
   field?: TypedField;
+  // The boxes of a choice of several, where the screen keeps them for the item (AnswerBar's `boxes`). The kept bar draws them as they stood, inert.
+  boxes?: Boxes;
 }
 
-export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null, field }: PanelProps): VNode {
+export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null, field, boxes }: PanelProps): VNode {
   // The bar whose boxes the panel is laid out by: the one he pressed on while it is kept, else the item's own.
   const laid = kept === null ? screen.bar : kept.bar;
   // A form's step he answered, whose next step the screen waits for, offers no Next under its line (`KeptBar.step`).
   const own = <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
-    busy={busy} actions={kept !== null && kept.step ? { ...actions, next: null } : actions} field={field} />;
+    busy={busy} actions={kept !== null && kept.step ? { ...actions, next: null } : actions} field={field} boxes={boxes} />;
   const content = screen.content, whole = collapsed === null;
   const command = collapsed === null ? content.command : collapsed.command;
   // A collapsed panel's question is cut to one line, unless it is kept whole.
@@ -115,7 +117,7 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, co
         <div class="panel-kept" data-testid="panel-kept" data-seen={kept.seen ? "true" : undefined}>
           <div class="panel-kept-bar" aria-hidden="true" inert>
             <AnswerBar bar={kept.bar} itemId={screen.item.id} offlineLine={kept.offlineLine} armedKey={kept.armedKey} contextOffered={contextOffered} contextFront={contextFront}
-              busy actions={NO_HANDS} field={field === undefined ? undefined : { ...field, room: true }} />
+              busy actions={NO_HANDS} field={field === undefined ? undefined : { ...field, room: true }} boxes={boxes === undefined ? undefined : { ...boxes, room: true }} />
           </div>
           {!kept.seen && <div class="panel-kept-line">{own}</div>}
         </div>
