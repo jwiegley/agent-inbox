@@ -198,9 +198,10 @@ def test_chat_turn_through_r2_submit(tmp_path):
 # writes nothing; it runs no `conductor status` (see its docstring).
 # The agent-deck whose `session send` exits were read for REFUSED_EXIT: first 1.16.38, read again for 1.16.39 on
 # 2026-11-17, when hera's installed agent-deck had moved to it, again for 1.16.40 on 2026-11-28, when it had moved to
-# that, again for 1.16.41 later that day, when it had moved once more, and again for 1.16.42 on 2026-12-04, two days
-# after it had moved to that, each time by the sources of the installed builds compared in what the conductor route
-# calls and reads, and by the test below run on each (its docstring says what was compared).
+# that, again for 1.16.41 later that day, when it had moved once more, again for 1.16.42 on 2026-12-04, two days
+# after it had moved to that, and again for 1.16.44 on 2026-12-08, a day after it had moved to that, each time by
+# the sources of the installed builds compared in what the conductor route's send calls and reads, and by the test
+# below run on each (the second test's docstring says what was compared).
 #
 # What the version is held for (CC-169). The conductor route reads agent-deck's exit 2 with a JSON error as "refused
 # before anything was typed" (`conductor.REFUSED_EXIT`), and keeps such an answer to try again. Two things stand
@@ -210,7 +211,7 @@ def test_chat_turn_through_r2_submit(tmp_path):
 # a fault of the gateway's: so a build of the same series (major.minor) that was not read is an EXPECTED failure of
 # the second test below, by name and with what is owed, and fails nothing; and a build of another series fails the
 # first, since a series is where a command's contract may change.
-CONFIRMED_AGENT_DECK = "1.16.42"
+CONFIRMED_AGENT_DECK = "1.16.44"
 UNKNOWN_SESSION = "00000000-0000000000"  # a session id of C0.5's form that no profile holds: made at the epoch
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -307,9 +308,9 @@ def test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, 
     against, and the behaviour that it leans on is held by the test above on that very build. To settle it: read the
     new build's source as below, add what was compared here, and move the constant.
 
-    In 1.16.42, for the route's argv, the source exits 2 at two places alone, a session it cannot find and a flag
+    In 1.16.44, for the route's argv, the source exits 2 at two places alone, a session it cannot find and a flag
     it does not take, each before anything is typed (cmd/agent-deck/session_send_cmd.go:233-240,
-    telemetry_features.go:186-195), but for a panic it does not recover; and `--no-wait` sends in the call, never
+    telemetry_features.go:187-196), but for a panic it does not recover; and `--no-wait` sends in the call, never
     queued for agent-deck's own worker (session_send_cmd.go:274), so that its exits 0 and 1 may follow typing,
     which the route reads by `submitted` and `delivery` (`conductor._outcome`).
 
@@ -405,7 +406,49 @@ def test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, 
     lines, unchanged, those of session_send_cmd.go seven below 1.16.41's, and nine past its line 996. The four
     builds, 1.16.41's two and 1.16.42's two, each in an empty profile of its own, gave this test's two sends the same
     JSON error, byte for byte, the same usage and the same exits, and this test, its pin at 1.16.42, passed on the
-    installed 1.16.42; `session send --help` is the same in all four."""
+    installed 1.16.42; `session send --help` is the same in all four.
+
+    They were read again for 1.16.44 on 2026-12-08, hera having run it unread since 2026-12-07, between e8d809ea
+    and the fork's 57857c3a (1.16.44), which the installed build's derivation names, each matched to its source in
+    the Nix store by its files' hashes as before, every file of each (6,454 and 6,839) the commit's own; the store
+    holds no 1.16.43. It holds a second 1.16.44, of the fork's c92bd862, whose source differs from 57857c3a's in
+    three files, two CI workflows and docs/reference/cli.md, and in no line of Go. The Nix build has three patches
+    now. The one that puts a variable in a Pi session's launch command is the same file as before. The first is
+    the same but for its first hunk, which now stands on a `version --json` that also says `latest` and
+    `update_available` (cmd/agent-deck/main.go). A third, which 1.16.42's last build had too, gives `conductor
+    setup` a `--no-notifier` flag and touches nothing of a send (cmd/agent-deck/conductor_cmd.go).
+
+    Between the two sources 837 files differ. session_send_cmd.go is the same through its line 1430, so that the
+    lines named above stand where they stood, 233-240 and 274. After it two things differ. The send's tuning has a
+    field more, `guardTypedLegOnly`, set only where the send is one of agent-deck's own wake lines, its
+    environment's AGENTDECK_SEND_MACHINE `1` (`machineWakeSend`, session_send_envelope.go), which nothing of the
+    gateway's sets: by it alone a guarded send may now go by Claude's messaging socket and not the pane
+    (session_send_transport.go:319-327), and a guarded send of anyone else's keeps the pane as before. And the
+    composer's guard now reads the composer of a tool declared compatible with Codex as it reads Codex's
+    (`composerDraftReaderFor`): a refusal before a key where there was no guard. telemetry_features.go has one
+    line more, a new command's, so that its lines named above are one below, 187-196. cli_utils.go,
+    session_ref_match.go, message_input.go, session_send_prompt_guard.go, session_send_residue.go,
+    session_send_verify.go, session_send_codex_acceptance.go, session_send_budget.go, session_send_triggers.go,
+    session_send_queue_cmd.go, remote_exec.go and remote_terminal_safe.go are the same whole, and so are what types
+    and what the guards read a pane by (internal/tmux/tmux_sendkeys.go, internal/send/guard.go, codex_composer.go,
+    internal/session/pane_menu.go, send_capability.go, ssh_command_io.go). internal/tmux/detector.go lost three
+    constants that nothing of a send names; internal/tmux/tmux.go differs in a session's start and respawn alone;
+    and internal/send differs only in the reader of a Codex approval prompt, which `session approve` uses and a
+    send does not. The deliveries that `conductor._untyped` reads are given by the same lines, eleven below in
+    session_cmd.go (854-876), and the input prompt's guard's two errors by the same
+    (session_send_prompt_guard.go:177-179).
+
+    `exitCLI(2)` and `os.Exit(2)` are 211 where they were 201, file for file: eleven are new, all in two new
+    commands, `session wait` (one) and `stats` (ten), and one is gone with a tool of the repository's own. Of the
+    exits by a computed code two are new, in `session wait` and in the new `secret`. Every other new exit is 1:
+    a fork's branch name and a remote's ssh host refused, a listing, a restart in place, and in `costs`,
+    `worktree` and the two new commands. Before a command is dispatched the program's entry does one thing more,
+    which only records the build's version and date for the web server (`initWebBuildInfo`). The five builds in
+    the store, 1.16.42's three and 1.16.44's two, each in an empty profile of its own, gave this test's two sends
+    the same JSON error, byte for byte, the same usage and the same exits, 2 and 2, and brought up no tmux server;
+    `session send --help` is the same in all five, byte for byte; and both tests passed on the installed 1.16.44,
+    the pin at 1.16.44. Not read: what else of agent-deck the gateway calls, its listing and `session output`,
+    which this test does not hold."""
     agent_deck = installed_agent_deck()
     isolate(monkeypatch, tmp_path)
     version = installed_version(agent_deck)
@@ -417,7 +460,8 @@ def test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, 
 
 
 @pytest.mark.parametrize("version, outcome", [
-    (CONFIRMED_AGENT_DECK, "passed"), ("1.16.44", "owed"), ("1.16.0", "owed"), ("1.17.0", "failed"),
+    (CONFIRMED_AGENT_DECK, "passed"), ("1.16.45", "owed"), ("1.16.42", "owed"), ("1.16.0", "owed"),
+    ("1.17.0", "failed"),
     ("2.0.0", "failed"), ("1.160.42", "failed")])
 def test_a_build_of_the_series_that_was_not_read_is_owed_a_reading_and_another_series_fails(
         tmp_path, monkeypatch, version, outcome):
@@ -425,7 +469,7 @@ def test_a_build_of_the_series_that_was_not_read_is_owed_a_reading_and_another_s
     here = sys.modules[__name__]
     monkeypatch.setattr(here, "installed_agent_deck", lambda: "agent-deck")
     monkeypatch.setattr(here, "installed_version", lambda agent_deck: version)
-    assert CONFIRMED_AGENT_DECK == "1.16.42" and series(CONFIRMED_AGENT_DECK) == "1.16"
+    assert CONFIRMED_AGENT_DECK == "1.16.44" and series(CONFIRMED_AGENT_DECK) == "1.16"
     try:
         test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, monkeypatch)
         got = "passed"
