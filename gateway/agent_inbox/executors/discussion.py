@@ -605,7 +605,9 @@ def back_undelivered(ctx: Context, chat_id: str, device_id: str | None, message_
     (`notify.policy.arrive_again`). Once for a message: its row is marked `park_back`, so that a delivery written
     again in the same state, as the engine's shaping of a turn's row writes one, brings back no chat that he has
     put down since. A message that parked nothing, a Send again's and a notification's reply among them, brings
-    nothing back, and a chat in the stream already is left as it is."""
+    nothing back. A chat that something else brought into the stream meanwhile is left where it is, its message's
+    row marked all the same: the mark is what says that the chat stands for the message, and while it does no
+    rule of the tick takes the chat out (`currency.stands_undelivered`; CC-180)."""
     if device_id is None or message_id is None or not undelivered(given):
         return
     row = ctx.db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park') END AS park, "
@@ -615,10 +617,12 @@ def back_undelivered(ctx: Context, chat_id: str, device_id: str | None, message_
     if row is None or row["park"] != 1 or row["back"] == 1:
         return
     chat = get_item(ctx.db, chat_id)
-    if chat is None or chat["chat"] is None or chat["state"] not in _BACK:  # in the stream already, or held
+    if chat is None or chat["chat"] is None:
         return
     ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.park_back', json('true')) WHERE device_id = ? "
                    "AND answer_id = ?", (device_id, message_id))
+    if chat["state"] not in _BACK:  # a row already, which now stands for the message as one brought back does
+        return
     back = put_item(ctx.db, reopen(chat), now, ctx.tag_key)
     if level_of(back) is not None:
         arrive_again(ctx.db, chat_id, now)

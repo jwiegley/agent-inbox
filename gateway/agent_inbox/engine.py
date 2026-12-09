@@ -1339,25 +1339,32 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             merged = self._entering(merged, snap, *_newest_said(item, messages))
         written = self._store(merged, stored, snap.now)
         rows = set()  # the rows' messages that the store did not hold
+        owed = False  # a chat's return that could not be written: the shaping is made again at the next tick
         for source_key, message in messages:
             try:
                 if (message["delivery"] or {}).get("resend") and sent_again(self.ctx.db, item["id"],
                                                                             message["message_id"]):
                     message = {**message, "delivery": {**message["delivery"], "resend": False}}
-                kept = put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
+                with txn(self.ctx.db):
+                    kept = put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
+                    if (kept["from"] == "john" and kept["seq"] > head
+                            and str((kept["delivery"] or {}).get("state")).startswith("held_")):
+                        # A turn that parked its chat and that the director holds unsent, or cannot say that it
+                        # sent, brings the chat back, once, for its line to be seen (C3.4, CC-180). Only a turn
+                        # held: one that waits on a stopped session is the director's still, and its chat leaves
+                        # by its turn (C1.8). In the message's own transaction (CC-180): a tick that cannot bring
+                        # the chat back has not stored the delivery either, and the next one does both
+                        try:
+                            back_undelivered(self.ctx, written["id"], writer_of(kept), kept["message_id"],
+                                             kept["delivery"], snap.now)
+                        except Exception:
+                            owed = True
+                            raise
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
                 continue
             if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
                 note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
-            if (kept["from"] == "john" and kept["seq"] > head
-                    and str((kept["delivery"] or {}).get("state")).startswith("held_")):
-                # A turn that parked its chat and that the director holds unsent, or cannot say that it sent,
-                # brings the chat back, once, for its line to be seen (C3.4, CC-180). Only a turn held: one that
-                # waits on a stopped session is the director's still, and its chat leaves by its turn (C1.8)
-                with txn(self.ctx.db):
-                    back_undelivered(self.ctx, written["id"], writer_of(kept), kept["message_id"], kept["delivery"],
-                                     snap.now)
             if (kept["from"] == "john" and kept["seq"] > head and _left_as_moved_on(stored)
                     and str((kept["delivery"] or {}).get("state")).startswith("held_")):
                 # His turn ended held in this tick, with no reply to come: the chat that left while its session
@@ -1371,7 +1378,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._new_agent_messages.add(written["id"])
         if rows and (newest := newest_message(self.ctx.db, written["id"], "agent")) is not None and newest[0] in rows:
             self._new_agent_messages.add(written["id"])
-        self._chats[session_id] = read
+        if owed:
+            self._chats.pop(session_id, None)
+        else:
+            self._chats[session_id] = read
 
     def _absent_from(self, session_id: str, snap: Snapshot) -> frozenset[str]:
         """The hosts whose last listing was got and whose last two clean listings, or more in a row, lacked the session

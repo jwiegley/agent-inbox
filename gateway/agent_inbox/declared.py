@@ -127,6 +127,7 @@ from dataclasses import dataclass
 
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
+from agent_inbox.currency import stands_undelivered
 from agent_inbox.executors.conductor import (DECLARED_KEY, REPLY_KEY, _with_reply, empty, following, made_chat,
                                              reply_request, same_response)
 from agent_inbox.executors.discussion import stored_message
@@ -873,10 +874,12 @@ class Declared:
         """At the acceptance of an `ask:` item whose question was asked at `since`: the session's chat, in the
         stream, whose newest agent message is that question's page, come first (`_page_came_first`), closed
         `resolved_elsewhere`, `superseded` (C8.12, "One wait, one row"), with no winner. It comes back with the
-        session's next agent message (§7.3). Any other newest message leaves the chat as it is."""
+        session's next agent message (§7.3). Any other newest message leaves the chat as it is, and so does a
+        chat that stands for a message of John's which did not reach the session (`currency.stands_undelivered`;
+        CC-180): it stays a row beside the question's own."""
         chat_id = f"chat:{session_id}"
         chat = get_item(self.ctx.db, chat_id)
-        if (chat is not None and chat["stream"] is not None
+        if (chat is not None and chat["stream"] is not None and not stands_undelivered(self.ctx.db, chat)
                 and _page_came_first(newest_message(self.ctx.db, chat_id, "agent"), since)):
             self._close(chat, "resolved_elsewhere", "superseded", now, None)
 
@@ -898,6 +901,8 @@ class Declared:
         db, chat_id = self.ctx.db, f"chat:{row['session_id']}"
         stood, chat = standing(db, row["item_id"]), get_item(db, chat_id)
         if stood is None or stood["id"] != row["id"] or chat is None or chat["stream"] is None:
+            return None
+        if stands_undelivered(db, chat):  # it says that a message of his did not go: a row beside the poll's (CC-180)
             return None
         newest, item = newest_message(db, chat_id, "agent"), get_item(db, row["item_id"])
         if newest is None or item is None or not newest[0].startswith(REPLY_KEY):
@@ -1031,7 +1036,9 @@ class Declared:
           under a write of John's still pending (`withdrawal.is_open`); John's next message in it was sent
           (`johns_words`); or the agent's next message has joined it (`_said_more`). The
           declaration ends and the chat, where it is, is `derived` again (`_undecorated`);
-        - the chat's own write is on its way, `sending`: nothing, and the declaration stands;
+        - the chat's own write is on its way, `sending`: nothing, and the declaration stands; and so while the
+          chat stands for a message of John's that parked it and did not reach the session
+          (`currency.stands_undelivered`; CC-180), whatever the session does or is;
         - the session ended: the chat leaves the stream `resolved_elsewhere`, `session_ended`, undecorated
           (`_chat_leaves`);
         - the session moved on (`stands`), with no send of the gateway's to it in flight: `resolved_elsewhere`,
@@ -1046,7 +1053,7 @@ class Declared:
             with txn(db):
                 end(db, row["id"], now)
                 return self._store(_undecorated(chat, row), chat, now)
-        if chat["state"] in _ANSWERS:
+        if chat["state"] in _ANSWERS or stands_undelivered(db, chat):
             return None
         session = snap.sessions.get(row["session_id"])
         if session is None or session.status == "stopped":
