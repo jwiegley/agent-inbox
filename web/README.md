@@ -8432,16 +8432,38 @@ the item showed. What the page does for it, and for nothing else:
 - **Nothing else moves.** The item's `rev` moves at each page; no row is
   sorted, moved or marked for it, on the device that answered or on
   another.
+- **What he reads stays where he scrolled it.** On a device whose screen
+  shows the item while another answers it, the bar he saw is kept in its
+  place (`view.kept`): the panel's bar is taken out and the kept one put
+  in. WebKit, as its numbers say and as was not watched, lays the screen
+  out between the two, the panel its padding tall and what scrolls as much
+  taller, and brought a context scrolled further than that allows back by
+  what was over: the review, 804 px in a scroller of 540 and scrolled 150
+  px beside a list, stood at 128 as hera began to turn its pages
+  (webkit-desktop; no other engine of the four). The screen now
+  puts its scroller back where it last heard a scroll, in the drawing that
+  changed the kept bar and before anything is painted (`keepsScroll` of
+  `src/core/item/layout.ts`; `src/ui/item/ItemScreen.tsx`). This is of
+  every item whose bar is kept, a form's step among them, and is the one
+  place where the screen writes a scroller's place.
 
 Held by `e2e/goal-review.spec.ts`, six cases on the fleet's own session
 (`dev-fleet goal-tasks`, with `--long`, `--slow` and `--differs-at`;
-`e2e/support/goalReview.ts`), two of them with a stand-in for what that
+`e2e/support/goalReview.ts`), in chromium-desktop, webkit-phone,
+webkit-desktop and Firefox, two of them with a stand-in for what that
 session cannot bring about, a review of 240 lines with lines of 110
 characters and more, and a review that ended at its terminal under her
 walk. By `test/core/item/goalReview.test.ts`,
-`test/core/markdown/hang.test.ts`, `test/ui/goalReview.test.ts`, and the
-two groups `an answer that hera delivers a step at a time` and `a walk of
-a task list's review that stopped` of `test/core/item/answerFlow.test.ts`.
+`test/core/markdown/hang.test.ts`, `test/ui/goalReview.test.ts`, the two
+groups `an answer that hera delivers a step at a time` and `a walk of a
+task list's review that stopped` of `test/core/item/answerFlow.test.ts`,
+and `where a scroller stands once a kept bar is drawn` of
+`test/core/item/layout.test.ts`.
+
+Not held: on a second device's screen of the item, the Next beside the
+line over its head stands directly after the line's words and moves
+sideways as the line's length changes, 9 px as the page she is at passes
+nine (the layout of that line for every item, as it was).
 
 ## W3: what is built
 

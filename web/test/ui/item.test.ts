@@ -2094,7 +2094,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // And the context's scroller is its item's own, a new element for each item by its key, which opens at its own top: the screen moves no scroller to its top, so no
     // item is first drawn at the offset of the one before, and none is told of a depth that was the other's (N15; its case in a browser is Task 33's).
     expect(text).toContain('<div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
-    expect(text).not.toMatch(/scrollTo\(|scrollTop\s*=/);
+    // It writes a scroller's place once, and in one case: back where he had it, in the drawing that puts a kept bar in the panel (CC-176; `keepsScroll` of
+    // core/item/layout.ts, held by test/core/item/layout.test.ts). That is no move to a top and none between items: it is of the item whose scroll was heard.
+    expect(text.match(/scrollTo\(|scrollTop\s*=/g)).toEqual(["scrollTop ="]);
+    expect(text).toContain("      box.scrollTop = before.top;\n");
   });
 
   // An answer that a key arms moves no focus. With an answer armed, Return confirms the armed option whatever has
@@ -2110,8 +2113,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // holds as the drawing is committed (John's word of 2026-12-02; theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn above), and names no
     // focus: the file's own moves of the focus are the pass's and the menu's, each in an effect after the paint. And in a fourth, which in one pane asks the
     // way back as the drawing of a pass that ended at his act is committed (J104; held whole above), and moves no focus. And in a fifth, before that one,
-    // which tells the page that the pass ended by no press of his at that moment (held whole above too), and moves none.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(6);
+    // which tells the page that the pass ended by no press of his at that moment (held whole above too), and moves none. And in a sixth, after the one that
+    // reads the heights, which puts the context's scroller back where he had it once a kept bar is drawn in the panel (CC-176), and names no focus.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(7);
+    const keeping = text.slice(text.indexOf("  const scrolledTo = useRef"), text.indexOf("    keptBefore.current = keptNow;\n  });"));
+    expect([keeping.length > 0, /useLayoutEffect\(\(\) => \{/.test(keeping), /focus/.test(keeping)]).toEqual([true, true, false]);
     const making = text.slice(text.indexOf("  useLayoutEffect(() => {\n    let gone = false;"), text.indexOf("}, [app, session, tag, pass, now, timeZone, model]);"));
     expect([making.length > 0, /focus/.test(making)]).toEqual([true, false]);
     expect(text).toContain("  useLayoutEffect(fit);\n");

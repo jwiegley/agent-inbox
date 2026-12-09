@@ -63,3 +63,20 @@ export function flowsAsOnePage(heights: ItemHeights, flowing: boolean): boolean 
   if (need + slack <= room) return false;
   return !(heights.panel + slack <= room / 2 && heights.question + slack <= room - heights.panel);
 }
+
+// Where a scroller stands once a kept bar is drawn in the panel (CC-176; ui/item/ItemScreen.tsx). The bar he saw
+// is kept in its place when the item is answered by another hand, or stands for his own write: the panel's bar is
+// taken out and the kept one put in. An engine that lays the screen out between the two finds the panel its
+// padding tall and what scrolls as much taller, and brings a context scrolled further than that allows back by
+// what is over. The panel is then as tall as it was, and the context stands lower than he had it: 22 px of a
+// review, in WebKit, as hera began to turn its pages. That WebKit lays it out there is read off its numbers and
+// was not watched: 804 px of review in a scroller of 540, scrolled 150, stood at 128, which is 804 less 676.
+//
+// Whether the scroller is put back: it stands at `at`, it stood at `heard` when it last heard a scroll, and `most`
+// is how far it can be scrolled now. It is, where it stands elsewhere than it was heard, by more than half a pixel,
+// and where it was heard is still a place of it. A measure that cannot be read puts nothing back.
+export function keepsScroll(read: { at: number; heard: number; most: number }): boolean {
+  const { at, heard, most } = read;
+  if (!Number.isFinite(at) || !Number.isFinite(heard) || !Number.isFinite(most) || heard < 0) return false;
+  return Math.abs(at - heard) > 0.5 && heard <= most + 0.5;
+}
