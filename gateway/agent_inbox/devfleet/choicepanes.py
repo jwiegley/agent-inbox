@@ -1,6 +1,6 @@
 """The fixture fleet's pane program for a question that takes several options (`fleet.own_call`'s forms `choice`
-and `choice-form`; CC-179), as `python3 -u choicepanes.py choice <state> <title>`, and the dialog that it draws and
-moves. As a script it uses the standard library alone, and `panes` and `talkback` from its own directory.
+and `choice-form`; CC-179), as `python3 -u choicepanes.py choice <state> <title> [<fault>]`, and the dialog that it
+draws and moves. As a script it uses the standard library alone, and `panes` and `talkback` from its own directory.
 
 What it draws is what Claude Code 2.1.336 was captured drawing on 2026-12-09
 (`tests/fixtures/claude_checks.json`, to which the tests hold `Dialog` line for line, key by key), for the
@@ -19,11 +19,11 @@ transcript's one open `AskUserQuestion` call:
 - **a question that takes one**, as a form's other tabs are: the dialog of one question under the line of tabs.
   Down and Up move the pointer and stop at the ends; Enter on an option, or its digit, takes it and goes on.
 - **the review**: every question with its answer, a question that takes several with the labels of its checked
-  options joined by `, ` in the order in which they were checked, a label that holds a comma between double
-  quotes; `Ready to submit your answers?`; and the two rows. With a question unanswered, as a question of boxes
-  is with none checked, the review says so over the others and shows no line of that question, and its submit
-  gives that question the empty string. Enter on `Submit answers` answers the call, and on `Cancel` dismisses
-  it.
+  options joined by `, ` in the order in which they were checked, a label that holds a comma or a double quote
+  as its JSON string; `Ready to submit your answers?`; and the two rows. With a question unanswered, as a
+  question of boxes is with none checked, the review says so over the others and shows no line of that question,
+  and its submit gives that question the empty string. Enter on `Submit answers` answers the call, and on `Cancel`
+  dismisses it.
 
 A label too long for its row goes on under itself, nine in, where a description stands. The row with no number
 is `Next` at a step that another follows, and `Submit` at the last. Not drawn, since no capture shows it: a typed
@@ -86,9 +86,9 @@ class Dialog:
 
     def answer(self, tab: int) -> str:
         labels = [option["label"] for option in self.questions[tab]["options"]]
-        if self._many(tab):  # a label that holds a comma between double quotes, as a capture has it
-            return JOIN.join(QUOTE + label + QUOTE if "," in label else label
-                             for label in (labels[number - 1] for number in self.checked[tab]))
+        if self._many(tab):  # a label that holds a comma or a double quote as its JSON string, as captured
+            return JOIN.join(QUOTE + label.replace(QUOTE, "\\" + QUOTE) + QUOTE if "," in label or QUOTE in label
+                             else label for label in (labels[number - 1] for number in self.checked[tab]))
         return "" if self.taken[tab] is None else labels[self.taken[tab] - 1]
 
     @property
@@ -211,11 +211,18 @@ def open_call(transcript: Path) -> tuple[str, list[dict]] | None:
 _KEYS = {"\r": "Enter", "\n": "Enter", " ": "Space"}
 
 
-def choice(state: Path, title: str) -> None:
+FAULTS = ("stuck", "dark")  # what `choice` can be told to do wrong, for the cases of an answer that stops half way
+
+
+def choice(state: Path, title: str, fault: str | None = None) -> None:
     """The program `choice`: a composer below the session's last response where its transcript holds no open
     `AskUserQuestion` call; else that call's dialog (`Dialog`), drawn after each read, until it is submitted or
     cancelled. Submitted, the call's result is written with each question's answer and Claude says REPLY;
-    cancelled, the call is rejected as a plain No is."""
+    cancelled, the call is rejected as a plain No is.
+
+    With `fault`, one of FAULTS, the pane does what no working one does, so that a sender of digits stops after
+    its first: `stuck`, every digit is lost while a box is checked, so that a second box never turns; `dark`,
+    from the first digit on the pane is drawn empty, the dialog standing behind it as it was left."""
     row = panes._row(state, title)
     asked = open_call(Path(row["transcript_path"]))
     if asked is None:
@@ -224,13 +231,17 @@ def choice(state: Path, title: str) -> None:
     dialog = Dialog(questions)
     tty.setraw(0)
     decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    dark = False
     while dialog.done is None:
-        panes._draw("\n".join([*panes._said(said), "", *dialog.lines(), RULE * dialog.width, ""]))
+        panes._draw("" if dark else "\n".join([*panes._said(said), "", *dialog.lines(), RULE * dialog.width, ""]))
         data = os.read(0, 1024)
         if not data:
             raise SystemExit(0)
         for key in panes.keys(decode(data)):
-            dialog.key(_KEYS.get(key, key))
+            key = _KEYS.get(key, key)
+            if not (fault == "stuck" and key.isdigit() and any(dialog.checked)):
+                dialog.key(key)
+            dark = dark or (fault == "dark" and key.isdigit())
     if dialog.done == "cancelled":
         return panes.composer(panes._answer(state, title, panes.REJECTED + panes.REJECTED_STOP, rejected=True,
                                             reply=CANCELLED))
@@ -245,7 +256,7 @@ def choice(state: Path, title: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] != "choice":
-        print("usage: choicepanes.py choice <state> <title>", file=sys.stderr)
+    if len(sys.argv) not in (4, 5) or sys.argv[1] != "choice" or sys.argv[4:] not in ([], *([one] for one in FAULTS)):
+        print("usage: choicepanes.py choice <state> <title> [stuck|dark]", file=sys.stderr)
         raise SystemExit(2)
-    choice(Path(sys.argv[2]), sys.argv[3])
+    choice(Path(sys.argv[2]), sys.argv[3], *sys.argv[4:])

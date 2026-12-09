@@ -62,11 +62,11 @@ options' order.
 `Next`, or `Submit` at the form's last question (`claudebox.action_of`): Enter on either opens what follows, the next
 question or the review, and submits nothing.
 
-A label that holds a comma stands between double quotes in the review and in the result (`claudebox.joined`). A
-question with a label that holds a double quote is not answered here (`shape.claudeask`): how Claude Code writes
-such a label was never captured. Claude Code submits a dialog with no box checked, the result then holding the
-question with the empty string: the gateway never sends Enter to a review that does not show the labels chosen,
-and takes no result but the one that holds exactly them.
+A label that holds a comma or a double quote stands as its JSON string in the review and in the result
+(`claudenative.joined`). A question with a label that holds a backslash, a line's end or white space at an end is
+not answered here (`shape.claudeask`): how Claude Code writes such a label was never captured. Claude Code submits
+a dialog with no box checked, the result then holding the question with the empty string: the gateway never sends
+Enter to a review that does not show the labels chosen, and takes no result but the one that holds exactly them.
 """
 import asyncio
 from dataclasses import dataclass

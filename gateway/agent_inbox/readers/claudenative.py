@@ -119,6 +119,29 @@ class Question:
     unlisted: bool = False  # whether its input holds an option that is not listed here, one in no form of its own
 
 
+JOIN = ", "  # between the labels of the options chosen, in the answer of a question that takes several
+QUOTE = '"'  # about a label there that holds a comma or a double quote, each of its own behind a backslash
+
+
+def joinable(label: str) -> bool:
+    """Whether it is known how the answer of a question that takes several options writes `label` (`joined`):
+    not a label that holds a backslash, a line's end or another character below a space, or white space at an
+    end. A label that holds a comma or a double quote was captured written as its JSON string; what Claude Code
+    makes of those others was never captured (2026-12-09), and a question with one stays the terminal's."""
+    return label == label.strip() and not any(one == "\\" or one < " " for one in label)
+
+
+def joined(labels) -> str:
+    """The answer that a question which takes several options is given by the options of `labels`, in their
+    order, as the dialog's review shows it and as the call's result holds it (three captures of Claude Code
+    2.1.336): the labels joined by JOIN; a label that holds a comma or a double quote between double quotes,
+    each double quote of its own behind a backslash, which is the label's JSON string (seen: `Beta ledger, "Gamma
+    index, of the fixture"` and `"Alpha \\"quoted\\" notes", "Beta, with a comma and \\"quotes\\""`); any other
+    bare. Of labels that are `joinable`."""
+    return JOIN.join(QUOTE + label.replace(QUOTE, "\\" + QUOTE) + QUOTE if "," in label or QUOTE in label else label
+                     for label in labels)
+
+
 SCREEN_MARK = "#"  # between a script's call id and the number of its dialog, in the id of a call read from a screen
 REPL_TOOL = "REPL"  # the tool by which a Code Mode session runs a script
 REPL_ASK = "tools.AskUserQuestion("  # what a script that asks holds

@@ -13,14 +13,13 @@ one to four questions, each with a short `header`, its options, and whether it t
 Every text is the session's, cleaned as the Pi call's is, and the item is Positron's as its session is.
 """
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.claudenative import Asked, Question
+from agent_inbox.readers.claudenative import Asked, Question, joinable
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.formsteps import Progress
 from agent_inbox.shape.piask import DIGITS_MOST, NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_form, shape_native
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
 
-QUOTE = '"'  # in a label: how the answer's string of several options holds such a label is not known (CC-179)
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
 # The first line of the context of an item whose question was read from the terminal's screen (C8.20), so that John
@@ -89,13 +88,13 @@ def _one(question: Question) -> str | None:
     for a question that takes several, by the options that he checks (CC-179; `executors.nativechecks`). A
     question that takes several stays the terminal's where its options have previews, whose dialog of boxes
     was never captured, or number more than a digit reaches, since each box is toggled by its option's digit,
-    or where a label holds a double quote, since the answer's string, which is what confirms the answer, sets a
-    label that holds a comma between double quotes and was never seen with a label that holds one
+    or where it is not known how the answer's string, which is what confirms the answer, writes one of its
+    labels (`claudenative.joinable`: one that holds a backslash or a line's end, or white space at an end)
     (SEVERAL_CHOICES); and any question that has no words, no header, fewer than two options or more than
     the item numbers, or an option of which nothing is left once it is cleaned or that the item does not list,
     so that the item's rows are not the dialog's (ANSWER_IN_PANE)."""
     if question.multiple and (question.previews or len(question.options) > DIGITS_MOST
-                              or any(QUOTE in label for label, _ in question.options)):
+                              or not all(joinable(label) for label, _ in question.options)):
         return SEVERAL_CHOICES
     if _served(question.question) is None or _served(question.header) is None or question.unlisted \
             or not 2 <= len(question.options) <= OPTIONS_MOST \

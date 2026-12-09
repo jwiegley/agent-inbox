@@ -179,6 +179,37 @@ def test_the_gateway_answers_the_fixtures_question_of_boxes_in_its_pane(fleet_up
         ctx.db.close()
 
 
+@pytest.mark.parametrize("fault,code,text,drawn", [
+    ("stuck", "boxes_left", "Not delivered: stopped with 1 checked; finish or clear it at the terminal", True),
+    ("dark", "box_unseen", "Not delivered: a box may be checked; finish or clear it at the terminal", False),
+])
+def test_a_fault_of_the_fixtures_pane_stops_the_gateways_answer_after_its_first_digit(fleet_up, monkeypatch, capsys,
+                                                                                      fault, code, text, drawn):
+    # For the page's cases: the two stops after a key, which no pane that works ever gives.
+    cfg = fleet_up
+    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "own-call"]
+    capsys.readouterr()
+    assert main([*argv, "--fault", fault]) == 1                      # a fault is a question of boxes' alone
+    assert "dev-fleet own-call --fault goes with --choice or --choice-form" in capsys.readouterr().err
+    assert row_of(cfg) is None
+    assert main([*argv, "--choice", "--fault", fault]) == 0
+    assert capsys.readouterr().out == f"dev-approve: a question of boxes is open (fault: {fault})\n"
+    ctx, session = over(cfg, monkeypatch)
+    try:
+        (call_id,) = panes.open_calls(Path(row_of(cfg)["transcript_path"]))
+        tick(ctx)
+        item = get_item(ctx.db, native_id(session.id, call_id))
+        assert (item["select"], item["marks"]["needs_pane"]) == ("many", None)
+        receipt = sent(ctx, item, choices=["1", "3"])
+        assert (receipt["state"], receipt["code"], receipt["text"]) == ("undelivered", code, text)
+        tabs = tabs_of(cfg)
+        assert (tabs is not None and tabs.checks.checked() == (1,)) == drawn    # one box checked, or nothing shown
+        assert reading(cfg).state == "pending"                       # the call waits still
+    finally:
+        ctx.db.close()
+    assert main([*argv, "--end"]) == 0 and row_of(cfg) is None
+
+
 def test_the_gateway_answers_the_fixtures_form_a_step_at_a_time_and_submits_its_review(fleet_up, monkeypatch):
     cfg = fleet_up
     fleet.own_call(cfg, form="choice-form")
