@@ -560,10 +560,9 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // passing notice, anew each time, and nothing else.
     const screen = readText("src/ui/stream/StreamScreen.tsx");
     expect(screen).toContain("  writes.still.marked(new Set([...local.sending, ...local.queued]));\n  writes.drew(screen, (id) => stable.nthOf(id));");
-    // And under the idle cover it tells the rows that none is drawn, after the drawing's own word and before anything is drawn of it: the rows the
-    // cover lifts to wait their settle time from the lift (rowWrites.ts, `drewNone`; the browser run of 2026-12-05).
-    expect(screen).toContain("  if (covered) writes.drewNone();\n");
-    expect(screen.indexOf("  if (covered) writes.drewNone();")).toBeGreaterThan(screen.indexOf("  writes.drew(screen, (id) => stable.nthOf(id));"));
+    // No drawing of the list is of no row since J207 took the idle cover away: the rows' record has no word for one, and the screen says none.
+    expect(screen).not.toContain("drewNone");
+    expect(readText("src/core/stream/rowWrites.ts")).not.toContain("drewNone");
     expect(screen).toContain("useEffect(() => writes.still.refused.subscribe(() => {\n    session.line.set(null);\n    session.line.set(L.listMoved);\n  }), [writes, session]);");
     expect(L.listMoved).toBe("The list moved. Press again.");
   });
@@ -1708,28 +1707,19 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
     expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
-    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
-    // The idle cover (the ruling of 2026-12-01): the purge of ten idle minutes, and no other, puts it in the list's place; it goes at his own press's
-    // click, at a key of the list's, which does nothing else, and when the page is shown again; and while it stands the list draws it and no row.
-    // Since J207 (John's word of 2026-12-09: "It should *always* show me anything actionable, always", of a list he read as empty under a badge
-    // of 5) nothing lays that cover: the purge of ten idle minutes is told to the list as any other purge is, its rows standing at their places.
-    // What lifts a cover stays in the source, inert, until it is taken out with its cases.
-    expect(text).not.toContain("idleCover.current = true");
-    expect(text).not.toContain("const idlePurge");
-    expect(text).toContain("if (under.hidden && !hidden) idleCover.current = false;");
-    expect(text).toMatch(/const uncover = \(\): void => \{\n\s+if \(!idleCover\.current\) return;\n\s+idleCover\.current = false;\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;/);
-    expect(text).toMatch(/if \(idleCover\.current\) \{\n\s+uncover\(\);\n\s+return true;\n\s+\}/);
-    expect(text).toMatch(/if \(covered\) \{\n\s+return \(\n\s+<div class="stream" data-testid="stream" data-covered="true" ref=\{list\}>\n\s+<div class="stream-cover">\n\s+<Button variants=\{\["row"\]\} testid="stream-cover" onClick=\{uncover\}>\{L\.listIdle\}<\/Button>/);
-    expect(text).not.toMatch(/onPointerDown=\{uncover\}/);
-    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector.includes("stream-cover")).map((rule) => [rule.selector, rule.decls])).toEqual([
-      [".stream-cover > .btn", { "min-height": "70dvh", "justify-content": "center", "text-align": "center", "color": "var(--text-muted)" }]]);
-    // A fresh open is asked for only where nothing of the list is painted (John's word of 2026-12-03; stable.ts): at a filter that changed, at
-    // the purge of ten idle minutes, whose cover takes the list's place, and at a page shown again under that cover. A page put away and shown
-    // again asks nothing of a list that stood, and the purge of a page that is put away takes the rows' text alone.
-    expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n/);
-    expect(text).toContain("    if (under.filter !== view.filter || idleCover.current) stable.reopen();\n    else if (under.purges !== purges) stable.purged();\n"
-      + "    if (under.hidden && !hidden) idleCover.current = false;");
-    expect(text.match(/stable\.reopen\(/g), "the two places a fresh open is asked for").toHaveLength(2);
+    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(1);
+    // No idle cover (J207, John's word of 2026-12-09: "It should *always* show me anything actionable, always", of a list he read as empty under
+    // a badge of 5). From the ruling of 2026-12-01 until that day the purge of ten idle minutes put one control in the list's place and no row
+    // was drawn until he pressed it. Nothing of that cover is left: no mark of it, no lift, no key's branch, no drawing, no line, no rule.
+    expect(text).not.toMatch(/idleCover|uncover|idlePurge|data-covered|stream-cover|listIdle|if \(covered\)/);
+    expect(Object.keys(L)).not.toContain("listIdle");
+    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector.includes("stream-cover"))).toEqual([]);
+    // A fresh open is asked for only where nothing of the list is painted (John's word of 2026-12-03; stable.ts): at a filter that changed. A
+    // purge, of a page that is put away or of ten idle minutes, takes the rows' text alone; and a page put away and shown again asks nothing.
+    expect(text).toContain("  else if (under.filter !== view.filter || under.purges !== purges) {\n");
+    expect(text).toContain("    if (under.filter !== view.filter) stable.reopen();\n    else stable.purged();\n    openedUnder.current = { stable, filter: view.filter, purges };\n  }\n");
+    expect(text).not.toMatch(/under\.hidden/);
+    expect(text.match(/stable\.reopen\(/g), "the one place a fresh open is asked for").toHaveLength(1);
     expect(text.match(/stable\.purged\(/g)).toHaveLength(1);
     // Neither a row's menu nor the key selection is told of a page shown again: the list they are of stands as it was drawn.
     expect(text).not.toMatch(/over\.reopened\(\)|selection\.reopened\(\)/);

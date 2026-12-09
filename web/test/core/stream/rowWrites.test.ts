@@ -467,39 +467,6 @@ describe("a second press where a row stood (U13)", () => {
     }
   });
 
-  // The idle cover (the ruling of 2026-12-01 under J91; the browser run of 2026-12-05): under the cover no row is drawn, and the screen says
-  // so (`drewNone`). The rows he lifts the cover to come to their places at his press on it, however long the list's model has held them, and
-  // wait their settle time from then. Until that day the covered drawing told the stillness of the model's rows as if they stood, and at the
-  // lift each took a press at once.
-  it("theRowsThatComeAsTheIdleCoverLiftsWaitTheirSettleTimeFromTheLift", () => {
-    const screen = settled([first, second]);
-    expect([screen.rows.waits(POLL), screen.rows.waits(SECOND)]).toEqual([false, false]);
-    // The cover comes, and stands a long while: each drawing under it is of no row.
-    for (let drawn = 0; drawn < 3; drawn += 1) {
-      screen.now += 60_000;
-      screen.draw();
-      screen.rows.drewNone();
-      expect([screen.rows.item(POLL), screen.rows.waits(POLL), screen.rows.waits(SECOND)]).toEqual([null, true, true]);
-      // A press by any way meanwhile is aimed at no row.
-      screen.rows.act(POLL, ANSWER_1, CLICK);
-      screen.rows.act(POLL, ANSWER_1, MENU);
-    }
-    // The lift: the list is drawn, each row at the place it had, and each waits from now.
-    screen.draw();
-    expect([screen.rows.item(POLL)?.id, screen.rows.waits(POLL), screen.rows.waits(SECOND)]).toEqual([POLL, true, true]);
-    screen.rows.act(POLL, ANSWER_1, CLICK);
-    screen.rows.act(SECOND, { type: "read" }, CLICK);
-    screen.pass(LIST_SETTLE_MS - 1);
-    screen.hover(POLL);
-    screen.rows.act(POLL, ANSWER_1, CLICK);
-    expect([screen.calls, screen.rows.waits(POLL)]).toEqual([[], true]);
-    // Its time over, a row is answered as any row.
-    screen.pass(1);
-    expect(screen.rows.waits(POLL)).toBe(false);
-    screen.rows.act(POLL, ANSWER_1, CLICK);
-    expect(screen.calls.map((call) => [call.op, call.id])).toEqual([["answer", POLL]]);
-  });
-
   // The coordinator's ruling Q8b, through the rows' writes: the last row
   // leaves at John's own press, the row above it keeps its place in the list,
   // and where the list was scrolled to its end stands under the pointer. It

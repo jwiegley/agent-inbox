@@ -8345,7 +8345,7 @@ and what its cases found.
   press meanwhile reads `Not taken. Press again.` and sends nothing. The
   screen tells the rows' record in each drawing under the log that no row
   is drawn (`drewNone` of `src/core/history/model.ts`), as the stream's
-  does under the idle cover. The first form told it of Read's rows as
+  did under its idle cover until J207 took that away. The first form told it of Read's rows as
   drawn all the while the log stood, so each kept the time it had come
   at and took a press in the drawing that brought it back (the browser
   run of 2026-12-06).

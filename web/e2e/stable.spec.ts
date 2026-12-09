@@ -569,7 +569,6 @@ test("afterTenIdleMinutesEveryRowStandsAndAQuestionThatComesIsListedWithNoPress"
     await page.clock.setSystemTime(new Date());
     await expect(withheld.getByTestId("row-title"), "the Positron row, its text let go of").toHaveText(L.positronItem, { timeout: ACT_WAIT_MS });
     await expect(withheld).toHaveAttribute("data-withheld", "true");
-    await expect(page.getByTestId("stream-cover"), "nothing stands in the list's place").toHaveCount(0);
     expect(await drawn(page), "the rows after the purge, in their order and their sections").toEqual(before);
     expect(moved(stood, rowBoxes(await boxes(page))), "every row's box after the purge").toEqual([]);
     expect(await numbers(page), "the numbers after the purge").toEqual(counted);

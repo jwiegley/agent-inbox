@@ -242,7 +242,7 @@ describe("the list keeps its extent", () => {
 
   it("aListWithNoRoomOrNoScrollerHoldsNothing", () => {
     const none = { querySelector: (): null => null, querySelectorAll: (): unknown[] => [{ getAttribute: (): string => "menu" }], closest: (): null => null };
-    // A stand-in for a list under its idle cover.
+    // A stand-in for a list that has neither.
     const covered = none as unknown as Element;
     expect(beforeHisRowLeaves(covered, his)).toBe(false);
     expect(() => afterDrawing(covered, true)).not.toThrow();

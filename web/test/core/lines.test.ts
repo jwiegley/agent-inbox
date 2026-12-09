@@ -101,7 +101,6 @@ const constants: [string, string][] = [
   ["dropQuestion", "Drop"],
   ["next", "Next"],
   // J90: the notice of an answer that was not delivered.
-  ["listIdle", "Idle for 10 minutes \u00B7 Show the list"],
   ["tryAgain", "Try again"],
   ["answerDifferently", "Answer differently"],
   ["tryingAgain", "Trying again"],

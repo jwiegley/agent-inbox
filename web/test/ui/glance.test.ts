@@ -48,8 +48,8 @@ describe("where the fleet at a glance stands", () => {
     const screen = readText("src/ui/stream/StreamScreen.tsx");
     expect(screen).toContain('{screen.clear !== null && layout === "one" && <FleetGlance session={session} now={now} timeZone={timeZone} />}');
     expect(screen.match(/<FleetGlance /g)).toHaveLength(1);
-    // Clear is the line drawn: under the idle cover, which stands in the list's place, the page is told that it is not.
-    expect(screen).toContain("  const clear = screen.clear !== null && !covered;\n  const tellingClear = useRef(onClear);\n  tellingClear.current = onClear;\n  useEffect(() => {\n    tellingClear.current?.(clear);\n  }, [clear]);\n"
+    // Clear is the line drawn. No cover stands in the list's place after ten idle minutes (J207): a list that reads clear is told as clear then too.
+    expect(screen).toContain("  const clear = screen.clear !== null;\n  const tellingClear = useRef(onClear);\n  tellingClear.current = onClear;\n  useEffect(() => {\n    tellingClear.current?.(clear);\n  }, [clear]);\n"
       + "  useEffect(() => () => tellingClear.current?.(false), []);");
   });
 

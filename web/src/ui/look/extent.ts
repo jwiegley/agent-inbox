@@ -63,7 +63,7 @@ export function heldAfter(held: number, at: Stands, his: boolean): number {
 // What each room holds, in pixels; none for a room that holds nothing yet.
 const held = new WeakMap<Element, number>();
 
-// The room of the list `list` and the scroller the list stands in; null where the list has neither, as under its idle cover.
+// The room of the list `list` and the scroller the list stands in; null where the list has neither.
 function partsOf(list: Element | null): { room: HTMLElement; scroller: Element } | null {
   const room = list?.querySelector<HTMLElement>(":scope > .stream-held") ?? null, scroller = list?.closest(".scroll") ?? null;
   return room === null || scroller === null ? null : { room, scroller };

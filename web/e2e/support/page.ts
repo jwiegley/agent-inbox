@@ -1023,9 +1023,9 @@ export async function answeredLongAgo(page: Page, key: string): Promise<unknown>
   await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(held.length + 1);
   const entry = (await outbox(page)).find((kept) => !held.includes(member(kept, "id")));
   // The clock is put right while the page is hidden. Read by a page in front, the time it is would stand ten minutes
-  // and more after the tap, John's last input: the page's next tick would take that for ten idle minutes, purge, and
-  // cover the list (the idle cover, src/ui/stream/StreamScreen.tsx), whenever a tick fell before the test's next
-  // press. A hidden page counts no idle time, and one shown again counts it from then.
+  // and more after the tap, John's last input: the page's next tick would take that for ten idle minutes and purge,
+  // whenever a tick fell before the test's next press. A hidden page counts no idle time, and one shown again counts
+  // it from then.
   await setVisibility(page, "hidden");
   await page.clock.setSystemTime(Date.now());
   await setVisibility(page, "visible");
