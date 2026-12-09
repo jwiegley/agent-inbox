@@ -16,9 +16,11 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.formsteps import Progress
-from agent_inbox.shape.piask import NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_form, shape_native
+from agent_inbox.shape.piask import DIGITS_MOST, NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_form, shape_native
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
+
+QUOTE = '"'  # in a label: how the answer's string of several options holds such a label is not known (CC-179)
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
 # The first line of the context of an item whose question was read from the terminal's screen (C8.20), so that John
@@ -83,11 +85,17 @@ QUESTIONS_MOST = 4  # the questions of one call, as the tool takes them
 
 
 def _one(question: Question) -> str | None:
-    """Why the inbox does not answer `question` in its dialog; None where it does, by a choice of one option. It
-    takes several choices (SEVERAL_CHOICES); or it has no words, no header, fewer than two options or more than
+    """Why the inbox does not answer `question` in its dialog; None where it does, by a choice of one option or,
+    for a question that takes several, by the options that he checks (CC-179; `executors.nativechecks`). A
+    question that takes several stays the terminal's where its options have previews, whose dialog of boxes
+    was never captured, or number more than a digit reaches, since each box is toggled by its option's digit,
+    or where a label holds a double quote, since the answer's string, which is what confirms the answer, sets a
+    label that holds a comma between double quotes and was never seen with a label that holds one
+    (SEVERAL_CHOICES); and any question that has no words, no header, fewer than two options or more than
     the item numbers, or an option of which nothing is left once it is cleaned or that the item does not list,
     so that the item's rows are not the dialog's (ANSWER_IN_PANE)."""
-    if question.multiple:
+    if question.multiple and (question.previews or len(question.options) > DIGITS_MOST
+                              or any(QUOTE in label for label, _ in question.options)):
         return SEVERAL_CHOICES
     if _served(question.question) is None or _served(question.header) is None or question.unlisted \
             or not 2 <= len(question.options) <= OPTIONS_MOST \
@@ -101,6 +109,7 @@ def as_form(asked: Asked) -> bool:
     QUESTIONS_MOST of them, each one that a choice of one option answers (`_one`), and no two with the same
     words, by which a screen's question is told from the others."""
     return (2 <= len(asked.questions) <= QUESTIONS_MOST and all(_one(question) is None for question in asked.questions)
+            and not (asked.screen and any(question.multiple for question in asked.questions))
             and len({_served(question.question) for question in asked.questions}) == len(asked.questions))
 
 
@@ -116,6 +125,8 @@ def answerable(session: Session, asked: Asked) -> str | None:
             return SEVERAL_QUESTIONS
     elif not asked.questions:
         return ANSWER_IN_PANE
+    elif asked.screen and asked.questions[0].multiple:  # no dialog of boxes is read from a screen alone (C8.20)
+        return SEVERAL_CHOICES
     elif _one(asked.questions[0]) is not None:
         return _one(asked.questions[0])
     if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
@@ -142,11 +153,12 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     if as_form(asked):
         steps = [(_served(one.question), "\n\n".join(filter(None, (_served(one.header), _previewed(one)))) or None,
                   _titled(one.options)) for one in asked.questions]
-        # A tab is the dialog of one question, with the row of a typed answer unless its options have previews.
-        typed = tuple(not one.previews and not asked.screen for one in asked.questions)
+        # A tab is the dialog of one question, with the row of a typed answer unless its options have previews;
+        # the typed row of a tab of boxes is never used with them (CC-179).
+        typed = tuple(not one.previews and not asked.screen and not one.multiple for one in asked.questions)
         return shape_form(session, asked.call_id, asked.asked_at, None, steps, progress,
                           positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked),
-                          typed=typed)
+                          typed=typed, many=tuple(one.multiple for one in asked.questions))
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, titled = _served(only.question), _titled(only.options)
@@ -157,7 +169,9 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
         ask, context, titled = _served(asked.questions[0].question), _listed(asked.questions), []
     else:
         ask, context, titled = None, None, []
-    # The dialog of one question has the row of a typed answer; the dialog with previews has none (C8.19).
-    typed = len(asked.questions) == 1 and not asked.questions[0].previews and not asked.screen
+    # The dialog of one question has the row of a typed answer; the dialog with previews has none (C8.19), and
+    # the typed row of a dialog of boxes is never used with them (CC-179).
+    many = len(asked.questions) == 1 and asked.questions[0].multiple
+    typed = len(asked.questions) == 1 and not asked.questions[0].previews and not asked.screen and not many
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=answerable(session, asked), typed=typed)
+                        first_seen=first_seen, needs=answerable(session, asked), typed=typed, many=many)

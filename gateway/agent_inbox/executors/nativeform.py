@@ -62,6 +62,20 @@ to 3 are as above. Then, in place of the pointer's walk to an option, the text's
   as for an option: the question's tab or mark ticked, and another step shown. Then `chosen`, the item back
   `open` at that step.
 
+**A step of boxes** (CC-179). A question of a Claude session's call that takes several options is a step whose
+item's `select` is `many`, and whose answer names the options checked (`choices`). Steps 1 to 3 are as above, the
+tab read as the dialog of boxes is (`claudebox.Checks`); a box found checked before a key sends nothing
+(`boxes_checked`), and a tab drawn without boxes none either (`other_box`). The dialog must be seen to stand the
+same at a second look, the record read after it (`nativechecks.stands`), and a pointer found under the options is
+brought up to them. Then each chosen option is toggled by its digit and seen, the boxes are seen once more, the
+pointer is brought to `Next` (at the form's last question the row says `Submit`, and the tab is held to the one
+that its place has: `claudebox.action_of`) and seen there, the record is read again, and Enter goes on:
+`executors.nativechecks`' own steps 4 to 7, with its stops after a key (`boxes_left`, `box_unseen`). The proof is
+the screen's, as for any step: the question's tab ticked and another step shown. What is kept for the step is the
+labels chosen, joined by `, ` in their order, a label that holds a comma between double quotes, which is how the
+review shows them and the record's result holds them (`claudebox.joined`); a review that shows the boxes of a
+question checked in another order, as at the terminal, is read with that order (`claudebox.joined_of`).
+
 What was typed is kept with the step (`formsteps.Progress.typed`), so that the review is read with it: a review
 that shows exactly those words for that question is the one the item shows, and any other words there, typed at
 the terminal, leave it to the terminal as before. The record confirms the submit with the words: Claude Code's
@@ -80,11 +94,12 @@ from types import SimpleNamespace
 
 from agent_inbox import piasks
 from agent_inbox.context import Context
-from agent_inbox.executors import claudebox, native, nativetext, pibox
+from agent_inbox.executors import claudebox, native, nativechecks, nativetext, pibox
 from agent_inbox.executors.native import (_CHOSEN, _GONE, _NOT_SENT, _UNCERTAIN, ARROWS_MOST, LOOKS_MOST, Terminal,
                                           _Stop, box_on, read_now)
 from agent_inbox.executors.pibox import squeezed
 from agent_inbox.logrule import log_event
+from agent_inbox.model import SELECT_MANY
 from agent_inbox.formsteps import Progress, fit, read_forms, typed_of
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import Session
@@ -132,6 +147,16 @@ def _claude_seen(lines: list[str], asked: claudenative.Asked, texts: tuple = ())
     if tabs.review is not None:
         return Seen(answered, on_review=True, review=claudebox.reviewed(tabs, asked.questions, texts),
                     submit=tabs.submit)
+    if tabs.checks is not None:  # the tab of a question that takes several options: its boxes (CC-179)
+        fitting = [index for index, question in enumerate(asked.questions) if question.multiple
+                   and claudebox.fits_checks(tabs.checks, question) in (None, "pointer", "typed")]
+        if len(fitting) != 1:
+            return Seen(answered, unfit="other_box")
+        unfit = claudebox.fits_checks(tabs.checks, asked.questions[fitting[0]])
+        if tabs.checks.action != claudebox.action_of(asked.questions, fitting[0]):
+            unfit = "action"  # the row under the boxes is not this step's: `Next`, or `Submit` at the last
+        return Seen(answered, fitting[0], tabs.checks,
+                    None if unfit is None else "typed_into" if unfit == "typed" else "other_box")
     at = claudebox.shown_tab(tabs, asked.questions)
     if at is None:
         # A tab whose typed answer's row holds words is this call's still: told so, and no key goes to it.
@@ -371,8 +396,11 @@ def _same(item: dict, shaped: dict) -> bool:
     """Whether `item` is the item that the record and the kept step shape now, in all that John chose by."""
     def rows(one: dict) -> list:
         return [(option["key"], option["label"], option["enabled"]) for option in one["options"]]
-    return (item["ask"], item["form"], rows(item), item["marks"]["needs_pane"]) == (
-        shaped["ask"], shaped["form"], rows(shaped), None)
+
+    def many(one: dict) -> bool:
+        return one.get("select") == SELECT_MANY
+    return (item["ask"], item["form"], rows(item), many(item), item["marks"]["needs_pane"]) == (
+        shaped["ask"], shaped["form"], rows(shaped), many(shaped), None)
 
 
 def _shaper(ctx: Context, session: Session, asked: object, progress: Progress) -> dict:
@@ -399,8 +427,10 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
     if answer.get("text") is not None:  # his own words: by the step's Reply, enabled for a typed answer (C8.19)
         reply = shaped["escapes"]["reply"]
         offered = reply["enabled"] and reply["via"] == NATIVE_TEXT
-    else:
-        offered = any(option["key"] == answer["choice"] and option["enabled"] for option in shaped["options"])
+    else:  # an option's key, or at a step that takes several, the keys of those that he checked (CC-179)
+        several = answer.get("choices")
+        enabled = [option["key"] for option in shaped["options"] if option["enabled"]]
+        offered = all(key in enabled for key in ([answer["choice"]] if several is None else several))
     if not _same(item, shaped) or not offered:
         raise _Stop(_NOT_SENT, "changed")
     return asked, progress
@@ -453,6 +483,8 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
     form = _CLAUDE if session.tool == "claude" else _PI
     way, item_id, text = form.way, item["id"], answer.get("text")
     called, stood, wanted, asked, counted = False, None, None, None, None
+    boxes = None if answer.get("choices") is None else tuple(int(key) for key in answer["choices"])
+    sent = nativechecks.Sent()  # what the keys of a step of boxes have left in the dialog (CC-179)
     more = None if text is None else (lambda: {"typed": terminal.typed, "erased": terminal.erased})
     try:
         async with ctx.locks.lock(session.id):
@@ -482,6 +514,15 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
             # And a box that shows no row of a typed answer, whatever the call says of it, takes none.
             if text is not None and not review and seen.editor is None and not form.takes(seen.box):
                 raise _Stop(_NOT_SENT, "at_terminal")
+            if boxes is not None and not review:
+                # A step of boxes whose tab is not drawn with boxes is no dialog that these keys are for
+                if not isinstance(seen.box, claudebox.Checks):
+                    raise _Stop(_NOT_SENT, "other_box")
+                # Boxes found checked: someone is answering at the terminal, and nothing is sent
+                if seen.box.checked():
+                    raise _Stop(_NOT_SENT, "boxes_checked")
+                # And the dialog must stand the same at a second look, the record read after it, before a key
+                await nativechecks.stands(ctx, session, destination, terminal, asked, progress.step - 1, seen.box)
             # Settled while this waited, as the tick settles an answer held past its bound: nothing is typed for it.
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
@@ -498,7 +539,14 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                 after = None
             else:
                 index = progress.step - 1
-                if text is None:
+                if boxes is not None:
+                    # A step of boxes (`nativechecks`, whose steps 5 to 7 these are): each chosen option toggled
+                    # by its digit and seen, the boxes seen once more, the pointer brought to `Next`
+                    checks = await nativechecks.check_all(terminal, asked, index, boxes, sent, seen.box)
+                    await nativechecks.to_action(terminal, asked, index, checks, boxes, sent)
+                    await nativechecks.still(ctx, session, destination, asked)
+                    chosen = claudebox.joined(labels[index][number - 1] for number in boxes)
+                elif text is None:
                     wanted, stood = int(answer["choice"]), seen.box.highlighted()
                     await form.point(terminal, asked, index, wanted, stood)
                     await _still(ctx, session, destination, asked, terminal, form)
@@ -542,7 +590,11 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
         # the one meant): a bare Enter at the terminal would take that row, so the answer names it. For a typed
         # answer, only a key of the walk to its row names one, as for a box of one question (`nativetext`).
         named = stop.why in nativetext._WALKED if text is not None else True
-        if named and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
+        if boxes is not None:
+            # A step of boxes: its stops name no row. After a digit boxes may stand checked, and the line says how
+            # many were seen (`nativechecks.LEFT`); an Up that brought the pointer to the options checked none.
+            pointer = sent.checked if why == "boxes_left" else None
+        elif named and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
                 and terminal.pointer not in way.unnamed(stood, stood if text is not None else wanted):
             why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,

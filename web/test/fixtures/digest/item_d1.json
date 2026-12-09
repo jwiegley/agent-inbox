@@ -16,6 +16,7 @@
     {"key": "3", "label": "Neither: leave café as is", "description": "Stop and report back",
      "recommended": false, "enabled": true, "disabled_reason": null}
   ],
+  "select": "one",
   "escapes": {"reply": {"enabled": false, "via": null, "reason": "Answer at the terminal: ares-pipeline on hera"},
               "chat": {"enabled": false, "via": null, "reason": "Answer at the terminal: ares-pipeline on hera"},
               "more": null, "drop": null},

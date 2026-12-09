@@ -40,7 +40,7 @@ def test_tag_vector():
 
 def test_blank_item_emits_every_key():
     item = blank_item("chat:48d63b54-1793914207", "chat", "discussion")
-    assert tuple(item) == ITEM_KEYS and len(ITEM_KEYS) == 35  # J90: `about`
+    assert tuple(item) == ITEM_KEYS and len(ITEM_KEYS) == 36  # J90: `about`; CC-179: `select`
     assert item["escapes"] == {"reply": None, "chat": None, "more": None, "drop": None}
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert item["native"]["discussion_ids"] == [] and item["state"] == "open"
@@ -112,6 +112,7 @@ def test_new_ids_are_random_and_shaped_as_c05_says():
 
 def test_item_keys_are_c11_in_the_order_c17_prints_them():
     assert tuple(d1()) == ITEM_KEYS
+    assert ITEM_KEYS[ITEM_KEYS.index("options") + 1] == "select" and d1()["select"] == "one"   # CC-179
 
 def test_blank_item_fills_in_what_c11_and_c12_say():
     item = blank_item("qna:2b3b5c56de32", "poll", "menu", host="clio")
