@@ -111,6 +111,7 @@ import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
 import { chatAction, chatPush, replyAction } from "../../core/item/escapeAction";
+import { keepsScroll } from "../../core/item/layout";
 import { ItemOver } from "../../core/item/over";
 import type { OpenSheet as Open } from "../../core/item/over";
 import { ItemScreenModel } from "../../core/item/screenModel";
@@ -337,6 +338,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
   useLayoutEffect(fit);
   useEffect(() => (root.current === null ? undefined : watchFit(root.current, fit)), [current, covered]);
+  // What he reads stays where he scrolled it while the bar he saw is put in its place, kept (`view.kept`, below):
+  // the panel's bar is taken out and the kept one put in, and WebKit, as its numbers say, lays the screen out
+  // between the two, the panel its padding tall and what scrolls as much taller (a review 804 px long in a
+  // scroller of 540, scrolled 150, came to stand at 128, which is 804 less 676); a context scrolled further than
+  // that leaves room for was brought back by it, 22 px of that review on a second device as hera began to turn its
+  // pages (CC-176; e2e/goal-review.spec.ts, webkit-desktop). So where the scroller heard its last scroll, by his hand or
+  // by nothing of this screen's, is where it stands once the kept bar is drawn, before anything is painted.
+  // Nothing is written where the bar did not change hands, nor where the context is that short no longer.
+  const scrolledTo = useRef<{ id: string | null; top: number }>({ id: null, top: 0 });
+  const keptNow = view?.kept ?? null, keptBefore = useRef(keptNow);
+  useLayoutEffect(() => {
+    const box = scroller.current, before = scrolledTo.current;
+    if (keptBefore.current !== keptNow && box !== null && before.id === shownId && keepsScroll({ at: box.scrollTop, heard: before.top, most: box.scrollHeight - box.clientHeight }))
+      box.scrollTop = before.top;
+    keptBefore.current = keptNow;
+  });
 
   // The page is told what is in front, and that it is none once the screen
   // has gone: what no drawing of the page can know, the item this screen's
@@ -881,7 +898,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // How far the context was scrolled, of its whole length.
   const scrolled = (event: Event): void => {
     const box = event.currentTarget;
-    if (box instanceof HTMLElement && box.scrollHeight > 0) current?.scrolled(((box.scrollTop + box.clientHeight) / box.scrollHeight) * 100);
+    if (!(box instanceof HTMLElement)) return;
+    // Where it stands now, for the drawing that puts a kept bar in the panel (above).
+    scrolledTo.current = { id: shownId, top: box.scrollTop };
+    if (box.scrollHeight > 0) current?.scrolled(((box.scrollTop + box.clientHeight) / box.scrollHeight) * 100);
   };
   // A press on the screen is John's input, as a key is (itemKey's `input`):
   // after an idle purge the page may hold a Positron item's text again, and
