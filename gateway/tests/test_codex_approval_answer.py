@@ -197,18 +197,39 @@ def test_a_yes_whose_command_still_runs_is_sent_once_the_dialog_is_seen_gone(tmp
     assert state(ctx) == ("answered", None, "answered")
 
 
-def test_each_of_two_dialogs_is_answered_by_its_own_item_and_the_other_gets_no_key(tmp_path):
-    ctx, pane, item = made(tmp_path, ("call_a", TOUCH), ("call_b", {"cmd": "touch made-up-two.txt"}))
-    answer(ctx, item, "1")
-    assert pane.keys == ["Enter"] and pane.took == {"call_a": "yes"}  # the second dialog stands, untouched
-    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")   # no output yet of either
+@pytest.mark.parametrize("beside, choice", [
+    (call("call_b", cmd="touch made-up-two.txt"), "1"),
+    (call("call_b", "request_user_input_async", questions=[]), "2"),   # a call of any tool
+])
+def test_an_item_whose_call_no_longer_waits_alone_gets_no_key(tmp_path, beside, choice):
+    """A dialog is tied to a call only where no other call waits (`codexbox.asked_by`): where the record shows a
+    second call with no output at the tap, the dialog on the screen could be that one's, whatever it says."""
+    ctx, pane, item = made(tmp_path)
+    pane.record.append(beside)
+    pane.save()
+    answer(ctx, item, choice)
+    stopped(ctx, pane, "other_box")
+    assert pane.keys == [] and pane.took == {}
+
+
+def test_two_calls_that_wait_together_make_no_item_and_are_answered_at_the_terminal(tmp_path):
+    ctx = make_ctx(tmp_path / "state")
+    pane = ApprovalPane(tmp_path / "codex", ("call_a", TOUCH), ("call_b", {"cmd": "touch made-up-two.txt"}))
+    ctx.catalog = Catalog(CODEX)
+    ctx.run_text, ctx.run = pane.local, pane.remote
+    ctx.pinative = PiNative(ctx, roots=(), claude_roots=(), codex=CodexRecords((tmp_path / "nowhere",)))
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: CODEX}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    for _ in range(3):
+        run(ctx.pinative.refresh_local())
+        run(ctx.engine.tick())
+    assert get_item(ctx.db, ID) is None and get_item(ctx.db, SECOND) is None and pane.keys == []
+    pane.press("Enter")                                              # a hand's Yes to the first, at the terminal
     run(ctx.pinative.refresh_local())
-    run(ctx.engine.tick())
-    second = get_item(ctx.db, SECOND)
-    assert second["state"] == "open" and second["command"]["text"] == "touch made-up-two.txt"
-    answer(ctx, second, "2")
-    assert pane.keys == ["Enter", "Up", "Enter"] and pane.took == {"call_a": "yes", "call_b": "no"}
-    assert receipt(ctx)["state"] == "recorded" and state(ctx, SECOND) == ("answered", None, "answered")
+    run(ctx.engine.tick())                                           # the second's dialog: both wait still
+    assert get_item(ctx.db, ID) is None and get_item(ctx.db, SECOND) is None
+    pane.press("Enter")
+    assert pane.took == {"call_a": "yes", "call_b": "yes"} and result_of(pane.record, "call_b") == RAN
 
 
 # What stops it before a key.
@@ -334,6 +355,22 @@ def test_a_codex_that_was_started_again_before_enter_gets_no_enter(tmp_path):
 def test_enter_with_the_dialog_still_there_and_no_output_is_uncertain(tmp_path):
     ctx, pane, item = made(tmp_path)
     pane.on_key = lambda key: key == "Enter"                         # Enter is sent, and nothing comes of it
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain" and state(ctx)[0] == "uncertain"
+
+
+@pytest.mark.parametrize("after", ["part", "unseen"])
+def test_after_enter_a_part_of_a_dialog_and_a_look_that_fails_are_no_dialog_seen_gone(tmp_path, after):
+    """Only a pane that shows no dialog at all, twice, is the dialog gone: a dialog is never another call's."""
+    ctx, pane, item = made(tmp_path)
+
+    def swallowed(key):
+        if key == "Enter" and after == "part":
+            pane.lines = approval_screen(approval(TOUCH, foot="  Press enter to confirm"), "x")
+        elif key == "Enter":
+            pane.fail.add("look")
+        return key == "Enter"
+    pane.on_key = swallowed
     answer(ctx, item, "1")
     assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain" and state(ctx)[0] == "uncertain"
 

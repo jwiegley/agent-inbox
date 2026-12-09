@@ -101,18 +101,21 @@ def test_a_chat_while_the_dialog_stood_was_refused_with_nothing_typed():
     assert chat["receipt"] == ["refused", "working"] and chat["steps"] == []
 
 
-def test_two_dialogs_of_one_message_were_each_answered_by_one_enter():
-    first, second = APPROVALS["first of two"], APPROVALS["second of two"]
-    assert approval_keys("first of two") == ["Enter"] and first["receipt"] == ["sent", "dialog_closed"]
-    assert approval_looks("first of two")[-2:] == [1, 1]             # the second call's dialog, seen twice, untouched
-    assert approval_keys("second of two") == ["Enter"] and second["receipt"][0] in ("recorded", "sent")
-    assert second["said"] == "ran"
+def test_two_calls_that_waited_together_got_no_item_and_no_key():
+    """The review of CC-172: a command whose own lines drew a patch's dialog, beside a patch of that file. The
+    gateway looked at each dialog, saw it whole, tied it to no call, and sent nothing."""
+    two = APPROVALS["two calls of one message"]
+    assert two["receipt"] == ["unread", "several"] and two["said"] == "answered at the terminal" and two["audit"] == []
+    assert two["order"] in (["patch", "command"], ["command"])       # whichever dialog Codex showed first
+    assert approval_keys("two calls of one message") == []
+    assert approval_looks("two calls of one message") and set(approval_looks("two calls of one message")) == {1}
+    assert "first of two" not in APPROVALS and "second of two" not in APPROVALS
 
 
 def test_a_patch_was_answered_in_both_forms_of_its_dialog():
     """CC-172: which form a file's path is drawn in goes by its length against the pane's width, and the run
     says what the real screen drew before each tap: the paths on their label's own line, and those under it."""
-    assert [one["run"] for one in LIVE["approvals"]][5:8] == ["a patch", "a patch of a long path",
+    assert [one["run"] for one in LIVE["approvals"]][4:7] == ["a patch", "a patch of a long path",
                                                              "a patch of both forms"]
     assert [APPROVALS[name]["forms"] for name in ("a patch", "a patch of a long path", "a patch of both forms")] == [
         [1, 0], [0, 1], [1, 1]]
@@ -129,4 +132,4 @@ def test_a_patch_was_answered_in_both_forms_of_its_dialog():
 def test_a_dialog_cut_by_a_short_pane_got_no_key():
     short = APPROVALS["a short pane"]
     assert approval_keys("a short pane") == [] and short["receipt"] == ["retrying", "other_box"]
-    assert approval_looks("a short pane") == ["cut"] and len(LIVE["approvals"]) == 9
+    assert approval_looks("a short pane") == ["cut"] and len(LIVE["approvals"]) == 8

@@ -203,17 +203,29 @@ def test_a_look_that_cannot_be_had_closes_nothing_and_is_no_word_for_health(tmp_
     assert rounds(ctx) == unknown("screen-unread") and ctx.pinative.unread_sessions(CTX_NOW + 600) == []
 
 
-def test_two_calls_of_one_message_are_two_dialogs_and_two_items_one_after_the_other(tmp_path):
-    ctx, pane = reader(tmp_path, ("call_a", TOUCH), ("call_b", {"cmd": "touch made-up-two.txt"}))
-    assert rounds(ctx, 2).asked.call_id == APPROVAL_CALL + "call_a"
+@pytest.mark.parametrize("calls", [
+    (("call_a", TOUCH), ("call_b", {"cmd": "touch made-up-two.txt"})),
+    (("call_a", {"cmd": patch("made-up-a.txt")}), ("call_b", {"cmd": "ls"})),   # beside a call that asks nothing
+])
+def test_calls_that_wait_together_make_no_item_and_health_says_so(tmp_path, caplog, calls):
+    """No dialog is tied to a call while another call waits (`codexbox.asked_by`; the review of CC-172): Codex
+    writes no output of any call of a message while a dialog of one of them stands, and the body alone does
+    not say safely whose a dialog is."""
+    ctx, pane = reader(tmp_path, *calls)
+    with caplog.at_level(logging.INFO, logger="agent_inbox"):
+        assert rounds(ctx, 3) == unknown("screen-unfit")
+    said = [record.getMessage() for record in caplog.records if "codexnative.dialog_unseen" in record.getMessage()]
+    assert len(said) == 1 and "several" in said[0] and "touch" not in said[0] and "made-up" not in said[0]
     run(ctx.engine.tick())
+    assert get_item(ctx.db, ID) is None and get_item(ctx.db, SECOND) is None and pane.keys == []
+    assert ctx.pinative.unread_sessions(CTX_NOW + pinative.DIALOG_UNREAD_AFTER_S) == [
+        {"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": CTX_NOW}]
     pane.press("Enter")                                              # the first is approved at the terminal
-    second = rounds(ctx)
-    assert second.asked.call_id == APPROVAL_CALL + "call_b" and second.asked.reason is None
+    assert rounds(ctx) == unknown("screen-unfit")                    # the second's dialog: both wait still
     run(ctx.engine.tick())
-    assert get_item(ctx.db, ID)["state"] == "resolved_elsewhere" and get_item(ctx.db, SECOND)["state"] == "open"
+    assert get_item(ctx.db, ID) is None and get_item(ctx.db, SECOND) is None
     pane.press("Enter")
-    assert rounds(ctx) == NONE
+    assert rounds(ctx) == NONE and ctx.pinative.unread_sessions(CTX_NOW + 600) == []
 
 
 def test_a_patchs_dialog_is_read_as_its_calls_own(tmp_path):
@@ -248,8 +260,16 @@ def test_a_patchs_dialog_is_read_whichever_way_the_pane_draws_its_destinations(t
     assert ctx.pinative.unread_sessions(CTX_NOW + 600) == []
 
 
-def test_a_patch_of_a_file_whose_name_holds_the_dialogs_label_makes_no_item_and_health_says_so(tmp_path, caplog):
+def test_a_patch_of_a_file_whose_name_holds_the_dialogs_label_is_its_own_or_no_item_at_all(tmp_path, caplog):
+    """Such a file's line is drawn as two files' where the pane breaks it before the label: then the dialog is
+    not its call's, and with no other call waiting it is no call's. Drawn whole it is its own."""
     ctx, pane = reader(tmp_path, ("call_a", {"cmd": patch(LABEL)}), work=SHORT)
+    assert f"  Destination: {SHORT}/{LABEL}" in pane.shown()
+    assert rounds(ctx, 2).asked.files == (LABEL,)
+    broken = "/home/dev/" + "w" * 66
+    ctx, pane = reader(tmp_path / "broken", ("call_a", {"cmd": patch(LABEL)}), work=broken)
+    assert [line for line in pane.shown() if "Destination:" in line] == [
+        f"  Destination: {broken}/made-up-x", "  Destination: /made-up-y/made-up-z.txt"]
     with caplog.at_level(logging.INFO, logger="agent_inbox"):
         assert rounds(ctx, 3) == unknown("screen-unfit")
     said = [record.getMessage() for record in caplog.records if "codexnative.dialog_unseen" in record.getMessage()]

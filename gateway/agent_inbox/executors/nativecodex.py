@@ -38,9 +38,9 @@ by the same three keys under the same lock, with what that dialog forces:
 
 1. The record is read afresh: the item's call is a call of the newest turn with no output still. Else
    `changed`, the item `Answered at the terminal`.
-2. The terminal is looked at: the dialog whole (`codexbox.read_approval`), its body the item's call and no
-   other waiting call's (`codexbox.asked_by`), and the call with what the dialog says the question that the
-   item shows, as its shaper shapes it now.
+2. The terminal is looked at: the dialog whole (`codexbox.read_approval`), the item's call the one call that
+   waits and the dialog's body its own (`codexbox.asked_by`), and the call with what the dialog says the
+   question that the item shows, as its shaper shapes it now. Where another call waits too, no key is sent.
 3. The item's Yes is the dialog's first row and its No the dialog's last. Where the pointer is not on the row,
    ONE arrow is sent, and it never lands on a row between them, which gives a standing permission: from Yes to
    No it is Up, and from No to Yes Down, round the dialog's end, as the real pointer goes; from a row between
@@ -249,7 +249,8 @@ async def _waits(ctx: Context, item: dict, session: Session, destination: str | 
 def _asks(screen: list[str] | None, reading: pinative.Reading, call_id: str) -> Approval:
     """The dialog of the call `call_id` that a look's `screen` shows whole; or the stop that says why it shows
     none: a look that failed or a pane in a mode of tmux's own; `no_box` for no dialog there; `other_box` for
-    one that is not whole, another title's, or one whose body is not this call's and no other waiting call's."""
+    one that is not whole, another title's, one whose body is not this call's, and any dialog at all while
+    another call waits beside this one."""
     why = unseen(screen)
     if why is not None:
         raise _Stop(_NOT_SENT, why)
@@ -303,20 +304,18 @@ async def _step(terminal: Terminal, reading: pinative.Reading, call_id: str, key
     raise _Stop(_NOT_SENT, "arrow_stuck" if whole else "arrow_sent")
 
 
-async def _closed(terminal: Terminal, reading: pinative.Reading, call_id: str) -> bool:
+async def _closed(terminal: Terminal) -> bool:
     """After Enter: whether the screen is seen without this call's dialog at two looks in a row, within
-    `native.LOOKS_MOST` looks `native.SETTLE_S` apart (step 5): a pane that shows no dialog at all, or one that
-    shows another waiting call's dialog whole. One look can fall between two drawings of the screen, so one
-    proves nothing; nor does a look that could not be had, a part of a dialog, or a dialog that could still be
-    this call's. No key is sent."""
+    `native.LOOKS_MOST` looks `native.SETTLE_S` apart (step 5): a pane that shows no dialog at all. One look
+    can fall between two drawings of the screen, so one proves nothing; nor does a look that could not be had,
+    a part of a dialog, or a dialog whole, which is this call's or cannot be told from it: no dialog is tied to
+    another call (`codexbox.asked_by`). No key is sent."""
     gone = 0
     for look in range(native.LOOKS_MOST):
         if look:
             await asyncio.sleep(native.SETTLE_S)
         screen = await terminal.look()
-        box = None if unseen(screen) is not None else codexbox.read_approval(screen[1:])
-        other = isinstance(box, Approval) and codexbox.asked_by(box, reading.waiting) not in (None, call_id)
-        gone = gone + 1 if unseen(screen) is None and (box is None or other) else 0
+        gone = gone + 1 if unseen(screen) is None and codexbox.read_approval(screen[1:]) is None else 0
         if gone == 2:
             return True
     return False
@@ -389,7 +388,7 @@ async def send_approval(ctx: Context, item: dict, answer: dict, session: Session
             if last.pointer != target:
                 raise _Stop(_NOT_SENT, "arrow_stuck" if terminal.arrows else "changed")
             await terminal.enter()
-            closed = await _closed(terminal, reading, call_id)
+            closed = await _closed(terminal)
             outcome, done = approval_outcome(wanted, await _output(ctx, session, destination, call_id), closed)
     except _Stop as stop:
         why, pointer = stop.why, None
