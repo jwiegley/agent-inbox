@@ -55,6 +55,15 @@ executor, which alone looks at the screen, keeps where the dialog stands.
 dialog from the terminal's screen, under the transcript's word that a script which asks is running, and gives it as
 a reading `pending` whose call is marked so (`readers.pinative.PiNative._screened`). Nothing here looks at a screen.
 
+**One call, one form** (the review of CC-176, 2026-12-09). A task list's review has several forms, each an item
+of its own: the whole review's, which is the first page's alone, and each page's (`readers.goaldialogs`). Which
+one a reading shows turns with the page that stands, and with what the record says of the goal's own tasks. So,
+for one call: while John's answer to one form is held or being sent (`_IN_HAND`), no other form is made, whatever
+the readings show, the pages that the gateway's own walk turns among them; and once an answer to a form has
+settled, a reading that is older than that settling makes no form and brings none back: it may show the page
+that the answer's own key has since left (`_review_forms`, `_form_waits`). The reading that comes after it makes
+the one form that the screen then calls for.
+
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
 another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
 session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later
@@ -111,7 +120,7 @@ from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.cards import classify
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
-from agent_inbox.readers.goaldialogs import QuestAsked, ReviewAsked, TasksAsked
+from agent_inbox.readers.goaldialogs import PAGE_CALL, TASKS_CALL, QuestAsked, ReviewAsked, TasksAsked, call_of
 from agent_inbox.shape.goalask import shape_quest, shape_review, shape_tasks
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
@@ -159,6 +168,8 @@ _BACK_FROM = ("superseded", "answered_in_pane")
 # once its tries have ended (C8.21): it is still the row of the session's box.
 _ON_ITS_WAY = ("held", "sending", "delivering", "undelivered")
 _KEPT = ("delivering", "undelivered")  # of those, the two that the session's own record may still close (rule 13)
+# And the two in which a key of that answer may still be sent: no other form of its call's review is made meanwhile
+_IN_HAND = ("held", "sending")
 
 
 def is_native(item: dict) -> bool:
@@ -447,6 +458,39 @@ class NativeAsks:
         item_id = native_id(session_id, reading.asked.call_id)
         return None if self._over(item_id) else (item_id, at)
 
+    def _review_forms(self, session_id: str, item: dict) -> list[dict]:
+        """Every item that the store holds of the task list's review that `item`, a call's own item as it is
+        shaped, is a form of: the whole review's and each page's of the same call of the same session, `item`'s
+        own among them (the module's "One call, one form"). None for an item that is no such form."""
+        asked_id = item["native"]["tool_use_id"]
+        if not isinstance(asked_id, str) or not asked_id.startswith((TASKS_CALL, PAGE_CALL)):
+            return []
+        call = call_of(asked_id)
+        rows = self.ctx.db.execute("SELECT data FROM items WHERE session_id = ? AND id >= 'page:' AND id < 'page;'",
+                                   (session_id,)).fetchall()
+        found = []
+        for row in rows:
+            one = json.loads(row["data"])
+            other = one["native"].get("tool_use_id")
+            if isinstance(other, str) and other.startswith((TASKS_CALL, PAGE_CALL)) and call_of(other) == call:
+                found.append(one)
+        return found
+
+    @staticmethod
+    def _form_waits(forms: list[dict], read_at: float) -> str | None:
+        """Why a form of a task list's review that is not stored, or is closed, is not to be made, or brought
+        back, of a reading read at `read_at`, `forms` being every stored item of that review (`_review_forms`);
+        None where it may be. `in_hand`: John's answer to a form is held or being sent. `read_before`: an
+        answer to a form, this one or another, had its receipt after the reading was read: the answer of a
+        device, whose receipt the executor stamps as it settles, and not rule 13's close, which has none."""
+        if any(one["state"] in _IN_HAND for one in forms):
+            return "in_hand"
+        for one in forms:
+            receipt = (one["answer"] or {}).get("receipt")
+            if isinstance(receipt, dict) and receipt.get("at") is not None and read_at < parse_ts(receipt["at"]):
+                return "read_before"
+        return None
+
     def _warden_holds(self, session_id: object) -> bool:
         """Whether this tick's reading of the session shows a call that pi-warden held waiting on the user
         (`readers.wardenheld`): a question with no box, which the agent asked in its own words, so that the
@@ -534,6 +578,14 @@ class NativeAsks:
                 if self._over(item["id"]):
                     continue  # its session was seen halted since: the box is gone, whatever the file shows
                 stored = get_item(self.ctx.db, item["id"])
+                if stored is None or (stored["stream"] is None and stored["state"] not in _ON_ITS_WAY):
+                    # To be made, or brought back: not while another form of its review is in hand, nor of a
+                    # reading older than an answer to that review (the module's "One call, one form")
+                    waits = self._form_waits(self._review_forms(session_id, item), self._native[session_id][1])
+                    if waits == "in_hand":
+                        standing.add(session_id)  # the box's row is the form that his answer is on its way to
+                    if waits is not None:
+                        continue
                 if stored is None and not _answers(item) and self._awaits_pass(item["id"], snap):
                     continue  # a card that a tap answers may yet take its box: not shown before that is known (J91)
                 self._waiting_since.pop("call:" + item["id"], None)

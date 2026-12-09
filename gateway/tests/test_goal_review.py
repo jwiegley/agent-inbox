@@ -1,8 +1,10 @@
 """One item and one Confirm for a task list's whole review (C8.29; CC-176; John's answer of 2026-12-08, J195, "One
 Confirm (Recommended)"): the reader's part. The review that the patched pi-goal-x shows a page at a time is one
-question where the record says the goal's own tasks, so that every page of it can be told beforehand: the item
-shows the whole review, and each page that stands is held to it line for line. Where the record does not say
-them, or a page reads otherwise, the review is CC-171's, a page an item.
+question where the record says the goal's own tasks, so that every page of it can be told beforehand, AND the
+dialog stands at its first page: the item shows the whole review, and the gateway's walk then holds each page
+to it line for line, from the first. Where the record does not say them, a page reads otherwise, or a later
+page than the first stands, which nothing checked the pages before, the review is CC-171's, a page an item
+(the review of CC-176, 2026-12-09: no Confirm over a page that nobody checked against the screen).
 
 The screens and the records are a real pi-goal-x's (`fixtures/goal_tasks_paged.json`)."""
 import dataclasses
@@ -10,7 +12,7 @@ import json
 
 import pytest
 
-from agent_inbox.readers import goaldialogs, pinative
+from agent_inbox.readers import goaldialogs, goaltasks, pinative
 from agent_inbox.readers.goaldialogs import PAGE_CALL, TASKS_CALL, GoalTasks, ReviewAsked, TasksAsked, on_screen
 from agent_inbox.readers.pinative import Reading, judge
 from agent_inbox.shape import goalask
@@ -35,9 +37,10 @@ LONG = ("Current completion gate: enabled", *OWN_LINES, "", "Proposed completion
 UNFIT = pinative.unknown("screen-unfit")
 
 
-def reviewed(name, own, *blocks, size="120x50"):
-    """What the reader makes of the captured screen `name` where the record says the goal's own tasks `own`."""
-    return on_screen(dataclasses.replace(waiting(*blocks), tasks=own), paged(name, size))
+def reviewed(name, own, *blocks, size="120x50", walked=False):
+    """What the reader makes of the captured screen `name` where the record says the goal's own tasks `own`;
+    with `walked`, what the gateway's own walk makes of it, which has seen every page before that one."""
+    return on_screen(dataclasses.replace(waiting(*blocks), tasks=own), paged(name, size), walked=walked)
 
 
 # The goal's own tasks, as the record says them.
@@ -182,15 +185,22 @@ def test_the_captured_records_say_what_the_captured_pages_show():
 # The whole review, and each page of it.
 
 @pytest.mark.parametrize("size", ["120x50", "80x30"])
-def test_a_page_of_a_review_whose_every_line_the_record_says_is_the_one_question_of_the_whole_review(size):
+def test_the_first_page_of_a_review_whose_every_line_the_record_says_is_the_one_question_of_the_whole_review(size):
     reading, cause = reviewed("first-1", NONE_YET, tasks("s1", change_summary="First plan"), size=size)
     assert cause is None and reading == Reading("pending", ReviewAsked(TASKS_CALL + "s1", AT, FIRST, 3))
     assert (reading.asked.page, reading.asked.pointer, reading.asked.summary) == (1, 1, "First plan")
-    for name, page, pointer in (("first-1-down", 1, 2), ("first-2", 2, 1), ("first-3", 3, 1), ("first-3-down", 3, 2)):
+    down, cause = reviewed("first-1-down", NONE_YET, tasks("s1"), size=size)
+    assert cause is None and down.asked == reading.asked and (down.asked.page, down.asked.pointer) == (1, 2)
+    for name, page, pointer in (("first-2", 2, 1), ("first-3", 3, 1), ("first-3-down", 3, 2)):
+        # A later page: nothing checked the pages before it, so it is a page of its own, whatever the record says.
         other, cause = reviewed(name, NONE_YET, tasks("s1"), size=size)
-        assert cause is None and other.asked == reading.asked, name   # the same question, whichever page stands
-        assert (other.asked.page, other.asked.pointer, other.asked.last) == (page, pointer, page == 3), name
-    gated, cause = reviewed("gated-2", NONE_YET, tasks("s1", block_completion=True), size=size)
+        assert cause is None and isinstance(other.asked, TasksAsked), name
+        assert (other.asked.call_id, other.asked.pointer) == (f"{PAGE_CALL}{page}#s1", pointer), name
+        # But for the gateway's own walk, which has held every page before it to the same review.
+        walked, cause = reviewed(name, NONE_YET, tasks("s1"), size=size, walked=True)
+        assert cause is None and walked.asked == reading.asked, name
+        assert (walked.asked.page, walked.asked.pointer, walked.asked.last) == (page, pointer, page == 3), name
+    gated, cause = reviewed("gated-1", NONE_YET, tasks("s1", block_completion=True), size=size)
     assert cause is None and gated.asked.lines[2] == "Proposed completion gate: enabled"
     assert gated.asked != reading.asked
 
@@ -198,15 +208,41 @@ def test_a_page_of_a_review_whose_every_line_the_record_says_is_the_one_question
 def test_every_page_of_a_long_review_over_tasks_with_progress_is_told_beforehand():
     for name, page in (("long-1", 1), ("long-2", 2), ("long-3", 3), ("long-4", 4), ("long-5", 5), ("long-17", 17),
                        ("long-18", 18)):
-        reading, cause = reviewed(name, PROGRESS, tasks("s1", THIRTY, change_summary="A long plan"))
+        reading, cause = reviewed(name, PROGRESS, tasks("s1", THIRTY, change_summary="A long plan"), walked=True)
         assert cause is None and reading.asked == ReviewAsked(TASKS_CALL + "s1", AT, LONG, 18), name
         assert reading.asked.page == page
-    wide, cause = reviewed("wide-4", PROGRESS, tasks("s1", WIDE, block_completion=False))
+        seen, cause = reviewed(name, PROGRESS, tasks("s1", THIRTY, change_summary="A long plan"))
+        assert cause is None and isinstance(seen.asked, ReviewAsked if page == 1 else TasksAsked), name
+    wide, cause = reviewed("wide-4", PROGRESS, tasks("s1", WIDE, block_completion=False), walked=True)
     assert cause is None and (wide.asked.page, wide.asked.pages) == (4, 6)
     assert wide.asked.lines[:6] == ("Current completion gate: enabled", *OWN_LINES, "",
                                     "Proposed completion gate: disabled")
     small, cause = reviewed("small-1", PROGRESS, tasks("s1", TWO))
     assert cause is None and (small.asked.page, small.asked.pages) == (1, 4)
+
+
+@pytest.mark.parametrize("stale", [
+    [dict(OWN[0], status="canceled"), *OWN[1:]],                             # a task done, and said otherwise
+    [dict(OWN[0], title="Wreck the index page"), *OWN[1:]],                  # another title
+    [dict(OWN[0], evidence="checked"), *OWN[1:]],                            # another evidence
+], ids=["status", "title", "evidence"])
+def test_a_later_page_is_never_the_whole_reviews_question_though_every_line_of_it_is_as_the_record_says(stale):
+    """The review's finding (2026-12-09): the record's newest word of the goal's own tasks is not what pi-goal-x
+    drew on page 1, as where the goal's file was changed with no word in this record, and the difference keeps
+    each line's count of wrapped parts, so that every later page is the same. With the dialog at page 2 the item
+    of the whole review would show a first page that nobody saw. It is the page's own item instead."""
+    lines, gate = goaltasks.own_lines({"tasks": stale, "blockCompletion": True})
+    said = GoalTasks(GOAL_ID, lines, gate)
+    told_pages = goaldialogs.pages_of(goaldialogs.review_lines(said, {"tasks": THIRTY}))
+    assert told_pages[0] != goaldialogs.pages_of(LONG)[0]                   # page 1 as the record would have it
+    assert told_pages[2:] == goaldialogs.pages_of(LONG)[2:] and len(told_pages) == 18   # and every page from the third
+    for name in ("long-3", "long-4", "long-17", "long-18"):
+        reading, cause = reviewed(name, said, tasks("s1", THIRTY))
+        assert cause is None and isinstance(reading.asked, TasksAsked), name
+        assert reading.asked.call_id.startswith(PAGE_CALL), name
+        assert reading.asked.shown == tuple(goaldialogs.tasksbox.read(paged(name)).body), name   # the page that stands
+    first, cause = reviewed("long-1", said, tasks("s1", THIRTY))           # and at page 1 the screen belies it
+    assert cause is None and isinstance(first.asked, TasksAsked)
 
 
 # The captured review's first three pages are the goal's gate and its own three tasks (pages 1 and 2, the third
@@ -223,15 +259,17 @@ def test_every_page_of_a_long_review_over_tasks_with_progress_is_told_beforehand
 def test_a_page_that_the_records_word_does_not_tell_line_for_line_is_a_page_of_its_own_as_it_was(own, unseen):
     """CC-171's item, a page an answer: the fallback wherever the page that stands is not the predicted one."""
     for name in ("long-1", "long-2", "long-3"):
-        reading, cause = reviewed(name, own, tasks("s1", THIRTY))
+        reading, cause = reviewed(name, own, tasks("s1", THIRTY), walked=True)
         assert cause is None, name                                          # by its place, as before
-        if name in unseen:    # the page holds nothing of the difference: the gateway's Confirm would meet it later
+        if name in unseen:    # the page holds nothing of the difference: the gateway's walk meets it at its page
             assert isinstance(reading.asked, ReviewAsked), name
             assert reading.asked != ReviewAsked(TASKS_CALL + "s1", AT, LONG, 18), name
         else:
             assert isinstance(reading.asked, TasksAsked) and reading.asked.call_id.startswith(PAGE_CALL), name
-        whole, cause = reviewed(name, PROGRESS, tasks("s1", THIRTY))
+        whole, cause = reviewed(name, PROGRESS, tasks("s1", THIRTY), walked=True)
         assert cause is None and whole.asked == ReviewAsked(TASKS_CALL + "s1", AT, LONG, 18), name
+        seen, cause = reviewed(name, own, tasks("s1", THIRTY))             # and what the reader makes an item of
+        assert cause is None and isinstance(seen.asked, ReviewAsked) is (name == "long-1" and name in unseen), name
 
 
 def test_a_line_that_the_page_shows_a_character_otherwise_is_not_the_reviews():
@@ -241,17 +279,19 @@ def test_a_line_that_the_page_shows_a_character_otherwise_is_not_the_reviews():
                     real[at].replace("cks", "ckz"), real[at].replace('cks" [pending] ', 'cks" [pending]x')):
         assert len(changed) == len(real[at]) and changed != real[at]
         shown = [*real[:at], changed, *real[at + 1:]]
-        reading, cause = on_screen(dataclasses.replace(waiting(tasks("s1", THIRTY)), tasks=PROGRESS), shown)
+        told = dataclasses.replace(waiting(tasks("s1", THIRTY)), tasks=PROGRESS)
+        reading, cause = on_screen(told, shown, walked=True)
         assert cause is None and isinstance(reading.asked, TasksAsked), changed
     under = next(n for n, line in enumerate(real) if '  - "t2a": "Check the links" [' in line)
     shifted = real[under].replace('  - "t2a": "Check the links" [', '- "t2a": "Check the links" [  ')   # no subtask
     assert len(shifted) == len(real[under]) and shifted != real[under]
     reading, cause = on_screen(dataclasses.replace(waiting(tasks("s1", THIRTY)), tasks=PROGRESS),
-                               [*real[:under], shifted, *real[under + 1:]])
+                               [*real[:under], shifted, *real[under + 1:]], walked=True)
     assert cause is None and isinstance(reading.asked, TasksAsked)           # a line's indent is the line's own
     blank = [*real[:at], real[at].replace('cks" [pending]', "              "), *real[at + 1:]]
-    assert on_screen(dataclasses.replace(waiting(tasks("s1", THIRTY)), tasks=PROGRESS), blank)[1] == "match"
-    assert isinstance(on_screen(dataclasses.replace(waiting(tasks("s1", THIRTY)), tasks=PROGRESS), real)[0].asked,
+    told = dataclasses.replace(waiting(tasks("s1", THIRTY)), tasks=PROGRESS)
+    assert on_screen(told, blank, walked=True)[1] == "match"
+    assert isinstance(on_screen(told, real, walked=True)[0].asked,
                       ReviewAsked)
 
 
@@ -280,7 +320,7 @@ def test_a_line_that_the_item_could_not_show_as_the_dialog_does_leaves_the_revie
 def test_the_proposal_must_be_the_calls_too_and_the_script_and_two_call_rules_stand():
     renamed = [THIRTY[0], dict(THIRTY[1], title="Made-up step 2 of another plan"), *THIRTY[2:]]
     assert reviewed("long-4", PROGRESS, tasks("s1", renamed)) == (UNFIT, "match")
-    page, cause = reviewed("long-2", PROGRESS, tasks("s1", renamed))          # a page that does not show the line
+    page, cause = reviewed("long-2", PROGRESS, tasks("s1", renamed), walked=True)   # a page that does not show it
     assert cause is None and isinstance(page.asked, ReviewAsked) and page.asked.lines != LONG
     fewer = reviewed("long-2", PROGRESS, tasks("s1", THIRTY[:27]))[0].asked                # a page fewer than shown
     assert fewer.call_id.startswith(PAGE_CALL)
@@ -312,7 +352,7 @@ def review_pane(tmp_path, at="first-1", block=None, before=(focused(),), keys=FI
                 before=before)
 
 
-def test_the_item_of_a_review_shows_the_whole_of_it_and_its_two_options_whichever_page_stands(tmp_path):
+def test_the_item_of_a_review_shows_the_whole_of_it_at_its_first_page_and_a_later_page_has_its_own(tmp_path):
     ctx, pane = review_pane(tmp_path)
     reading = read(ctx)
     assert reading.state == "pending" and isinstance(reading.asked, ReviewAsked) and reading.tasks is None
@@ -329,14 +369,20 @@ def test_the_item_of_a_review_shows_the_whole_of_it_and_its_two_options_whicheve
         ("1", "Confirm task list", "Replace the current task list with this structure.", True),
         ("2", "Keep current tasks", "Leave the existing task list unchanged.", True)]
     assert item["risk"] == {"level": "risky", "rule": goalask.TASKS_RULE, "context_word": None}
-    for at in ("first-2", "first-3", "first-1-down"):                       # he turned pages at the terminal
-        pane.at = at
+    pane.at = "first-1-down"                                                # the pointer moved at the terminal
+    read(ctx, 1)
+    assert item_of(ctx)["id"] == item["id"] and get_item(ctx.db, item["id"])["rev"] == item["rev"]
+    for page in (2, 3):                                                     # he turned a page at the terminal
+        pane.at = f"first-{page}"
         read(ctx, 1)
-        assert item_of(ctx)["id"] == item["id"] and get_item(ctx.db, item["id"])["rev"] == item["rev"], at
+        other = item_of(ctx)                                                # one item still: that page's own
+        assert other["native"]["tool_use_id"] == f"{PAGE_CALL}{page}#s1"
+        assert other["options"][0]["label"] == ("Confirm task list" if page == 3 else "Next page")
+        assert get_item(ctx.db, item["id"])["state"] == "resolved_elsewhere"
 
 
 def test_the_item_of_a_long_review_shows_the_goals_own_tasks_with_their_progress(tmp_path):
-    ctx, pane = review_pane(tmp_path, "long-2", tasks("s1", THIRTY), before=(focused(), goal_said(OWN, True)),
+    ctx, pane = review_pane(tmp_path, "long-1", tasks("s1", THIRTY), before=(focused(), goal_said(OWN, True)),
                             keys={})
     assert isinstance(read(ctx).asked, ReviewAsked)
     context = item_of(ctx)["context"]
@@ -346,14 +392,14 @@ def test_the_item_of_a_long_review_shows_the_goals_own_tasks_with_their_progress
 
 
 def test_a_review_that_the_record_does_not_tell_is_a_page_an_item_and_becomes_one_item_when_it_does(tmp_path):
-    ctx, pane = review_pane(tmp_path, "long-2", tasks("s1", THIRTY), before=(), keys={})
+    ctx, pane = review_pane(tmp_path, "long-1", tasks("s1", THIRTY), before=(), keys={})
     reading = read(ctx)                                                      # no word of the goal's own tasks
-    assert reading.asked.call_id == PAGE_CALL + "2#s1"
+    assert reading.asked.call_id == PAGE_CALL + "1#s1"
     page = item_of(ctx)
     assert [one["label"] for one in page["options"]] == ["Next page", "Keep current tasks"]
-    pane.entries.insert(1, goal_said([OWN[0], dict(OWN[1], status="complete")], True))   # a word that the page belies
+    pane.entries.insert(1, goal_said([dict(OWN[0], evidence="checked"), *OWN[1:]], True))   # a word the page belies
     pane.save()
-    assert read(ctx, 1).asked.call_id == PAGE_CALL + "2#s1"
+    assert read(ctx, 1).asked.call_id == PAGE_CALL + "1#s1"
     pane.entries[1] = goal_said(OWN, True)                                   # and the one that it does
     pane.save()
     assert isinstance(read(ctx, 1).asked, ReviewAsked)
@@ -377,7 +423,7 @@ def test_a_positron_sessions_review_is_withheld_as_its_context_is(tmp_path):
 def test_no_log_line_of_a_reviews_reading_names_a_task(tmp_path, caplog):
     import logging
     caplog.set_level(logging.DEBUG)
-    ctx, pane = review_pane(tmp_path, "long-2", tasks("s1", THIRTY), before=(focused(), goal_said(OWN, True)),
+    ctx, pane = review_pane(tmp_path, "long-1", tasks("s1", THIRTY), before=(focused(), goal_said(OWN, True)),
                             keys={})
     read(ctx)
     item_of(ctx)
@@ -386,7 +432,7 @@ def test_no_log_line_of_a_reviews_reading_names_a_task(tmp_path, caplog):
     run(ctx.engine.tick())
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert not any(word in logged for word in ("Made-up", "index page", "written", "fixture's checks"))
-    assert [one["id"] for one in open_items(ctx.db)] == [native_id(SID, TASKS_CALL + "s1")]
+    assert [one["id"] for one in open_items(ctx.db)] == [native_id(SID, PAGE_CALL + "18#s1")]
 
 
 # The goal's word often lies before the record's tail.

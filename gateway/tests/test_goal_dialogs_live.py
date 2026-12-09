@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.executors import nativegoalask, tasksbox
-from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALL
+from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL, TASKS_CALL
 from agent_inbox.shape import goalask
 from agent_inbox.store import get_item, open_items
 from tests.goalpanes import MANY, ONE, TASKS, THIRTY, TWO, live_extension
@@ -196,7 +196,9 @@ def test_the_real_dialogs_are_read_and_answered_by_down_up_and_enter_alone(tmp_p
         # record says the goal's own tasks (CC-176), which it does of a goal just made: Keep from its first page
         # by Down and Enter; then, proposed again, one Confirm that turns its three pages; then, over the goal's
         # own tasks with their progress, one Confirm that turns eighteen; then a walk that the test's own hand
-        # crosses, which stops with no further key; and his next answer, which goes on from that page.
+        # crosses, which stops with no further key and closes the review's item; and from that page on a page
+        # at a time, no walk beginning at a later page than the first (the review of CC-176): `Next page` on
+        # the third page's own item, and `Keep current tasks` on the fourth's.
         pane.arm(("set_goal_tasks", {"tasks": TASKS}),
                  ("set_goal_tasks", {"tasks": TASKS, "change_summary": "First plan"}),
                  ("update_goal_task", {"task_id": "t1", "status": "start"}),
@@ -262,15 +264,27 @@ def test_the_real_dialogs_are_read_and_answered_by_down_up_and_enter_alone(tmp_p
         gateway.hand = None
         assert hand.done and keys_of(steps) == ["Enter"] * 2                       # and no key after his
         assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "review_stopped")
-        assert receipt(ctx)["text"] == (f"Stopped at page 3 of {pages}: nothing was confirmed. Finish at the "
-                                        "terminal, or answer again")
+        assert receipt(ctx)["text"] == (f"Stopped at page 3 of {pages}: nothing was confirmed. Go on a page at a "
+                                        "time, or finish at the terminal")
         assert len(pane.results("set_goal_tasks")) == done and any(f"(3/{pages})" in line for line in pane.screen())
-        again = get_item(ctx.db, crossed["id"])
-        assert again["state"] == "open" and gateway.item(TASKS_CALL)["id"] == crossed["id"]
-        steps = gateway.tap(get_item(ctx.db, crossed["id"]), "1")                 # his next answer: from that page
-        assert keys_of(steps) == ["Up", *["Enter"] * (pages - 2)] and looked_before_each_enter(steps)
-        assert receipt(ctx)["state"] == "recorded"
-        assert pane.results("set_goal_tasks")[-1].startswith("Task list set and confirmed. 2 tasks.")
+        closed = get_item(ctx.db, crossed["id"])                                  # in that one step, and for good
+        assert (closed["state"], closed["stream"]) == ("resolved_elsewhere", None)
+        assert closed["reason"]["code"] == "superseded"
+        assert open_items(ctx.db) == []
+        third = gateway.item(PAGE_CALL)                                           # the page that stands, as it stands
+        assert third["native"]["tool_use_id"].startswith(f"{PAGE_CALL}3#")
+        assert [one["label"] for one in third["options"]] == ["Next page", "Keep current tasks"]
+        assert f"Page 3 of {pages}:" in third["context"] and [one["id"] for one in open_items(ctx.db)] == [third["id"]]
+        steps = gateway.tap(third, "1")                                           # the pointer is where his Down left
+        assert keys_of(steps) == ["Up", "Enter"] and looked_before_each_enter(steps)
+        assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+        fourth = gateway.item(f"{PAGE_CALL}4#")                                   # a page too: no walk from there
+        assert [one["id"] for one in open_items(ctx.db)] == [fourth["id"]]
+        assert [one["label"] for one in fourth["options"]] == ["Next page", "Keep current tasks"]
+        assert get_item(ctx.db, crossed["id"])["state"] == "resolved_elsewhere"
+        steps = gateway.tap(fourth, "2")
+        assert keys_of(steps) == ["Down", "Enter"] and receipt(ctx)["state"] == "recorded"
+        assert pane.results("set_goal_tasks")[-1] == "Task list kept unchanged."
         print("\nCC-176 measured: " + json.dumps(told))
     finally:
         subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},
