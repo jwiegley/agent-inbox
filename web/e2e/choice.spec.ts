@@ -10,7 +10,9 @@
 // - the form: its step of boxes, whose button is the step's Next; its step of one option; and its review, which
 //   hera submits;
 // - a Submit whose reply is lost: sent once more with the same body, and delivered once;
-// - boxes already checked at the terminal when his answer comes: hera's own line of it is what he reads.
+// - boxes already checked at the terminal when his answer comes: the question is back with hera's line of it and his
+//   box, and is delivered once the terminal's box is cleared;
+// - a dialog that moved at the terminal between hera's two looks: the question is back with her line of that.
 // On a stand-in (support/choice.ts), for what that session cannot draw, four options of two lines each and one
 // that cannot be chosen: that checking a box moves nothing, the option that is off, the order of Tab, and that
 // Submit is in reach in a phone's smallest window. It sends nothing.
@@ -31,8 +33,10 @@ const NOTES_ASK = "Which of the fixture notes shall the index keep, of the three
 const NOTES: readonly (readonly [key: string, label: string, description: string])[] = [["1", "Alpha notes", "The first fixture page."], ["2", "Beta ledger", "The second fixture page."],
   ["3", "Gamma index", "The third fixture page."]];
 const BANNER_ASK = "And which banner shall the index page take, of the two that the fixture theme has?";
-// hera's line of an answer that met boxes already checked at its terminal (the gateway's `vocab`), by the words that both of its forms hold.
-const BOXES_CHECKED = "boxes are already checked at the terminal";
+// hera's lines of an answer that met boxes already checked at its terminal, and of one whose dialog changed there between her two looks
+// (the gateway's `vocab`, `boxes_checked` and `dialog_moved`), as the receipt of an answer that was not delivered says them.
+const BOXES_CHECKED = /^Not delivered: boxes are already checked at the terminal/;
+const DIALOG_MOVED = /^Not delivered: the dialog changed at the terminal while it was read/;
 // How long hera may take beyond a receipt's own wait to check the boxes in the pane's dialog and see the call answered.
 const DELIVERED_MS = 40_000;
 // How long a case may take: hera's reading of the call, the page's waits, an answer's delivery, and the fleet's taking the session away.
@@ -331,16 +335,19 @@ test("aSubmitWhoseReplyIsLostGoesAgainWithTheSameBodyAndIsDeliveredOnce", async 
 });
 
 // A box is checked at the terminal before his answer comes: the pane's own dialog has its second box checked, by a key typed there,
-// when he submits the first. hera does not add his to it: she says so, in her own line, and that line is what he reads, on the strip
-// or on the question's row and screen once it is back.
-test("anAnswerThatMeetsBoxesCheckedAtTheTerminalReadsHerasLineOfIt", async ({ fresh }, info) => {
+// when he submits the first. hera does not add his to it. The answer ends at once, not delivered, and the question comes back while its
+// call waits: her line of it is on its row and in the head of its screen, with what he had answered, and his box is checked still. The
+// box at the terminal cleared, by the same key there, his Submit of the same box is delivered.
+test("anAnswerThatMeetsBoxesCheckedAtTheTerminalComesBackWithHerasLineAndHisBoxAndIsThenDelivered", async ({ fresh }, info) => {
   test.setTimeout(CHOICE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
   const { page, seen } = await atTheStream(fresh);
   try {
     ownCall({ choice: "question" });
     const row = ownRows(page);
     await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
     await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
+    const id = (await row.getAttribute("data-item")) ?? "";
     await row.getByTestId("row-open").click({ position: ROW_START });
     const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
     await expect(submit).toBeVisible();
@@ -352,13 +359,84 @@ test("anAnswerThatMeetsBoxesCheckedAtTheTerminalReadsHerasLineOfIt", async ({ fr
     await page.waitForTimeout(1_000);
     await submit.click();
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
-    // Her line of it, wherever the page says it: the strip, the row's line of what was not delivered, or the head of its screen.
-    const hers = page.locator('[data-testid="strip-line"], [data-testid="row-not-delivered"], [data-testid="item-not-delivered"], [data-testid="bar-line"]').filter({ hasText: BOXES_CHECKED }).first();
-    await expect(hers, "hera's line that boxes are already checked at the terminal").toBeVisible({ timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
-    const read = "what he reads of boxes checked at the terminal, on " + String(await hers.getAttribute("data-testid")) + ": " + String(await hers.textContent());
+
+    // The question is back: on a phone the list is come back to, where its row says her line and what he had answered.
+    const back = page.locator('[data-testid="row"][data-item="' + id + '"]');
+    await expect(async () => {
+      if (phone && !(await page.getByTestId("stream").isVisible()) && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
+      await expect(back.getByTestId("row-not-delivered")).toHaveText(BOXES_CHECKED, { timeout: 2_000 });
+    }, "her line on the row of the question that came back").toPass({ timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+    await expect(back.getByTestId("row-not-delivered")).toContainText("Your answer: 1 \u00B7 Alpha notes");
+    expect(paneText(OWN).includes("Noted:"), "the pane's dialog was not submitted").toBe(false);
+    const read = "what he reads of boxes checked at the terminal, on the row: " + String(await back.getByTestId("row-not-delivered").textContent());
+    info.annotations.push({ type: "read", description: read });
+    console.log("read [" + info.project.name + "] " + read);
+
+    // Its screen: her line in the head, and his box as he had it.
+    await expect(async () => {
+      if ((await item.getAttribute("data-item").catch(() => null)) !== id && await back.isVisible()) await back.getByTestId("row-open").click({ position: ROW_START });
+      await expect(item).toHaveAttribute("data-item", id, { timeout: 2_000 });
+    }, "the screen of the question that came back").toPass({ timeout: ROW_WAIT_MS });
+    await expect(item.getByTestId("item-not-delivered")).toHaveText(BOXES_CHECKED);
+    await expect(submit).toHaveText("Submit 1");
+    expect(await boxes(page), "his boxes on the question that came back").toEqual([["1", true], ["2", false], ["3", false]]);
+
+    // The box at the terminal cleared, by its digit there: his Submit is delivered.
+    paneKeys(OWN, ["2"]);
+    await waitedOut(page, SETTLE_MS);
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the second answer", timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+    await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
+    await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: DELIVERED_MS }).toContain("Noted: Alpha notes.");
+    expect(answersSent(seen).length, "the answers sent in all").toBe(2);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// The dialog changes at the terminal while hera reads it: she looks at it twice, a second and a half apart, before her first key, and
+// the pointer is moved there between her looks, by Up typed into the pane, which goes round the dialog's rows. She sends no key. The
+// answer ends at once, not delivered, and he reads her line of it on the row of the question that came back, his box checked still.
+test("anAnswerWhoseDialogMovedAtTheTerminalWhileItWasReadComesBackWithHerasLineOfIt", async ({ fresh }, info) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall({ choice: "question" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
+    const id = (await row.getAttribute("data-item")) ?? "";
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
+    await expect(submit).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+    await item.locator('[data-testid="check-row"][data-key="3"]').click();
+    await submit.click();
+    await expect.poll(() => answersTaken(seen), { message: "hera's word on the answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    // From his press through the hold and her two looks: the pointer moves a row every 600 ms, round four rows, so that two looks a second
+    // and a half apart never find it where it was.
+    const back = page.locator('[data-testid="row"][data-item="' + id + '"]');
+    const said = page.locator('[data-testid="strip-line"], [data-testid="row-not-delivered"], [data-testid="item-not-delivered"]').filter({ hasText: DIALOG_MOVED }).first();
+    for (let moved = 0; moved < 60 && !(await said.isVisible()); moved += 1) {
+      paneKeys(OWN, ["Up"]);
+      await page.waitForTimeout(600);
+    }
+    await expect(async () => {
+      if (phone && !(await page.getByTestId("stream").isVisible()) && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
+      await expect(back.getByTestId("row-not-delivered")).toHaveText(DIALOG_MOVED, { timeout: 2_000 });
+    }, "her line on the row of the question that came back").toPass({ timeout: RECORDED_WAIT_MS + DELIVERED_MS });
+    const read = "what he reads of a dialog that moved at the terminal, on the row: " + String(await back.getByTestId("row-not-delivered").textContent());
     info.annotations.push({ type: "read", description: read });
     console.log("read [" + info.project.name + "] " + read);
     expect(paneText(OWN).includes("Noted:"), "the pane's dialog was not submitted").toBe(false);
+    await expect(async () => {
+      if ((await item.getAttribute("data-item").catch(() => null)) !== id && await back.isVisible()) await back.getByTestId("row-open").click({ position: ROW_START });
+      await expect(item).toHaveAttribute("data-item", id, { timeout: 2_000 });
+    }, "the screen of the question that came back").toPass({ timeout: ROW_WAIT_MS });
+    await expect(item.getByTestId("item-not-delivered")).toHaveText(DIALOG_MOVED);
+    expect(await boxes(page), "his boxes on the question that came back").toEqual([["1", false], ["2", false], ["3", true]]);
     expect(answersSent(seen).length, "the answers sent").toBe(1);
   } finally {
     endOwnCall();
