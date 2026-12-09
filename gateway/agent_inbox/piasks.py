@@ -111,8 +111,8 @@ from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.cards import classify
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
-from agent_inbox.readers.goaldialogs import QuestAsked, TasksAsked
-from agent_inbox.shape.goalask import shape_quest, shape_tasks
+from agent_inbox.readers.goaldialogs import QuestAsked, ReviewAsked, TasksAsked
+from agent_inbox.shape.goalask import shape_quest, shape_review, shape_tasks
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
@@ -186,7 +186,8 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
         shape_warden_dialog if isinstance(asked, WardenAsked) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else \
         shape_quest if isinstance(asked, QuestAsked) else \
-        shape_tasks if isinstance(asked, TasksAsked) else shape_pi_ask
+        shape_tasks if isinstance(asked, TasksAsked) else \
+        shape_review if isinstance(asked, ReviewAsked) else shape_pi_ask
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
 
 

@@ -176,7 +176,7 @@ def test_receipts_are_c11_2():
         codes = re.findall(r"`([a-z_]+)`", re.sub(r"\([^)]*\)", "", code_cell)) or [None]
         for code in codes:
             expected[(state, code)] = texts[0]
-        if state == "sending":
+        if state == "sending" and codes == [None]:
             expected[(state, "outbox")] = texts[1]  # "from the outbox"
         else:
             assert len(texts) == 1, state

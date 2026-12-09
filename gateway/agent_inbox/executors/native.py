@@ -87,6 +87,7 @@ answer's row of `answers` while that is unsettled, and as the audit's record:
 | one question of several was chosen, and seen ticked (C8.18) | `sent`, `chosen` | back `open`, at its next step |
 | Enter was sent and the result does not confirm it | `uncertain` | `uncertain` |
 | a goal draft's Confirm was sent and pi-goal-x refused it (C8.23) | `refused`, `not_done`, and its class's line (`vocab.GOAL_NOT_DONE`) | `resolved_elsewhere`, `Not done: ...` |
+| the Confirm of a task list's whole review ended at a page, after a key, nothing confirmed (C8.29) | `refused`, `review_stopped`, with the page | back `open`, and never tried again by itself |
 
 **The audit** has two records of each answer that reaches the terminal, `native-answer`, never with text: one
 with the status `calling` before the first key, in a transaction of its own, and the outcome's, with why it
@@ -275,6 +276,10 @@ _CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog an
 _MISMATCH = "draft_mismatch"  # a typed answer that the box did not show as typed, erased and never entered (C8.19)
 # A goal draft's Confirm that pi-goal-x then refused (C8.23): Enter was sent, and nothing was made or changed
 _NOT_DONE = "not_done"
+# The Confirm of a task list's whole review (C8.29; `executors.nativegoalask`) that ended at a page which it would
+# not pass, after a key of its own: every Enter that it sent turned a page that was seen turned, so nothing was
+# confirmed. The item is open again, and the answer is never kept for another try: one answer, one walk.
+_STOPPED = "review_stopped"
 # The codes of what an answer did that only the screen showed, its session's record gaining nothing of it: the
 # rate-limit options menu seen gone after Enter (C8.24). Such an answer is `sent`, never `recorded`.
 # And pi-warden's approval dialog seen gone, its call's result not in the record yet (`executors.nativewarden`).
@@ -1018,6 +1023,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
         return line_receipt("sent", "chosen", now, tz, n=step[0], m=step[1])
     if outcome == _MISMATCH:
         return line_receipt("refused", "draft_mismatch", now, tz)
+    if outcome == _STOPPED:  # `step` is the page that the walk stopped at, and the review's pages
+        return line_receipt("refused", "review_stopped", now, tz, n=step[0], m=step[1])
     if outcome == _GONE:
         return line_receipt("refused", "changed", now, tz)
     if outcome == _NOT_SENT:
@@ -1087,6 +1094,26 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     return receipt if kept is None else kept
 
 
+def progress(ctx: Context, item_id: str, answer: dict, code: str, **args: object) -> None:
+    """Say where an answer that takes several keys is at, while it is carried: the `sending` receipt of `code`
+    (C11.2), filled from `args`, on the answer's row and on the item, in one transaction, only while the item
+    still holds the answer in `sending`. It moves nothing and records nothing in the audit; one that cannot be
+    written is logged, and costs the answer nothing."""
+    device_id, answer_id, now = answer["device_id"], answer["answer_id"], ctx.clock.now()
+    receipt = line_receipt("sending", code, now, ctx.cfg.tz, **args)
+    try:
+        with txn(ctx.db):
+            stored = get_item(ctx.db, item_id)
+            if stored is None or stored["state"] != "sending" or not holds_answer(stored, device_id, answer_id):
+                return
+            put_item(ctx.db, with_receipt(stored, device_id, answer_id, receipt), now, ctx.tag_key)
+            record_receipt(ctx.db, device_id, answer_id, receipt, unsettled_only=True)
+    except Exception as error:
+        log_event("native.progress_unwritten", target=item_id, error=type(error).__name__.lower())
+        return
+    ctx.bus.notify()
+
+
 def _kept_for_another_try(outcome: str, why: str | None) -> bool:
     """Whether an answer that ended `outcome`, for `why`, is kept and tried again (C8.21; `redelivery.keep`):
     nothing was entered, and the question is the one that was answered. Not a step of a call of several whose
@@ -1112,7 +1139,8 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
         return close(item, "answered", "answered", now, tz, key=answer["choice"], secs=secs, reach=reach)
     if outcome == _GONE:
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
-    if outcome in (_NOT_SENT, _CHOSEN, _MISMATCH):  # back in its run: to be answered again, or at its next step
+    # Back in its run: to be answered again, or at its next step, or from the page that a review's walk stopped at
+    if outcome in (_NOT_SENT, _CHOSEN, _MISMATCH, _STOPPED):
         return reopen(item, returned=item["marks"]["returned"])
     return close(item, "uncertain", "uncertain", now, tz, reach=reach)
 

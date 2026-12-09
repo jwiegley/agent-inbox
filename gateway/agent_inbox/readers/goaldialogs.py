@@ -70,20 +70,39 @@ questions is several questions one after another, each with an id of its own, an
 own record says nothing of which tab stands, so nothing is kept of it: the screen says it at every look. And
 for a task list that is reviewed a page at a time, the page that the dialog shows now, in the same way: each
 page is a question with an id of its own (PAGE_CALL), its first row `Next page` until the last.
+
+**The whole review as one question** (CC-176; John's answer of 2026-12-08, J195, "One Confirm (Recommended)").
+Where the record says the goal's own tasks (`readers.goaltasks`; `Reading.tasks`), the whole text of the review
+can be told beforehand: the goal's gate, its own tasks with their progress, a blank line, the proposed gate and
+the proposed tasks (`review_lines`), wrapped and cut into pages as the dialog does. A page of the dialog is then
+THE REVIEW'S (`ReviewAsked`), one question under the call's own id (TASKS_CALL), whichever page stands, where
+all of this holds, and a page of its own (PAGE_CALL, as above) where any of it does not:
+
+- exactly one `set_goal_tasks` call waits and no script's call beside it (the rules of "Whose dialog");
+- the dialog's count of pages is the count that the text makes, no more than REVIEW_PAGES_MOST;
+- EVERY line that the page shows is the line that the text has at that place of that page, and the page shows
+  as many lines as the text has there: white space at a line's end apart, which no screen can show;
+- every line of the text is served as it stands (`sanitize`): an item must show what the dialog shows, so a
+  line that the cleaning would change, a credential's mask among them, leaves the review a page an item.
+
+So the record's word only predicts, and each look decides: a prediction that the screen does not bear out, on
+the page that stands, is no review here. The pages that do not stand are not seen by this look; the gateway's
+Confirm looks at each of them before its key (`executors.nativegoalask`).
 """
 import dataclasses
-import json
 import re
 import unicodedata
 from typing import TYPE_CHECKING
 
 from agent_inbox.executors import goalbox, questbox, tasksbox
 from agent_inbox.executors.questbox import squeezed
+from agent_inbox.readers.goaltasks import TASKS_MOST, TASKS_TOOL, GoalTasks, escaped, said
+from agent_inbox.sanitize import sanitize, strip_ansi
 
 if TYPE_CHECKING:  # the reader's own module imports this one inside a function
     from agent_inbox.readers.pinative import Reading
 
-QUEST_TOOL, TASKS_TOOL = "goal_questionnaire", "set_goal_tasks"  # pi-goal-x's two tools that open these dialogs
+QUEST_TOOL = "goal_questionnaire"  # pi-goal-x's tool that opens the questionnaire; TASKS_TOOL opens the other
 # The questionnaire's tool of one question up to pi-goal-x 0.34.1, whose arguments are the question's own members
 # and no list of questions: the name that the fleet's records of a questionnaire bear (2026-12-06)
 OLD_QUEST_TOOL = "goal_question"
@@ -95,14 +114,14 @@ TASKS_CALLS = (TASKS_CALL, PAGE_CALL)  # a task list's question, the whole list'
 _PAGE_ID = re.compile(r"([1-9][0-9]*)#(.+)", re.DOTALL)
 STEP = "#"  # between a questionnaire's call and the number of the tab, in the id of a tab's question
 NO_DIALOG = "no-dialog"  # the cause of a look that found neither dialog (`readers.wardenscreen.NO_DIALOG`)
-TASKS_MOST = 50  # pi-goal-x's MAX_TASKS
+# The most pages of a review that is one question (the module's "The whole review as one question"): one answer
+# then turns them all, a page a key, and a longer review is a page an item. Sixty pages are 240 wrapped lines.
+REVIEW_PAGES_MOST = 60
 # A task list's review a page at a time (the module's docstring): the lines of a page and the columns of a line
 # (pi-goal-x's `taskConfirmationPages` and `wrapReviewLine`), and the two lines of the gates with their two words
 PAGE_LINES, PAGE_WIDTH = tasksbox.PAGE_LINES, 30
 GATE_NOW, GATE_NEXT = "Current completion gate: {}", "Proposed completion gate: {}"
 GATES = ("enabled", "disabled")
-# What the dialog escapes of the review's text before it shows it (pi-goal-x's `safeReviewText`)
-_UNSAFE = re.compile("[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 SCRIPT_TOOL = "codemode"  # Pi's own tool that runs a script, which may call pi-goal-x's tools
 
 
@@ -160,6 +179,28 @@ class TasksAsked:
     def last(self) -> bool | None:
         """Whether the page is the review's last, whose first row confirms the list; None for a whole list."""
         return None if self.page is None else self.page == self.pages
+
+
+@dataclasses.dataclass(frozen=True)
+class ReviewAsked:
+    """A task list's review as one question (the module's "The whole review as one question"): `lines`, the
+    review's whole text as pi-goal-x renders it, a line each and unwrapped, the goal's gate and its own tasks
+    with their progress, a blank line, the proposed gate and the proposed tasks; `pages`, how many pages the
+    dialog shows it in. And of the look that read it, no part of what the question is: `page`, the page that
+    stood, from 1, every line of which was that page's of `lines`; `pointer`, the row that the pointer was seen
+    on; and `summary`, the call's own word of what changes."""
+    call_id: str
+    asked_at: float | None
+    lines: tuple[str, ...]
+    pages: int
+    summary: str | None = dataclasses.field(default=None, compare=False)
+    pointer: int | None = dataclasses.field(default=None, compare=False)
+    page: int = dataclasses.field(default=1, compare=False)
+
+    @property
+    def last(self) -> bool:
+        """Whether the page that stood is the review's last, whose first row confirms the list."""
+        return self.page == self.pages
 
 
 def call_of(asked_id: str) -> str | None:
@@ -255,9 +296,6 @@ def paged_lines(arguments: object) -> list[str] | None:
             return None  # `lightweight_subtasks` is a parent's alone
     lines: list[str] = []
 
-    def said(text: str) -> str:
-        return json.dumps(text, ensure_ascii=False)
-
     def render(parent: str | None, indent: int) -> None:
         for name, one in zip(names, flat):
             if parents[name] == parent:
@@ -265,7 +303,7 @@ def paged_lines(arguments: object) -> list[str] | None:
                 contract = (one.get("verification_contract") or "").strip()
                 line = f"{'  ' * indent}- {said(name)}: {said(one['title'].strip())}{light}" \
                        f"{f' contract: {said(contract)}' if contract else ''}"
-                lines.append(_UNSAFE.sub(lambda found: f"\\u{ord(found[0]):04x}", line))
+                lines.append(escaped(line))
                 render(name, indent + 1)
     render(None, 0)
     return lines
@@ -338,6 +376,44 @@ def _page(call_id: str, at: float | None, arguments: object, box: tasksbox.Box) 
     return None
 
 
+def review_lines(own: GoalTasks, arguments: object) -> list[str] | None:
+    """The whole text of the review that `set_goal_tasks` shows for a call's `arguments` over a goal whose own
+    tasks are `own`, a line each (pi-goal-x's `proposalText`): the goal's gate, its own tasks with their
+    progress, a blank line, the gate that the call leaves, which is the goal's own where the call says nothing
+    of it, and the proposed tasks. None for arguments that the tool refuses."""
+    rendered = paged_lines(arguments)
+    gate = arguments.get("block_completion") if isinstance(arguments, dict) else None
+    if rendered is None or not isinstance(gate, (bool, type(None))):
+        return None
+    then = own.gate if gate is None else gate
+    return [GATE_NOW.format(GATES[0 if own.gate else 1]), *own.lines, "", GATE_NEXT.format(GATES[0 if then else 1]),
+            *rendered]
+
+
+def pages_of(lines: tuple[str, ...] | list[str]) -> list[list[str]]:
+    """The pages in which the dialog shows a review whose text is `lines`: each line wrapped (`wrapped`), and
+    PAGE_LINES of the wrapped lines a page (pi-goal-x's `taskConfirmationPages`)."""
+    parts = [part for line in lines for part in wrapped(line)]
+    return [parts[at:at + PAGE_LINES] for at in range(0, len(parts), PAGE_LINES)]
+
+
+def _review(call_id: str, at: float | None, arguments: object, box: tasksbox.Box, own: GoalTasks) -> ReviewAsked | None:
+    """The review of the call `call_id` over a goal whose own tasks the record says are `own`, where the dialog
+    `box`, a page, shows that page of it line for line; None where it does not (the module's "The whole review
+    as one question")."""
+    lines = review_lines(own, arguments)
+    if lines is None or any(sanitize(strip_ansi(line)) != line for line in lines):
+        return None
+    pages = pages_of(lines)
+    if len(pages) > REVIEW_PAGES_MOST or box.pages != len(pages) or not 1 <= box.page <= len(pages):
+        return None
+    if [line.rstrip() for line in box.body] != [part.rstrip() for part in pages[box.page - 1]]:
+        return None
+    summary = arguments.get("change_summary")
+    return ReviewAsked(TASKS_CALL + call_id, at, tuple(lines), len(pages),
+                       summary if isinstance(summary, str) else None, box.pointer, box.page)
+
+
 def _quest(call_id: str, at: float | None, questions: tuple[Question, ...], box: questbox.Box) -> list[QuestAsked]:
     """The questions that the dialog `box` may be showing of the call `call_id`, which asks `questions`."""
     if (box.tabs is None) != (len(questions) == 1) or (box.tabs is not None and len(box.tabs) != len(questions)):
@@ -377,7 +453,9 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
     reading, by NO_DIALOG, where the pane shows neither dialog or no such call waits. And for a dialog whole
     under a waiting script's call, `unknown` by the cause `script` (the module's "A dialog that a script
     opened"), the task list's also where a direct call of its tool waits beside the script's (the module's
-    "Whose dialog")."""
+    "Whose dialog"). A page of a task list's review is the whole review's question where `reading` carries the
+    goal's own tasks and the page bears them out, and a page's own otherwise (the module's "The whole review
+    as one question")."""
     from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
     calls = [(call_id, QUEST_TOOL, _one(arguments)) if tool == OLD_QUEST_TOOL else (call_id, tool, arguments)
              for call_id, tool, arguments in reading.waiting
@@ -395,6 +473,10 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
             lists = [(call_id, arguments) for call_id, tool, arguments in calls if tool == TASKS_TOOL]
             if box.page is not None and len(lists) != 1:
                 return unfit, "match"
+            if box.page is not None and reading.tasks is not None:  # the whole review, where the record tells it
+                whole = _review(lists[0][0], reading.waiting_at, lists[0][1], box, reading.tasks)
+                if whole is not None:
+                    return Reading("pending", whole), None
             tied = _tasks if box.page is None else _page
             found = [asked for call_id, arguments in lists
                      for asked in [tied(call_id, reading.waiting_at, arguments, box)] if asked is not None]
