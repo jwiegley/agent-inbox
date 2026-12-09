@@ -17,8 +17,9 @@
 // - the chat's row in the list is the same row, in its place and with its
 //   words, through both turns;
 // - a Send that reaches hera before the page has heard of the mark is
-//   refused in her words, his text kept; her line gives way to the mark's
-//   own once the mark has come, and is not said again when it is off.
+//   refused in the mark's own words, his text kept; once the mark has come
+//   the bottom says them and the refusal's line is gone, so that they stand
+//   once; and no line is said when the mark is off.
 //
 // Every case opens the chat from the menu of the session's question, which
 // offers it again (the chat itself says that a question is open), answers
@@ -35,8 +36,9 @@ import { LIST_SETTLE_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WR
 import type { Watched as Calls } from "./support/page";
 import { holdTheStream, letTheStreamGo, streamsCanBeHeld, watchRows } from "./support/still";
 
-// hera's line for the mark (the gateway's `vocab.CHAT_UNDER_QUESTION`), and her general line for a write to an item that takes none.
-const QUESTION = "A question is open in the session: answer it first", AT_THE_TERMINAL = "Answer at the terminal.";
+// hera's line for the mark (the gateway's `vocab.CHAT_UNDER_QUESTION`), and the line of her refusal of a write to a chat so marked, `chat_under_question`:
+// the mark's own words with a period.
+const QUESTION = "A question is open in the session: answer it first", REFUSED = QUESTION + ".";
 // What he types into the composer, and his answer to the session's question.
 const DRAFT = "Keep the index as it is, and say why.", SAID = "The archive.";
 // How long a case may take; how long hera's reader may take to see a call come or go, a round, a tick and a hold; and how long a list is read after
@@ -211,12 +213,14 @@ test("aListedChatsRowIsTheSameRowInItsPlaceThroughTheMarksComingAndGoing", async
 
 // A Send that races the mark. hera's stream is kept from the page while the
 // session asks and her reader looks: she holds the chat marked, and the page
-// still draws its composer. His Send is refused by her at the call, in her
-// general line; his words stay in the composer. The stream let go, the mark
-// comes: the bottom says the mark's own line, and hers is said no more. The
-// question answered, the composer is back with his words and no line under
-// it; the one message asked of hera was the one she refused.
-test("aSendThatRacesTheMarkIsRefusedInHerasWordsThenTheMarksOwnLineStandsAndHisWordsAreKept", async ({ fresh, guard }) => {
+// still draws its composer. His Send is refused by her at the call
+// (`chat_under_question`), and he reads the mark's own words at once, under
+// the composer, his words kept in it. The stream let go, the mark comes: the
+// bottom says the mark's line, and the refusal's is said no more, so that
+// the words stand once. The question answered, the composer is back with
+// his words and no line under it; the one message asked of hera was the one
+// she refused.
+test("aSendThatRacesTheMarkIsRefusedInTheMarksOwnWordsWhichStandOnceWhenTheMarkComesAndHisWordsAreKept", async ({ fresh, guard }) => {
   test.setTimeout(MARK_TEST_MS);
   const { page, seen } = await openedChat(fresh);
   const chat = page.getByTestId("chat"), composer = chat.getByTestId("composer"), line = chat.getByTestId("chat-line");
@@ -228,12 +232,14 @@ test("aSendThatRacesTheMarkIsRefusedInHerasWordsThenTheMarksOwnLineStandsAndHisW
   await expect(composer).toBeVisible();
   await chat.getByTestId("send").click();
   await expect.poll(() => messages(seen), "hera's answer to the message").toEqual([422]);
-  await expect(line).toHaveText(AT_THE_TERMINAL);
+  expect(seen.responses("POST", "/messages").map((answer) => (answer.json as { error?: { code?: string } } | null)?.error?.code), "hera's refusal").toEqual(["chat_under_question"]);
+  await expect(line).toHaveText(REFUSED);
   await expect(composer).toHaveValue(DRAFT);
-  // The page hears: the mark's own line, and hera's refusal is said no more.
+  // The page hears: the mark's own line, once. The refusal's is said no more.
   await letTheStreamGo(page);
   await expect(chat.getByTestId("chat-reason")).toHaveText(QUESTION, { timeout: TURN_MS });
   await expect(line).toHaveText("");
+  await expect(chat.getByText(QUESTION)).toHaveCount(1);
   await expect(composer).toHaveCount(0);
   await answerFromThePin(page);
   await expect(composer).toHaveValue(DRAFT);

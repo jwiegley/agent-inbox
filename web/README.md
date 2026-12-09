@@ -7086,15 +7086,19 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   press, the line is the mark's own (the model's `#post`; until now the
   page's general `Answer at the terminal.`, whatever the mark said).
   Where hera holds it and the page has not heard, she refuses the
-  message at the call in her general line for `needs_pane`, `Answer at
-  the terminal.`, which the page shows as hers, his words kept in the
-  composer; once the mark has come the bottom says the mark's line and
-  hers is said no more, and it is not said again when the mark is off.
+  message, or a Send again, at the call: 422 `chat_under_question`, in
+  the mark's own words with a period (566c8308; `needs_pane` and
+  `Answer at the terminal.` before it, and still for the terminal's mark
+  on a chat with no text path). He reads those words at the instant of
+  the refusal, his words kept in the composer; once the mark has come
+  the bottom says them and the refusal's line is said no more, so that
+  they stand once, and it is not said again when the mark is off
+  (`TAKES_NO_TEXT` of `src/core/chat/model.ts`, for both codes).
   Held by `test/core/chat/listControls.test.ts`
   (`sendAgainIsNotOfferedWhileTheChatTakesNoText`),
   `aChatThatTakesNoTextNeedsThePane` and
   `aSendRefusedForAChatJustMarkedGivesWayToTheMarksOwnLineAndKeepsHisWords`
-  of `test/core/chat/modelSend.test.ts`,
+  (for each code) of `test/core/chat/modelSend.test.ts`,
   `aChatMarkedWhileItsSessionStandsInAQuestionStaysTheRowItWas` of
   `test/core/stream/model.test.ts`,
   `aChatWhoseSessionStandsInAQuestionSaysItsMarkUnderNoHead` of
@@ -7109,7 +7113,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aDraftInTheComposerIsKeptThroughTheMarksComingAndGoingAndIsNotSent` | his words in the composer, the session asks: the mark's line and no composer; the question answered: the composer with his words; no message asked of hera |
   | `aMessagesSendAgainIsNotOfferedWhileTheMarkStandsAndIsAgainOnceItIsOff` | a message hera took (202), the session asking inside its hold: `Not sent: ...` under it; under the mark no Send again; the mark off, Send again there and live, and his press taken (202) |
   | `aListedChatsRowIsTheSameRowInItsPlaceThroughTheMarksComingAndGoing` | the chat listed by his message; the session asks: its question's row comes, and the chat's row is the same item's, where it stood, with its words but for its age, no row moved, no row of what was, no mark on it; opened, the chat says the mark; the mark off: the same again |
-  | `aSendThatRacesTheMarkIsRefusedInHerasWordsThenTheMarksOwnLineStandsAndHisWordsAreKept` | hera's stream kept from the page for a round while the session asks: the composer still drawn, his Send refused (422) in hera's line, his words kept; the stream let go: the mark's line, hera's gone, no composer; the question answered: the composer with his words and no line; one message asked of hera, the one refused |
+  | `aSendThatRacesTheMarkIsRefusedInTheMarksOwnWordsWhichStandOnceWhenTheMarkComesAndHisWordsAreKept` | hera's stream kept from the page for a round while the session asks: the composer still drawn, his Send refused (422 `chat_under_question`) in the mark's own words, his words kept; the stream let go: the mark's line once, the refusal's gone, no composer; the question answered: the composer with his words and no line; one message asked of hera, the one refused |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

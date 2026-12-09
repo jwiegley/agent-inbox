@@ -436,16 +436,19 @@ describe("the plan's own cases", () => {
   });
 
   // CC-170: the mark of a chat whose session stands in a question comes and goes while the chat is open. A Send that reached hera before the
-  // page had heard of the mark is refused by her (422 `needs_pane`, in her general line for it); his words stay in the composer, and her line
-  // stands until the chat's own mark comes, when the bottom says the mark's line and hers is said no more. When the mark is off again the
-  // composer has his words still, and nothing was sent meanwhile.
-  it("aSendRefusedForAChatJustMarkedGivesWayToTheMarksOwnLineAndKeepsHisWords", async () => {
+  // page had heard of the mark is refused by her, 422 `chat_under_question`, in the mark's own words with a period (566c8308; `needs_pane` and
+  // `Answer at the terminal.` before it, and still for the terminal's mark on a chat with no text path): he reads the mark's words at the
+  // instant of the refusal, his words stay in the composer, and once the chat's own mark has come the bottom says them and the refusal's
+  // line is said no more, so that they stand once. When the mark is off again the composer has his words still, no line stands, and nothing
+  // was sent meanwhile. The same for either code.
+  for (const [code, reason] of [["chat_under_question", "A question is open in the session: answer it first."], ["needs_pane", "Answer at the terminal."]] as const)
+    it("aSendRefusedForAChatJustMarkedGivesWayToTheMarksOwnLineAndKeepsHisWords (" + code + ")", async () => {
     const QUESTION = "A question is open in the session: answer it first", plain = item("chat-handover");
     const model = await open(plain, rawMessagesOf(CHAT));
-    f.on("POST", POST, refuses(422, "needs_pane", "Answer at the terminal."));
+    f.on("POST", POST, refuses(422, code, reason));
     model.typed("Skip them and migrate.");
     await model.send(tap(model));
-    expect([view(model).bottom.type, view(model).line, view(model).draft]).toEqual(["send", "Answer at the terminal.", "Skip them and migrate."]);
+    expect([view(model).bottom.type, view(model).line, view(model).draft]).toEqual(["send", reason, "Skip them and migrate."]);
     // The mark comes: the bottom is the mark's, and her refusal's line is gone; his words are kept.
     snapshots.set(CHAT, { ...withMarks(plain, { needs_pane: QUESTION }), rev: plain.rev + 1 });
     model.changed(NOTHING);
@@ -454,11 +457,22 @@ describe("the plan's own cases", () => {
     snapshots.set(CHAT, { ...plain, rev: plain.rev + 2 });
     model.changed(NOTHING);
     expect([view(model).bottom.type, view(model).line, view(model).draft, posts().length]).toEqual(["send", null, "Skip them and migrate.", 1]);
+    // A Send again that she refuses so is the same: her line until the mark comes, and no line from then on.
+    f.on("POST", POST + "/" + JOHNS + "/resend", refuses(422, code, reason));
+    await settled();
+    await model.resend(JOHNS, tap(model));
+    expect(view(model).line).toBe(reason);
+    snapshots.set(CHAT, { ...withMarks(plain, { needs_pane: QUESTION }), rev: plain.rev + 3 });
+    model.changed(NOTHING);
+    expect([view(model).bottom, view(model).line]).toEqual([{ type: "needsPane", reason: QUESTION }, null]);
+    snapshots.set(CHAT, { ...plain, rev: plain.rev + 4 });
+    model.changed(NOTHING);
+    expect([view(model).bottom.type, view(model).line]).toEqual(["send", null]);
     // A refusal of another kind is not taken from under a mark that comes.
     f.on("POST", POST, refuses(503, "host_unreachable", "hera unreachable: answer when it is back."));
     await settled();
     await model.send(tap(model));
-    snapshots.set(CHAT, { ...withMarks(plain, { needs_pane: QUESTION }), rev: plain.rev + 3 });
+    snapshots.set(CHAT, { ...withMarks(plain, { needs_pane: QUESTION }), rev: plain.rev + 5 });
     model.changed(NOTHING);
     expect([view(model).bottom.type, view(model).line]).toEqual(["needsPane", "hera unreachable: answer when it is back."]);
   });

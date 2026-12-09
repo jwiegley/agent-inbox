@@ -505,7 +505,11 @@ describe("StreamModelContractTests.swift", () => {
   // and a question with this line is none either: the line is a chat's.
   it("aChatMarkedWhileItsSessionStandsInAQuestionStaysTheRowItWas", () => {
     const QUESTION = "A question is open in the session: answer it first";
-    expect(readText(repoRoot + "/gateway/agent_inbox/vocab.py")).toContain('\nCHAT_UNDER_QUESTION = "' + QUESTION + '"\n');
+    // The line is hera's own, read from her vocabulary: since 566c8308 it is there as the line of the refusal that a write to such a chat meets,
+    // and the mark is that line without its period.
+    const vocabulary = readText(repoRoot + "/gateway/agent_inbox/vocab.py");
+    expect(vocabulary).toContain('    "chat_under_question": (422, "' + QUESTION + '."),\n');
+    expect(vocabulary).toContain('\nCHAT_UNDER_QUESTION = REFUSALS["chat_under_question"][1].removesuffix(".")\n');
     expect(readText("src/core/chat/underQuestion.ts")).toContain('export const CHAT_UNDER_QUESTION = "' + QUESTION + '";');
     const chat = basicItems().find((one) => one.kind === "chat" && one.asker.steward === null && one.asker.conductor === null);
     if (chat === undefined) throw new Error("the sample stream holds no session's chat");
