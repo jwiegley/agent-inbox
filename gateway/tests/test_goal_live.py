@@ -19,7 +19,6 @@ import glob
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -37,6 +36,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
 from tests.goalpanes import live_extension
+from tests.livebuilds import version_of
 from tests.helpers import CTX_NOW, enrol, make_ctx, run
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
@@ -368,8 +368,7 @@ def test_the_gateways_own_executor_answers_a_real_pis_goal_draft(live, caplog):
 
     out = os.environ.get("AGENT_INBOX_GOAL_LIVE_OUT")
     if out:
-        build = re.search(r"-pi-goal-x-([0-9][0-9.]*)/", pane.ext)  # the version of the build that ran, by its path
-        version, day = build[1] if build else "as named", time.strftime("%Y-%m-%d")
+        version, day = version_of(pane.ext, "pi-goal-x") or "as named", time.strftime("%Y-%m-%d")
         about = [f"The gateway's own executor against a real Pi, {day}: tests/test_goal_live.py, run by hand with",
                  f"AGENT_INBOX_GOAL_LIVE=1 on hera: Pi with pi-goal-x {version}, the running system's build or the",
                  "one that AGENT_INBOX_GOAL_LIVE_EXT named, under the scripted provider of",

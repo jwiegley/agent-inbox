@@ -4,12 +4,9 @@ the keys moved the real dialogs, and the calls are the ones that were captured. 
 build draws it since 2026-12-06, a page of four lines at a time, is `fixtures/goal_tasks_paged.json`'s (CC-171):
 `paged` and the keys' tables after FIRST_KEYS."""
 import json
-import os
-import re
-import shutil
-import subprocess
 from pathlib import Path
 
+from tests import livebuilds
 from tests.test_pinative import header, user
 from tests.wardenboxes import WardenPane, calling, ran
 
@@ -47,33 +44,15 @@ CANCELLED = "The user cancelled the questionnaire. Continue drafting conversatio
 KEPT, SET = "Task list kept unchanged.", "Task list set and confirmed. 3 tasks."
 
 
-# Which build of pi-goal-x a live case runs (CC-171; `tests/test_goal_dialogs_live.py`)
-SYSTEM = "/run/current-system"
-PACKAGE = re.compile(r"/nix/store/[0-9a-z]{32}-pi-goal-x-[0-9][0-9.]*")  # a build of pi-goal-x, whatever its version
-EXTENSION = "share/pi-packages/pi-goal-x/extensions/goal.ts"
-
-
-def installed(requisites: str) -> str | None:
-    """pi-goal-x's extension as the running system installs it: of `requisites`, the store paths of the system's
-    closure a line each (`nix-store -q --requisites /run/current-system`), the one that is a build of pi-goal-x.
-    None where the closure holds none. Where it holds several this fails, and guesses none: the reader is held to
-    what one build draws, and the builds of one version do not draw alike."""
-    found = sorted({line for line in requisites.splitlines() if PACKAGE.fullmatch(line)})
-    assert len(found) <= 1, f"{SYSTEM} holds {len(found)} builds of pi-goal-x; name one with AGENT_INBOX_GOAL_LIVE_EXT"
-    return f"{found[0]}/{EXTENSION}" if found else None
+# Which build of pi-goal-x a live case runs (CC-171; `tests/test_goal_dialogs_live.py`, `tests/test_goal_live.py`)
+PACKAGE, EXTENSION, NAMED = "pi-goal-x", "share/pi-packages/pi-goal-x/extensions/goal.ts", "AGENT_INBOX_GOAL_LIVE_EXT"
 
 
 def live_extension() -> str | None:
     """The `goal.ts` that a real-program case of pi-goal-x's dialogs runs: the one that AGENT_INBOX_GOAL_LIVE_EXT
-    names, for a run against a build that is not installed; else the running system's own (`installed`), asked of
-    the system and never taken from the store by name. None where there is no store to ask or the system installs
-    none; a closure that cannot be listed, and one with several builds, fail."""
-    named = os.environ.get("AGENT_INBOX_GOAL_LIVE_EXT")
-    if named or shutil.which("nix-store") is None:
-        return named or None
-    listed = subprocess.run(["nix-store", "-q", "--requisites", SYSTEM], capture_output=True, text=True, timeout=120)
-    assert listed.returncode == 0, f"the closure of {SYSTEM} could not be listed: {listed.stderr[:200]}"
-    return installed(listed.stdout)
+    names, for a run against a build that is not installed; else the running system's own, asked of the system
+    and never taken from the store by name (`tests.livebuilds`)."""
+    return livebuilds.live_build(PACKAGE, EXTENSION, NAMED)
 
 
 def screen(name, size="120x50"):

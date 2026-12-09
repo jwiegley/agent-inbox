@@ -4,10 +4,6 @@ whole and of that call's own words (`readers.goaldialogs`); what the background 
 
 The screens and the calls are a real pi-goal-x's (`fixtures/goal_dialogs.json`)."""
 import dataclasses
-import importlib
-import shutil
-import subprocess
-import types
 
 import pytest
 
@@ -21,8 +17,8 @@ from agent_inbox.shape.piask import REVIEW_ASK, native_id
 from agent_inbox.vocab import SUBMIT_ANSWERS
 from agent_inbox.store import get_item, open_items
 from tests.fakes import FakeSources
-from tests.goalpanes import (EXTENSION, FIRST_KEYS, MANY, MANY_KEYS, ONE, ONE_KEYS, PAGED, TASKS, TASKS_KEYS, THIRTY,
-                             TWO, WIDE, GoalPane, installed, paged, paged_recorded, quest, recorded, screen, tasks)
+from tests.goalpanes import (FIRST_KEYS, MANY, MANY_KEYS, ONE, ONE_KEYS, PAGED, TASKS, TASKS_KEYS, THIRTY, TWO, WIDE,
+                             GoalPane, paged, paged_recorded, quest, recorded, screen, tasks)
 from tests.helpers import CTX_NOW, make_ctx, run
 from tests.test_native_answer import Catalog
 from tests.test_piasks import PI, SID
@@ -631,69 +627,3 @@ def test_a_gated_proposal_says_so_on_every_page_and_a_page_that_matches_no_call_
     read(ctx, 1)
     assert [(one["session_id"], one["cause"]) for one in ctx.pinative.unread_sessions(ctx.clock.now())] == [
         (SID, DIALOG_UNREAD)]
-
-
-# Which build a live case runs (`tests/test_goal_dialogs_live.py`): the one that the running system installs.
-
-def test_the_installed_build_is_the_systems_one_and_several_are_never_guessed_among():
-    one, two = "/nix/store/" + "0" * 32 + "-pi-goal-x-0.35.6", "/nix/store/" + "1" * 32 + "-pi-goal-x-0.35.6"
-    others = "/nix/store/" + "2" * 32 + "-pi-goal-x-0.35.6.lock\n/nix/store/" + "3" * 32 + "-pi-warden-2.6.1\n" \
-             "/nix/store/" + "4" * 32 + "-pi-goal-x-source\n/nix/store/" + "5" * 32 + "-pi-goal-x-0.35.6-doc/x\n" \
-             "/nix/store/" + "6" * 31 + "-pi-goal-x-0.35.6\n /nix/store/" + "7" * 32 + "-pi-goal-x-0.35.6\n"
-    assert installed(others) is None and installed("") is None
-    assert installed(f"{others}{one}\n") == f"{one}/{EXTENSION}"
-    assert installed(f"{one}\n{one}\n") == f"{one}/{EXTENSION}"                # the same path twice is one build
-    with pytest.raises(AssertionError, match="holds 2 builds of pi-goal-x"):
-        installed(f"{two}\n{others}{one}\n")                                  # the first by name would be a guess
-
-
-@pytest.mark.parametrize("module", ["tests.test_goal_live", "tests.test_goal_dialogs_live"])
-def test_each_live_case_of_pi_goal_x_takes_the_systems_build_and_fails_where_there_are_several(module, tmp_path,
-                                                                                              monkeypatch):
-    """Both real-program cases of pi-goal-x's dialogs, the draft's and the questionnaire's with the task list's,
-    ask the running system which build it installs, and take none of the store's by name."""
-    live, base = importlib.import_module(module), tmp_path.resolve()
-    pi = base / "pi/bin/pi"
-    faux = base / "pi/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist" \
-                  "/providers/faux.js"
-    for made in (pi, faux):
-        made.parent.mkdir(parents=True)
-        made.write_text("")
-    one, two = "/nix/store/" + "0" * 32 + "-pi-goal-x-0.35.6", "/nix/store/" + "1" * 32 + "-pi-goal-x-0.35.1"
-    listing, asked = {"out": f"{two}\n{one}\n", "code": 0}, []
-
-    def run(argv, **how):
-        asked.append(argv)
-        return types.SimpleNamespace(returncode=listing["code"], stdout=listing["out"], stderr="no such path")
-    monkeypatch.setenv("AGENT_INBOX_GOAL_LIVE", "1")
-    monkeypatch.delenv("AGENT_INBOX_GOAL_LIVE_EXT", raising=False)
-    monkeypatch.setattr(shutil, "which", lambda name: str(pi) if name == "pi" else f"/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
-
-    def took():
-        """What `parts` came to: the parts, why it failed, or why it skipped. A skip is caught here, so that it
-        is never this test's own."""
-        try:
-            return live.parts()
-        except AssertionError as failed:
-            return f"failed: {failed}"
-        except pytest.skip.Exception as skipped:
-            return f"skipped: {skipped}"
-    skipped = "skipped: pi-ai's scripted provider or pi-goal-x's extension not found"
-    assert took() == "failed: /run/current-system holds 2 builds of pi-goal-x; name one with AGENT_INBOX_GOAL_LIVE_EXT"
-    assert asked == [["nix-store", "-q", "--requisites", "/run/current-system"]]
-    listing["out"] = f"{one}\n"
-    assert took() == skipped                                                  # the one build, which this store lacks
-    listing["out"] = ""
-    assert took() == skipped                                                  # a system with none: never the store's
-    listing["code"] = 1
-    assert took() == "failed: the closure of /run/current-system could not be listed: no such path"
-    named = base / "goal.ts"
-    named.write_text("")
-    monkeypatch.setenv("AGENT_INBOX_GOAL_LIVE_EXT", str(named))
-    assert took() == (str(pi), str(faux), str(named)) and len(asked) == 4     # named: the system is not asked
-    monkeypatch.delenv("AGENT_INBOX_GOAL_LIVE_EXT")
-    monkeypatch.setattr(shutil, "which", lambda name: None if name == "nix-store" else str(pi))
-    assert took() == skipped and len(asked) == 4                              # no store to ask: a skip, and no guess
-    monkeypatch.setenv("AGENT_INBOX_GOAL_LIVE", "0")
-    assert took() == "skipped: asked for with AGENT_INBOX_GOAL_LIVE=1"

@@ -18,8 +18,10 @@ send which the gateway lets through does approve the held call, in the real dial
 to have typed nothing.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_WARDEN_LIVE is 1 and `pi`, tmux
-and pi-warden's extension are found (AGENT_INBOX_WARDEN_LIVE_EXT names its `extensions/index.js` where the
-store's is not found). With AGENT_INBOX_WARDEN_LIVE_OUT it writes the transcript there:
+and pi-warden's extension are found: the build that the running system installs, asked of the system and never the
+store's first by name (`tests.livebuilds`; CC-171), which until 2026-12-08 was a build that no session ran; or the
+`extensions/index.js` that AGENT_INBOX_WARDEN_LIVE_EXT names. With AGENT_INBOX_WARDEN_LIVE_OUT it writes the
+transcript there:
 `fixtures/warden_live.json` is the one of 2026-12-04, which `test_warden_live_transcript.py` holds every run of
 the suite."""
 import dataclasses
@@ -49,6 +51,7 @@ from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import get_item, get_messages
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed
+from tests.livebuilds import live_build
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -73,9 +76,9 @@ def parts():
         pytest.skip("pi or tmux absent")
     faux = glob.glob(str(Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent/"
                                                                  "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))
-    ext = os.environ.get("AGENT_INBOX_WARDEN_LIVE_EXT") or next(iter(sorted(glob.glob(
-        "/nix/store/*-pi-warden-2.6.1/share/pi-packages/pi-warden/extensions/index.js"))), None)
-    if not faux or ext is None or not Path(ext).is_file():
+    # The build that the running system installs, never the store's first by name (`tests.livebuilds`; CC-171)
+    ext = live_build("pi-warden", "share/pi-packages/pi-warden/extensions/index.js", "AGENT_INBOX_WARDEN_LIVE_EXT")
+    if not faux or not ext or not Path(ext).is_file():
         pytest.skip("pi-ai's scripted provider or pi-warden's extension not found")
     return pi, faux[0], ext
 

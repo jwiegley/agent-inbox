@@ -5,8 +5,9 @@ own; the reader that makes the item, the signed Reply, the hold, the native exec
 are the gateway's own, unpatched and at their real pace.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_ASK_LIVE is 1 and `pi`, tmux and
-pi-ask-user's extension are found (AGENT_INBOX_ASK_LIVE_EXT names the extension's `index.ts`; else the store's
-0.17.2). With AGENT_INBOX_ASK_LIVE_OUT it writes what each run did there, by counts and codes.
+pi-ask-user's extension are found: the build that the running system installs, asked of the system and never the
+store's first by name (`tests.livebuilds`; CC-171), or the `index.ts` that AGENT_INBOX_ASK_LIVE_EXT names. With
+AGENT_INBOX_ASK_LIVE_OUT it writes what each run did there, by counts and codes.
 
 A second case is CC-167's, on the same real Pi: a question with options whose answer is not delivered, at once
 where the box stands at its editor of a typed answer (CC-168), and after tries that the test's clock drives to
@@ -33,6 +34,7 @@ from agent_inbox.readers.run import run_text
 from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 from tests.helpers import run
+from tests.livebuilds import live_build
 from tests.test_goal_dialogs_live import Pane
 from tests.test_goal_live import NAME, Gateway
 from tests.test_native_answer import answer, given_back, receipt
@@ -60,9 +62,9 @@ def parts():
         pytest.skip("pi or tmux absent")
     agent = Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent"
     faux = glob.glob(str(agent / "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))
-    ext = os.environ.get("AGENT_INBOX_ASK_LIVE_EXT") or next(iter(sorted(glob.glob(
-        "/nix/store/*-pi-ask-user-0.17.2/share/pi-packages/pi-ask-user/index.ts"))), None)
-    if not faux or ext is None or not Path(ext).is_file():
+    # The build that the running system installs, never the store's first by name (`tests.livebuilds`; CC-171)
+    ext = live_build("pi-ask-user", "share/pi-packages/pi-ask-user/index.ts", "AGENT_INBOX_ASK_LIVE_EXT")
+    if not faux or not ext or not Path(ext).is_file():
         pytest.skip("pi-ai's scripted provider or pi-ask-user's extension not found")
     return pi, faux[0], ext
 

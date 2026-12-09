@@ -6,12 +6,12 @@ its hold, the native executor and `executors.nativecodex` are the gateway's own,
 and what each run typed, saw and wrote is kept as a transcript.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_CODEX_LIVE is 1 and tmux and a
-Codex binary are found. AGENT_INBOX_CODEX_LIVE_BIN names the binary: Codex's own executable, not a wrapper that
-shares state with the user's sessions. With AGENT_INBOX_CODEX_LIVE_OUT the transcript is written there:
-`fixtures/codex_live.json` is the one of 2026-12-06, which `test_codex_live_transcript.py` holds at every run of
-the suite."""
+Codex binary are found: Codex's own executable in the build that the running system installs, asked of the system
+and never the store's first by name (`tests.livebuilds`; CC-171), or the binary that AGENT_INBOX_CODEX_LIVE_BIN
+names, which must be Codex's own executable too, not a wrapper that shares state with the user's sessions. With
+AGENT_INBOX_CODEX_LIVE_OUT the transcript is written there: `fixtures/codex_live.json` is the one of 2026-12-06,
+which `test_codex_live_transcript.py` holds at every run of the suite."""
 import dataclasses
-import glob
 import json
 import os
 import shutil
@@ -36,6 +36,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, make_ctx, run
+from tests.livebuilds import live_build
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -55,9 +56,9 @@ def binary() -> str:
     """Codex's own executable; or a skip."""
     if os.environ.get("AGENT_INBOX_CODEX_LIVE") != "1":
         pytest.skip("asked for with AGENT_INBOX_CODEX_LIVE=1")
-    found = os.environ.get("AGENT_INBOX_CODEX_LIVE_BIN") or next(iter(sorted(glob.glob(
-        "/nix/store/*-codex-0.172.0/libexec/codex/bin/codex"))), None)
-    if found is None or not Path(found).is_file() or shutil.which("tmux") is None:
+    # The build that the running system installs, never the store's first by name (`tests.livebuilds`; CC-171)
+    found = live_build("codex", "libexec/codex/bin/codex", "AGENT_INBOX_CODEX_LIVE_BIN")
+    if not found or not Path(found).is_file() or shutil.which("tmux") is None:
         pytest.skip("Codex's own executable or tmux not found")
     return found
 
@@ -97,8 +98,12 @@ class Pane:
                 "CODEX_HOME": str(base / "codex"), "CODEX_SQLITE_HOME": str(base / "sqlite")}
         argv = ["env", "-i", *(f"{name}={value}" for name, value in keep.items()), codex, "--no-daemon", "--enable",
                 "default_mode_request_user_input"]
-        self.tmux("new-session", "-d", "-s", NAME, "-x", str(cols), "-y", str(rows), "-c", str(work), *argv)
-        self.wait(lambda: any("Ask Codex to do anything" in line for line in self.screen()), "Codex's composer")
+        try:
+            self.tmux("new-session", "-d", "-s", NAME, "-x", str(cols), "-y", str(rows), "-c", str(work), *argv)
+            self.wait(lambda: any("Ask Codex to do anything" in line for line in self.screen()), "Codex's composer")
+        except BaseException:
+            self.end()  # a Codex that never showed its composer leaves no scripted provider running behind it
+            raise
         time.sleep(1.0)
 
     def tmux(self, *args: str) -> str:
@@ -240,12 +245,14 @@ def live(tmp_path):
     codex = binary()
     tmux_dir = tempfile.mkdtemp(prefix="acl-")                       # a short path: a socket's own bound
     base = Path(tempfile.mkdtemp(prefix="acw-"))
-    pane = Pane(base, tmux_dir, codex)
+    env, pane = {**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""}, None
     try:
+        pane = Pane(base, tmux_dir, codex)
         yield pane, Gateway(tmp_path / "gateway", pane, tmux_dir)
     finally:
-        pane.end()
-        subprocess.run(["tmux", "kill-server"], env=pane.env, capture_output=True, timeout=20)
+        if pane is not None:  # one that failed at its start ended what it had started (`Pane.__init__`)
+            pane.end()
+        subprocess.run(["tmux", "kill-server"], env=env, capture_output=True, timeout=20)
         shutil.rmtree(tmux_dir, ignore_errors=True)
         shutil.rmtree(base, ignore_errors=True)
 

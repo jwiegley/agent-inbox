@@ -7,9 +7,9 @@ makes the box's item, the signed answer, the hold and the native executor are th
 their real pace.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_HELD_LIVE is 1 and `pi`, tmux
-and pi-ask-user's extension are found (AGENT_INBOX_HELD_LIVE_EXT names the extension's `index.ts` where the
-store's is not found). With AGENT_INBOX_HELD_LIVE_OUT it writes what each run did there, by codes and keys and
-with no screen."""
+and pi-ask-user's extension are found: the build that the running system installs, asked of the system and never
+the store's first by name (`tests.livebuilds`; CC-171), or the `index.ts` that AGENT_INBOX_HELD_LIVE_EXT names.
+With AGENT_INBOX_HELD_LIVE_OUT it writes what each run did there, by codes and keys and with no screen."""
 import dataclasses
 import glob
 import json
@@ -33,6 +33,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, make_ctx, run
+from tests.livebuilds import live_build
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -55,9 +56,9 @@ def parts():
         pytest.skip("pi or tmux absent")
     faux = glob.glob(str(Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent/"
                                                                  "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))
-    ext = os.environ.get("AGENT_INBOX_HELD_LIVE_EXT") or next(iter(sorted(glob.glob(
-        "/nix/store/*-pi-ask-user-0.17.2/share/pi-packages/pi-ask-user/index.ts"))), None)
-    if not faux or ext is None or not Path(ext).is_file():
+    # The build that the running system installs, never the store's first by name (`tests.livebuilds`; CC-171)
+    ext = live_build("pi-ask-user", "share/pi-packages/pi-ask-user/index.ts", "AGENT_INBOX_HELD_LIVE_EXT")
+    if not faux or not ext or not Path(ext).is_file():
         pytest.skip("pi-ai's scripted provider or pi-ask-user's extension not found")
     return pi, faux[0], ext
 
