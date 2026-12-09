@@ -915,7 +915,7 @@
   "MeasureContractTests.swift": {
     "theSettingsAreTheHoldAndTheFullSwipeAndNothingElse": {
       "as": [
-        "test/core/store/settings.test.ts#the record holds the eight settings and nothing else",
+        "test/core/store/settings.test.ts#the record holds the nine settings and nothing else",
         "test/core/store/settings.test.ts#a trip, its counts and the doubled hold read back as written"
       ]
     }

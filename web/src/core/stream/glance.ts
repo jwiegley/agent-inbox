@@ -25,6 +25,7 @@
 import * as L from "../lines";
 import { decidingGoal, goalTone } from "../side/goal";
 import type { FleetRow } from "../side/rows";
+import type { Settings } from "../store/settings";
 
 export type GlanceColour = "green" | "yellow" | "red" | "grey";
 
@@ -106,6 +107,11 @@ export const GOAL_RESUME = "/goal-resume";
 // The question the Why link asks, in John's words of 2026-12-09 (J200: "This is the text for the "why" question,
 // although it should be customizable in the Settings"), of a goal that reads paused and of one that reads blocked alike.
 export const WHY_TEXT = "Why are you blocked, or paused? What is needed and how can I help you to continue?";
+
+// The Why link's question as the device's settings have it: his own where he has written one in Settings, else the build's.
+export function whyText(settings: Pick<Settings, "why_question">): string {
+  return settings.why_question ?? WHY_TEXT;
+}
 
 // The tool's name of a Pi session, as the fleet serves it.
 const PI = "pi";

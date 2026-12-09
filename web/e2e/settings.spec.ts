@@ -3,7 +3,8 @@
 // fleet, in both engines: the hold, as the next answer's body carries it,
 // alone, doubled and at none; the device list, read-only; the full swipe's
 // choice, kept; the storage line; the quick replies' editor, whose list is
-// the store's; a theme chosen in one tab and taken by the other at once; the
+// the store's; the Why link's question (J200), kept as he leaves its field,
+// with its way back to the build's own; a theme chosen in one tab and taken by the other at once; the
 // Home Assistant path, shown as hera serves it and offered nowhere; the
 // install hint; the time log's file, made in the page; the undo strip, no
 // step of which moves a control of Settings under the finger; and, on a
@@ -55,6 +56,11 @@ function countOf(n: number): string {
 // The quick replies the editor's test types, and a reply of one character more than a reply may have.
 const FIRST_REPLY = "Looks good", SECOND_REPLY = "Try again", EDITED_REPLY = "Try once more";
 const ONE_TOO_MANY = "x".repeat(41);
+// The Why link's question (J200): the build's own, in John's words, and two of the test's, the first of two lines.
+const WHY_DEFAULT = "Why are you blocked, or paused? What is needed and how can I help you to continue?";
+const WHY_OWN = "What stops you?\nAnd what do you need of me?", WHY_HALF = "Half a question";
+// The controls under the Why question's field whose place its test reads, each by its test id.
+const UNDER_WHY: readonly string[] = ["why-default", "hold", "double-hold", "full-swipe", "open-palette"];
 // The device name that the altered sync gives the Home Assistant path.
 const PHONE = "Phone Safari";
 // The time log's file, and the twelve keys of each of its records (S6.12; src/core/store/timing.ts).
@@ -325,6 +331,80 @@ test("theQuickRepliesEditorKeepsHisList", async ({ fresh, guard, browserName }) 
   expect(await keptReplies(page)).toEqual([EDITED_REPLY]);
   // Settings as it was opened, and as the load after it drew it.
   await takeSettingsReports(guard, browserName, 2);
+});
+
+// John, 2026-12-09 (J200): "This is the text for the "why" question, although it should be customizable in the Settings".
+test("theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBack", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(SETTINGS_TEST_MS);
+  const { page } = await ownDevice(fresh, "why");
+  await openSettings(page);
+  const field = page.getByTestId("why-text"), back = page.getByTestId("why-default");
+  const kept = async (): Promise<unknown> => member(await keptSettings(page), "why_question");
+  const keeps = (question: string | null): Promise<void> =>
+    expect.poll(kept, { message: "the Why question of the settings' record", timeout: WRITE_WAIT_MS }).toBe(question);
+  // Where each control under the field stands, by its box's top and height.
+  const stand = (): Promise<number[][]> => page.evaluate((testids) => testids.map((testid) => {
+    const control = document.querySelector('[data-testid="' + testid + '"]');
+    if (control === null) throw new Error("Settings draws no " + testid);
+    const box = control.getBoundingClientRect();
+    return [box.top, box.height];
+  }), [...UNDER_WHY]);
+
+  // The field is named by its label, holds the build's own question, and says what it is for; the way back has nothing to give.
+  await expect(page.getByLabel("Why question")).toHaveValue(WHY_DEFAULT);
+  await expect(field).toHaveJSProperty("tagName", "TEXTAREA");
+  await expect(field).toHaveAccessibleDescription("What the Why link sends a paused or blocked Pi session, from the fleet's summary. For this device only; left empty, it is the default again.");
+  await expect(back).toHaveText("Use the default");
+  await expect(back).toBeDisabled();
+  const stood = await stand();
+
+  // A question of two lines, typed with spaces about it: nothing is written while he types, and it is kept, trimmed, once he leaves the field.
+  await field.click();
+  await field.fill("");
+  await field.pressSequentially("  What stops you?");
+  await field.press("Enter");
+  await field.pressSequentially("And what do you need of me? ");
+  await expect(field).toHaveValue("  " + WHY_OWN + " ");
+  await expect(back).toBeEnabled();
+  await page.waitForTimeout(NOTHING_WRITTEN_MS);
+  expect(await kept() ?? null, "nothing is kept of a text he is typing").toBeNull();
+  await field.press("Tab");
+  await keeps(WHY_OWN);
+  await expect(field).toHaveValue(WHY_OWN);
+  expect(await stand(), "no control under the field moved").toEqual(stood);
+
+  // After a reload the field reads as he left it.
+  await loadedAnew(page);
+  await expect(field).toHaveValue(WHY_OWN);
+  await expect(back).toBeEnabled();
+  expect(await kept()).toBe(WHY_OWN);
+
+  // The field left empty is the build's own question again.
+  await field.fill("   ");
+  await field.press("Tab");
+  await keeps(null);
+  await expect(field).toHaveValue(WHY_DEFAULT);
+  await expect(back).toBeDisabled();
+
+  // Use the default gives it back too, and drops what was typed since; and no control moved by any of it.
+  await field.fill(WHY_OWN);
+  await field.press("Tab");
+  await keeps(WHY_OWN);
+  await field.fill(WHY_HALF);
+  await back.click();
+  await keeps(null);
+  await expect(field).toHaveValue(WHY_DEFAULT);
+  await expect(back).toBeDisabled();
+  expect(await stand(), "no control under the field moved").toEqual(stood);
+
+  // A text that stands typed when Settings goes, the field never left, is kept: the page goes to the list by its navigation's key or link.
+  await field.fill(WHY_HALF);
+  await toTheStream(page);
+  await keeps(WHY_HALF);
+  await openSettings(page);
+  await expect(field).toHaveValue(WHY_HALF);
+  // Settings as it was opened twice, and as the load drew it.
+  await takeSettingsReports(guard, browserName, 3);
 });
 
 test("aThemeChosenInOneTabIsTheOthersAtOnce", async ({ fresh, guard, browserName }) => {

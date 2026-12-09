@@ -810,13 +810,13 @@ export async function fits(page: Page): Promise<void> {
 }
 
 // The one database, its nine stores (the design, 7.3) in the order of their
-// names, the one key of its store `settings`, and the eight keys that record
+// names, the one key of its store `settings`, and the nine keys that record
 // may hold (store/settings.ts).
 const DATABASE = "inbox";
 const STORES: readonly string[] = ["audit", "cache", "drafts", "journal", "key", "marks", "outbox", "settings", "timing"];
 const SETTINGS = "settings";
 const SETTINGS_KEYS: readonly string[] = [
-  "hold_seconds", "full_swipe", "double_hold", "full_swipe_tripped_at", "full_swipe_trip_corrected", "full_swipe_trip_answers", "theme", "quick_replies",
+  "hold_seconds", "full_swipe", "double_hold", "full_swipe_tripped_at", "full_swipe_trip_corrected", "full_swipe_trip_answers", "theme", "quick_replies", "why_question",
 ];
 
 interface Kept { local: number; session: number; cookie: string; databases: string[]; caches: string[] }

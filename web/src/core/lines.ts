@@ -1980,6 +1980,18 @@ export function rosterDevice(platform: string, state: string, time: string | nul
 // The design, 10.2. The setting that turns web push on and off for this browser.
 export const webPushOnThisDevice = "Web push on this device";
 
+// John's word of 2026-12-09 (J200): "This is the text for the "why" question, although it should be customizable in the Settings". The name of
+// that setting, the question the Why link of a paused or blocked Pi session's line sends (stream/glance.ts). Neither it nor the two after it is
+// in C11 or in Lines.swift.
+export const whyQuestion = "Why question";
+
+// Under its field: what the text is for, that it is this device's alone, as every setting kept in the page is, and that an empty one is no question.
+export const whyQuestionSays = "What the Why link sends a paused or blocked Pi session, from the fleet's summary. "
+  + "For this device only; left empty, it is the default again.";
+
+// The control that gives the build's own question back.
+export const useTheDefault = "Use the default";
+
 // John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve'". The
 // gateway's own setting, one for every device (core/settings/autoApprove.ts).
 // Neither is in C11 or in Lines.swift.

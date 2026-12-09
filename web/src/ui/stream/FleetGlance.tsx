@@ -3,8 +3,8 @@
 // it and its host. A line takes no press. A Pi session's whose goal reads
 // Paused or Blocked has two links after its title (J198, J199, John's words
 // of 2026-12-09): Resume, which sends that session `/goal-resume`, and Why,
-// which asks it why it is paused or blocked and what he can do, each at
-// once on a press. After the links the line says that the word is on its
+// which asks it why it is paused or blocked and what he can do, in his own
+// words or in those he wrote in Settings (J200), each at once on a press. After the links the line says that the word is on its
 // way, that hera took it, or hera's reason where she did not. The links of
 // a line that has just changed its colour or its place take no press for
 // GLANCE_STILL_MS, so that a line that moved under his finger sends
@@ -26,7 +26,7 @@ import type { VNode } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import type { FleetShown } from "../../core/side/shown";
-import { glance, glanceHead, glanceSpoken, linkSpoken, GLANCE_LABEL, GLANCE_SAID_MS, GLANCE_SENDING, GLANCE_SENT, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
+import { glance, glanceHead, glanceSpoken, linkSpoken, whyText, GLANCE_LABEL, GLANCE_SAID_MS, GLANCE_SENDING, GLANCE_SENT, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
 import type { GlanceAct, GlanceLine } from "../../core/stream/glance";
 import { signalOf } from "../cells";
 
@@ -52,9 +52,11 @@ export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode
     return () => fleet.hide(THE_FLEET);
   }, [fleet]);
   const snapshot = signalOf(fleet.state).value.snapshot;
+  // The Why link's question is the device's setting (J200), read at each drawing: a change in Settings is the next press's text.
+  const why = whyText(signalOf(session.settings).value);
   if (snapshot === null) return null;
   const nowMs = now();
-  const seen = glance(snapshot.sessions.flatMap((one) => fleet.fleetRow(one, nowMs, timeZone) ?? []), new Map(snapshot.sessions.map((one) => [one.id, one.tool])));
+  const seen = glance(snapshot.sessions.flatMap((one) => fleet.fleetRow(one, nowMs, timeZone) ?? []), new Map(snapshot.sessions.map((one) => [one.id, one.tool])), why);
   if (seen.lines.length === 0) return null;
   const stood = new Map<string, { index: number; colour: string; since: number }>();
   seen.lines.forEach((line, index) => {

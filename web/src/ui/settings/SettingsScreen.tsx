@@ -1,6 +1,6 @@
 // Settings' screen (the design, section 8, 5.3, 5.4 and 10.2; the
 // look-and-feel addendum, 2.2 and section 8): the theme; the quick replies'
-// editor; the hold, with `Double the hold`; the full swipe, with why it
+// editor; the Why link's question (J200); the hold, with `Double the hold`; the full swipe, with why it
 // turned off; the device list, read-only; what the browser says of its
 // storage; web push for this browser; hera's Auto-approve, the one setting
 // here that is the gateway's and holds for every device; the Home Assistant path, read-only;
@@ -21,6 +21,10 @@
 //   had its time: a reply that is added, moved or removed moves the rows
 //   under the pointer, and no button of the editor takes a press until they
 //   have stood still. An edit that is taken is one save of the settings;
+// - the editor of the Why link's question (WhyEditor of core), which it
+//   tells of each drawing too: a text he leaves in the field is one save of
+//   the settings, and what stands typed when the screen goes is kept, since
+//   the browser's Back tells the field of no change;
 // - the time log's export (LogExport of core), whose file is made in the
 //   page (saveFile.ts): the last 30 days' records as the log writes them,
 //   ids and numbers and no text of any item;
@@ -36,14 +40,14 @@
 //   as the control that asked, which takes the focus back when the sheet
 //   has closed.
 //
-// The editor and the export are keyed on the session, whose settings and log
+// The two editors and the export are keyed on the session, whose settings and log
 // they are of. The theme, the storage line, the path, the hint and Reload
 // are the page's and the app's, and are drawn with or without a session.
 //
 // The view is drawn by a function of its props that calls no hook
 // (SettingsView), and the hooks are the screen's alone.
 import type { ComponentChildren, VNode } from "preact";
-import { useMemo } from "preact/hooks";
+import { useEffect, useMemo } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { InboxSession } from "../../core/app/session";
@@ -51,6 +55,7 @@ import type { ThemeController } from "../../core/app/theme";
 import * as L from "../../core/lines";
 import { HOLD_RANGE, LogExport, ReplyEditor, doubleChosen, holdChosen, settingsScreen, swipeChosen, themeChosen } from "../../core/settings/screen";
 import type { SettingsScreenModel } from "../../core/settings/screen";
+import { WhyEditor } from "../../core/settings/why";
 import type { Settings, Theme } from "../../core/store/settings";
 import { hasKeys, installedWindow } from "../../ports";
 import { signalOf } from "../cells";
@@ -62,6 +67,7 @@ import { Devices } from "./Devices";
 import { PushControl } from "./PushControl";
 import { QuickReplies } from "./QuickReplies";
 import { ThemeSetting } from "./ThemeSetting";
+import { WhyQuestion } from "./WhyQuestion";
 import { saveFile } from "./saveFile";
 
 export interface SettingsViewProps {
@@ -69,8 +75,10 @@ export interface SettingsViewProps {
   screen: SettingsScreenModel;
   // The theme in force.
   theme: Theme;
-  // The quick replies' editor, hera's Auto-approve, web push's block and Reload, which the screen draws and the view places; nothing where none is handed.
+  // The quick replies' editor, the Why link's question, hera's Auto-approve, web push's block and Reload, which the screen draws and the view places;
+  // nothing where none is handed.
   replies?: ComponentChildren;
+  why?: ComponentChildren;
   autoApprove?: ComponentChildren;
   push?: ComponentChildren;
   reload?: ComponentChildren;
@@ -105,13 +113,14 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 // press at once, and standing before the three it moved each of them by one
 // place under the finger when it came (W5's fix wave, X13). A function of
 // its props, which calls no hook.
-export function SettingsView({ screen, theme, replies, autoApprove, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
+export function SettingsView({ screen, theme, replies, why, autoApprove, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
   const { hold, swipe, homeAssistant } = screen;
   return (
     <div class="settings" data-testid="settings">
       <ThemeSetting theme={theme} onChoose={onTheme} />
       {autoApprove}
       {replies}
+      {why}
       {hold !== null && (
         <section class="setting">
           <label class="label" for={HOLD_ID} data-testid="hold-value">{hold.line}</label>
@@ -189,6 +198,11 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
   const editor = useMemo(() => (session === null ? null : new ReplyEditor({
     save: (list) => session.saveSettings({ ...session.settings.get(), quick_replies: list }), now, onFault: (error) => session.fault(error),
   })), [session, now]);
+  // The editor of the Why link's question, of this pairing's settings too. What stands typed in its field when the screen goes is kept.
+  const asker = useMemo(() => (session === null ? null : new WhyEditor({
+    save: (question) => session.saveSettings({ ...session.settings.get(), why_question: question }), onFault: (error) => session.fault(error),
+  })), [session]);
+  useEffect(() => () => void asker?.left(), [asker]);
   const log = useMemo(() => (session === null ? null : new LogExport({
     read: () => session.timing.exportJson(), save: (name, text, type) => saveFile(name, text, type), onFault: (error) => session.fault(error),
   })), [session]);
@@ -205,6 +219,9 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
   // live. A change of what the editor holds draws the screen again.
   if (editor !== null) void signalOf(editor.changes).value;
   const replies = editor === null || settings === null ? null : editor.drawn(settings.quick_replies);
+  // And so is the Why question's, whose field holds what the editor says.
+  if (asker !== null) void signalOf(asker.changes).value;
+  const why = asker === null || settings === null ? null : asker.drawn(settings.why_question);
 
   // The screen is drawn again once the editor's wait has had its time: each drawing sets the timer anew (the look's one hook).
   useSettled(() => (editor === null ? null : editor.waitsFor()));
@@ -222,6 +239,9 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
         <QuickReplies drawn={replies} onTyped={(text) => editor.typed(text)} onEntered={() => void editor.entered()} onAdd={(clicks) => void editor.add(clicks)}
           onRowTyped={(index, text) => editor.rowTyped(index, text)} onRowChanged={(index, text) => void editor.rowChanged(index, text)}
           onMove={(index, up, clicks) => void editor.move(index, up, clicks)} onRemove={(index, clicks) => void editor.remove(index, clicks)} />
+      )}
+      why={asker !== null && why !== null && (
+        <WhyQuestion drawn={why} onTyped={(text) => asker.typed(text)} onChanged={(text) => void asker.changed(text)} onDefault={() => void asker.reset()} />
       )}
       autoApprove={session !== null && <AutoApproveControl app={app} session={session} />}
       push={<PushControl app={app} />}
