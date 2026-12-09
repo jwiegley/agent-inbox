@@ -276,15 +276,22 @@ test("besideAListTheSummaryStaysThoughAnItemComesUntilHeOpensItAndItsLinksTakeAP
       const keep = option(page, "A");
       await expect(keep).toBeEnabled({ timeout: ROW_WAIT_MS });
       await page.waitForTimeout(HAND_MS);
+      // hera's 202 to his answer, awaited from before the press (below).
+      const accepted = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/answer") && response.status() === 202,
+        { timeout: CLEARED_WAIT_MS });
       await keep.click();
       await expect(row).toHaveCount(0);
       await expect(page.getByTestId("stream-clear")).toBeVisible();
       await expect(item, layout + ": the item's screen is cleared from the pane").toHaveCount(0, { timeout: CLEARED_WAIT_MS });
       await expect(glanceOf(page), layout + ": the summary is back").toBeVisible({ timeout: LIVE_WAIT_MS });
       expect(await stands(page), layout).toEqual([0, 1]);
-      // hera has the answer before the page is loaded anew for the next layout. Since J206 the pane is cleared at the press, some 14 ms on, where
-      // until then it was cleared only once the hold and the delivery were over; and a page loaded anew that soon has not yet made the answer's
-      // call (three loads of four, 2026-12-09): the row was then a row still, and the next layout's list never read clear.
+      // hera has the answer before the page is loaded anew for the next layout: her 202 to its call is awaited. The wait for the item's screen
+      // to clear no longer covers that. Until J206 the screen was cleared only once the hold and the delivery were over, some six seconds on;
+      // since then it is cleared at the press, some 14 ms on, and a page loaded anew that soon has not yet made the answer's call (three loads
+      // of four, 2026-12-09): the row was then a row still, and the next layout's list never read clear.
+      await accepted;
+      // And she has delivered it: the next layout declares a new question for dev-prose, which asks one at a time, and one declared inside the
+      // hold of the answer to the question before would take that question's place and leave the answer undelivered.
       await expect(page.getByTestId("strip-line"), layout + ": his answer is recorded").toHaveText("\u2713 Recorded", { timeout: CLEARED_WAIT_MS });
     }
   } finally {
