@@ -3162,6 +3162,29 @@ describe("the item screen's model: a question that takes several of its options"
     m.close();
   });
 
+  // The send key, made on a focused box (ui/keys.ts): Submit by the path `keyboard`. Not for a risky or protected question, whose Submit is
+  // his deliberate press on the screen (S6.7).
+  it("theSendKeySubmitsTheCheckedBoxesOfARoutineQuestionAndOfNoRiskyOne", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect([await m.submitChecked("keyboard"), posts()]).toEqual([null, []]);
+    m.toggleOption("2");
+    expect(await m.submitChecked("keyboard")).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: null, choices: ["2"], path: "keyboard" });
+    m.close(); await settle();
+
+    const risk = { level: "risky", rule: null, context_word: null };
+    await synced([item("c17-poll", { context: null, select: "many", risk }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many", risk }));
+    const risky = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    risky.toggleOption("2");
+    expect([await risky.submitChecked("keyboard"), posts()]).toEqual([null, []]);
+    expect(await risky.submitChecked()).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choices: ["2"], path: "screen" });
+    risky.close(); await settle();
+  });
+
   it("anAnswerOfOneOptionIsRefusedForItAndOneOfSeveralForAnyOtherQuestionWithNothingSent", async () => {
     const m = await opened(POLL);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });

@@ -125,8 +125,8 @@ function answersTaken(seen: Watched): number[] {
 // The fleet's question of boxes, from its row to its answer delivered. hera serves it with `select` `many`; the row has the mark and no
 // answer's button; the screen is a group of three boxes named by the question, none checked, and Submit off. A press on a line, an
 // option's digit and Space on a focused box check and clear, and send nothing. Submit sends one answer of the checked keys, in order,
-// which hera takes; his Undo inside the hold is hers to take too, and the question is back with his boxes. Submit again, and the answer
-// is delivered: her receipt on the strip, and the pane saying the two that were chosen. On a phone, where Submit stands is measured in
+// which hera takes; his Undo inside the hold is hers to take too, and the question is back with his boxes. Submit again, with a
+// keyboard by the send key made on a focused box, and the answer is delivered: her receipt on the strip, and the pane saying the two that were chosen. On a phone, where Submit stands is measured in
 // the project's window and in its smallest.
 test("aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDelivered", async ({ fresh }, info) => {
   test.setTimeout(CHOICE_TEST_MS);
@@ -224,10 +224,15 @@ test("aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDeliv
     expect([answersSent(seen).length, paneText(OWN).includes("Noted:")], "the answers sent past the hold's end, and whether the pane was answered").toEqual([1, false]);
 
     // Submit again: the answer is delivered. hera checks the two boxes in the pane's dialog and submits it; her receipt says so, and the pane what was chosen.
+    // On a phone by his press; with a keyboard by the send key, Return with Ctrl, made on a box that has the focus, as in a field.
     await waitedOut(page, SETTLE_MS);
-    await submit.click();
+    if (phone) await submit.click();
+    else {
+      await group.locator('[data-testid="check"][data-key="3"]').focus();
+      await page.keyboard.press("Control+Enter");
+    }
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the second answer", timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
-    expect(Reflect.get(Object(answersSent(seen)[1]), "choices"), "the second answer's choices").toEqual(["1", "3"]);
+    expect([Reflect.get(Object(answersSent(seen)[1]), "choices"), Reflect.get(Object(answersSent(seen)[1]), "path")], "the second answer's choices and its path").toEqual([["1", "3"], phone ? "screen" : "keyboard"]);
     await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + DELIVERED_MS });
     await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: DELIVERED_MS }).toContain("Noted: Alpha notes, Gamma index.");
     if (!phone) await expect(row, "the row, its question answered").toHaveCount(0, { timeout: ROW_WAIT_MS });

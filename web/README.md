@@ -7239,11 +7239,16 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
     changed; no row reads otherwise, and his boxes and his draft of a
     Reply stand (a unit case; no browser case, since the fixture's hera
     sends no event for an item that did not change).
-  - **Not built**: the send key (Cmd-Return, Ctrl-Return) is a sheet's
-    and a field's and submits no boxes, since giving it to the item's
-    screen is a row of the key map and of its help. hera's digest of an
-    item does not cover `select`, and so the page's does not.
-  Held by `test/core/item/several.test.ts`, six cases of
+  - **The send key.** Return with Cmd or with Ctrl, made while a box of
+    the group has the focus, is read as one made in a field: it is the
+    Submit of the boxes, by the path `keyboard`, where Submit takes a
+    press; not for a risky or protected question, whose Submit is his
+    press on the screen. With the focus elsewhere the key is not the
+    item's screen's, as before: the key map, its help and the palette
+    are as they were, since a row for it there would offer `Send` on
+    every item's screen (`keyStep` of `src/ui/keys.ts`). hera's digest
+    of an item does not cover `select`, and so the page's does not.
+  Held by `test/core/item/several.test.ts`, seven cases of
   `test/core/item/screenModel.test.ts` and four of `test/ui/item.test.ts`
   under "takes several", one of `test/core/item/answerFlow.test.ts` (the
   lost reply), and in a browser by `e2e/choice.spec.ts`, in
