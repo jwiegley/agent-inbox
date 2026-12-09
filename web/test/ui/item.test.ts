@@ -185,6 +185,30 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(textOf(byTestId(marked, "item-context-mark"))).toBe("Context mentions push");
   });
 
+  // J196: what hera says is not shown of a Codex patch stands under the patch in the context, and in the head too, over the answers' place, as
+  // a line of the kind of the context's mark: her words, their marks unread but as Markdown reads a line. No line and no room on any other item.
+  it("theHeadSaysWhatHeraSaysIsNotShownOfACodexPatchAndTheContextKeepsItUnderThePatch", () => {
+    const said = "Shown: the first 400 of the patch's 401 lines. Not shown: 1.";
+    const patch = "Files:\n\n- `/home/dev/made-up/project/src/store.py`\n\n```text\n*** Begin Patch\n+kept = True\n...\n```";
+    const approval = (context: string) => screenOf(item("c17-poll", { context, context_format: "markdown", risk: { level: "risky", rule: "codex-approval", context_word: null } }));
+    const cut = expand(Context({ screen: approval(patch + "\n\n" + said), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    const line = byTestId(cut, "item-not-shown");
+    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "item-head-mark", said]);
+    // In the head, which stands over the panel, and after the header's other lines; and under the patch as she wrote it.
+    const head = all(cut, (el) => el.tag === "header")[0]!;
+    expect(all([head], (el) => typeof el.props["data-testid"] === "string").map((el) => el.props["data-testid"])).toEqual(["item-header", "item-asker", "item-status", "item-not-shown"]);
+    const context = byTestId(cut, "item-context");
+    expect(all([context], (el) => ["ul", "pre", "p"].includes(el.tag)).map((el) => el.tag)).toEqual(["p", "ul", "pre", "p"]);
+    expect(textOf(all([context], (el) => el.tag === "p")[1]!)).toBe(said);
+    // The top part alone has it, as the screen draws the head over a pinned panel; the body alone has it under the patch only.
+    expect(withId(expand(Context({ screen: approval(patch + "\n\n" + said), timeZone: "UTC", origin: ORIGIN, onSession: null, part: "top" })), "item-not-shown")).toHaveLength(1);
+    expect(withId(expand(Context({ screen: approval(patch + "\n\n" + said), timeZone: "UTC", origin: ORIGIN, onSession: null, part: "body" })), "item-not-shown")).toEqual([]);
+    // A patch shown whole, and the same context on an item that is no Codex approval: no line.
+    expect(withId(expand(Context({ screen: approval(patch), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-not-shown")).toEqual([]);
+    const other = screenOf(item("c17-poll", { context: patch + "\n\n" + said, context_format: "markdown" }));
+    expect(withId(expand(Context({ screen: other, timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-not-shown")).toEqual([]);
+  });
+
   // CC-167: the head of a question that came back, its answer not delivered, says why, hera's line and what he had answered, as a line of the
   // same kind (`ItemView.notDelivered`): said while it holds, unseen with its room kept once he has answered again on a screen that stays, and
   // no line and no room on any other item.
@@ -348,7 +372,11 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
       ["p", "2. Cards"], ["pre", "+------+\n| card |\n+------+"]]);
     expect(all([context], (el) => el.tag === "strong").map(textOf)).toEqual(["1. Dense table", "2. Cards"]);
     const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector)?.decls;
-    expect(declsOf(".item-context pre")).toMatchObject({ "white-space": "pre", "overflow-x": "auto", "overscroll-behavior": "contain" });
+    expect(declsOf(".item-context pre")).toMatchObject({ "white-space": "pre", "overflow-x": "auto", "overscroll-behavior-x": "contain" });
+    // Sideways alone is kept to the block: a scroll up or down over it is the screen's (J196; until 2026-12-08 the block kept both, and a wheel
+    // over a block wider than its box moved nothing). So for a table of the context.
+    for (const selector of [".item-context pre", ".item-context table"])
+      expect(Object.keys(declsOf(selector) ?? {}).filter((property) => property.startsWith("overscroll") || property.startsWith("overflow")), selector).toEqual(["overflow-x", "overscroll-behavior-x"]);
     expect(declsOf(".item-context")).toMatchObject({ "overflow-wrap": "anywhere" });
     expect(context.props["data-commands"], "an ordinary context's blocks keep their lines").toBeUndefined();
     // But the blocks of a hold's context, the item whose risk stands on pi-warden's own rule, are the commands that he reads to approve them: they
@@ -1628,8 +1656,17 @@ describe("the frame's place for the item (3.2)", () => {
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band', '.item[data-context-behind="true"] > .item-was',
       '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] > .panel .item-bar > :not(.item-escapes)']);
-    for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
-      expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
+    // What scrolls keeps its scroll to itself, the way it scrolls: up and down, or both ways, both; sideways alone, sideways alone, since a
+    // scroll up or down over it is then the screen's to take.
+    const scrolls = (value: string | undefined): boolean => value === "auto" || value === "scroll";
+    const scrollers = sheet.filter((one) => scrolls(one.decls["overflow-x"]) || scrolls(one.decls["overflow-y"]) || scrolls(one.decls.overflow));
+    expect(scrollers.length).toBeGreaterThan(4);
+    for (const rule of scrollers) {
+      const sidewaysAlone = scrolls(rule.decls["overflow-x"]) && rule.decls["overflow-y"] === undefined && rule.decls.overflow === undefined;
+      expect([rule.decls["overscroll-behavior"], rule.decls["overscroll-behavior-x"], rule.decls["overscroll-behavior-y"]], rule.selector)
+        .toEqual(sidewaysAlone ? [undefined, "contain", undefined] : ["contain", undefined, undefined]);
+    }
+    expect(scrollers.filter((rule) => rule.decls["overscroll-behavior-x"] !== undefined).map((rule) => rule.selector)).toEqual([".item-context pre", ".item-context table"]);
   });
 
   // The coordinator's ruling Q29. With the context behind its button the

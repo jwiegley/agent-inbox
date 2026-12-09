@@ -4,8 +4,9 @@
 // - The header: the first line, the kind, the asker, the host, the age and
 //   the short id, as core composes it (headerLine.ts), drawn in its parts so
 //   that the asker's title is a control where a session asks, which opens
-//   that session, and the age is a time; under it the status line, and the
-//   word the context adds to the item's risk, each when the item has one.
+//   that session, and the age is a time; under it the status line, the
+//   word the context adds to the item's risk, and what hera says is not
+//   shown of a Codex patch, each when the item has one.
 // - The context, everything else the asker wrote: Markdown where its format
 //   says so, and any other text in a `pre`, in the monospaced face, as the
 //   pane has it.
@@ -92,6 +93,9 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
           )}
           {header.status !== "" && <p data-testid="item-status">{header.status}</p>}
           {header.contextMark !== null && <p class="item-head-mark" data-testid="item-context-mark">{header.contextMark}</p>}
+          {/* What hera says is not shown of a Codex patch (`ItemScreen.notShown`; J196): her line from under the patch, said here too, where he
+              reads it before the patch and while he scrolls it. */}
+          {content.notShown !== null && <p class="item-head-mark" data-testid="item-not-shown"><Markdown text={content.notShown} origin={origin} inlineOnly /></p>}
           {/* An earlier answer of his to this item did not go (`ItemView.earlier`): the head's last line, over the answers. Once he has answered
               again on a screen that stays, the words are unseen and unsaid and their line keeps its room: nothing under it moves at his press. */}
           {earlier !== null && <p class="item-head-unsent" data-testid="item-not-sent" data-said={earlier ? "true" : "false"} aria-hidden={earlier ? undefined : "true"}>{earlierAnswerNotSent}</p>}
