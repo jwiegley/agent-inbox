@@ -230,6 +230,7 @@ _GIVEN_MORE = re.compile(r" {3,}(?!\u2192 )(\S.*)")  # the later line of an answ
 # them (a capture of 2026-12-01, the screen's `paras-review`): what follows it is the line as any question's.
 REVIEW_BAR = " " + BARE
 SUBMIT, CANCEL = "Submit answers", "Cancel"  # the review's two rows, 1 and 2
+READY = "Ready to submit your answers?"  # the line over them, in the captures of Claude Code 2.1.336 (2026-12-09)
 
 
 @dataclass(frozen=True)
@@ -270,7 +271,9 @@ def read_tabs(screen: list[str]) -> Tabs | None:
 def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int | None]:
     """The review's questions with their answers, and the row that its pointer is on; (None, None) where it
     cannot be read: a blank line, each question on a line of its own and any later lines of it, its answer under
-    it, a blank line, and the two rows, `1. Submit answers` and `2. Cancel`. A question of several paragraphs has
+    it, a blank line, the line READY and a blank line where the program draws them (2.1.336 does, and 2.1.329
+    did not: until this was read, a review drawn so was no review, and a form's submit there was left to the
+    terminal), and the two rows, `1. Submit answers` and `2. Cancel`. A question of several paragraphs has
     every line of its own behind a bar (`REVIEW_BAR`), the bar alone between two paragraphs, and its answer behind
     none; a question's lines are all behind the bar or none of them is. An answer long enough to wrap, as words of
     John's own may be, is read with its later lines, each set in under its first; no capture holds one, and a
@@ -300,7 +303,10 @@ def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int |
             return None, None
     else:
         return None, None
-    rows = [_ROW.fullmatch(next(rest, None) or ""), _ROW.fullmatch(next(rest, None) or "")]
+    first = next(rest, None)
+    if first == READY:  # Claude Code 2.1.336 asks so over the two rows, a blank line after it; 2.1.329 did not
+        first = next(rest, None) if next(rest, None) == "" else None
+    rows = [_ROW.fullmatch(first or ""), _ROW.fullmatch(next(rest, None) or "")]
     if None in rows or [(row[2], row[3]) for row in rows] != [("1", SUBMIT), ("2", CANCEL)] \
             or not found or not all(answer for _, answer, _ in found):
         return None, None

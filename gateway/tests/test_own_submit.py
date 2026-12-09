@@ -26,6 +26,7 @@ from agent_inbox.readers import claudenative
 from agent_inbox.receipts import GATEWAY_DEVICE, as_write, holds_answer, writer_of
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
+from tests import claudeboxes
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed, until
 from tests.test_claude_answer import NAME, Reader
@@ -157,6 +158,26 @@ def test_the_last_questions_tap_submits_the_form_and_its_review_is_never_in_the_
     keys = list(pane.keys)
     tick(ctx); tick(ctx)
     assert pane.keys == keys and len(records(ctx, AUDIT_OP)) == 1    # and nothing more is ever typed for it
+
+
+def test_the_review_as_claude_code_2_1_336_draws_it_is_submitted_too_and_not_left_to_the_terminal(tmp_path):
+    # A capture of 2026-12-09 shows the review with a line that 2.1.329's had not, `Ready to submit your answers?`,
+    # and every question behind the bar. The reader did not read it, so the form's last step was his to press.
+    ctx, pane = made(tmp_path)
+    pane.ready = True
+    assert claudeboxes.READY in pane_review(pane)
+    assert tap(ctx, "2") == 202 and tap(ctx, "1") == 202             # the last question: and the form goes
+    assert pane.keys[-3:] == ["Down", "Up", "Enter"] and not pane.open
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Green", SIZE["question"]: "Small"}
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["state"]) == (
+        "answered", "answered", "recorded")
+    assert [one["status"] for one in records(ctx)][-2:] == ["calling", "answered"]
+
+
+def pane_review(pane):
+    """The review as the pane would draw it now, whatever tab it shows."""
+    return claudeboxes.review(pane.drawable(), [True] * len(pane.questions), ["Green", "Small"], ready=pane.ready)
 
 
 def test_a_pi_batchs_review_is_submitted_by_the_gateway_too(tmp_path):
