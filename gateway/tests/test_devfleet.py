@@ -1118,9 +1118,10 @@ def test_panes_runs_as_a_script_where_the_package_cannot_be_imported(tmp_path):
     assert out.returncode == 2
     # amended for Tasks 26 and 27 of the notifications plan: the usage names its programs from PROGRAMS, `form` and
     # then `menu-seven`; for the own-call session's program, `ask`; for the goal-draft session's, `goal`; and for
-    # the limit-menu session's, `limit`, now the last (CC-131)
-    assert out.stderr.startswith(
-        "usage: panes.py menu|permission|permission-esc|prose|steward|form|menu-seven|ask|goal|limit <state> <title>")
+    # the limit-menu session's, `limit` (CC-131); and for the goal session's task-list review, `goal-tasks`, now
+    # the last (CC-176's fixture)
+    assert out.stderr.startswith("usage: panes.py menu|permission|permission-esc|prose|steward|form|menu-seven|ask|"
+                                 "goal|limit|goal-tasks <state> <title>")
 
 
 def test_the_permission_dialog_s_no_row_is_drawn_in_an_input_row_s_three_forms_and_the_esc_row_in_its_one():

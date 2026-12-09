@@ -784,6 +784,265 @@ def goal(state: Path, title: str) -> None:
     _pi_idle(said)
 
 
+# dev-goal's other dialog (`tasks`; `fleet.goal_tasks`): the review that pi-goal-x's `set_goal_tasks` shows before a
+# new task list replaces a goal's, a page at a time, as the build that hera installs draws it (CC-171; captured in
+# `tests/fixtures/goal_tasks_paged.json`, to which the tests hold this drawing line for line). The review's text
+# is the goal's completion gate, the goal's own tasks with their progress, a blank line, the proposed gate and the
+# proposed tasks; each line is wrapped at TASKS_WRAP columns and TASKS_PAGE wrapped lines are shown a page, a
+# dialog a page, in a box of its own border over the pane. The dialog's words are those that the gateway's own
+# reader of it holds (`executors.tasksbox`, `readers.goaldialogs`, which this script cannot import;
+# `tests.test_devfleet_goal_tasks` holds the two equal, the review's text and its pages among them). The
+# fixture's words are ASCII, so a column is a character here.
+TASKS_TOOL = "set_goal_tasks"
+TASKS_UPDATE = "update_goal_task"  # the tool whose result says the goal's own tasks with their progress
+TASKS_FOCUS = "pi-goal-focus"  # the `customType` of pi-goal-x's entry of the goal that the session is at
+TASKS_GOAL_TOOLS = ("create_goal", "get_goal", "update_goal", TASKS_TOOL, TASKS_UPDATE, "goal_questionnaire",
+                    GOAL_TOOL)  # pi-goal-x's own tools, each of whose results carries the goal
+TASKS_TITLE = "Task list confirmation"
+# The rows: the first of a page that is not the last, the first of the last page, and the second of every page;
+# each with the description that stands under it while it is pointed
+TASKS_ROWS = (("Next page", "Continue reviewing the task changes."),
+              ("Confirm task list", "Replace the current task list with this structure."),
+              ("Keep current tasks", "Leave the existing task list unchanged."))
+TASKS_POINTER = "▸ "
+TASKS_HINT = "Enter to select  ·  ↑↓ to navigate  ·  Esc = keep current tasks"  # cut where the box ends
+TASKS_LEFT, TASKS_INNER = 18, 62  # the box's left border's column and the columns between its sides, in a pane of 120
+TASKS_WRAP, TASKS_PAGE = 30, 4
+TASKS_GATES = {True: "enabled", False: "disabled"}
+TASKS_KEPT = "Task list kept unchanged."
+TASKS_SET = "Task list set and confirmed. {count} tasks."
+TASKS_SET_GATED = " (blockCompletion enabled)"
+TASKS_SAID = "Proposing the task list."  # what Pi shows above the dialog
+TASKS_IDLE = "No task list waits for its review."
+TASKS_REPLIES = {True: "The task list is set.", False: "The task list stays as it was."}
+TASKS_SLOW_S = 0.8  # with the form `slow`: how late each next page is drawn, the page before it standing meanwhile
+_TASKS_UNSAFE = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _tasks_said(text: str) -> str:
+    """A field of a task as the review writes one (JavaScript's `JSON.stringify` of a string)."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def tasks_tree(flat: list[dict]) -> list[dict]:
+    """The tasks of a `set_goal_tasks` call, a flat list in which a subtask names its `parent_id`, as the tree
+    that pi-goal-x makes of them: each task its id, its title, what the call says of it besides, and its
+    subtasks under it, in the call's order."""
+    made = {one["id"]: {"id": one["id"], "title": one["title"],
+                        **({"lightweightSubtasks": True} if one.get("lightweight_subtasks") else {}),
+                        **({"verificationContract": one["verification_contract"]}
+                           if one.get("verification_contract") else {})} for one in flat}
+    roots = []
+    for one in flat:
+        parent = one.get("parent_id")
+        (made[parent].setdefault("subtasks", []) if parent else roots).append(made[one["id"]])
+    return roots
+
+
+def tasks_lines(tasks: list[dict], indent: int = 0, progress: bool = False) -> list[str]:
+    """The lines of a task tree as the review renders them (pi-goal-x's `renderTaskLines`): a task a line, its
+    id and its title each as JSON writes a string, a subtask indented under its task; with `progress`, as the
+    goal's own tasks are shown, each task's status, and its evidence and its reason where it has them."""
+    lines = []
+    for one in tasks:
+        line = f"{'  ' * indent}- {_tasks_said(one['id'])}: {_tasks_said(one['title'])}"
+        line += " (lightweight)" if one.get("lightweightSubtasks") else ""
+        line += f" contract: {_tasks_said(one['verificationContract'])}" if one.get("verificationContract") else ""
+        if progress:
+            line += f" [{one['status']}]"
+            line += f" evidence: {_tasks_said(one['evidence'])}" if one.get("evidence") else ""
+            line += f" reason: {_tasks_said(one['skipReason'])}" if one.get("skipReason") else ""
+        lines.append(_TASKS_UNSAFE.sub(lambda found: f"\\u{ord(found[0]):04x}", line))
+        lines.extend(tasks_lines(one.get("subtasks") or [], indent + 1, progress))
+    return lines
+
+
+def tasks_review(own: list[dict], gate: bool, arguments: dict) -> list[str]:
+    """The whole text of the review of a `set_goal_tasks` call's `arguments` over a goal whose own tasks are `own`
+    and whose completion gate is `gate`, a line each: the goal's gate, its own tasks with their progress, a blank
+    line, the gate that the call leaves, the goal's own where the call says nothing of it, and the proposed
+    tasks."""
+    said = arguments.get("block_completion")
+    then = gate if said is None else said
+    return [f"Current completion gate: {TASKS_GATES[gate]}", *tasks_lines(own, 0, True), "",
+            f"Proposed completion gate: {TASKS_GATES[then]}", *tasks_lines(tasks_tree(arguments["tasks"]))]
+
+
+def _tasks_wrapped(line: str) -> list[str]:
+    """`line` cut every TASKS_WRAP columns, nothing dropped; an empty line is one empty line."""
+    return [line[at:at + TASKS_WRAP] for at in range(0, len(line), TASKS_WRAP)] or [""]
+
+
+def tasks_pages(lines: list[str]) -> list[list[str]]:
+    """The pages in which the dialog shows a review whose text is `lines`: each line wrapped, and TASKS_PAGE of
+    the wrapped lines a page."""
+    parts = [part for line in lines for part in _tasks_wrapped(line)]
+    return [parts[at:at + TASKS_PAGE] for at in range(0, len(parts), TASKS_PAGE)]
+
+
+def tasks_own(own: list[dict], gate: bool) -> tuple[int, int]:
+    """Where the goal's own tasks stand among a review's wrapped lines: the first of them, from 0, after the
+    goal's gate, and the line after their last."""
+    first = len(_tasks_wrapped(f"Current completion gate: {TASKS_GATES[gate]}"))
+    return first, first + sum(len(_tasks_wrapped(line)) for line in tasks_lines(own, 0, True))
+
+
+def tasks_shown(pages: list[list[str]], own: range, differs: int | None) -> list[list[str]]:
+    """`pages` as the pane draws them: as they are; or, with `differs`, the first line of that page which is
+    one of the goal's own tasks' drawn with `*` in place of its last character, and every other line as it is.
+    So that page is not as the session's record says, as it is where a goal was changed elsewhere, and it is
+    still a page of the review by its place, a line of the goal's own tasks reading anything."""
+    if differs is None:
+        return pages
+    at = next(at for at in range((differs - 1) * TASKS_PAGE, differs * TASKS_PAGE) if at in own)
+    line = pages[differs - 1][at % TASKS_PAGE]
+    changed = [*pages[differs - 1]]
+    changed[at % TASKS_PAGE] = line[:-1] + "*"
+    return [*pages[:differs - 1], changed, *pages[differs:]]
+
+
+def tasks_box(page: int, pages: int, lines: list[str], pointer: int) -> list[str]:
+    """The dialog of the page `page` of `pages`, whose own lines are `lines`, a line each as the box has it from
+    its left border to its right: the title with the page's number and the count; the page's lines; the two
+    rows, `Next page` first on every page but the last, the pointer before the row `pointer` and that row's
+    description under it; and the line of the keys, cut at the box's side."""
+    def side(text: str = "") -> str:
+        text = text if len(text) <= TASKS_INNER else text[:TASKS_INNER - 1] + "…"
+        return "│" + text.ljust(TASKS_INNER) + "│"
+    rule = "├" + "─" * TASKS_INNER + "┤"
+    rows = []
+    for number, (label, description) in enumerate((TASKS_ROWS[1 if page == pages else 0], TASKS_ROWS[2]), 1):
+        rows.append(side(f"  {TASKS_POINTER if number == pointer else '  '}{label}"))
+        if number == pointer:
+            rows.append(side(f"      {description}"))
+    return ["┌" + "─" * TASKS_INNER + "┐", side(f"  {TASKS_TITLE} ({page}/{pages})"), rule,
+            *(side(f"  {line}" if line else "") for line in lines), rule, *rows, rule, side(f"  {TASKS_HINT}"),
+            "└" + "─" * TASKS_INNER + "┘"]
+
+
+def tasks_screen(page: int, pages: int, lines: list[str], pointer: int, width: int = PANE_WIDTH) -> str:
+    """The pane of a Pi session stopped at that page of the review: what Pi shows above, the dialog's box at its
+    column, and under it Pi's editor between its two rules and its foot."""
+    rule = "─" * width
+    box = [" " * TASKS_LEFT + line for line in tasks_box(page, pages, lines, pointer)]
+    return "\n".join(["", f" {TASKS_SAID}", "", "", *box, "", "", rule, "", rule, *GOAL_FOOT])
+
+
+def tasks_focus(goal_id: str, now: float) -> dict:
+    """pi-goal-x's entry of a goal just made, which the session is now at: it has no task yet."""
+    return _pi_entry("custom", now, customType=TASKS_FOCUS,
+                     data={"version": 1, "focusedGoalId": goal_id, "reason": "created"})
+
+
+def tasks_entry(call_id: str, text: str, goal: dict, *, tool: str = TASKS_TOOL, now: float | None = None) -> dict:
+    """The result of a call of one of pi-goal-x's tools as it writes one: its text, and the goal as the tool left
+    it, its task list with it."""
+    return pi_message(time.time() if now is None else now, role="toolResult", toolCallId=call_id, toolName=tool,
+                      content=[{"type": "text", "text": text}], details={"version": 3, "goal": goal}, isError=False)
+
+
+def tasks_result(goal: dict, arguments: dict, confirmed: bool) -> tuple[str, dict]:
+    """What the tool says of the review's end, and the goal as it then is: kept, TASKS_KEPT and the goal as it
+    was; confirmed, TASKS_SET with the count of the tasks, every subtask among them, and the goal with the
+    proposed list in place of its own, a task whose id stays keeping what it had, its progress among it, and the
+    gate that the call says, the goal's own where it says nothing of it."""
+    if not confirmed:
+        return TASKS_KEPT, goal
+    had: dict[str, dict] = {}
+
+    def note(tasks: list[dict]) -> None:
+        for one in tasks:
+            had[one["id"]] = {key: value for key, value in one.items() if key != "subtasks"}
+            note(one.get("subtasks") or [])
+
+    def merged(tasks: list[dict]) -> list[dict]:
+        return [{"status": "pending", **had.get(one["id"], {}), **{key: value for key, value in one.items()
+                                                                   if key != "subtasks"},
+                 **({"subtasks": merged(one["subtasks"])} if one.get("subtasks") else {})} for one in tasks]
+    listed = goal.get("taskList") or {}
+    note(listed.get("tasks") or [])
+    said = arguments.get("block_completion")
+    gate = listed.get("blockCompletion") is True if said is None else said
+    tasks = merged(tasks_tree(arguments["tasks"]))
+    text = TASKS_SET.format(count=len(arguments["tasks"])) + (TASKS_SET_GATED if gate else "")
+    return text, {**goal, "taskList": {"tasks": tasks, "blockCompletion": gate}}
+
+
+def open_tasks(record: Path) -> tuple[str, dict, dict] | None:
+    """The record's pending review: the id of the newest `set_goal_tasks` call that no result answers, its
+    arguments, and the goal as the record last says it, by a result of one of pi-goal-x's tools or by the entry
+    of a goal just made, which has an id and no task; None where there is no such call."""
+    call, goal = None, {"id": GOAL_TARGET}
+    for line in record.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line) if line.strip() else {}
+        message = entry.get("message") or {}
+        if entry.get("type") == "custom" and entry.get("customType") == TASKS_FOCUS:
+            goal = {"id": entry["data"]["focusedGoalId"]}
+        elif message.get("role") == "assistant":
+            call = next(((block["id"], block["arguments"]) for block in message["content"]
+                         if block.get("type") == "toolCall" and block.get("name") == TASKS_TOOL), None)
+        elif message.get("role") == "user" or (call is not None and message.get("toolCallId") == call[0]):
+            call = None
+        if message.get("role") == "toolResult" and message.get("toolName") in TASKS_GOAL_TOOLS \
+                and isinstance((message.get("details") or {}).get("goal"), dict):
+            goal = message["details"]["goal"]
+    return None if call is None else (call[0], call[1], goal)
+
+
+def tasks(state: Path, title: str) -> None:
+    """The program `goal-tasks`: a Pi pane with no dialog where the session's file holds no pending review; else
+    that review's dialog (`tasks_screen`) at its first page, moved as the real one was seen to move. Down and Up
+    each put the pointer on the other row; Enter on the first row of a page that is not the last opens the next
+    page, its pointer on its first row again, and writes nothing; Enter on the last page's first row confirms the
+    list, Enter on the second row of any page keeps the goal's own, and Esc keeps it too, as the line of the keys
+    says. The end is written to the session's file as pi-goal-x writes it, the call's result with the goal as
+    it then is (`tasks_result`), and then what the session says; its live status is then `waiting`.
+
+    The session's live `form` says how the review is drawn besides (`fleet.goal_tasks`): `differs-<page>` draws
+    one line of that page otherwise than the record says (`tasks_shown`), and `slow` draws each next page
+    TASKS_SLOW_S late, the page before it standing meanwhile."""
+    row = _row(state, title)
+    record = goal_record(state, row["id"])
+    opened = None if record is None else open_tasks(record)
+    if opened is None:
+        return _pi_idle(TASKS_IDLE)
+    call_id, arguments, goal = opened
+    listed = goal.get("taskList") or {}
+    own, gate = listed.get("tasks") or [], listed.get("blockCompletion") is True
+    forms = (talkback.read_live(state, row["id"]).get("form") or "").split("+")
+    differs = next((int(form.removeprefix("differs-")) for form in forms if form.startswith("differs-")), None)
+    pages = tasks_shown(tasks_pages(tasks_review(own, gate, arguments)), range(*tasks_own(own, gate)), differs)
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    page, pointer, confirmed = 1, 1, None
+    while confirmed is None:
+        _draw(tasks_screen(page, len(pages), pages[page - 1], pointer))
+        data = os.read(0, 1024)
+        if not data:
+            raise SystemExit(0)
+        for key in keys(decode(data)):
+            if key in ("Up", "Down"):
+                pointer = 3 - pointer
+            elif key == "Esc" or (key == "\r" and pointer == 2):
+                confirmed = False
+            elif key == "\r" and page == len(pages):
+                confirmed = True
+            elif key == "\r":  # on the first row, where the next page opens with its pointer too
+                page += 1
+                if "slow" in forms:
+                    time.sleep(TASKS_SLOW_S)
+            if confirmed is not None:
+                break
+    now = time.time()
+    text, goal = tasks_result(goal, arguments, confirmed)
+    said = TASKS_REPLIES[confirmed]
+    talkback.append(record, [tasks_entry(call_id, text, goal, now=now),
+                             pi_message(now, role="assistant", content=[{"type": "text", "text": said}],
+                                        stopReason="stop")])
+    talkback.write_live(state, row["id"], status="waiting", response=said)
+    _pi_idle(said)
+
+
 # dev-limit's pane (`limit`; `fleet.limit_menu`): Claude Code's rate-limit options menu, which the program opens in
 # the pane of a session that has hit its usage limit, as one was captured on 2026-12-04
 # (`tests/fixtures/limit_menu.json`, to which the tests hold this drawing line for line). The menu's words are
@@ -874,7 +1133,7 @@ PROGRAMS = {"menu": menu, "permission": permission,
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
             "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
             "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION),
-            "ask": ask, "goal": goal, "limit": limit}
+            "ask": ask, "goal": goal, "limit": limit, "goal-tasks": tasks}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

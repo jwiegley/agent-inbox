@@ -997,6 +997,40 @@ def dev_fleet_goal_draft(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(act)
 
 
+@command("dev-fleet goal-tasks", "open a fresh task-list review of dev-goal's, a fixture Pi session stopped in the "
+                                 "review that pi-goal-x's set_goal_tasks shows a page at a time, which the "
+                                 "development gateway reads as one item and confirms page by page itself, or with "
+                                 "--end take the session away",
+         (("--long",), {"action": "store_true",
+                        "help": "eighteen pages, over the goal's own tasks with their progress"}),
+         (("--differs-at",), {"type": int, "metavar": "PAGE", "help": "with --long: draw that page, 1 to 3, with one "
+                                                                     "line other than the record says"}),
+         (("--slow",), {"action": "store_true", "help": "draw each next page 0.8 s late"}),
+         (("--end",), {"action": "store_true", "help": "take dev-goal away whole: its pane, its row and its record"}))
+def dev_fleet_goal_tasks(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh task-list review on the fixture fleet's goal session, dev-goal (`devfleet.fleet.goal_tasks`;
+    C8.29): of three pages, or with `--long` of eighteen, over the goal's own tasks with their progress; the
+    session is started where the fleet has none. Print `dev-goal: a task list waits for its review (3 pages)`,
+    with the count, and return 0. `--long --differs-at PAGE` has the pane draw that page with one line other
+    than the session's record says, and the line then ends `; page PAGE is not as its record says)`; `--slow`
+    has it draw each next page 0.8 s late. With `--end`, take the session away (`devfleet.fleet.end_goal_draft`),
+    print `dev-goal: ended` and return 0. `--end` with another flag is refused, `dev-fleet goal-tasks takes --end
+    alone`, before anything is written; that and every refusal of the fleet's is said on stderr with a return
+    of 1."""
+    def act() -> int:
+        if args.end and (args.long or args.slow or args.differs_at is not None):
+            raise fleet.FleetError("dev-fleet goal-tasks takes --end alone")
+        if args.end:
+            fleet.end_goal_draft(cfg)
+            print(f"{fleet.GOAL_DRAFT.title}: ended")
+            return 0
+        pages = fleet.goal_tasks(cfg, long=args.long, differs_at=args.differs_at, slow=args.slow)
+        differs = "" if args.differs_at is None else f"; page {args.differs_at} is not as its record says"
+        print(f"{fleet.GOAL_DRAFT.title}: a task list waits for its review ({pages} pages{differs})")
+        return 0
+    return _dev_fleet(act)
+
+
 @command("dev-fleet pi-ask", "open a question in dev-ask's, a fixture Pi session stopped inside ask_user: with no "
                           "options, in Pi's own input form, which only his own words answer; with --options in "
                           "pi-ask-user's box, at its list, or with --editor or --words at its editor of a typed "
