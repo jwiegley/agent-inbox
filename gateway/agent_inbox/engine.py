@@ -95,7 +95,7 @@ from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, a
                                              following, made_chat, match_replies, readings_of, sent_again,
                                              session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
-from agent_inbox.executors.discussion import note_held, settle_left
+from agent_inbox.executors.discussion import back_undelivered, note_held, settle_left
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
 from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, answer_typed, sent_answer, settle, settle_cut_off
@@ -108,7 +108,7 @@ from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import Page, PassResult, StateView, host_of, location_clean
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
-from agent_inbox.receipts import record_receipt
+from agent_inbox.receipts import record_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, row_messages,
@@ -1311,7 +1311,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         before a message it already holds, as one made long before the copy carried the marker may, or one older than a
         prose question's page that John has since read, takes the place its time gives it and brings nothing back (C8.3,
         "When the chat is shaped again"). And a chat that had left as `moved_on` is noted so too when a message of
-        John's in it is stored held in this tick, his turn ended with no reply to come (C1.8's rule 10)."""
+        John's in it is stored held in this tick, his turn ended with no reply to come (C1.8's rule 10). A message
+        of his that parked its chat, stored in this tick held unsent or held with its landing in doubt, brings the
+        chat back itself (`executors.discussion.back_undelivered`; C3.4, CC-180); a turn that the director still has
+        for a stopped session does not, since its chat would leave again by its turn in this same tick."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -1347,6 +1350,14 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 continue
             if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
                 note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
+            if (kept["from"] == "john" and kept["seq"] > head
+                    and str((kept["delivery"] or {}).get("state")).startswith("held_")):
+                # A turn that parked its chat and that the director holds unsent, or cannot say that it sent,
+                # brings the chat back, once, for its line to be seen (C3.4, CC-180). Only a turn held: one that
+                # waits on a stopped session is the director's still, and its chat leaves by its turn (C1.8)
+                with txn(self.ctx.db):
+                    back_undelivered(self.ctx, written["id"], writer_of(kept), kept["message_id"], kept["delivery"],
+                                     snap.now)
             if (kept["from"] == "john" and kept["seq"] > head and _left_as_moved_on(stored)
                     and str((kept["delivery"] or {}).get("state")).startswith("held_")):
                 # His turn ended held in this tick, with no reply to come: the chat that left while its session

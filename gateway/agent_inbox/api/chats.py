@@ -48,7 +48,10 @@ back once, as it brings back a chat that he put down himself (`executors.conduct
 5). False, null and no key at all are a message as ever (C0.2), anything else is `malformed`. It is no part of the
 binding tuple, so a replay answers as the first call did and parks nothing anew; a message that is refused parks
 nothing; and the `message` record and the row of `answers` keep its value. A chat that `POST /v1/chats` has just
-made needs no flag of that call: it is empty and out of the stream already.
+made needs no flag of that call: it is empty and out of the stream already. A parked message that did not reach
+its session brings the chat back into its run, once, whichever route carried it and wherever its delivery was
+settled (`executors.discussion.back_undelivered`, with the states that say so); one that was sent and got no
+reply, and one that he undid, leave the chat put down.
 
 What the chat showed (C3.4, CC-74). A message's body and a Send again's may carry `shown_message_id`, the newest agent
 message that the chat listed at the tap: `m-` and a seq, or null for none, anything else `malformed`, checked with the
@@ -166,9 +169,9 @@ from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (apply_typed, follow_catalog, give_back, open_chat, send_again,
                                              send_message, sent_again, session_chat, steward_note,
                                              steward_path_carried)
-from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, SHOWN_MESSAGE_ID, app_event, capture,
-                                              delivery, record_delivery, repark, routed_direct, stored_message,
-                                              submit_turn, turn_key, unfinished)
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, SHOWN_MESSAGE_ID, app_event,
+                                              back_undelivered, capture, delivery, record_delivery, repark,
+                                              routed_direct, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import close, reopen
@@ -540,8 +543,9 @@ def _park(ctx: Context, chat_id: str, now: float) -> None:
     applier would else bring into its run (`_apply_message`), is closed by Done for now's own close (`close_done`):
     `done_for_now`, `Done for now {time}`, out of the stream. A chat done for now already keeps its reason and is
     parked. One that left the stream for another reason stays as it left: it is no row, and what brings it back is
-    that reason's own. The turn's end unparks it as it unparks any (`discussion.repark`), and the reply to the
-    message brings it back once."""
+    that reason's own. The turn's end unparks it as it unparks any (`discussion.repark`), the reply to the
+    message brings it back once, and so does the message's own end where it did not reach the session
+    (`discussion.back_undelivered`)."""
     chat = get_item(ctx.db, chat_id)
     if chat is None or chat["chat"] is None:
         return
@@ -637,12 +641,14 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
     """In the caller's transaction: John's `message`, stored under `key`, given the delivery `given`, announced
     withheld for a Positron chat, and for a chat no longer stored, which the gateway can no longer tell (C1.6); its row
     of `answers`, keyed by the message's writer (`receipts.writer_of`) and its id, given it too, with `code` its
-    receipt's; and the chat's `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on
-    Task 33, in 35c). The one settle of a message that never reached its route: a drop of its hold here, and the
+    receipt's; the chat that the message parked brought back where `given` says that it was not sent
+    (`discussion.back_undelivered`; CC-180), which an Undo's `cancelled` does not say; and the chat's `parked` as
+    the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one settle of a message that never reached its route: a drop of its hold here, and the
     start's settle of one still `in_hold` (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
     put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
     record_delivery(ctx.db, writer_of(message), message["message_id"], given, code, now)
     if chat is not None:
+        back_undelivered(ctx, chat["id"], writer_of(message), message["message_id"], given, now)
         repark(ctx, chat["id"], now)
 
 
