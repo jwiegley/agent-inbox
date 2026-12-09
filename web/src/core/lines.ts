@@ -1986,7 +1986,8 @@ export const webPushOnThisDevice = "Web push on this device";
 export const autoApprove = "Auto-approve";
 
 // Under that checkbox: what it does, in his terms, and where what it did is read. By his choice of the same evening it never answers a protected question.
-export const autoApproveSays = "Approves a session's plain approve-or-decline questions for you. "
+// Since his word of 2026-12-08 (J193) it answers "not just questions of 'approve or not' but also those that ask 'authorize or not'", under the one name.
+export const autoApproveSays = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
   + "Protected ones still come to you, and each approval is listed under Read.";
 
 // The design, 10.2. In place of that setting where push needs the installed app.

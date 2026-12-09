@@ -51,7 +51,7 @@ import type { Watched } from "./support/page";
 
 // The block's own words (src/core/lines.ts).
 const LABEL = "Auto-approve";
-const SAYS = "Approves a session's plain approve-or-decline questions for you. Protected ones still come to you, and each approval is listed under Read.";
+const SAYS = "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read.";
 // The setting's two calls (C3.9).
 const SET = "/v1/settings/auto-approve", SETTINGS = "/v1/settings";
 // hera's line for a call out of form (the gateway's vocab.py), and the browser's own line in the console for that answer.
