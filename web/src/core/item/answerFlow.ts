@@ -197,7 +197,7 @@ import type { Refusal } from "../wire/refusal";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import { deviceCanAct } from "./canAct";
-import { answerLabel, chosenOf, labelOfKey, severalKey, takesSeveral } from "./several";
+import { answerKey, answerLabel, chosenOf, labelOfKey, severalKey, takesSeveral } from "./several";
 import type { Shown } from "./copies";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { notDelivered } from "./notDelivered";
@@ -526,7 +526,8 @@ function toneOf(receipt: Receipt): StripTone {
 // (`L.retryingSaid`). Every other receipt is hers as sent: one of his own words, which took no option; a form's,
 // whose step is no one option's of the item; and one whose item holds no label, a Positron item's withheld.
 function saidByLabel(item: Item, receipt: Receipt): Receipt {
-  const answer = item.answer, key = answer?.choice ?? null;
+  // An answer of several options is named in her line by its keys, joined, and by their labels, joined, in that place (item/several.ts).
+  const answer = item.answer, key = answer === null ? null : answerKey(answer);
   if (receipt.state !== "retrying" || receipt.text === null || answer === null || key === null || answer.text !== null || item.form !== null) return receipt;
   const label = answerLabel(item, answer);
   return { ...receipt, text: L.retryingSaid(receipt.text, key, label) };

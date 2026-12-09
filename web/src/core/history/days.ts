@@ -11,6 +11,7 @@
 //
 // Nothing here is kept: the history is memory only (7.3), and these are
 // plain functions of the items handed in.
+import { answerKey, answerLabel } from "../item/several";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
 import { isDecision, isStewardName } from "../wire/ids";
@@ -73,9 +74,11 @@ export function autoApproved(item: Item): boolean {
 // words, which took no option, and for a form: a step's answer and the
 // review that submits them are no one option's of the item as it closed.
 export function answerSaid(item: Item, served: string): string {
-  const answer = item.answer, key = answer?.choice ?? null;
+  // An answer of several options is named in her line by its keys, joined, and here by their labels, joined, in that place
+  // (item/several.ts; CC-179): where the page holds every one of them, as for one option's.
+  const answer = item.answer, key = answer === null ? null : answerKey(answer);
   if (answer === null || key === null || item.form !== null) return served;
-  const label = item.options?.find((option) => option.key === key)?.label ?? null;
+  const label = answerLabel(item, answer);
   if (answer.by === "policy") return L.autoApprovedSaid(served, key, label);
   return answer.text === null ? L.answeredSaid(served, key, label) : served;
 }
