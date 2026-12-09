@@ -18,7 +18,7 @@ from agent_inbox.shape.codexask import (APPROVAL_RULE, COMMAND_MOST, STOPS, is_a
                                         shape_codex_approval)
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
-from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
+from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, TYPED_ANSWER
 from tests.codexboxes import LABEL, LONG, SHORT, ApprovalPane, approval, approval_screen, patch
 from tests.codexrecords import APPROVALS, custom
 from tests.fakes import FakeSources
@@ -82,6 +82,48 @@ def test_a_long_command_is_cut_and_says_so_and_no_reason_and_no_environment_leav
     assert of(reason=None)["context"] == "Environment: local"
 
 
+def answered_here(item):
+    return item["marks"]["needs_pane"] is None and all(one["enabled"] for one in item["options"])
+
+
+@pytest.mark.parametrize("cmd", [
+    "touch made-up-file.txt",
+    "for n in 1 2 3; do\n  echo \"made-up line $n\" >> made-up-list.txt\ndone\n\nwc -l made-up-list.txt",
+    "  touch made-up-file.txt\n\n",                                  # white space at its ends, and nothing else
+    "printf '%s\\n' " + "x" * (COMMAND_MOST - 14),                    # the longest that is served whole
+])
+def test_a_command_is_answered_from_the_inbox_where_the_item_shows_it_whole_as_the_record_holds_it(cmd):
+    item = of(cmd=cmd)
+    assert item["command"] == {"text": cmd.strip(), "warning": None, "clipped": False} and answered_here(item)
+    assert item["command"]["text"].split("\n") == cmd.strip().split("\n")   # every line of it
+    assert len(cmd.strip()) <= COMMAND_MOST
+
+
+@pytest.mark.parametrize("cmd, shown", [
+    ("printf made-up; " + "x" * COMMAND_MOST, None),                 # longer than is served: cut, and marked so
+    ("export API_TOKEN=$(printf${IFS}made-up)", "export API_TOKEN=$(pr\u27e8masked 22\u27e9-up)"),   # masked
+    ("printf made-up \x1b]0;printf hidden\x07", "printf made-up"),   # a terminal's sequence, taken out
+    ("printf a\rprintf b", "printf a\nprintf b"),                     # a carriage return, made a line's end
+    ("printf made\x01up", "printf madeup"), ("printf made\u200bup", "printf madeup"),   # a character not served
+    ("\x01", None),                                                  # nothing of it is left
+])
+def test_a_command_that_the_item_cannot_show_whole_is_answered_at_the_terminal(cmd, shown):
+    """An approval's Yes runs the call's command, all of it: so the item's two options stand only where the item
+    shows that command whole, character for character as the record holds it. A command that is cut, or of which
+    the served text changes anything (a masked value can hold shell, and a terminal's sequence can hold a
+    command), is an item that says so and is answered at the terminal."""
+    item = of(cmd=cmd)
+    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE and not any(one["enabled"] for one in item["options"])
+    assert [(one["key"], one["label"]) for one in item["options"]] == [("1", "Yes, proceed"), (
+        "2", "No, and tell Codex what to do differently")]
+    if shown is not None:
+        assert item["command"]["text"] == shown and item["command"]["clipped"] is False
+    elif len(cmd) > COMMAND_MOST:
+        assert item["command"]["clipped"] is True and len(item["command"]["text"]) == COMMAND_MOST
+    else:
+        assert item["command"] is None
+
+
 def test_a_patch_is_asked_with_its_files_and_its_own_lines_and_no_command():
     asked = dataclasses.replace(ASKED, kind="edits", cmd=patch("made-up-a.txt", "sub/made-up-b.txt"),
                                 files=("made-up-a.txt", "sub/made-up-b.txt"), reason=None, environment=None)
@@ -95,6 +137,9 @@ def test_a_patch_is_asked_with_its_files_and_its_own_lines_and_no_command():
 
 def test_a_session_with_no_terminal_and_a_positron_session_are_said_so():
     assert shaped(session=dataclasses.replace(CODEX, tmux_session=None))["marks"]["needs_pane"] == NO_TERMINAL
+    hidden = dataclasses.replace(ASKED, cmd="export API_TOKEN=$(printf${IFS}made-up)")   # and that reason first
+    assert shaped(session=dataclasses.replace(CODEX, tmux_session=None), asked=hidden)["marks"]["needs_pane"] == \
+        NO_TERMINAL
     assert shaped(session=dataclasses.replace(WORK, tool="codex"))["positron"] is True
 
 
@@ -258,6 +303,22 @@ def test_a_patchs_dialog_is_read_whichever_way_the_pane_draws_its_destinations(t
     item = get_item(ctx.db, ID)
     assert item["state"] == "open" and item["marks"]["needs_pane"] is None
     assert ctx.pinative.unread_sessions(CTX_NOW + 600) == []
+
+
+def test_a_patch_after_cd_is_read_as_nothing_no_item_and_health_says_so(tmp_path, caplog):
+    """Codex draws the edits dialog for `cd sub && apply_patch ...` (captured, `tie_cd`). It is no patch that the
+    reader reads, since its item would show the patch and not the `cd`; and its dialog is no command's. So it is
+    no question at all: no item, and the session in Health."""
+    ctx, pane = reader(tmp_path, ("call_a", {"cmd": "cd sub && " + patch("made-up-z.txt")}))
+    pane.lines = list(APPROVALS["screens"]["tie_cd/open"]["lines"])
+    with caplog.at_level(logging.INFO, logger="agent_inbox"):
+        assert rounds(ctx, 3) == unknown("screen-unfit")
+    said = [record.getMessage() for record in caplog.records if "codexnative.dialog_unseen" in record.getMessage()]
+    assert len(said) == 1 and "match" in said[0]
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID) is None and pane.keys == []
+    assert ctx.pinative.unread_sessions(CTX_NOW + pinative.DIALOG_UNREAD_AFTER_S) == [
+        {"session_id": SID, "host": "hera", "cause": "dialog_unread", "since": CTX_NOW}]
 
 
 def test_a_patch_of_a_file_whose_name_holds_the_dialogs_label_is_its_own_or_no_item_at_all(tmp_path, caplog):

@@ -298,6 +298,26 @@ def test_a_body_that_is_not_in_either_form_has_no_destinations():
     assert asked_by(edits("Destination: /w/a.txt", "Destination: /w/a.txt"), (call("p", one),)) is None
 
 
+ADD = "*** Add File: made-up-a.txt\n+A line.\n"
+
+
+@pytest.mark.parametrize("before", ["printf made-up; ", "printf made-up && ", "printf made-up | ", "printf made-up\n",
+                                    "cd sub && ", "cd sub; ", "cd sub\n", "env X=1 ", "sudo "])
+@pytest.mark.parametrize("after", ["; printf made-up", " && printf made-up", " | printf made-up", "\nprintf made-up",
+                                   " || printf made-up", " & printf made-up", "\n\nprintf made-up\n", ""])
+def test_a_patch_with_any_shell_before_it_or_after_it_is_no_patch(before, after):
+    """Only a command that is the quoted here-document and nothing else is a patch: an item of a patch shows
+    the files and the patch's own lines, and a Yes runs the whole command."""
+    whole = PATCH.format(files=ADD)
+    assert files_of(whole) == ("made-up-a.txt",)
+    assert files_of(before + whole) is None
+    assert files_of(before + whole.rstrip("\n") + after) is None
+    if after:
+        assert files_of(whole.rstrip("\n") + after) is None and files_of(whole + after.lstrip("\n")) is None
+        first = whole.replace("<<'PATCH'\n", "<<'PATCH'" + after.rstrip("\n") + "\n")   # on the command's own line
+        assert first != whole and files_of(first) is None
+
+
 # One call, one dialog (the review of CC-172). Each of these tied a dialog to a call that was not its own.
 
 def test_a_label_drawn_from_a_calls_directory_ties_its_dialog_to_no_other_call():

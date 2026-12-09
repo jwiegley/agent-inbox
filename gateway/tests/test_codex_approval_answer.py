@@ -197,6 +197,16 @@ def test_a_yes_whose_command_still_runs_is_sent_once_the_dialog_is_seen_gone(tmp
     assert state(ctx) == ("answered", None, "answered")
 
 
+def test_a_command_that_its_item_does_not_show_whole_gets_no_key_from_a_tap(tmp_path):
+    """A masked value can hold shell: the item's options are disabled, and a tap on one sends nothing."""
+    hidden = {"cmd": "export API_TOKEN=$(printf${IFS}made-up)"}
+    ctx, pane, item = made(tmp_path, ("call_a", hidden))
+    assert is_approval(item) and "masked" in item["command"]["text"] and "printf" not in item["command"]["text"]
+    assert item["marks"]["needs_pane"] is not None and not any(one["enabled"] for one in item["options"])
+    status, _ = answer(ctx, item, "1")
+    assert status != 202 and pane.keys == [] and argvs(pane) == [] and pane.took == {}
+
+
 @pytest.mark.parametrize("beside, choice", [
     (call("call_b", cmd="touch made-up-two.txt"), "1"),
     (call("call_b", "request_user_input_async", questions=[]), "2"),   # a call of any tool
