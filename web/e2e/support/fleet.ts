@@ -72,9 +72,14 @@ export function fleet(args: string[]): Done {
 // three options, boxes to check and a Submit (`question`; CC-179), or a form
 // of two questions, that one and then one that takes one of two options, and
 // its review (`form`): the pane takes the gateway's keys as Claude Code's
-// own dialog does, and says what was chosen once the call is answered.
-export function ownCall(options: { protected?: boolean; choice?: "question" | "form" } = {}): void {
-  const flags = options.choice === "question" ? ["--choice"] : options.choice === "form" ? ["--choice-form"] : options.protected === true ? ["--protected"] : [];
+// own dialog does, and says what was chosen once the call is answered. With
+// `fault` beside `choice`, the pane does what no working one does, so that
+// an answer of boxes stops after its first digit (`--fault`): `stuck`,
+// every digit is lost once a box is checked, so that an answer of two boxes
+// leaves one checked; `dark`, the pane is drawn empty from the first digit.
+export function ownCall(options: { protected?: boolean; choice?: "question" | "form"; fault?: "stuck" | "dark" } = {}): void {
+  const kind = options.choice === "question" ? ["--choice"] : options.choice === "form" ? ["--choice-form"] : options.protected === true ? ["--protected"] : [];
+  const flags = [...kind, ...(options.fault === undefined ? [] : ["--fault", options.fault])];
   const done = fleet(["own-call", ...flags]);
   if (done.status !== 0) throw new Error("dev-fleet own-call failed; it printed:\n" + said(done));
 }

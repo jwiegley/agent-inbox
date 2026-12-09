@@ -34,3 +34,13 @@ export function severalAsked(context: BrowserContext, title: string, off: readon
       escapes: { ...(typeof escapes === "object" && escapes !== null ? escapes : {}), reply: none, chat: none } };
   });
 }
+
+// For every page of `context` loaded while `stands.on`: the open question of the session titled `title` is served without what says
+// that it takes several options, as a page from before such questions reads it: `select` is null, and nothing else of the item is other.
+// hera's digest of an item does not cover `select`, so an answer of this page's carries hera's own digest and is hers to judge. Given
+// back: the switch; with `on` false the item is hera's own again from the page's next read.
+export async function oneAskedAsBefore(context: BrowserContext, title: string): Promise<{ on: boolean }> {
+  const stands = { on: true };
+  await standsIn(context, title, (whole) => (stands.on ? { ...whole, select: null } : whole));
+  return stands;
+}

@@ -7253,14 +7253,17 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `test/core/item/screenModel.test.ts` and four of `test/ui/item.test.ts`
   under "takes several", one of `test/core/item/answerFlow.test.ts` (the
   lost reply), and in a browser by `e2e/choice.spec.ts`, in
-  chromium-desktop, webkit-desktop, Firefox and webkit-phone. Five
+  chromium-desktop, webkit-desktop, Firefox and webkit-phone. Seven
   cases are on the fleet's own session, dev-approve, with nothing on a
-  stand-in (`dev-fleet own-call --choice` and `--choice-form`; CC-179):
-  hera serves the question with `select` `many`, takes the page's
-  answer and checks the boxes in the pane's own dialog. One rides on a
-  stand-in (`e2e/support/choice.ts`) for what that session cannot draw,
-  four options of two lines each and one that cannot be chosen, and
-  sends nothing.
+  stand-in (`dev-fleet own-call --choice` and `--choice-form`, two of
+  them with `--fault stuck` or `--fault dark`; CC-179): hera serves the
+  question with `select` `many`, takes the page's answer and checks the
+  boxes in the pane's own dialog. One rides on a stand-in
+  (`e2e/support/choice.ts`) for what that session cannot draw, four
+  options of two lines each and one that cannot be chosen, and sends
+  nothing. And one has the fleet's own question served to its page
+  without `select`, as a page from before such questions reads it, and
+  sends what such a page would.
 
   | Test | Holds |
   |---|---|
@@ -7269,6 +7272,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aSubmitWhoseReplyIsLostGoesAgainWithTheSameBodyAndIsDeliveredOnce` | the reply to his Submit lost on its way back: the page sends the answer once more at once, its body the first's byte for byte, `choices` among it; hera answers 202 and says that it is the first again (`replayed`); the answer is delivered once: `Recorded`, and the pane says `Noted: Alpha notes, Beta ledger.`; two requests in all |
   | `anAnswerThatMeetsBoxesCheckedAtTheTerminalComesBackWithHerasLineAndHisBoxAndIsThenDelivered` | a box checked in the pane's own dialog, by a key typed there, before he submits another: hera takes his answer (202), adds nothing to the pane's dialog and ends the answer at once, not delivered (`boxes_checked`, which hera no longer tries again); the question comes back while its call waits, its row and the head of its screen saying her line, `Not delivered: boxes are already checked at the terminal`, with what he had answered, and his box checked still under `Submit 1`; the terminal's box cleared by the same key there, his Submit of the same box is delivered: `Recorded`, and the pane says `Noted: Alpha notes.`; two answers sent in all |
   | `anAnswerWhoseDialogMovedAtTheTerminalWhileItWasReadComesBackWithHerasLineOfIt` | the pointer moved in the pane's own dialog while hera reads it, by Up typed there every 600 ms from his press on (it goes round the dialog's four rows, so her two looks, a second and a half apart, never find it where it was): she sends no key and ends the answer, not delivered (`dialog_moved`); the question comes back, its row and the head of its screen saying her line, `Not delivered: the dialog changed at the terminal while it was read`, his box checked still; the pane's dialog is not submitted, and one answer was sent |
+  | `anAnswerOfTwoBoxesThatStopsAfterItsFirstAtTheTerminalComesBackWithHerasCountAndHisBoxes` | the fixture's pane loses every digit once a box is checked (`dev-fleet own-call --choice --fault stuck`): his Submit of two boxes is taken (202); hera's first digit checks its box, her second turns nothing, and she stops without submitting (`boxes_left`); the question comes back, its row and the head of its screen saying her line with her count, `Not delivered: stopped with 1 checked; finish or clear it at the terminal`, the row with what he had answered, `1, 3` and the two labels; his two boxes checked still under `Submit 2`; the pane's dialog is not submitted, and one answer was sent |
+  | `anAnswerAfterWhoseFirstKeyThePaneCannotBeReadComesBackWithHerasLineAndHisBox` | the fixture's pane is drawn empty from the first digit on (`--fault dark`): his Submit of one box is taken (202); hera cannot see whether her key checked a box, sends no other and does not submit (`box_unseen`); the question comes back, its row and the head of its screen saying her line, `Not delivered: a box may be checked; finish or clear it at the terminal`, his box checked still under `Submit 1`; the pane's dialog is not submitted, and one answer was sent |
+  | `oneOptionAnsweredAloneToAQuestionOfSeveralIsRefusedWithHerasWordsAndThePageLoadedAnewAnswersIt` | a page from before such questions: the fleet's question of boxes is served to this page without its `select` (`oneAskedAsBefore` of `e2e/support/choice.ts`; nothing else of the item is other, and hera's digest does not cover `select`), so it draws three ordinary options and no box; his press on the first sends one `choice` and no `choices`, which hera refuses, 422 (`page_outdated`); he reads her words on the strip, `Not sent`, the option, the session, then `This question takes several options. Reload the page to answer it.`; the screen goes on as after any answer, the row stands and says nothing of an answer not delivered, and the pane is not answered; the page loaded anew, the question hera's own again, has the three boxes, none checked, and his Submit of one is delivered: `Recorded`, and the pane says `Noted: Alpha notes.` |
   | `theBoxesStandStillWhileHeChecksThemAndSubmitIsInReachInAPhonesSmallestWindow` | on the stand-in, with the fourth option off: four checkboxes for a reader, the fourth disabled and described by hera's reason; a press on its line and its digit change nothing; the bar in one layout through every box checked and cleared; Tab from box to box, past the one that is off, to Submit (Chromium, Firefox); Submit inside the window, under its own middle, nothing scrolled, in the project's window and at 375 by 667; nothing sent |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
