@@ -2529,7 +2529,7 @@ a table of colours that is the spec's own. Two cases set the fixture fleet
 | `aSessionsGoalThatReadsBlockedTurnsItsLineRedAndOneThatIsPausedYellow` | with `goal` stood in on the page's own read of the fleet, in the wire's form, since no session of the fixture fleet has a goal and hera serves null for each: a working session whose goal reads blocked is red and says `Blocked`; one at rest and paused, and one working and out of its budget, are yellow and say `Paused` and `Budget limited`; one in error and paused stays red and says `Error`; `active` and an unknown state change nothing; and since CC-153 a working one whose goal is `active` with a wait scheduled is yellow and says `Waiting`, one in error whose goal waits so stays red and says `Error`, and a limited one whose goal has `failed` is red and says `Failed`; every line in the summary's order by those colours, and the head counting them |
 | `turningTheWindowBetweenLayoutsMovesTheSummaryAndNeverDrawsItTwice` | the window turned through three columns, two, one, two, three and one: in each the summary stands where that layout has it, once, with the lines hera served, and a watch of the document never saw two at once |
 | `theSummaryReadsTheSnapshotAtItsComingAndEvery30sAndAsksForNoRowsLines` | 65 s of a summary that stands with no Fleet open: the snapshot read at its coming (twice at the most), twice more as it falls due, and no call for a row's lines or a session's detail |
-| `tenIdleMinutesTakeTheSummaryAwayWithTheListAndHisPressBringsBothBack` | ten idle minutes on the test's clock: the list under its cover's one button, no summary anywhere; his press on the button brings back the list's line and the summary, read anew |
+| `tenIdleMinutesTakeTheSummaryAwayFromBesideAClearListAndHisNextInputBringsItBack` | ten idle minutes on the test's clock: no summary anywhere, the list's own line standing as it read, under no cover (J207); the summary stays away while the spell lasts, the clock the machine's again; his next input, a bare key at a keyboard and a touch of the heading on a phone, brings the summary back where it stood, read anew |
 
 **The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
 `gateway/README.md`, "Phase 2C's notifier run" and "In the web mode"; the
@@ -6020,62 +6020,58 @@ own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
 
-### The idle cover
+### After ten idle minutes: no cover (J207)
 
-The coordinator's ruling of 2026-12-01 under J91: "An idle-purged list is
-covered, his tap on the cover only lifts it, and what he then sees is a
-fresh open, sorted, with text. His first tap after a purge must never land
-on a row." The purge of ten idle minutes found nobody at the page: the
-list he comes back to is not the one he left, and his first press is aimed
-at what he remembers.
+John's word of 2026-12-09: "The Inbox currently has a badge with "5" on
+it, but the Inbox list in the middle is empty! Why isn't it being
+populated if there are known unread items? It should *always* show me
+anything actionable, always." From the coordinator's ruling of 2026-12-01
+under J91 until that day, the purge of ten idle minutes put one control
+in the list's place, `Idle for 10 minutes \u00B7 Show the list`, and no
+row was drawn until he pressed it: five items, three of them blocking
+questions, came behind it in the half hour he was away from the page.
 
-- **From that purge the list's place holds one control and no row**
-  (`stream-cover`, `Idle for 10 minutes \u00B7 Show the list`;
-  `src/ui/stream/StreamScreen.tsx`, `.stream-cover` of
-  `src/styles/stream.css`): no row, no tool of the list's and no line of
-  it is in the page under it, and the control is most of the window tall,
-  so that a press aimed at any row he remembers finds it. The purge that
-  a hidden page makes puts no cover there: the page's own cover stands
-  then, and the list is opened anew when the page is shown.
-- **His press shows the list anew, and does nothing else.** The cover
-  goes at the press's click, never as its pointer comes down, so that no
-  row is under the pointer while it is down. A key of the list's does the
-  same, and nothing else. What comes is a fresh open as any (above): the
-  list gathers hera's word and its rows' text, and is drawn sorted.
-- **The rows that come at the lift wait their settle time** (J139; the
-  browser run of 2026-12-05). They come under his pointer by his own
-  press, and each control of theirs that starts a write is drawn as ready
-  and takes no press for `LIST_SETTLE_MS` from the lift; a press on one
-  meanwhile reads `Not taken. Press again.` and sends nothing. The covered
-  drawing tells the rows' writes that no row is drawn (`drewNone` of
-  `src/core/stream/rowWrites.ts`), so that the list's stillness holds no
-  row and every row of the lift is one that has just come. Until that day
-  the covered drawing told the stillness of the rows the list's model
-  held, as if they stood drawn: at the lift each kept the time it had come
-  at, long past, and an answer pressed with no time passed since the lift
-  was sent. The first case below did not meet it: it sets the page's clock
-  back to the time it is, and the first drawing after that stamps every
-  row anew, which a real idle spell never does.
-- **Only the list is covered.** The heading with its count, the freshness
-  line, the navigation and, from 700, the item beside the list stand as
-  they stood; a press there ends the idle spell for the session and
-  leaves the list's cover for his press on the list.
-- **Held by** `anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew`
-  of `e2e/stable.spec.ts` in all four projects, which moves the page's
-  clock on ten idle minutes, reads the cover and no row, presses the
-  point where an option of dev-menu's row stood, and reads the list drawn
-  anew with nothing answered and nothing opened; by
-  `theRowsThatComeAsTheIdleCoverLiftsTakeNoPressForTheirSettleTime` of
-  the same file, whose page's clock is stopped and stays ten minutes
-  ahead while the settle time is read: at the lift each control that
-  starts a write waits, a press at once and one 150 ms on are told `Not
-  taken. Press again.` and send nothing, and past the settle time the
-  press is taken; by `theRowsThatComeAsTheIdleCoverLiftsWaitTheirSettleTimeFromTheLift`
-  of `test/core/stream/rowWrites.test.ts`; and by
-  `theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed` and
-  `theRowThatCameUpUnderAStillPointerAnswersByWhoseHandMovedIt` of
-  `test/ui/stream.test.ts`, which hold the screen's code to the rule, the
-  second to its word of the covered drawing.
+- **That purge is told to the list as any other purge is**
+  (`stable.purged()`; `src/ui/stream/StreamScreen.tsx`): every row
+  stands at its place, a Positron row without its text, `Positron item`,
+  in the box it had; the heading's number and the sections' are those of
+  the rows; no control stands in the list's place.
+- **What comes meanwhile is listed, by no press of his**, at the list's
+  end under NEW, as any arrival is: a question that is not Positron's
+  whole, with its answers; a Positron question as a row without its
+  text, once the wait for a row's text has had its time
+  (`READY_WAIT_MS`), since the page may hold no Positron text until his
+  next input (C1.6), and it reads the item whole for nothing meanwhile.
+- **His next input ends the spell**, a key or a pointer that comes down
+  anywhere on the page (`inputNoted` of `src/core/app/session.ts`): the
+  Positron rows' text comes into them where they stand, and no row
+  moves.
+- **Given up with the cover, by his word**: the ruling that his first
+  press after an idle purge never lands on a row. The list's own
+  stillness still holds a row that has just come to its place
+  (`src/core/stream/stillness.ts`), as at any time.
+- **Held by** two cases of `e2e/stable.spec.ts` in all four projects,
+  on the fixture fleet, the page's clock moved on ten idle minutes and
+  set back to the time it is, and no input made until each says so.
+  `afterTenIdleMinutesEveryRowStandsAndAQuestionThatComesIsListedWithNoPress`:
+  dev-menu's question and dev-positron's stand; after the purge the same
+  rows in the same order and sections, each row's box where it was,
+  dev-positron's without its text, the numbers unchanged; a question
+  that dev-prose asks during the spell is the list's last row, under
+  NEW, whole, with its two answers, nothing above it moved and the
+  numbers one higher; his input, a bare key at a keyboard and a touch of
+  the heading on a phone, brings dev-positron's text back where its row
+  stands; and his press on dev-menu's option is taken by its pane.
+  `aPositronQuestionThatComesAfterTenIdleMinutesIsARowWithoutItsTextUntilHisNextInput`:
+  the question dev-positron asks during the spell is the list's last
+  row, without its text and with no answer, counted by the heading, and
+  stays so for twice the wait while no input is made, the item read
+  whole by nothing; his input brings its text and its two answers into
+  it where it stands, and his press on one is taken by its pane. And by
+  `tenIdleMinutesTakeTheSummaryAwayFromBesideAClearListAndHisNextInputBringsItBack`
+  of `e2e/glance.spec.ts` ("The fleet at a glance, in the browser"), and
+  `theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed` of
+  `test/ui/stream.test.ts`, which holds the screen's code to the rule.
 
 ### An item's screen goes on at his act, since J104
 
@@ -7988,9 +7984,10 @@ actually 'need' me. Don't show them in the status list."
   host out of reach, a snapshot read more than 90 s ago) and keeps its
   colour. With no snapshot nothing is drawn: for the moment before the
   first read, and after a purge of Positron text, which the snapshot
-  holds in its titles (C1.6). After ten idle minutes the list is under
-  its idle cover and reads not clear, so no summary stands beside it
-  either; his press on the cover brings both back. Input is a key, a
+  holds in its titles (C1.6). After ten idle minutes the snapshot is
+  let go of with the rest, so no summary stands beside the clear list,
+  which itself stands as it read (J207); his next input brings the
+  summary back. Input is a key, a
   press or typing (`watchInput`): a mouse that only moves and a wheel
   are none, so an empty Inbox left open and only looked at loses its
   summary after ten minutes.
