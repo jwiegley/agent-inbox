@@ -73,6 +73,15 @@ a tweak or a sisyphus goal. Its record is where the development gateway's own re
 (`panes.goal`), so that the development gateway reads the pending draft itself, makes its item, and answers it in
 the pane by Down, Up and Enter (C8.23). It too is there only between `goal_draft` and `end_goal_draft`.
 
+**Its task-list review** (`goal_tasks`; `dev-fleet goal-tasks`; CC-176's fixture) is the same session stopped in
+pi-goal-x's other dialog, the review that `set_goal_tasks` shows a page at a time. Its record says a goal just
+made and the call, and its pane draws the pages as the installed build's were captured (`panes.tasks`): three
+pages; or, long, eighteen, over the goal's own three tasks with their progress, which a result of
+`update_goal_task` in the record says. So the development gateway makes the review's one item, and its Confirm
+turns the pages in the pane (C8.29). Two forms besides, kept in the session's live `form`: one page of the long
+review drawn otherwise than the record says, at which the gateway's walk stops and which is then a page's item
+of its own; and each next page drawn late, so that the walk can be watched.
+
 **The limit-menu session** (`limit_menu`, `end_limit_menu`; `dev-fleet limit-menu`) is one more session of that
 kind, dev-limit: a Claude session at its usage limit. Its transcript, where the development gateway's own reader
 of transcripts looks, ends in the program's own notice of the limit (`limit_notice`), and its pane draws Claude
@@ -253,6 +262,22 @@ GOAL_DRAFTS = {
 # What John typed for each, as the session's file holds it.
 GOAL_REQUESTS = {None: "/goal Tidy the fixture store", "tweak": "/goal-tweak List every fixture in the index",
                  "sisyphus": "/sisyphus Tidy the fixture store: 1) write the index. 2) run the tests."}
+# The goal session's task-list reviews (`goal_tasks`), the short one and the long: the arguments of its
+# `set_goal_tasks` call, three tasks, which make a review of three pages, and thirty, which over GOAL_OWN make one
+# of eighteen. GOAL_OWN are the goal's own tasks under the long review, with their progress, as a result of
+# `update_goal_task` says them; and GOAL_DIFFERS the pages of the long review that hold a line of them, any of
+# which can be drawn otherwise than the record says (`panes.tasks_shown`). No word is of the risk vocabulary.
+GOAL_TASKS = {
+    False: {"tasks": [*_GOAL_TASKS, {"id": "t2a", "title": "Check the fixture links", "parent_id": "t2"}],
+            "change_summary": "First plan"},
+    True: {"tasks": [{"id": f"s{n}", "title": f"Made-up step {n} of the fixture plan"} for n in range(1, 31)],
+           "change_summary": "A long plan"},
+}
+GOAL_OWN = [{"id": "t1", "title": "Write the fixture index", "status": "complete", "evidence": "written"},
+            {"id": "t2", "title": "Run the fixture tests", "status": "pending",
+             "subtasks": [{"id": "t2a", "title": "Check the fixture links", "status": "pending"}]}]
+GOAL_DIFFERS = (1, 2, 3)
+GOAL_TASKS_REQUEST = "/goal-direct Tidy the fixture store"  # what John typed, as the session's file holds it
 # The goal-draft session (the module's docstring): no fixture of FLEET, and started by `goal_draft` alone.
 GOAL_DRAFT = Fixture("dev-goal", "de0e0007-1794100000", "goal", "", "dev-fleet", None, GOAL_REQUESTS[None],
                      panes.GOAL_SAID, None)
@@ -936,31 +961,14 @@ def goal_draft(cfg: Config, *, mode: str | None = None) -> None:
     the fleet's tmux server; else a new turn of its record and its pane started again. The turn is pi-goal-x's
     entry of the draft, unless the record's newest one is that kind's and open still, as after Continue chatting;
     what John typed; and the assistant's message that waits on the `propose_goal_draft` call. The record holds the
-    call before the row lists the session. A fleet that is not up, a form that is none of GOAL_DRAFTS and a draft
-    of its still open are each a FleetError, and nothing is written."""
+    call before the row lists the session. A fleet that is not up, a form that is none of GOAL_DRAFTS, and a draft
+    or a task list's review of its still open (`goal_tasks`) are each a FleetError, and nothing is written."""
     _development(cfg)
     if mode not in GOAL_DRAFTS:
         raise FleetError(f"dev-goal has no draft of the form {mode}")
-    if _running(cfg) != {fixture.title for fixture in FLEET}:
-        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    fixture, record = GOAL_DRAFT, goal_record(cfg)
-    doc = _fleet_doc(cfg)
-    listed = any(row.get("id") == fixture.id for row in doc["sessions"])
-    if listed and record.exists() and panes.open_goal(record) is not None:
-        raise FleetError(f"{fixture.title} has a draft still open: answer it first, or end it with "
-                         "dev-fleet goal-draft --end")
-    if not listed:
-        shutil.rmtree(record.parent, ignore_errors=True)  # what an ended session left, where its end was cut short
-    for directory in reversed([parent for parent in record.parents
-                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
-    now = time.time()
+    fixture = GOAL_DRAFT
+    record, doc, listed, now = _goal_begin(cfg)
     entries = []
-    if not record.exists():
-        _write(record, json.dumps({"type": "session", "version": 3, "id": _uuid(fixture, "thread"),
-                                   "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now)),
-                                   "cwd": str(cfg.state_dir / "fleet")}) + "\n")
     drafts = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
     drafts = [entry["data"] for entry in drafts if entry.get("customType") == panes.GOAL_ENTRY]
     if not drafts or "clearedAt" in drafts[-1] or drafts[-1]["mode"] != (mode or "goal"):
@@ -970,6 +978,45 @@ def goal_draft(cfg: Config, *, mode: str | None = None) -> None:
             "arguments": GOAL_DRAFTS[mode]}
     entries.append(panes.pi_message(now, role="assistant", content=[call], stopReason="toolUse"))
     talkback.append(record, entries)
+    _goal_start(cfg, doc, listed, now, fixture.pane, fixture.drawn)
+
+
+def _goal_begin(cfg: Config) -> tuple[Path, dict, bool, float]:
+    """What a fresh dialog of the goal session's begins with, a draft's or a review's: the fleet up, and no
+    dialog of the session's still open, each else a FleetError with nothing written; then the session's record,
+    begun with Pi's header where it has none, under its own directory; fleet.json; whether that lists the session
+    already; and the time of the turn."""
+    if _running(cfg) != {fixture.title for fixture in FLEET}:
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    fixture, record = GOAL_DRAFT, goal_record(cfg)
+    doc = _fleet_doc(cfg)
+    listed = any(row.get("id") == fixture.id for row in doc["sessions"])
+    if listed and record.exists() and panes.open_goal(record) is not None:
+        raise FleetError(f"{fixture.title} has a draft still open: answer it first, or end it with "
+                         "dev-fleet goal-draft --end")
+    if listed and record.exists() and panes.open_tasks(record) is not None:
+        raise FleetError(f"{fixture.title} has a task list's review still open: answer it first, or end it with "
+                         "dev-fleet goal-tasks --end")
+    if not listed:
+        shutil.rmtree(record.parent, ignore_errors=True)  # what an ended session left, where its end was cut short
+    for directory in reversed([parent for parent in record.parents
+                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+    now = time.time()
+    if not record.exists():
+        _write(record, json.dumps({"type": "session", "version": 3, "id": _uuid(fixture, "thread"),
+                                   "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now)),
+                                   "cwd": str(cfg.state_dir / "fleet")}) + "\n")
+    return record, doc, listed, now
+
+
+def _goal_start(cfg: Config, doc: dict, listed: bool, now: float, pane: str, drawn: str,
+                form: str | None = None) -> None:
+    """The goal session listed, where fleet.json lists none, a Pi session's row at work with its output; its
+    live state at work, with the `form` in which its pane draws, or none; and its pane started on the fleet's
+    tmux server, or started again, with the program `pane`, and waited for until it shows `drawn`."""
+    fixture = GOAL_DRAFT
     if not listed:
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
         doc["sessions"].append({"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),
@@ -978,8 +1025,9 @@ def goal_draft(cfg: Config, *, mode: str | None = None) -> None:
                                 "profile": "default"})
         doc["outputs"][fixture.id] = {"content": fixture.response, "timestamp": at}
         _write_doc(cfg, doc)
-    talkback.write_live(cfg.state_dir, fixture.id, status="running")
-    program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
+    talkback.clear_live(cfg.state_dir, fixture.id, ("form",))
+    talkback.write_live(cfg.state_dir, fixture.id, status="running", **({} if form is None else {"form": form}))
+    program = [sys.executable, "-u", str(PANES), pane, str(cfg.state_dir), fixture.title]
     if _goal_runs(cfg):
         began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
     else:
@@ -987,10 +1035,50 @@ def goal_draft(cfg: Config, *, mode: str | None = None) -> None:
     if began.returncode:
         raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
     deadline = time.monotonic() + DRAWN_WITHIN_S
-    while fixture.drawn not in _pane_text(cfg, fixture):
+    while drawn not in _pane_text(cfg, fixture):
         if time.monotonic() >= deadline:
             raise FleetError(f"the pane of {fixture.title} did not draw within {DRAWN_WITHIN_S:g} s")
         time.sleep(DRAWN_POLL_S)
+
+
+def goal_tasks(cfg: Config, *, long: bool = False, differs_at: int | None = None, slow: bool = False) -> int:
+    """A fresh task-list review of the goal session's, dev-goal's (the module's docstring), and the count of its
+    pages: three; or, `long`, eighteen, over the goal's own tasks with their progress. The session is made where
+    the fleet lists none, as `goal_draft` makes it; else a new turn of its record and its pane started again.
+    The turn is pi-goal-x's entry of a goal just made; what John typed; for the long review, a call of
+    `update_goal_task` and its result, which carries the goal with its own three tasks, one of them done; and the
+    assistant's message that waits on the `set_goal_tasks` call. `differs_at` has the pane draw that page of the
+    long review with one line of the goal's own tasks otherwise than the record says, and `slow` each next page
+    late (`panes.tasks`). A fleet that is not up, a draft or a review of the session's still open, a
+    `differs_at` with a review that is not the long one, and one that is none of GOAL_DIFFERS are each a
+    FleetError, and nothing is written."""
+    _development(cfg)
+    if differs_at is not None and (not long or differs_at not in GOAL_DIFFERS):
+        raise FleetError("dev-fleet goal-tasks --differs-at goes with --long, and takes a page from "
+                         f"{GOAL_DIFFERS[0]} to {GOAL_DIFFERS[-1]}: the pages that show the goal's own tasks")
+    record, doc, listed, now = _goal_begin(cfg)
+    goal = {"id": f"dev-goal-{int(now * 1000):x}", "objective": "Tidy the fixture store", "status": "active",
+            "autoContinue": True, "revision": 1}
+    entries = [panes.tasks_focus(goal["id"], now),
+               panes.pi_message(now, role="user", content=[{"type": "text", "text": GOAL_TASKS_REQUEST}])]
+
+    def call(tool: str, arguments: dict) -> dict:
+        block = {"type": "toolCall", "id": f"tool:{int(now * 1000)}:{uuid.uuid4().hex[:11]}", "name": tool,
+                 "arguments": arguments}
+        entries.append(panes.pi_message(now, role="assistant", content=[block], stopReason="toolUse"))
+        return block
+    own: list[dict] = []
+    if long:
+        own = GOAL_OWN
+        goal = {**goal, "revision": 3, "taskList": {"tasks": own, "blockCompletion": False}}
+        said = call(panes.TASKS_UPDATE, {"task_id": "t1", "status": "complete", "evidence": "written"})
+        entries.append(panes.tasks_entry(said["id"], "t1 complete. 1/3 tasks complete.", goal, tool=panes.TASKS_UPDATE,
+                                         now=now))
+    call(panes.TASKS_TOOL, GOAL_TASKS[long])
+    talkback.append(record, entries)
+    forms = [*([f"differs-{differs_at}"] if differs_at is not None else []), *(["slow"] if slow else [])]
+    _goal_start(cfg, doc, listed, now, "goal-tasks", panes.TASKS_HINT[:15], "+".join(forms) or None)
+    return len(panes.tasks_pages(panes.tasks_review(own, False, GOAL_TASKS[long])))
 
 
 def end_goal_draft(cfg: Config) -> None:
