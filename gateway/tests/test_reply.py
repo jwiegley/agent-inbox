@@ -101,7 +101,8 @@ def test_a_reply_is_held_with_its_receipt(tmp_path):
     assert stored["state"] == "held" and stored["answer"]["path"] == "text" and stored["answer"]["answer_id"] == MID
     assert stored["answer"]["choice"] == "3" and stored["answer"]["given_at"] == ts(CTX_NOW)
     assert stored["answer"] == {"answer_id": MID, "by": "app", "device_id": d, "via": None, "path": "text",
-                                "choice": "3", "condition": None, "text": TEXT, "given_at": ts(CTX_NOW),
+                                "choice": "3", "choices": None, "condition": None, "text": TEXT,
+                                "given_at": ts(CTX_NOW),
                                 "hold_id": body["hold_id"], "due_at": body["due_at"], "receipt": body["receipt"],
                                 "decision": None}
     assert holds(ctx) == [{"op": "reply", "target": MENU_ID, "state": "held"}]

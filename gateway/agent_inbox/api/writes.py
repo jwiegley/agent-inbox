@@ -128,6 +128,7 @@ from agent_inbox.executors.steward import send_steward_answer
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
 from agent_inbox.logrule import log_event
+from agent_inbox.model import SELECT_MANY, answer_key
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
@@ -170,7 +171,8 @@ _DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE
 
 def binding_sha256(*parts: object) -> str:
     """CC-18: the SHA-256, in lowercase hex, of the canonical JSON (C5.2) of a binding tuple, its parts an array in
-    their order: for an answer, the item id, `choice`, `condition`, `display_digest` and `path`."""
+    their order: for an answer, the item id, `choice`, `condition`, `display_digest` and `path`; and for an answer
+    of several options (C3.3's `choices`; CC-179), the array of their keys in the place of `choice`."""
     return sha256_hex(canonical_json(list(parts)))
 
 
@@ -414,7 +416,8 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
     that `answers` holds no row for is held to the first record that names it (`held_to_its_first_record`), where a
     replay is held to its row: after the switches and before the item's checks."""
     given = _given(body)
-    binding = binding_sha256(item_id, given["choice"], given["condition"], given["display_digest"], given["path"])
+    binding = binding_sha256(item_id, given["choice"] if given["choices"] is None else given["choices"],
+                             given["condition"], given["display_digest"], given["path"])
     noted["binding_sha256"] = binding
     row, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
@@ -434,17 +437,26 @@ def _given(body: dict) -> dict:
     """The answer of C3.3's body: `answer_id` a lowercase UUID v4, `choice` and `display_digest` text, the digest of
     C5.1's form, `condition` text or null, `given_at` a C0.3 timestamp, `outbox` a boolean and `path` one of `screen`,
     `swipe` and `keyboard`, else `malformed`; then `hold_ms` an integer from 0 to 10,000, else `invalid_hold`. A key
-    the body lacks reads as null (CC-3)."""
+    the body lacks reads as null (CC-3).
+
+    An answer of several options (CC-179) gives `choices` in the place of `choice`, which is then null: an array
+    of one or more keys, each text. Both given, neither, or `choices` in any other form: `malformed`. Whether the
+    item takes such an answer, and whether the keys are its options' in their order, none twice, is the item's
+    check (`_check_item`)."""
     answer_id, choice, condition = body.get("answer_id"), body.get("choice"), body.get("condition")
-    digest, given_at = body.get("display_digest"), body.get("given_at")
+    digest, given_at, choices = body.get("display_digest"), body.get("given_at"), body.get("choices")
     outbox, path = body.get("outbox"), body.get("path")
-    if not (isinstance(answer_id, str) and ids.UUID4.fullmatch(answer_id) and isinstance(choice, str)
+    several = (choice is None and isinstance(choices, list) and bool(choices)
+               and all(isinstance(key, str) for key in choices))
+    if not (isinstance(answer_id, str) and ids.UUID4.fullmatch(answer_id)
+            and (several or (isinstance(choice, str) and choices is None))
             and (condition is None or isinstance(condition, str)) and isinstance(digest, str)
             and _DIGEST.fullmatch(digest) and is_timestamp(given_at) and isinstance(outbox, bool)
             and path in ANSWER_PATHS):
         raise GatewayError("malformed")
-    return {"answer_id": answer_id, "choice": choice, "condition": condition, "display_digest": digest,
-            "given_at": given_at, "hold_ms": _hold_ms(body), "outbox": outbox, "path": path}
+    return {"answer_id": answer_id, "choice": choice, "choices": choices, "condition": condition,
+            "display_digest": digest, "given_at": given_at, "hold_ms": _hold_ms(body), "outbox": outbox,
+            "path": path}
 
 
 async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, StewardFiles | None]:
@@ -578,7 +590,10 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     (C1.2); a steward question whose steward has not read S2 and S3, or whose files were not read,
     `steward_not_ready`. The binding (6): a display digest other than the item's, `item_changed`,
     which counts toward the breaker (§13.9). The choice (7): one of the item's options, else `invalid_choice`, and an
-    enabled one, else refused by the reason that disables it (`_DISABLED`); a condition only on a steward question,
+    enabled one, else refused by the reason that disables it (`_DISABLED`); for an item whose question takes
+    several options (`select` `many`; CC-179) `choices`, each such a key, in the options' order, else `malformed`,
+    where a lone `choice` is `page_outdated`, a page from before the item's kind was served, and for every other
+    item `choices` is `malformed`; a condition only on a steward question,
     else `condition_not_allowed`, through the sanitizer of outbound text with its limit of 300 (`empty_text`,
     `text_too_long`), and on one line, by LF and by every line end that `str.splitlines` knows, U+2028 and U+2029
     among them, its line at LF alone the one that `str.splitlines` gives, as the grammar compares the two readings, so
@@ -594,21 +609,30 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if item["kind"] not in _ANSWERABLE:
         raise not_answerable(item)
     mark = item["marks"]["needs_pane"]
-    chosen = next((option for option in item["options"] or () if option["key"] == given["choice"]), None)
+    choices = given.get("choices")  # an answer of several options (CC-179); a notification's answer has no such key
+    served = {option["key"]: option for option in item["options"] or ()}
+    picked = [served.get(key) for key in ([given["choice"]] if choices is None else choices)]
     if mark is not None:
-        if chosen is None:  # a key the item never served, a permission dialog's always-allow row's among them (C1.2)
+        if None in picked:  # a key the item never served, a permission dialog's always-allow row's among them (C1.2)
             raise GatewayError("invalid_choice")
         raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
+    if choices is not None and item.get("select") != SELECT_MANY:
+        raise GatewayError("malformed")  # several options named for a question that takes one
+    if choices is None and item.get("select") == SELECT_MANY:
+        raise GatewayError("page_outdated")  # one option for a question of boxes: a page from before CC-179
     steward = item["id"].startswith("stq:")
     if steward and (files is None or not ready(files.state)):
         raise GatewayError("steward_not_ready")
     if given["display_digest"] != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    if chosen is None:
+    if None in picked:
         raise GatewayError("invalid_choice")
-    if not chosen["enabled"]:
-        raise GatewayError(_DISABLED.get(chosen["disabled_reason"], "choice_needs_pane"))
+    for chosen in picked:
+        if not chosen["enabled"]:
+            raise GatewayError(_DISABLED.get(chosen["disabled_reason"], "choice_needs_pane"))
+    if choices is not None and [key for key in served if key in choices] != choices:
+        raise GatewayError("malformed")  # not in the options' order, or a key twice
     condition = given["condition"]
     if condition is not None:
         if not steward:
@@ -768,10 +792,10 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
     with txn(db):
         hold = ctx.holds.place(device_id, "answer", item["id"], given["hold_ms"], now, answer_id=given["answer_id"],
                                request_sig=sig)
-        receipt = _held_receipt(item, given["choice"], now, ctx.cfg.tz)
+        receipt = _held_receipt(item, answer_key(given), now, ctx.cfg.tz)
         put_item(db, _held(item, device_id, given, hold, receipt), now, ctx.tag_key)
-        payload = {name: given[name] for name in ("choice", "condition", "display_digest", "given_at", "hold_ms",
-                                                  "outbox", "path")}
+        payload = {name: given[name] for name in ("choice", "choices", "condition", "display_digest", "given_at",
+                                                  "hold_ms", "outbox", "path")}
         bind_write(db, device_id, given["answer_id"], "answer", item["id"], binding, hold["hold_id"], receipt, payload,
                    sig, now)
         append_audit(db, audit_body("answer", now, request_sig=sig, device_id=device_id, answer_id=given["answer_id"],
@@ -804,8 +828,9 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
     out = copy.deepcopy(item)
     out.update(state="held", reason=None, answer={
         "answer_id": given["answer_id"], "by": "app", "device_id": device_id, "via": None, "path": given["path"],
-        "choice": given["choice"], "condition": given["condition"], "text": None, "given_at": given["given_at"],
-        "hold_id": hold["hold_id"], "due_at": hold["due_at"], "receipt": receipt, "decision": None})
+        "choice": given["choice"], "choices": given["choices"], "condition": given["condition"], "text": None,
+        "given_at": given["given_at"], "hold_id": hold["hold_id"], "due_at": hold["due_at"], "receipt": receipt,
+        "decision": None})
     out["stream"] = stream_of(out)
     return out
 
@@ -865,6 +890,7 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
         record_receipt(db, device_id, answer_id, receipt)
     ctx.bus.notify()
     await send(ctx, item, {"answer_id": answer_id, "device_id": device_id, "choice": given["choice"],
+                           "choices": given.get("choices"),
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})
@@ -911,7 +937,7 @@ def _sending_receipt(given: dict, now: float, tz: str) -> dict:
     """C11.2's `sending` receipt: `Sending {key}`, or from the outbox `Sending {key}, given {time} offline`, the time
     of the tap in hera's zone; its code stays null either way (vocab.RECEIPTS)."""
     template = RECEIPTS[("sending", "outbox" if given["outbox"] else None)]
-    return new_receipt("sending", None, line(template, tz, key=given["choice"], time=given["given_at"]), now)
+    return new_receipt("sending", None, line(template, tz, key=answer_key(given), time=given["given_at"]), now)
 
 
 def _sending(item: dict, receipt: dict) -> dict:

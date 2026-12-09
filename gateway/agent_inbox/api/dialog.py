@@ -295,7 +295,8 @@ def _held(item: dict, device_id: str, message_id: str, path: str, text: str | No
     out = copy.deepcopy(item)
     out.update(state="held", reason=None, answer={
         "answer_id": message_id, "by": "app", "device_id": device_id, "via": None, "path": path, "choice": choice,
-        "condition": None, "text": text, "given_at": ts(now), "hold_id": hold["hold_id"], "due_at": hold["due_at"],
+        "choices": None, "condition": None, "text": text, "given_at": ts(now), "hold_id": hold["hold_id"],
+        "due_at": hold["due_at"],
         "receipt": receipt, "decision": None})
     out["stream"] = stream_of(out)
     return out

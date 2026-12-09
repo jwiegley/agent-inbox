@@ -450,7 +450,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
                           None, now)
         put_item(db, _answered(item, {
             "answer_id": answer_id, "by": HA_DEVICE, "device_id": None, "via": via, "path": path, "choice": choice,
-            "condition": None, "text": None, "given_at": given_at, "hold_id": None, "due_at": None,
+            "choices": None, "condition": None, "text": None, "given_at": given_at, "hold_id": None, "due_at": None,
             "receipt": receipt, "decision": None}), now, ctx.tag_key)
         _record_taken(ctx, nonce, given, answer_id, now)
     ctx.bus.notify()

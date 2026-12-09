@@ -11,10 +11,11 @@ import hmac
 
 from agent_inbox.canonical import canonical_json, sha256_hex
 
-# C1.1's 35 fields in its order, which is the order C1.7 prints them and `blank_item` builds them.
+# C1.1's 36 fields in its order, which is the order C1.7 prints them and `blank_item` builds them.
 ITEM_KEYS = (
     "id", "seq", "rev", "kind", "source", "shape", "positron", "withheld", "asker", "since", "ask", "context",
-    "context_format", "options", "escapes", "blocking", "time_sensitive", "deadline", "default", "risk", "command",
+    "context_format", "options", "select", "escapes", "blocking", "time_sensitive", "deadline", "default", "risk",
+    "command",
     "fingerprint", "display_digest", "native", "form", "chat", "state", "stream", "reason", "answer", "marks",
     "notice_action", "about", "tag", "notified",
 )
@@ -29,13 +30,14 @@ def blank_item(item_id: str, kind: str, source: str, host: str = "hera") -> dict
     own keys too; the ones it may lack (`default`, `command`, `form`, `chat`, `answer`, `reason`, `notified`) are
     null. Native ends with `kind`, a page's kind as the scanner paged it, which C1.2's table gains (the coordinator's
     ruling on Task 26). A shaper sets what its source knows, `since` among it (C1.1 never leaves it null); the store
-    sets `seq` and `rev` and fills `display_digest` and `tag`."""
+    sets `seq` and `rev` and fills `display_digest` and `tag`, and `select` where the shaper left it null
+    (`select_of`)."""
     return {
         "id": item_id, "seq": 0, "rev": 0, "kind": kind, "source": source, "shape": "derived",
         "positron": False, "withheld": False,
         "asker": {"session_id": None, "title": None, "tool": None, "host": host, "group": None,
                   "conductor": None, "steward": None, "topic": None},
-        "since": None, "ask": None, "context": None, "context_format": None, "options": [],
+        "since": None, "ask": None, "context": None, "context_format": None, "options": [], "select": None,
         "escapes": {"reply": None, "chat": None, "more": None, "drop": None},
         "blocking": {"value": False, "how": None, "blocks": None},
         "time_sensitive": {"value": False, "how": None},
@@ -68,6 +70,29 @@ def option(key: str, label: str | None, description: str | None = None, recommen
     """An Option of C1.2, with all six of its keys."""
     return {"key": key, "label": label, "description": description, "recommended": recommended,
             "enabled": enabled, "disabled_reason": disabled_reason}
+
+
+SELECT_MANY, SELECT_ONE = "many", "one"  # C1.1's `select`
+
+
+def select_of(item: dict) -> str | None:
+    """C1.1's `select` of `item`, an item that is not withheld (CC-179): `many` where its shaper said that its
+    question takes several options, which an answer names together (C3.3's `choices`); `one` for every other item
+    that has options; null for an item with none."""
+    if item.get("select") == SELECT_MANY:
+        return SELECT_MANY
+    return SELECT_ONE if item["options"] else None
+
+
+def answer_key(answer: dict | None) -> str | None:
+    """What C11's lines call the choice of `answer`, an item's own answer or a write of one: its option's key,
+    or, for an answer of several options (C3.3's `choices`; CC-179), their keys joined by `, ` in their order.
+    Keys, and never a label: the lines go where a session's words do not (C1.6). None for an answer that names no
+    option."""
+    if answer is None:
+        return None
+    choices = answer.get("choices")
+    return ", ".join(choices) if choices else answer.get("choice")
 
 
 def display_doc(item: dict) -> dict:

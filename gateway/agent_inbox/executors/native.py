@@ -112,6 +112,7 @@ from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.model import SELECT_MANY, answer_key
 from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
@@ -693,6 +694,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if goalask.is_quest(item) or goalask.is_tasks(item):  # pi-goal-x's questionnaire and its task list (C8.29)
         from agent_inbox.executors import nativegoalask  # which builds on this module
         return await nativegoalask.send_choice(ctx, item, answer, session, terminal, destination)
+    if answer.get("choices") is not None and item["form"] is None:  # the boxes of a question that takes several
+        from agent_inbox.executors import nativechecks  # which builds on this module
+        return await nativechecks.send_choices(ctx, item, answer, session, terminal, destination)
     if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
@@ -760,12 +764,16 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     inbox answers, as its shaper marked it; a choice past the ninth option; a session that is neither Pi's nor
     Claude's, that the
     catalog lacks, or with no tmux session's name in its form, or on a host with no destination in its form."""
-    choice = answer["choice"]
-    chosen = next((option for option in item["options"] or () if option["key"] == choice), None)
+    choice, several = answer["choice"], answer.get("choices")
+    served = {option["key"]: option for option in item["options"] or ()}
     reply = item["escapes"]["reply"] or {}
-    asked = (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT
-             if answer.get("text") is not None  # a typed answer goes by the item's Reply (C8.19), and by no option
-             else chosen is not None and chosen["enabled"] and len(choice) == 1 and choice in DIGITS)
+    if answer.get("text") is not None:  # a typed answer goes by the item's Reply (C8.19), and by no option
+        asked = reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT
+    else:  # an option's key, or for a question that takes several (CC-179) the keys of those checked, ascending
+        keys = [choice] if several is None else several
+        asked = ((several is not None) == (item.get("select") == SELECT_MANY) and bool(keys)
+                 and sorted(set(keys)) == list(keys)
+                 and all(key in served and served[key]["enabled"] and len(key) == 1 and key in DIGITS for key in keys))
     if (not item["id"].startswith("page:") or item["native"].get("tool_use_id") is None
             or item["marks"]["needs_pane"] is not None or not asked):
         raise _Stop(_NOT_SENT, "at_terminal")
@@ -883,6 +891,8 @@ def _claude_shown(item: dict, session: Session, asked: object, number: int) -> b
     if not isinstance(asked, claudenative.Asked) or claudeask.answerable(session, asked) is not None:
         return False
     only, shown = asked.questions[0], [option["label"] for option in item["options"]]
+    if only.multiple:  # a question of boxes has another dialog and another answer (`nativechecks`; CC-179)
+        return False
     return (len(only.options) == len(shown) and number <= len(shown) and served(only.question) == item["ask"]
             and all(served(label) == text for (label, _), text in zip(only.options, shown)))
 
@@ -1105,11 +1115,11 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
     if outcome == _ANSWERED and answer["device_id"] == GATEWAY_DEVICE and item["form"] is None:
         # Auto-approve's answer (C8.22): the gateway's own to an item that is no form, where its submit of a
         # review is one. Its line says so, with its time, since the History is where John sees what went through.
-        return close(item, "answered", "answered", now, tz, variant=2, key=answer["choice"], reach=reach)
+        return close(item, "answered", "answered", now, tz, variant=2, key=answer_key(answer), reach=reach)
     if outcome == _ANSWERED:
         given = answer.get("given_at")
         secs = 0 if given is None else max(0, round(now - parse_ts(given)))
-        return close(item, "answered", "answered", now, tz, key=answer["choice"], secs=secs, reach=reach)
+        return close(item, "answered", "answered", now, tz, key=answer_key(answer), secs=secs, reach=reach)
     if outcome == _GONE:
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
     if outcome in (_NOT_SENT, _CHOSEN, _MISMATCH):  # back in its run: to be answered again, or at its next step

@@ -168,7 +168,12 @@ MENU_SEVEN = "\n".join([f"{_SAID} {SEVEN_PREAMBLE}", f" {_TODO} {SEVEN_HEADER}",
 # it says once the call is answered. The dialog itself is drawn from the call's own input (`ask_screen`).
 ASK_PREAMBLE = "The fixture plan is ready."
 ASK_PROTECTED_PREAMBLE = "The fixture build is ready."
-ASK_PREAMBLES = {None: ASK_PREAMBLE, "protected": ASK_PROTECTED_PREAMBLE}
+# and before its calls whose dialog has boxes (`choicepanes`; CC-179): one question that takes several options, and
+# a form of two whose first does
+ASK_CHOICE_PREAMBLE = "The fixture notes are sorted."
+ASK_CHOICE_FORM_PREAMBLE = "Two questions about the fixture notes."
+ASK_PREAMBLES = {None: ASK_PREAMBLE, "protected": ASK_PROTECTED_PREAMBLE, "choice": ASK_CHOICE_PREAMBLE,
+                 "choice-form": ASK_CHOICE_FORM_PREAMBLE}
 ASK_REPLIES = {"Approve": "Approved: going on with the plan as written.", "Reject": "Rejected: nothing was changed."}
 ASK_REPLY = "Noted: {answer}."  # for an answer that is neither label: a typed one
 ASK_CLARIFY_REPLY = "What would you like to clarify about the plan?"

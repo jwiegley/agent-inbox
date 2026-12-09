@@ -142,11 +142,11 @@ def test_the_drawing_of_the_later_review_is_the_real_one_line_for_line():
     assert tabs.submit == 2 and tabs.review == ((squeezed(SECOND.question), "Plain"), (squeezed(KEPT), "Striped"))
 
 
-def test_a_tab_of_one_choice_of_the_later_form_is_read_and_a_tab_of_boxes_is_not():
+def test_a_tab_of_one_choice_of_the_later_form_is_read_and_a_tab_of_boxes_is_no_dialog_of_one_choice():
     # What else of a Claude dialog differs on 2.1.336, by the captures: nothing that the readers of a dialog of one
     # choice meet. The second tab of the form is read as ever, its foot `Tab/Arrow keys to navigate` among it; a
-    # question that takes several options draws the line of tabs and boxes, alone or as a form's tab, and is not
-    # read, as 2.1.329's was not: it stays the terminal's.
+    # question that takes several options draws the line of tabs and boxes, alone or as a form's tab, and is no
+    # dialog of one choice: it has a reader of its own (`Tabs.checks`; CC-179, `test_claudechecks`).
     tab = read_tabs(later("run3-11-Enter"))
     assert tab.headers == (("HJK6428", True), ("Colour", False)) and tab.review is None
     box = dataclasses.replace(tab.box, header=squeezed(SECOND.header))
@@ -156,7 +156,7 @@ def test_a_tab_of_one_choice_of_the_later_form_is_read_and_a_tab_of_boxes_is_not
                           ("run3-00-start", (("HJK6428", False), ("Colour", False)))):
         tabs = read_tabs(later(name))
         assert (tabs.headers, tabs.box, tabs.review, tabs.submit) == (headers, None, None, None), name
-        assert read_box(later(name)) is None
+        assert read_box(later(name)) is None and tabs.checks is not None
 
 
 def changed(name: str, old: str, new: str) -> list[str]:
