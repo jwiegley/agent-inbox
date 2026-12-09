@@ -26,6 +26,10 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
 - a command is answered from the inbox only where the item shows it whole (`_whole`): a Yes runs all of the
   call's command, so an item that shows less of it, or other characters, says so and is answered at the terminal
   (ANSWER_IN_PANE);
+- and so a patch (`_patch`): a Yes writes every line of it, so the item's options stand only where it shows
+  every line. A patch that is cut names its files and says how many of its lines are shown and how many are
+  not. A value masked inside a line that the patch adds or removes is no cut: the mask is shown, and what it
+  hides is a secret's value;
 - its options are two, keyed 1 and 2: Yes, proceed, and No, and tell Codex what to do differently, under which
   the item says what a No does (STOPS): the real dialog interrupts the session's turn. The dialog's rows that
   give a standing permission, for the command's beginning or for the patch's files, are no option: the inbox
@@ -35,6 +39,8 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
   vocabulary. Auto-approve (C8.22) never takes it, whatever its labels (`executors.ownsubmit.approve_only`);
 - it takes no typed answer.
 """
+import re
+
 from agent_inbox.executors import codexbox
 from agent_inbox.formsteps import Progress
 from agent_inbox.ids import TMUX_NAME
@@ -126,18 +132,47 @@ def _whole(cmd: str, text: str | None) -> bool:
     return text == cmd.strip() and len(text) <= COMMAND_MOST
 
 
-def _patch(cmd: str) -> str | None:
-    """The patch that the command `cmd` applies, its own lines from its first to its last, cleaned and fenced
-    as Markdown, cut at PREVIEW_LINES_MOST lines and PREVIEW_MOST characters; None where it holds none."""
+_MASK = re.compile("\u27e8masked \\d+\u27e9")  # a masked value, as `sanitize` writes one
+
+
+def _masked_value(line: str, served: str) -> bool:
+    """Whether `served`, a line of a patch as it is served, is the patch's own `line` with nothing changed but
+    a value masked inside it, of a line that the patch adds or removes: every character about each mask is the
+    line's own, in its place. What such a mask hides is characters of one line of a file."""
+    return line.startswith(("+", "-")) and re.fullmatch(".*".join(map(re.escape, _MASK.split(served))),
+                                                        line) is not None
+
+
+def _all_shown(lines: list[str], served: list[str]) -> bool:
+    """Whether `served`, a patch's lines as they are served, are the patch's own `lines`, one for one: each as
+    the record holds it, or with a value masked inside it (`_masked_value`)."""
+    return len(lines) == len(served) and all(line == one or _masked_value(line, one)
+                                             for line, one in zip(lines, served))
+
+
+def _patch(cmd: str) -> tuple[str | None, str | None, bool]:
+    """The patch that the command `cmd` applies, its own lines from its first to its last, as the item shows
+    them: cleaned and fenced as Markdown, cut at PREVIEW_LINES_MOST lines and PREVIEW_MOST characters; where it
+    is cut, the sentence that says how many of its lines are shown whole and how many are not; and whether the
+    item shows the patch whole, so that a Yes writes no line that was not shown. Whole is every line of it,
+    none cut, each as the record holds it or with a value masked inside a line that the patch adds or removes
+    (`_masked_value`): a mask that stands for a line's end, for a part of a file's name, or for a line that
+    the patch leaves, and a character that serving takes out or changes, are not that. `(None, None, False)`
+    where the command holds no patch."""
     begin, end = cmd.find(codexbox.PATCH_BEGIN), cmd.find(codexbox.PATCH_END)
-    text = _served(cmd[begin:end + len(codexbox.PATCH_END)]) if 0 <= begin < end else None
+    own = cmd[begin:end + len(codexbox.PATCH_END)] if 0 <= begin < end else None
+    text = _served(own)
     if text is None:
-        return None
-    lines = text.split("\n")
-    if len(lines) > PREVIEW_LINES_MOST or len(text) > PREVIEW_MOST:
-        lines = [*text[:PREVIEW_MOST].split("\n")[:PREVIEW_LINES_MOST], PREVIEW_CUT]
-    fence = "`" * max(3, 1 + max((len(run) for line in lines for run in _ticks(line)), default=0))
-    return f"{fence}text\n" + "\n".join(lines) + f"\n{fence}"
+        return None, None, False
+    served, lines, cut = text.split("\n"), own.strip().split("\n"), None
+    shown = served
+    if len(served) > PREVIEW_LINES_MOST or len(text) > PREVIEW_MOST:
+        shown = text[:PREVIEW_MOST].split("\n")[:PREVIEW_LINES_MOST]
+        whole = sum(1 for index, line in enumerate(shown) if line == served[index])
+        cut = f"Shown: the first {whole} of the patch's {len(served)} lines. Not shown: {len(served) - whole}."
+        shown = [*shown, PREVIEW_CUT]
+    fence = "`" * max(3, 1 + max((len(run) for line in shown for run in _ticks(line)), default=0))
+    return f"{fence}text\n" + "\n".join(shown) + f"\n{fence}", cut, cut is None and _all_shown(lines, served)
 
 
 def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hosts: tuple[str, ...],
@@ -145,14 +180,17 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
     """The item of `asked`, a call of `session` that Codex asks an approval for, whose dialog the screen showed
     whole (the module's docstring): all of it but `seq`, `rev`, `display_digest` and `tag`, which the store
     fills. Its options are enabled, a tap answers it (`executors.nativecodex`); but for a session with no tmux
-    session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), and for a command that
-    the item does not show whole (ANSWER_IN_PANE, `_whole`). `progress` is a form's, which this is none of."""
+    session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), and for a command or a
+    patch that the item does not show whole (ANSWER_IN_PANE, `_whole`, `_patch`). `progress` is a form's, which
+    this is none of."""
     needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
     command = None
     if asked.kind == "edits":
         files = [served for served in map(_served, asked.files) if served]
+        patch, cut, whole = _patch(asked.cmd)
         context = "\n\n".join(filter(None, ("Files:\n\n" + "\n".join(f"- {file}" for file in files) if files else None,
-                                              _patch(asked.cmd)))) or None
+                                              patch, cut))) or None
+        needs = ANSWER_IN_PANE if needs is None and not whole else needs
     else:
         text = _served(asked.cmd)
         command = None if text is None else {"text": text[:COMMAND_MOST], "warning": None,
