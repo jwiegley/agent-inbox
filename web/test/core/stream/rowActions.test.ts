@@ -398,6 +398,36 @@ describe("RowContractTests.swift", () => {
     expect([typesAnswer(both, NO_MARKS, false), rowButtons(actions(both)).options.length, actions(both).menu.map((action) => action.type).includes("reply")]).toEqual([false, 3, false]);
   });
 
+  // CC-168: the box of a session's question, as hera's reader sees it, has three faces, and the same item changes
+  // between them. At its list: the options enabled and the Reply on, the row its option buttons, as any question's.
+  // At its editor of a typed answer, empty: every option disabled with her one reason and the Reply on. The row
+  // lists the options, each label whole, under that reason said once, and Reply is its first act, as for a question
+  // with no option; no option's button, no key and no swipe answers it. With words in the editor: every option and
+  // the Reply disabled with her other reason. The row is the question, its options listed under that reason, and
+  // Open; it is a row he can only open, and its line says that it is answered at the terminal (J189).
+  it("theRowOfAQuestionWhoseBoxStandsAtItsTypedAnswerListsItsOptionsUnderOneReasonAndOffersReplyWhereHeraDoes", () => {
+    const OPEN = "The box is at its typed answer: reply in words", HOLDS = "Something is typed in the question's box: answer at the terminal";
+    const TYPED = "A typed answer: answer at the terminal", base = item("c17-poll");
+    const faced = (reason: string | null, reply: boolean): Item => ({ ...base, options: base.options!.map((one) => ({ ...one, enabled: reason === null, disabled_reason: reason })),
+      escapes: { ...base.escapes, reply: reply ? { enabled: true, via: "native-text", reason: null } : { enabled: false, via: null, reason: reason ?? TYPED },
+        chat: { enabled: false, via: null, reason: TYPED } } });
+    const labels = base.options!.map((one) => one.label ?? one.key);
+    // At its list.
+    const list = actions(faced(null, true));
+    expect([rowButtons(list).options.length, list.listed, typesAnswer(faced(null, true), NO_MARKS, false), list.menu.map((action) => action.type).includes("reply")]).toEqual([3, null, false, false]);
+    // At its editor, empty.
+    const editor = faced(OPEN, true), e = actions(editor);
+    expect(rowButtons(e)).toEqual({ options: [], actions: [{ type: "reply" }, { type: "open" }, { type: "read" }] });
+    expect([e.listed, e.leading, e.leadingFullSwipe]).toEqual([{ labels, more: false, reason: OPEN }, [{ type: "reply" }, { type: "open" }], false]);
+    expect(e.menu.map((action) => action.type).slice(0, 3)).toEqual(["reply", "open", "read"]);
+    expect(typesAnswer(editor, NO_MARKS, false)).toBe(true);
+    for (const key of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(rowKeyAnswer(editor, NO_MARKS, false, key), key.type).toBeNull();
+    // Its editor holding words.
+    const words = faced(HOLDS, false), w = actions(words);
+    expect(rowButtons(w)).toEqual({ options: [], actions: [{ type: "open" }, { type: "read" }] });
+    expect([w.listed, typesAnswer(words, NO_MARKS, false), w.menu.map((action) => action.type).includes("reply")]).toEqual([{ labels, more: false, reason: HOLDS }, false, false]);
+  });
+
   // The owner's ruling of 2026-11-30: an item's options are never hidden
   // because they cannot be pressed. A row lists, in plain words and with no
   // button, the options it offers none for: the disabled ones of a question

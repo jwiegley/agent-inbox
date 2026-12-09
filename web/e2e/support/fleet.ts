@@ -29,6 +29,8 @@ const SESSIONS: Readonly<Record<string, string>> = {
   "conductor-dev-steward": "agentdeck_conductor-dev-steward_de0e0003",
   "dev-permission": "agentdeck_dev-permission_de0e0004",
   "dev-positron": "agentdeck_dev-positron_de0e0005",
+  // The session of Pi's `ask_user`, which is there only between `dev-fleet pi-ask` and its `--end` (support/ask.ts).
+  "dev-ask": "agentdeck_dev-ask_de0e000b",
   // The own-call session, which is there only between `ownCall` and `endOwnCall`.
   "dev-approve": "agentdeck_dev-approve_de0e0006",
   // The goal-draft session, which is there only between `goalDraft` and `endGoalDraft`.

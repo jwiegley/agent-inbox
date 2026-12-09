@@ -1109,7 +1109,36 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       expect(declsOf(unseen), unseen).toEqual({ visibility: "hidden" });
     expect(declsOf('.item-bar[data-away="true"] > .item-bar-away')).toEqual({ position: "absolute", "inset-inline": "0", top: "0", "margin-top": "0" });
     // While the room is kept the options are no block of what scrolls, which would go again when the host is back.
-    expect(readText("src/ui/item/Context.tsx")).toContain('const inThePanel = laid.type === "options" || laid.type === "stewardNotReady" || (laid.type === "unreachable" && laid.answers !== null);');
+    // (Since CC-168 a bar that has the field of a typed answer in the answers' place holds no option's button, and its options are such a block.)
+    expect(readText("src/ui/item/Context.tsx")).toContain('const holds = (bar: AnswerBar): boolean => (bar.type === "options" && bar.words !== true) || bar.type === "stewardNotReady"\n'
+      + '    || (bar.type === "unreachable" && bar.answers !== null && bar.answers.words !== true);\n  const inThePanel = holds(laid);');
+  });
+
+  // CC-168: the box of a session's question that stands at its editor of a typed answer, empty. hera's reader saw no list to choose from: every
+  // option is disabled with her one reason, `The box is at its typed answer: reply in words`, and the Reply is on. On the item's own screen the
+  // bar is the field of his answer, as for a question with no option; and since that bar holds no option's button, what scrolls lists the
+  // options, each whole, under their one reason, said once. Where the box stands at its list the options are the bar's buttons and no block;
+  // where its editor holds words, every option and the Reply disabled, the bar draws the options as it draws any that cannot be pressed.
+  it("aQuestionWhoseBoxStandsAtItsTypedAnswerHasTheFieldAndItsOptionsListedUnderTheirOneReason", () => {
+    const { actions } = recorder();
+    const OPEN = "The box is at its typed answer: reply in words", HOLDS = "Something is typed in the question's box: answer at the terminal";
+    const poll = item("c17-poll"), typed = "A typed answer: answer at the terminal";
+    const faced = (reason: string | null, reply: boolean): Item => ({ ...poll, options: poll.options!.map((option) => ({ ...option, enabled: reason === null, disabled_reason: reason })),
+      escapes: { ...poll.escapes, reply: reply ? { enabled: true, via: "native-text", reason: null } : { enabled: false, via: null, reason: reason ?? typed },
+        chat: { enabled: false, via: null, reason: typed } } });
+    const field: TypedField = { text: "", sending: false, state: typedState("", null, false), command: null, onType: (text) => text, onSend: () => undefined, onCommand: () => undefined };
+    const drawn = (of: Item): { bar: string[]; listed: string[]; reason: string[] } => {
+      const screen = screenOf(of);
+      const bar = expand(AnswerBar({ bar: screen.bar, itemId: of.id, offlineLine: screen.offlineLine, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions, field }));
+      const body = expand(Context({ screen, timeZone: "UTC", origin: ORIGIN, onSession: null, part: "body" }));
+      return { bar: ids(bar).filter((id) => id.startsWith("bar") || id === "option" || id.startsWith("escape")), listed: all(body, (el) => el.props.class === "item-option-label").map((el) => textOf(el)),
+        reason: withId(body, "item-options-reason").map((el) => textOf(el)) };
+    };
+    const labels = poll.options!.map((option) => String(option.label));
+    expect(drawn(faced(OPEN, true))).toEqual({ bar: ["bar", "bar-typed", "bar-words", "bar-text", "bar-send"], listed: labels, reason: [OPEN] });
+    expect(drawn(faced(null, true))).toEqual({ bar: ["bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply"], listed: [], reason: [] });
+    const holding = drawn(faced(HOLDS, false));
+    expect([holding.bar.filter((id) => id === "option").length, holding.bar.includes("bar-text"), holding.bar.includes("escape-reply"), holding.listed]).toEqual([3, false, false, []]);
   });
 
   // An answer that settled uncertain or not applied, on an item still in the stream (the audit of 2026-12-04): the bar was its one line and no

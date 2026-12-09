@@ -114,16 +114,26 @@ export function isTypedAnswer(item: Item): boolean {
 }
 
 // Whether `item` is a question that only John's words answer, and that hera types for him (J189, CC-166): a poll or
-// a yes/no with no option at all, whose Reply is enabled and goes via `native-text`, and no value of which this
-// build does not know. John, 2026-12-08, of such a question's row while hera could not yet type into it: "it's
+// a yes/no with no option he can choose, none at all or every one disabled, whose Reply is enabled and goes via
+// `native-text`, and no value of which this build does not know. Every one disabled is the box of a session's
+// question that stands at its editor of a typed answer, empty (CC-168): hera's reader saw no list to choose from,
+// so each option carries her reason, `The box is at its typed answer: reply in words`, and the Reply is the one way
+// to answer it for as long as the box stands so. John, 2026-12-08, of such a question's row while hera could not yet type into it: "it's
 // visible in the Inbox but I can't actually answer." Its row says that it takes his words and offers the Reply, and
 // its screen has the field in the answers' place (stream/row.ts, stream/rowActions.ts, item/answerBar.ts). A
-// question that has options and a row for a typed answer besides (C8.19) is none: its options answer it, and its
-// Reply stays the sheet's.
+// question that has an option he can choose and a row for a typed answer besides (C8.19) is none: its options
+// answer it, and its Reply stays the sheet's. `saysItTakesWords` is the narrower one, with no option at all.
 export function takesWords(item: Item): boolean {
   const reply = item.escapes.reply;
-  return (item.kind === "poll" || item.kind === "yesno") && item.options !== null && item.options.length === 0
+  return (item.kind === "poll" || item.kind === "yesno") && item.options !== null && item.options.every((option) => !option.enabled)
     && reply !== null && reply.enabled && reply.via === "native-text" && !hasUnknownValues(item);
+}
+
+// Whether the row of `item` says in a mark of its own that it takes his words (`type an answer`): a question that
+// only his words answer and that has no option at all. One whose options are listed says it by the reason under
+// them, hera's own line, and the mark would say it twice.
+export function saysItTakesWords(item: Item): boolean {
+  return takesWords(item) && item.options !== null && item.options.length === 0;
 }
 
 // From how many code points on a typed answer's field says its count: four fifths of the most it holds.

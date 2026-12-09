@@ -12,7 +12,7 @@
 // escape.
 import { describe, expect, it } from "vitest";
 import {
-  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_COUNT_FROM, TYPED_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized, takesWords,
+  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_COUNT_FROM, TYPED_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized, saysItTakesWords, takesWords,
   typedCounter, typedLength, typedRefusal, typedState,
 } from "../../../src/core/item/replyText";
 import { decodeItem } from "../../../src/core/wire/item";
@@ -199,6 +199,12 @@ describe("a question that only his words answer", () => {
     // With an option it is answered by its options, and its Reply stays the sheet's (C8.19).
     expect(takesWords(asked({ options: poll().options }))).toBe(false);
     expect(takesWords(asked({ options: poll().options!.slice(0, 1) }))).toBe(false);
+    // Every option disabled is no option he can choose (CC-168, the box at its typed answer's editor): only his words answer it. One enabled is one.
+    const off = poll().options!.map((option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" }));
+    expect([takesWords(asked({ options: off })), saysItTakesWords(asked({ options: off })), saysItTakesWords(asked())]).toEqual([true, false, true]);
+    expect(takesWords(asked({ options: [off[0]!, { ...off[1]!, enabled: true, disabled_reason: null }] }))).toBe(false);
+    // And with its Reply disabled too, as where the editor holds words, it is none.
+    expect([takesWords(asked({ options: off }, escape(false, null))), saysItTakesWords(asked({ options: off }, escape(false, null)))]).toEqual([false, false]);
     // Options withheld are not none.
     expect(takesWords(asked({ options: null }))).toBe(false);
     // A Reply hera disables, as on the question she cannot type into (J189's first form); one that goes another way; and none.
