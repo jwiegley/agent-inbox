@@ -31,9 +31,10 @@ the same floor: the review is one act, and its last page confirms.
 
 **A task list's whole review** (`shape_review`; CC-176; John's answer of 2026-12-08, J195): where the record
 says the goal's own tasks, the review that is shown a page at a time is ONE item, under the call's own id,
-whichever page stands. Its options are the dialog's last two rows with their descriptions, `Confirm task list`
-and `Keep current tasks`: Confirm is the gateway's to carry through every page that is left, each held to
-this item's content before its key (`executors.nativegoalask`), and Keep is one Enter on the page that stands.
+while its first page stands; a later page is a page's own item (`readers.goaldialogs`, "Only from the first
+page"). Its options are the dialog's last two rows with their descriptions, `Confirm task list`
+and `Keep current tasks`: Confirm is the gateway's to carry through every page from the first, each held to
+this item's content before its key (`executors.nativegoalask`), and Keep is one Enter on that first page.
 Its context is the call's word of what changes, where it gives one; then the review's whole text in a fenced
 block (FENCE), a line each as pi-goal-x renders it and exactly as the dialog's pages show it, unwrapped: the
 goal's gate, its own tasks with their progress, a blank line, the proposed gate and the proposed tasks; and
@@ -142,7 +143,7 @@ def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[st
 
 def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
                  progress: object | None = None) -> dict:
-    """The item of `asked`, a task list's whole review that waits in the pane of `session` at one of its pages:
+    """The item of `asked`, a task list's whole review that waits in the pane of `session` at its first page:
     all of it but `seq`, `rev`, `display_digest` and `tag` (the module's docstring). A tap answers it
     (`executors.nativegoalask`). `progress` is a form's, which this is none of."""
     shown = [sanitize(strip_ansi(line)) for line in asked.lines]

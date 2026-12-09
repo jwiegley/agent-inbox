@@ -224,6 +224,9 @@ GOAL_NOT_DONE = {
     "goal_changed": "Not done: the goal changed while it was drafted; look at the session",
     "dialog_failed": "Not done: the dialog failed and no goal was made; look at the session",
 }
+# C8.29, C11.2: the three values of `review_finished`'s `{what}`: how a task list's review that the gateway's walk
+# found answered at the terminal ended, by its call's own result; `ended` where the record has none, or another's.
+REVIEW_FINISHED = {"confirmed": "was confirmed", "kept": "was kept", "ended": "ended"}
 # C8.18, C11.14: the last step of the item of a call of several questions, its review: what it asks, and its one option.
 REVIEW_ASK = "Submit these answers?"
 SUBMIT_ANSWERS = "Submit answers"
@@ -289,10 +292,15 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "item_changed"): "Not sent: item changed",
     ("refused", "not_sent"): "Not sent",
     ("refused", "not_done"): "Not done",  # C8.23: its lines are GOAL_NOT_DONE's, one a class
-    # the gateway's Confirm of a task list's whole review, ended at a page that it would not pass, after a key of
-    # its own and with nothing confirmed: the item is open again, and no try follows by itself (C8.29)
-    ("refused", "review_stopped"): ("Stopped at page {n} of {m}: nothing was confirmed. Finish at the terminal, or "
-                                    "answer again"),
+    # the gateway's Confirm of a task list's whole review, ended at a page that it would not pass, after it had
+    # turned a page and with nothing confirmed: the item closes, that page's own item follows, and no try follows
+    # by itself (C8.29)
+    ("refused", "review_stopped"): ("Stopped at page {n} of {m}: nothing was confirmed. Go on a page at a time, or "
+                                    "finish at the terminal"),
+    # and that walk where it found the call answered at the terminal after it had turned a page: `{what}` is
+    # REVIEW_FINISHED's word of how, by the call's own result where the record has one. Never "nothing was
+    # confirmed": the gateway does not know that
+    ("refused", "review_finished"): "Stopped at page {n} of {m}: the review {what} at the terminal",
     ("refused", "router_drift"): ("This cannot be sent from the inbox: the director's router is not approved on "
                                   "hera. Use the session's terminal"),
     ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",

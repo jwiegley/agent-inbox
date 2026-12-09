@@ -74,10 +74,11 @@ page is a question with an id of its own (PAGE_CALL), its first row `Next page` 
 **The whole review as one question** (CC-176; John's answer of 2026-12-08, J195, "One Confirm (Recommended)").
 Where the record says the goal's own tasks (`readers.goaltasks`; `Reading.tasks`), the whole text of the review
 can be told beforehand: the goal's gate, its own tasks with their progress, a blank line, the proposed gate and
-the proposed tasks (`review_lines`), wrapped and cut into pages as the dialog does. A page of the dialog is then
-THE REVIEW'S (`ReviewAsked`), one question under the call's own id (TASKS_CALL), whichever page stands, where
-all of this holds, and a page of its own (PAGE_CALL, as above) where any of it does not:
+the proposed tasks (`review_lines`), wrapped and cut into pages as the dialog does. The dialog is then THE
+REVIEW'S (`ReviewAsked`), one question under the call's own id (TASKS_CALL), where all of this holds, and a
+page of its own (PAGE_CALL, as above) where any of it does not:
 
+- the dialog stands at its FIRST page (below, "Only from the first page");
 - exactly one `set_goal_tasks` call waits and no script's call beside it (the rules of "Whose dialog");
 - the dialog's count of pages is the count that the text makes, no more than REVIEW_PAGES_MOST;
 - EVERY line that the page shows is the line that the text has at that place of that page, and the page shows
@@ -88,6 +89,15 @@ all of this holds, and a page of its own (PAGE_CALL, as above) where any of it d
 So the record's word only predicts, and each look decides: a prediction that the screen does not bear out, on
 the page that stands, is no review here. The pages that do not stand are not seen by this look; the gateway's
 Confirm looks at each of them before its key (`executors.nativegoalask`).
+
+**Only from the first page** (the review of CC-176, 2026-12-09). A look bears out the page that stands and no
+other, and the pages before it cannot be seen again. A record's word that is not the goal's, as where the goal's
+file was changed with no word in this record, can tell a first page that pi-goal-x never drew, a task's status,
+its title or the gate, while every later page reads the same; so at a later page the whole review's item would
+show a text that nobody held to the screen, and its Confirm would pass it. So the reader makes the whole
+review's question at the first page alone: a later page is a page of its own, whatever the record says, and
+shows exactly what stands. Only the gateway's own walk, which began at the first page and held every page
+before this one to the same review, reads a later page as the review's (`on_screen`'s `walked`).
 """
 import dataclasses
 import re
@@ -187,8 +197,9 @@ class ReviewAsked:
     review's whole text as pi-goal-x renders it, a line each and unwrapped, the goal's gate and its own tasks
     with their progress, a blank line, the proposed gate and the proposed tasks; `pages`, how many pages the
     dialog shows it in. And of the look that read it, no part of what the question is: `page`, the page that
-    stood, from 1, every line of which was that page's of `lines`; `pointer`, the row that the pointer was seen
-    on; and `summary`, the call's own word of what changes."""
+    stood, from 1, every line of which was that page's of `lines`, the first for the reader and any for the
+    gateway's own walk; `pointer`, the row that the pointer was seen on; and `summary`, the call's own word of
+    what changes."""
     call_id: str
     asked_at: float | None
     lines: tuple[str, ...]
@@ -447,15 +458,17 @@ def _tasks(call_id: str, at: float | None, arguments: object, box: tasksbox.Box)
                       box.pointer)
 
 
-def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", str | None]:
+def on_screen(reading: "Reading", lines: list[str], *, walked: bool = False) -> tuple["Reading | None", str | None]:
     """What `lines`, a look at the session's pane, give of the waiting calls of `reading` that are pi-goal-x's
     two (the module's docstring): the reading to keep and why it is no question, None where it is one; and no
     reading, by NO_DIALOG, where the pane shows neither dialog or no such call waits. And for a dialog whole
     under a waiting script's call, `unknown` by the cause `script` (the module's "A dialog that a script
     opened"), the task list's also where a direct call of its tool waits beside the script's (the module's
-    "Whose dialog"). A page of a task list's review is the whole review's question where `reading` carries the
-    goal's own tasks and the page bears them out, and a page's own otherwise (the module's "The whole review
-    as one question")."""
+    "Whose dialog"). The first page of a task list's review is the whole review's question where `reading`
+    carries the goal's own tasks and the page bears them out; any other page is a page's own, and so is the
+    first where it does not (the module's "The whole review as one question"). `walked` is the gateway's own
+    walk's alone, which has held every page before the one that stands to the same review: a later page that
+    bears the record out is then the review's too (the module's "Only from the first page")."""
     from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
     calls = [(call_id, QUEST_TOOL, _one(arguments)) if tool == OLD_QUEST_TOOL else (call_id, tool, arguments)
              for call_id, tool, arguments in reading.waiting
@@ -473,7 +486,8 @@ def on_screen(reading: "Reading", lines: list[str]) -> tuple["Reading | None", s
             lists = [(call_id, arguments) for call_id, tool, arguments in calls if tool == TASKS_TOOL]
             if box.page is not None and len(lists) != 1:
                 return unfit, "match"
-            if box.page is not None and reading.tasks is not None:  # the whole review, where the record tells it
+            # The whole review, where the record tells it: at its first page, or under the gateway's own walk
+            if box.page is not None and reading.tasks is not None and (box.page == 1 or walked):
                 whole = _review(lists[0][0], reading.waiting_at, lists[0][1], box, reading.tasks)
                 if whole is not None:
                     return Reading("pending", whole), None

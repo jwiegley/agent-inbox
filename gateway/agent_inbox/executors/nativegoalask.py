@@ -44,9 +44,17 @@ on any page end the call, and are read by its result as the whole list's are.
 
 **One Confirm for a task list's whole review** (CC-176; John's answer of 2026-12-08, J195, "One Confirm
 (Recommended)"). Where the reader made the review one item (`readers.goaldialogs`, "The whole review as one
-question"), its `Confirm task list` is one answer of his and a walk of the gateway's through every page that is
-left: Enter on the first row of each page, the last page's confirming the list (`_walk`). The rule of the walk,
-which is all of its safety:
+question"), its `Confirm task list` is one answer of his and a walk of the gateway's through every page, from
+the first: Enter on the first row of each page, the last page's confirming the list (`_walk`).
+
+**No walk begins at a later page than the first** (the coordinator's ruling on the review of CC-176,
+2026-12-09). A look bears out the page that stands and no other, so a walk begun at page 3 would confirm a review
+whose pages 1 and 2 nothing held to the screen, and the record's word of them need not be what pi-goal-x drew.
+The reader makes the whole review's item of the first page alone, and so reads every look of an answer
+(`_standing`): where a later page stands when his answer comes, the screen shows that page's own question, not
+the item's, and nothing is sent, `other_box`, for Confirm and for Keep alike. Only the walk's own looks, once it
+has turned a page of its own, read a later page as the review's (`walked`): it began at the first and held every
+page before that one to the same review. The rule of the walk, which is all of its safety:
 
 **before EACH Enter**, with no key between these and it,
 
@@ -58,11 +66,11 @@ which is all of its safety:
    line that the review's text, rendered anew from that record and wrapped as the dialog wraps, has at that
    place of that page; the dialog's count of pages the count that the text makes;
 3. that reading must be the question that the walk began with (`_same`): the same call, the same text of the
-   whole review, line for line, the same count of pages; and its page must be the EXPECTED one, the page that
-   stood at the walk's first look and one more for each Enter since;
-4. the pointer must be on the page's first row. On the page that stands at the beginning it is brought there
-   by arrows, each seen to land, as any answer's is; every later page opens with it there, and one that shows
-   it elsewhere is not passed;
+   whole review, line for line, the same count of pages; and its page must be the EXPECTED one, the first and
+   one more for each Enter since;
+4. the pointer must be on the page's first row. On the first page it is brought there by arrows, each seen to
+   land, as any answer's is; every later page opens with it there, and one that shows it elsewhere is not
+   passed;
 5. the item's ask, context and options, as he was shown them, must be what the shaper makes of that reading
    now (`_shown`): so the page that stands is, line for line, the page that the item's content makes at that
    place;
@@ -73,23 +81,29 @@ Any difference ends the walk there, with no further key. After an Enter on a pag
 next key waits until a look shows the same review at the next page; a dialog seen at the next page that does not
 read as that page of the review ends the walk too.
 
-**What a walk comes to.** Nothing sent at all: as any answer, `not_sent`, kept for another try (C8.21). Ended
-after a key of its own, an arrow among them, with every Enter seen to have turned its page:
-`native._STOPPED`, the receipt `refused`, `review_stopped`, with the page that it stopped at; the item is open
-again, to be finished at the terminal or answered again, which walks from the page that then stands; and the
-answer is NEVER kept for another try: one answer of his, one walk. An Enter whose page was not seen turned, the
-page standing, another page, no dialog, a look that could not be had: `uncertain`, as a page's item is. The last
-page's Enter is read by the call's own result, as the whole list's is: `recorded` only by SET's beginning.
-While it walks, the answer's receipt says the page that it is at (`native.progress`, `sending`, `turning`).
-The audit's record of the outcome keeps `enters`, the Enters sent, and `step`, the page; never a word.
+**What a walk comes to.** Before any page is turned, an arrow of its own sent or not: as any answer,
+`not_sent` by its cause's own line (`vocab.NATIVE_NOT_SENT`, every cause that this module names a key of it),
+kept for another try (C8.21). Ended after it turned a page, with every Enter seen to have turned its own:
+`native._STOPPED`, the receipt `refused`, `review_stopped`, with the page that it stopped at, one line whatever
+stopped it, the cause the audit's alone. The whole review's item then closes, in that one step: the page that
+stands is no first page, so it is that page's own question, whose item the reader's next read makes, and he
+goes on from there a page at a time, or at the terminal. The answer is NEVER kept for another try: one answer of
+his, one walk. Where the walk, after it turned a page, finds the call answered (step 1), the review was
+finished at the terminal under it: `native._FINISHED`, `refused`, `review_finished`, which says how by the
+call's own result where the record has one, confirmed by SET's beginning, kept by KEPT, and no more than that it
+ended otherwise (`_finished`); never that nothing was confirmed, which the gateway does not know. An Enter whose
+page was not seen turned, the page standing, another page, no dialog, a look that could not be had: `uncertain`,
+as a page's item is. The last page's Enter is read by the call's own result, as the whole list's is: `recorded`
+only by SET's beginning. While it walks, the answer's receipt says the page that it is at (`native.progress`,
+`sending`, `turning`), and no page that it passes is an item of its own (`piasks`, "One call, one form"). The
+audit's record of the outcome keeps `enters`, the Enters sent, `step`, the page, and the cause; never a word.
 
 **What the walk cannot close**, and C8.29 writes down: between its look at a page and its Enter, a key of his
 own at the terminal. His Enter there turns the page, and the gateway's then lands on the page after it, unseen:
 the walk does not see the expected page next, sends no further key, and the answer is `uncertain`, never a
-success, but that one Enter is sent. And a walk that begins at a later page than the first, because he turned
-pages at the terminal, checks the pages from that one on: the pages before it were his to read there.
+success, but that one Enter is sent.
 
-`Keep current tasks` of such an item is one Enter on the second row of the page that stands, as a page's is.
+`Keep current tasks` of such an item is one Enter on the second row of the first page, as a page's is.
 
 The review of a questionnaire is the gateway's own to submit (`executors.ownsubmit`): its answer comes here as
 any other, by the gateway's pseudo device. The audit's records and the settling of an answer whose executor was
@@ -100,7 +114,8 @@ import dataclasses
 
 from agent_inbox.context import Context
 from agent_inbox.executors import native, questbox, tasksbox
-from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN, Terminal, _Stop, read_now, unseen
+from agent_inbox.executors.native import (_ANSWERED, _FINISHED, _GONE, _NOT_SENT, _STOPPED, _UNCERTAIN, Terminal, _Stop,
+                                          read_now, unseen)
 from agent_inbox.executors.nativewarden import DONE, RESULT_READS, _result_text
 from agent_inbox.executors.tasksbox import CONFIRM, KEEP
 from agent_inbox.logrule import log_event
@@ -126,10 +141,12 @@ def _same(found: object, asked: QuestAsked | TasksAsked | ReviewAsked) -> bool:
     return found == asked and getattr(found, "page", None) == getattr(asked, "page", None)
 
 
-async def _standing(ctx: Context, item: dict, session: Session, destination: str | None,
-                    terminal: Terminal) -> tuple[pinative.Reading, QuestAsked | TasksAsked | ReviewAsked]:
+async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, terminal: Terminal, *,
+                    walked: bool = False) -> tuple[pinative.Reading, QuestAsked | TasksAsked | ReviewAsked]:
     """The session's record as it reads now, and the item's question as the pane shows it now, with its pointer
-    (the module's steps 1 and 2); or the stop that says why not."""
+    (the module's steps 1 and 2); or the stop that says why not. `walked` is for the walk alone, once it has
+    turned a page: a later page of a whole review is then read as that review's (`readers.goaldialogs.on_screen`),
+    which no look of any other answer's is."""
     reading, _ = await read_now(ctx, session, destination)
     if reading.state == "unknown":
         raise _Stop(_NOT_SENT, "no_record")
@@ -144,7 +161,7 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
     why = unseen(screen)
     if why is not None:
         raise _Stop(_NOT_SENT, why)
-    found, cause = goaldialogs.on_screen(reading, screen[1:])
+    found, cause = goaldialogs.on_screen(reading, screen[1:], walked=walked)
     if cause == NO_DIALOG:
         raise _Stop(_NOT_SENT, "no_box")
     if cause is not None or native_id(session.id, found.asked.call_id) != item["id"]:
@@ -281,14 +298,26 @@ async def _turned(terminal: Terminal, reading: pinative.Reading, asked: ReviewAs
         if unseen(screen) is not None:
             other = False
             continue
-        found, cause = goaldialogs.on_screen(reading, screen[1:])
+        found, cause = goaldialogs.on_screen(reading, screen[1:], walked=True)
         if cause is None and found.asked == asked and found.asked.page == page + 1:
             return True
         box = tasksbox.read(screen[1:])
         other = isinstance(box, tasksbox.Box) and (box.page, box.pages) == (page + 1, asked.pages)
     if other:
-        raise _Stop(_NOT_SENT, "other_page")
+        raise _Stop(_STOPPED, "other_page")
     return False
+
+
+async def _finished(ctx: Context, session: Session, destination: str | None, call_id: str) -> str:
+    """How a review ended whose call a read under the walk found answered, by one read more of the session's
+    record: a key of `vocab.REVIEW_FINISHED`. `confirmed` only by SET's beginning in the call's own result,
+    `kept` only by KEPT; a result of any other word, and none that the read finds, is `ended`: the gateway says
+    what it knows, and no more."""
+    _, lines = await read_now(ctx, session, destination)
+    text = _result_text(lines, call_id)
+    if text is None:
+        return "ended"
+    return "confirmed" if text.startswith(SET) else "kept" if text == KEPT else "ended"
 
 
 async def _walk(ctx: Context, item: dict, answer: dict, session: Session, destination: str | None,
@@ -296,34 +325,48 @@ async def _walk(ctx: Context, item: dict, answer: dict, session: Session, destin
                 walk: dict) -> tuple[str, str | None]:
     """Carry `Confirm task list` through every page that is left of the review `asked`, which `reading` and a
     look showed standing as the item shows it (the module's "One Confirm"): the outcome and the receipt's code.
-    `walk` is told the page that it is at and the Enters that it sent, for whoever writes what it came to; a
-    stop is raised as any answer's, `not_sent`, and is the caller's to name once a key was sent."""
+    `walk` is told the page that it is at and the Enters that it sent, for whoever writes what it came to.
+
+    A stop before any page is turned is any answer's, `not_sent` by its cause's own line, an arrow's among them.
+    Once a page was turned, every stop is the walk's own: `native._STOPPED` with its cause, which the audit
+    keeps and no receipt says, or, where the call was found answered, `native._FINISHED` with how."""
+    if asked.page != 1:  # never from a later page, whatever read it as the whole review's (the module's "One Confirm")
+        raise _Stop(_NOT_SENT, "other_box")
     at = asked.pointer
     while at != CONFIRM:  # on the page that stands, as any answer's row is reached
         await _arrow(terminal, reading, asked, "Up", at - 1)
         at -= 1
     page, began = asked.page, ctx.clock.monotonic()
     while True:
-        # Before each Enter (the module's six): nothing is sent between these and the key.
-        if walk["enters"] and ctx.clock.monotonic() - began > WALK_MOST_S:
-            raise _Stop(_NOT_SENT, "slow")
+        turned = walk["enters"] > 0
         try:
-            reading, last = await _standing(ctx, item, session, destination, terminal)
+            # Before each Enter (the module's six): nothing is sent between these and the key.
+            if turned and ctx.clock.monotonic() - began > WALK_MOST_S:
+                raise _Stop(_STOPPED, "slow")
+            reading, last = await _standing(ctx, item, session, destination, terminal, walked=turned)
+            terminal.pointer = last.pointer
+            if last == asked and last.page != page:  # the same review at another page than the expected one
+                if turned:
+                    walk["page"] = last.page  # where it now stands
+                raise _Stop(_STOPPED, "other_page") if turned else _Stop(_NOT_SENT, "other_box")
+            if not _same(last, dataclasses.replace(asked, page=page)):
+                raise _Stop(_NOT_SENT, "changed")
+            if last.pointer != CONFIRM:
+                raise _Stop(_STOPPED, "pointer") if turned else \
+                    _Stop(_NOT_SENT, "arrow_stuck" if terminal.arrows else "changed")
+            if not _shown(ctx, item, session, last, CONFIRM):
+                raise _Stop(_NOT_SENT, "changed")
+            if turned and not native._unsettled(ctx.db, item["id"], answer):
+                raise _Stop(_STOPPED, "settled")
         except _Stop as stop:
-            if stop.outcome == _GONE and (terminal.arrows or walk["enters"]):
-                raise _Stop(_NOT_SENT, "gone") from None  # after a key: the page's turning decided nothing
+            if turned and stop.outcome == _GONE:  # answered at the terminal under the walk: said as the record says it
+                call = goaldialogs.call_of(asked.call_id)
+                raise _Stop(_FINISHED, await _finished(ctx, session, destination, call)) from None
+            if turned and stop.outcome == _NOT_SENT:
+                raise _Stop(_STOPPED, stop.why) from None
+            if stop.outcome == _GONE and terminal.arrows:  # an arrow went: never "no input sent"
+                raise _Stop(_NOT_SENT, "arrow_sent") from None
             raise
-        terminal.pointer = last.pointer
-        if not _same(last, dataclasses.replace(asked, page=page)):
-            if last == asked:  # the same review at another page than the expected one: where it now stands
-                walk["page"] = last.page
-            raise _Stop(_NOT_SENT, "other_page" if last == asked else "arrow_sent" if terminal.arrows else "changed")
-        if last.pointer != CONFIRM:
-            raise _Stop(_NOT_SENT, "arrow_stuck" if terminal.arrows and not walk["enters"] else "changed")
-        if not _shown(ctx, item, session, last, CONFIRM):
-            raise _Stop(_NOT_SENT, "changed")
-        if walk["enters"] and not native._unsettled(ctx.db, item["id"], answer):
-            raise _Stop(_NOT_SENT, "settled")
         await terminal.enter()
         walk["enters"] += 1
         if last.last:  # the last page's: what came of it is the tool's own result's to say
@@ -405,12 +448,12 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
                     outcome, done = _UNCERTAIN, None
     except _Stop as stop:
         why, pointer = stop.why, None
-        if walk is not None and stop.outcome == _NOT_SENT and (terminal.arrows or walk["enters"]):
-            # A walk that sent a key of its own, and every Enter of it seen to turn its page: stopped at that
-            # page, nothing confirmed, and never begun again by a retry (the module's "One Confirm").
-            log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=native._STOPPED,
+        if stop.outcome in (_STOPPED, _FINISHED):
+            # A walk that turned a page, every Enter of it seen to turn its own: ended at the page that it is
+            # at, its item closed with that, and never begun again by a retry (the module's "One Confirm").
+            log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome,
                       cause=why, arrows=terminal.arrows, enters=walk["enters"])
-            return native._write(ctx, item_id, answer, native._STOPPED, ctx.clock.now(), why=why,
+            return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why,
                                  digits=terminal.digits, arrows=terminal.arrows,
                                  step=(walk["page"], walk["pages"]), more={"enters": walk["enters"]})
         # An arrow left the pointer on another row than the one it stood on: a bare Enter at the terminal would

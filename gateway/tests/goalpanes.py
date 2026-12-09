@@ -176,3 +176,62 @@ class GoalPane(WardenPane):
         self.entries.append(ran(self.blocks[0]["id"], self.blocks[0]["name"], to))
         self.save()
 
+
+
+# A review of any length, drawn a page at a time as the installed build's captured pages are (CC-176): the
+# captures hold pages 1 to 5, 17 and 18 of the long one, and a walk needs every page of it. The drawing is held
+# to the captures (`tests.test_goal_review`): each captured page reads, by the gateway's own reader of the box,
+# as the same page drawn here.
+_SIDE, _INNER, _LEFT = "\u2502", 62, " " * 18
+_HINT = "  Enter to select  \u00b7  \u2191\u2193 to navigate  \u00b7  Esc = keep current t\u2026"
+_ROWS = (("Next page", "Continue reviewing the task changes."),
+         ("Confirm task list", "Replace the current task list with this structure."),
+         ("Keep current tasks", "Leave the existing task list unchanged."))
+
+
+def page_screen(body, page, pages, pointer=1):
+    """A pane's lines that show the page `page` of `pages` of a review, its own lines `body`, the pointer on the
+    row `pointer`."""
+    def side(text=""):
+        assert len(text) <= _INNER, text
+        return _LEFT + _SIDE + text.ljust(_INNER) + _SIDE
+
+    def rule(left="\u251c", right="\u2524"):
+        return _LEFT + left + "\u2500" * _INNER + right
+    rows = []
+    for number, (label, description) in enumerate((_ROWS[1 if page == pages else 0], _ROWS[2]), 1):
+        rows.append(side(("  \u25b8 " if number == pointer else "    ") + label))
+        if number == pointer:
+            rows.append(side("      " + description))
+    lines = ["", " Proposing the task list.", "", rule("\u250c", "\u2510"),
+             side(f"  Task list confirmation ({page}/{pages})"), rule(),
+             *(side("  " + line if line else "") for line in body), rule(), *rows, rule(), side(_HINT),
+             rule("\u2514", "\u2518"), ""]
+    return lines + [""] * (48 - len(lines))
+
+
+def review_screens(pages):
+    """`screens(name, size)` for a GoalPane over a review whose pages are `pages`, each its lines: `p3` is page 3
+    with the pointer on its first row and `p3d` on its second; and with `changed`, `{page: lines}`, those pages
+    drawn with other lines than the review's."""
+    def screens(name, size="120x50"):
+        if name is None or name == "cancelled":
+            return screen("cancelled", size)
+        down = name.endswith("d")
+        number = int(name[1:-1] if down else name[1:])
+        body = screens.changed.get(number, pages[number - 1])
+        return page_screen(body, number, len(pages), 2 if down else 1)
+    screens.changed = {}
+    return screens
+
+
+def review_keys(count, result):
+    """What each key does to each page of a review of `count` pages drawn so: Enter on the first row turns the
+    page, and on the last page's writes `result`; either arrow puts the pointer on the other row; and Enter on
+    the second row keeps the list."""
+    keys = {}
+    for number in range(1, count + 1):
+        keys[f"p{number}"] = {"Enter": f"p{number + 1}" if number < count else result, "Down": f"p{number}d",
+                              "Up": f"p{number}d"}
+        keys[f"p{number}d"] = {"Enter": KEPT, "Down": f"p{number}", "Up": f"p{number}"}
+    return keys

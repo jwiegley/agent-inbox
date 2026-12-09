@@ -87,7 +87,8 @@ answer's row of `answers` while that is unsettled, and as the audit's record:
 | one question of several was chosen, and seen ticked (C8.18) | `sent`, `chosen` | back `open`, at its next step |
 | Enter was sent and the result does not confirm it | `uncertain` | `uncertain` |
 | a goal draft's Confirm was sent and pi-goal-x refused it (C8.23) | `refused`, `not_done`, and its class's line (`vocab.GOAL_NOT_DONE`) | `resolved_elsewhere`, `Not done: ...` |
-| the Confirm of a task list's whole review ended at a page, after a key, nothing confirmed (C8.29) | `refused`, `review_stopped`, with the page | back `open`, and never tried again by itself |
+| the Confirm of a task list's whole review ended at a page, after it turned one, nothing confirmed (C8.29) | `refused`, `review_stopped`, with the page | `resolved_elsewhere`, `Superseded`: that page's own item follows; never tried again by itself |
+| that walk found the call answered after it turned a page (C8.29) | `refused`, `review_finished`, with the page and how the record says it ended | `resolved_elsewhere`, `Answered at the terminal` |
 
 **The audit** has two records of each answer that reaches the terminal, `native-answer`, never with text: one
 with the status `calling` before the first key, in a transaction of its own, and the outcome's, with why it
@@ -125,7 +126,7 @@ from agent_inbox.sanitize import NATIVE_TEXT_MOST
 from agent_inbox.shape import claudeask, codexask, escapes, goalask, goaldraft, limitmenu, wardendialog, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT
+from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT, REVIEW_FINISHED
 
 AUDIT_OP = "native-answer"
 # A tmux session's name as the gateway will name one to tmux: what agent-deck makes (`agentdeck_<title>_<id>`),
@@ -277,9 +278,13 @@ _MISMATCH = "draft_mismatch"  # a typed answer that the box did not show as type
 # A goal draft's Confirm that pi-goal-x then refused (C8.23): Enter was sent, and nothing was made or changed
 _NOT_DONE = "not_done"
 # The Confirm of a task list's whole review (C8.29; `executors.nativegoalask`) that ended at a page which it would
-# not pass, after a key of its own: every Enter that it sent turned a page that was seen turned, so nothing was
-# confirmed. The item is open again, and the answer is never kept for another try: one answer, one walk.
+# not pass, after it had turned a page: every Enter that it sent turned a page that was seen turned, so nothing was
+# confirmed. The item closes, the page that stands being a question of its own from there, and the answer is
+# never kept for another try: one answer, one walk. Its cause is the audit's alone: the receipt is one line.
 _STOPPED = "review_stopped"
+# That walk, after a page of its own turning, found the call answered: the review was finished at the terminal
+# under it. The cause is how, a key of `vocab.REVIEW_FINISHED`, by the call's own result where the record has one.
+_FINISHED = "review_finished"
 # The codes of what an answer did that only the screen showed, its session's record gaining nothing of it: the
 # rate-limit options menu seen gone after Enter (C8.24). Such an answer is `sent`, never `recorded`.
 # And pi-warden's approval dialog seen gone, its call's result not in the record yet (`executors.nativewarden`).
@@ -1023,6 +1028,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
         return line_receipt("refused", "draft_mismatch", now, tz)
     if outcome == _STOPPED:  # `step` is the page that the walk stopped at, and the review's pages
         return line_receipt("refused", "review_stopped", now, tz, n=step[0], m=step[1])
+    if outcome == _FINISHED:
+        return line_receipt("refused", "review_finished", now, tz, n=step[0], m=step[1], what=REVIEW_FINISHED[why])
     if outcome == _GONE:
         return line_receipt("refused", "changed", now, tz)
     if outcome == _NOT_SENT:
@@ -1135,10 +1142,15 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
         given = answer.get("given_at")
         secs = 0 if given is None else max(0, round(now - parse_ts(given)))
         return close(item, "answered", "answered", now, tz, key=answer["choice"], secs=secs, reach=reach)
-    if outcome == _GONE:
+    if outcome in (_GONE, _FINISHED):
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
-    # Back in its run: to be answered again, or at its next step, or from the page that a review's walk stopped at
-    if outcome in (_NOT_SENT, _CHOSEN, _MISMATCH, _STOPPED):
+    if outcome == _STOPPED:
+        # The whole review's item is the first page's alone (`readers.goaldialogs`): the page that the walk
+        # stopped at is a question of its own, whose item the reader's next word makes. One row leaves, in this
+        # one step, and one comes; and it comes back only with the first page (`piasks._BACK_FROM`).
+        return close(item, "resolved_elsewhere", "superseded", now, tz, reach=reach)
+    # Back in its run: to be answered again, or at its next step
+    if outcome in (_NOT_SENT, _CHOSEN, _MISMATCH):
         return reopen(item, returned=item["marks"]["returned"])
     return close(item, "uncertain", "uncertain", now, tz, reach=reach)
 
