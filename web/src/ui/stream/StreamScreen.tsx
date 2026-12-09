@@ -303,10 +303,15 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     // page is shown again under that cover, which had no row. A page that is put away and shown again, the list
     // having stood, asks nothing of the list: its rows stand in their order, and what came meanwhile is at its end.
     // The purge of a page that is put away takes the rows' text, and each row stands at its place.
-    const idlePurge = under.purges !== purges && session.idled && !hidden;
-    if (under.filter !== view.filter || idlePurge || idleCover.current) stable.reopen();
+    // No cover is laid at the purge of ten idle minutes any more (J207, John's word of 2026-12-09: "The Inbox currently
+    // has a badge with "5" on it, but the Inbox list in the middle is empty! ... It should *always* show me anything
+    // actionable, always."). Until that day that purge put one control in the list's place, `Idle for 10 minutes \u00B7 Show
+    // the list`, and no row was drawn until he pressed it: five items, three of them blocking questions, came behind it
+    // in the half hour he was away from the page, and he read the list as empty under a badge of 5. Now that purge is
+    // told to the list as any other is: its rows stand at their places, a Positron row without its text until his next
+    // input brings it back, and what comes meanwhile is drawn at the list's end, as an arrival is.
+    if (under.filter !== view.filter || idleCover.current) stable.reopen();
     else if (under.purges !== purges) stable.purged();
-    if (idlePurge) idleCover.current = true;
     if (under.hidden && !hidden) idleCover.current = false;
     openedUnder.current = { stable, filter: view.filter, purges, hidden };
   } else under.hidden = hidden;

@@ -1711,8 +1711,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
     // The idle cover (the ruling of 2026-12-01): the purge of ten idle minutes, and no other, puts it in the list's place; it goes at his own press's
     // click, at a key of the list's, which does nothing else, and when the page is shown again; and while it stands the list draws it and no row.
-    expect(text).toContain("const idlePurge = under.purges !== purges && session.idled && !hidden;");
-    expect(text).toContain("if (idlePurge) idleCover.current = true;");
+    // Since J207 (John's word of 2026-12-09: "It should *always* show me anything actionable, always", of a list he read as empty under a badge
+    // of 5) nothing lays that cover: the purge of ten idle minutes is told to the list as any other purge is, its rows standing at their places.
+    // What lifts a cover stays in the source, inert, until it is taken out with its cases.
+    expect(text).not.toContain("idleCover.current = true");
+    expect(text).not.toContain("const idlePurge");
     expect(text).toContain("if (under.hidden && !hidden) idleCover.current = false;");
     expect(text).toMatch(/const uncover = \(\): void => \{\n\s+if \(!idleCover\.current\) return;\n\s+idleCover\.current = false;\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;/);
     expect(text).toMatch(/if \(idleCover\.current\) \{\n\s+uncover\(\);\n\s+return true;\n\s+\}/);
@@ -1724,8 +1727,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // the purge of ten idle minutes, whose cover takes the list's place, and at a page shown again under that cover. A page put away and shown
     // again asks nothing of a list that stood, and the purge of a page that is put away takes the rows' text alone.
     expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n/);
-    expect(text).toContain("    if (under.filter !== view.filter || idlePurge || idleCover.current) stable.reopen();\n    else if (under.purges !== purges) stable.purged();\n"
-      + "    if (idlePurge) idleCover.current = true;\n    if (under.hidden && !hidden) idleCover.current = false;");
+    expect(text).toContain("    if (under.filter !== view.filter || idleCover.current) stable.reopen();\n    else if (under.purges !== purges) stable.purged();\n"
+      + "    if (under.hidden && !hidden) idleCover.current = false;");
     expect(text.match(/stable\.reopen\(/g), "the two places a fresh open is asked for").toHaveLength(2);
     expect(text.match(/stable\.purged\(/g)).toHaveLength(1);
     // Neither a row's menu nor the key selection is told of a page shown again: the list they are of stands as it was drawn.
