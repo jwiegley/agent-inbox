@@ -17,6 +17,7 @@ from agent_inbox.readers import codexscreen, pinative
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexApproval, CodexRecords
 from agent_inbox.readers.pinative import NONE, PiNative, unknown
 from agent_inbox.sanitize import sanitize
+from agent_inbox.shape import claudeask, codexask
 from agent_inbox.shape.codexask import (APPROVAL_RULE, COMMAND_MOST, STOPS, is_approval, is_question,
                                         shape_codex_approval)
 from agent_inbox.shape.piask import native_id
@@ -175,32 +176,62 @@ def fenced(item):
     return lines[first + 1:last], "\n".join(lines[last + 1:]).strip()
 
 
-def test_a_patch_that_the_item_shows_whole_is_answered_from_the_inbox():
+def whole_within(lines, most=40_000, most_lines=400):
+    """How many of a patch's `lines` the item shows whole: those that stand, entire, within its bounds."""
+    return sum(1 for index in range(min(len(lines), most_lines)) if len("\n".join(lines[:index + 1])) <= most)
+
+
+def filling(characters):
+    """Ten lines that a patch adds to `made-up-a.txt`, such that the patch's own text is `characters` long."""
+    nine = ["+" + "x" * 3_999] * 9
+    rest = characters - len("\n".join(["*** Begin Patch", "*** Add File: made-up-a.txt", *nine, "", "*** End Patch"]))
+    return [*nine, "+" + "x" * (rest - 1)]
+
+
+def test_a_patchs_bounds_are_its_own_and_an_option_previews_are_as_they_were():
+    """CC-177; John's J196 of 2026-12-08: a patch is shown whole up to 400 lines and 40,000 characters."""
+    assert (codexask.PATCH_LINES_MOST, codexask.PATCH_MOST) == (400, 40_000)
+    assert (claudeask.PREVIEW_LINES_MOST, claudeask.PREVIEW_MOST) == (60, 4_000)
+    assert COMMAND_MOST == 4_000                                     # a command's is not a patch's, and has not moved
+
+
+@pytest.mark.parametrize("lines", [
+    [f"+A made-up line {number}." for number in range(57)],          # sixty lines: the old bound
+    [f"+A made-up line {number}." for number in range(58)],          # one more, which was cut
+    [f"+A made-up line {number}." for number in range(397)],         # four hundred lines
+    ["+" + "x" * 98] * 397,                                          # four hundred lines, and near 40,000 characters
+    filling(40_000),                                                 # 40,000 characters exactly
+])
+def test_a_patch_that_the_item_shows_whole_is_answered_from_the_inbox(lines):
     """A Yes writes every line of the patch: so the two options stand only where the item shows every one."""
-    lines = [f"+A made-up line {number}." for number in range(57)]   # with its four own lines, sixty
     item = edits(*lines)
     shown, after = fenced(item)
-    assert shown == ["*** Begin Patch", "*** Add File: made-up-a.txt", *lines, "*** End Patch"] and after == ""
-    assert len(shown) == 60 and answered_here(item)
+    whole = ["*** Begin Patch", "*** Add File: made-up-a.txt", *lines, "*** End Patch"]
+    assert shown == whole and after == "" and answered_here(item)
+    assert len(whole) <= 400 and len("\n".join(whole)) <= 40_000
+    assert len(whole) in (60, 61, 400) or len("\n".join(whole)) == 40_000
     assert answered_here(edits("+x", " a line that stays", "-y", "@@ def made_up():", "*** End of File", ""))
 
 
-@pytest.mark.parametrize("lines, shown, total", [
-    ([f"+A made-up line {number}." for number in range(58)], 60, 61),            # one line more than is shown
-    ([f"+A made-up line {number}." for number in range(300)], 60, 303),
-    (["+" + "x" * 499] * 9, 9, 12),                                             # cut by its characters, in a line
-    (["+" + "x" * 4100], 2, 4),
+@pytest.mark.parametrize("lines", [
+    [f"+A made-up line {number}." for number in range(398)],         # one line more than is shown
+    [f"+A made-up line {number}." for number in range(3_000)],
+    ["+" + "x" * 499] * 90,                                          # cut by its characters, in a line
+    filling(40_001),                                                 # one character more: its last line cut
+    ["+" + "x" * 41_000],
 ])
-def test_a_patch_that_is_cut_is_answered_at_the_terminal_and_says_how_much_of_it_is_not_shown(lines, shown, total):
+def test_a_patch_that_is_cut_is_answered_at_the_terminal_and_says_how_much_of_it_is_not_shown(lines):
     item = edits(*lines)
     assert item["marks"]["needs_pane"] == ANSWER_IN_PANE and not any(one["enabled"] for one in item["options"])
     assert item["context"].startswith("Files:\n\n- `made-up-a.txt`\n\n```text\n*** Begin Patch\n")
-    drawn, after = fenced(item)
-    assert drawn[-1] == "..." and after == (f"Shown: the first {shown} of the patch's {total} lines. "
-                                            f"Not shown: {total - shown}.")
     whole = ["*** Begin Patch", "*** Add File: made-up-a.txt", *lines, "*** End Patch"]
-    assert drawn[:shown] == whole[:shown] and len(whole) == total
-    assert len(drawn) - 1 in (shown, shown + 1) and len("\n".join(drawn[:-1])) <= 4000 and len(drawn) - 1 <= 60
+    shown, total = whole_within(whole), len(whole)
+    drawn, after = fenced(item)
+    assert shown < total and drawn[-1] == "..." and after == (
+        f"Shown: the first {shown} of the patch's {total} lines. Not shown: {total - shown}.")
+    assert drawn[:shown] == whole[:shown]
+    assert len(drawn) - 1 in (shown, shown + 1) and len("\n".join(drawn[:-1])) <= 40_000 and len(drawn) - 1 <= 400
+    assert shown in (400, 81, 12, 2)                                 # by its lines, and by its characters
 
 
 NOT_AS_IT_IS = "Not shown as it is: a value of this patch is masked, or a character of it is not served."
@@ -363,7 +394,7 @@ def test_a_session_with_no_terminal_and_a_positron_session_are_said_so():
         NO_TERMINAL
     long = dataclasses.replace(ASKED, kind="edits", files=("a.txt",), cmd=(
         "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: a.txt\n" + "".join(
-            f"+line {number}\n" for number in range(80)) + "*** End Patch\nPATCH\n"))   # a patch that is cut, the same
+            f"+line {number}\n" for number in range(480)) + "*** End Patch\nPATCH\n"))   # a patch that is cut, the same
     assert shaped(asked=long)["marks"]["needs_pane"] == ANSWER_IN_PANE
     assert shaped(session=dataclasses.replace(CODEX, tmux_session=None), asked=long)["marks"]["needs_pane"] == \
         NO_TERMINAL

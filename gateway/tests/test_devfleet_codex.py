@@ -358,3 +358,124 @@ def test_the_development_gateway_reads_the_approval_and_a_tap_answers_it(fleet_u
         "SELECT body FROM audit WHERE op = 'native-answer' ORDER BY seq")]
     assert [(one["status"], one.get("arrows")) for one in audit] == [("calling", None), ("answered", len(typed) - 1)]
     assert get_item(ctx.db, item["id"])["state"] == "answered" and approval_box(cfg) is None
+
+
+# A patch's approval, of a given size (CC-177): what the page's own cases stand up.
+
+def own_of(cmd):
+    return cmd[cmd.index("*** Begin Patch"):cmd.index("*** End Patch") + len("*** End Patch")]
+
+
+def test_the_patch_panes_words_are_the_dialogs_own_and_its_drawing_the_captured_one():
+    from tests.codexboxes import approval
+    assert codexpanes.EDIT_TITLE == codexbox.EDIT_TITLE and codexpanes.PATCH_ROW.startswith(codexbox.STANDING)
+    arguments = {"cmd": codexpanes.patch_of(60)}
+    for pointer in (1, 2, 3):
+        drawn = codexpanes.approval_lines(arguments, pointer)
+        assert drawn == approval(arguments, pointer, work=codexpanes.DIRECTORY)   # which the captures hold
+        box = codexbox.read_approval(codexpanes.approval_screen(arguments, pointer).split("\n"))
+        assert isinstance(box, codexbox.Approval) and (box.kind, box.pointer) == ("edits", pointer)
+        assert box.rows == (codexbox.YES, codexpanes.PATCH_ROW, codexbox.NO)
+        assert codexbox.destinations_of(box) == (f"{codexpanes.DIRECTORY}/{codexpanes.PATCH_FILE}",)
+        assert codexbox.asked_by(box, (("call_1", "exec_command", arguments),)) == "call_1"
+    assert codexpanes.approval_lines(APPROVE, 1)[0] == codexbox.RUN_TITLE   # a command's, as it was
+
+
+@pytest.mark.parametrize("count", [4, 60, 61, 400, 401, 1000])
+def test_a_patch_of_a_given_number_of_lines_is_that_many_and_within_the_items_bound_up_to_400(count):
+    from agent_inbox.shape import codexask
+    cmd = codexpanes.patch_of(count)
+    own = own_of(cmd)
+    assert codexbox.files_of(cmd) == (codexpanes.PATCH_FILE,) and len(own.split("\n")) == count
+    assert all(len(line) == 99 and line.startswith("+A made-up line") for line in own.split("\n")[2:-1])
+    assert len(set(own.split("\n"))) == count                         # each line its own
+    whole = count <= codexask.PATCH_LINES_MOST
+    assert codexask._patch(cmd)[2] is whole and (not whole or len(own) <= codexask.PATCH_MOST)
+    if count == 400:
+        assert 39_000 < len(own) <= 40_000                           # near the characters' bound too
+    with pytest.raises(ValueError):
+        codexpanes.patch_of(3)
+
+
+def test_the_lines_that_the_patch_pane_writes_read_as_a_patchs_do(tmp_path):
+    record = tmp_path / "rollout.jsonl"
+    asked = codexpanes.approving("call_1", "turn-1", 1796590982.0, patch_lines=61)
+
+    def written(*more):
+        record.write_text("".join(json.dumps(one) + "\n" for one in ({"type": "session_meta", "payload": {}},
+                                                                    *asked, *more)))
+        return [line.encode() for line in record.read_text().splitlines()]
+    reading = judge(written(), whole=True)
+    assert reading.waiting == (("call_1", "exec_command", {"cmd": codexpanes.patch_of(61)}),)
+    assert reading.where == codexpanes.DIRECTORY and codexpanes.waiting(record)[0] == "call_1"
+    applied = written(*codexpanes.decided("call_1", "turn-1", True, 1796590990.0, applied=True))
+    assert judge(applied, whole=True).waiting == () and codexpanes.PATCH_FILE in result_of(applied, "call_1")
+    assert result_of(applied, "call_1") == codexpanes.APPLIED
+    captured = [line.encode() for line in APPROVALS["records"]["patch/approved"]]
+    assert result_of(captured, "call_fixture_p1") == codexpanes.APPLIED.replace(codexpanes.PATCH_FILE,
+                                                                                "made-up-note.txt")
+    assert nativecodex.approval_outcome(1, result_of(applied, "call_1"), True) == ("answered", None)
+    stopped = written(*codexpanes.decided("call_1", "turn-1", False, 1796590990.0, applied=True))
+    assert nativecodex.approval_outcome(2, result_of(stopped, "call_1"), True) == ("answered", None)
+
+
+@pytest.mark.parametrize("typed, yes", [(("Enter",), True), (("Up", "Enter"), False), (("a",), True),
+                                        (("p", "Escape"), False), (("y",), True)])
+def test_the_keys_answer_the_patchs_approval_by_its_own_rows(fleet_up, typed, yes):
+    cfg = fleet_up
+    codexfleet.ask(cfg, approval=True, patch_lines=60)
+    box = approval_box(cfg)
+    assert isinstance(box, codexbox.Approval) and box.kind == "edits"
+    (call_id, _, arguments), = reading(cfg).waiting
+    assert codexbox.asked_by(box, reading(cfg).waiting) == call_id and arguments == {"cmd": codexpanes.patch_of(60)}
+    keys(cfg, *typed)
+    until_sync(lambda: reading(cfg).waiting == () and approval_box(cfg) is None)
+    assert result_of(lines(cfg), call_id).endswith(nativecodex.ABORTED) is not yes
+    assert (result_of(lines(cfg), call_id) == codexpanes.APPLIED) is yes
+
+
+@pytest.mark.parametrize("count", [60, 61, 400, 401])
+def test_the_development_gateway_serves_a_patch_of_each_size_and_answers_what_it_shows_whole(fleet_up, tmp_path,
+                                                                                         monkeypatch, count):
+    cfg = fleet_up
+    codexfleet.ask(cfg, approval=True, patch_lines=count)
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    tick(ctx)
+    tick(ctx)
+    asked = ctx.pinative.readings()[session.id][0].asked
+    assert isinstance(asked, CodexApproval) and asked.kind == "edits" and asked.files == (codexpanes.PATCH_FILE,)
+    item = get_item(ctx.db, native_id(session.id, asked.call_id))
+    own = own_of(codexpanes.patch_of(count))
+    path = f"{codexpanes.DIRECTORY}/{codexpanes.PATCH_FILE}"
+    assert item["ask"] == "Would you like to make the following edits?" and item["command"] is None
+    assert item["context"].startswith(f"Files:\n\n- `{path}`\n\n```text\n*** Begin Patch\n")
+    ctx.device = enrol(ctx)
+    call_id = asked.call_id.removeprefix(codexnative.APPROVAL_CALL)
+    if count <= 400:
+        assert item["context"] == f"Files:\n\n- `{path}`\n\n```text\n{own}\n```"   # every line of it
+        assert item["marks"]["needs_pane"] is None and all(one["enabled"] for one in item["options"])
+        status, _ = answer(ctx, item, "1")
+        assert status == 202 and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("recorded", None)
+        assert result_of(lines(cfg), call_id) == codexpanes.APPLIED and approval_box(cfg) is None
+    else:
+        assert item["context"].endswith(f"Shown: the first 400 of the patch's {count} lines. Not shown: 1.")
+        assert item["marks"]["needs_pane"] is not None and not any(one["enabled"] for one in item["options"])
+        status, _ = answer(ctx, item, "1")
+        assert status != 202 and result_of(lines(cfg), call_id) is None
+        assert isinstance(approval_box(cfg), codexbox.Approval)       # it stands, for the terminal
+
+
+def test_the_command_opens_a_patch_of_a_given_size_and_says_how_it_is_asked(fleet_up, capsys):
+    cfg = fleet_up
+    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "codex"]
+    capsys.readouterr()
+    for refused, why in ((["--patch-lines", "400"], "takes --patch-lines with --approval"),
+                         (["--approval", "--patch-lines", "3"], "a patch has four lines at the least"),
+                         (["--end", "--patch-lines", "400"], "takes --end alone")):
+        assert main([*argv, *refused]) == 1 and why in capsys.readouterr().err
+        assert row_of(cfg) is None
+    assert main([*argv, "--approval", "--patch-lines", "400"]) == 0
+    chars = len(own_of(codexpanes.patch_of(400)))
+    assert capsys.readouterr().out == f"dev-codex: a patch of 400 lines ({chars} characters) waits for approval\n"
+    assert reading(cfg).waiting[0][2] == {"cmd": codexpanes.patch_of(400)}
+    assert main([*argv, "--end"]) == 0

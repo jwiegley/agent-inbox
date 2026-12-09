@@ -9,12 +9,15 @@ import json
 
 import pytest
 
+from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native, nativecodex
 from agent_inbox.executors.native import key_argv, look_argv, target_of
 from agent_inbox.executors.nativecodex import approval_outcome, arrow_to
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexRecords, result_of
 from agent_inbox.readers.pinative import PiNative
+from agent_inbox.notify.compose import compose_item
+from agent_inbox.shape import codexask
 from agent_inbox.shape.codexask import is_approval
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
@@ -22,7 +25,7 @@ from tests.codexboxes import (ABORTED, DESTINATIONS, LONG, MADE, RAN, SHORT, App
                               patch, width_of)
 from tests.codexrecords import APPROVALS, call, meta, started
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, signed
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -240,6 +243,58 @@ def test_two_calls_that_wait_together_make_no_item_and_are_answered_at_the_termi
     assert get_item(ctx.db, ID) is None and get_item(ctx.db, SECOND) is None
     pane.press("Enter")
     assert pane.took == {"call_a": "yes", "call_b": "yes"} and result_of(pane.record, "call_b") == RAN
+
+
+# A patch at its bound, on its way to the page (CC-177).
+
+def test_a_patch_of_400_lines_and_40000_characters_is_served_whole_by_the_real_handlers(tmp_path):
+    """John's J196: a patch is shown whole up to 400 lines and 40,000 characters. Its item is 40,000 characters
+    of context and more: the store keeps it, the item's own read serves it whole to a paired device, every
+    other read and every event carries the item without its context, as for any item, and a notification's
+    body holds none of the patch. And a tap answers it."""
+    body = ["+" + "made-up " * 11 + f"{number:03d}" for number in range(396)]
+    rest = 40_000 - len("\n".join(["*** Begin Patch", "*** Add File: made-up-notes.txt", *body, "", "*** End Patch"]))
+    cmd = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: made-up-notes.txt\n" + "".join(
+        f"{line}\n" for line in [*body, "+" + "x" * (rest - 1)]) + "*** End Patch\nPATCH\n"
+    own = cmd[cmd.index("*** Begin Patch"):cmd.index("*** End Patch") + len("*** End Patch")]
+    assert (len(own.split("\n")), len(own)) == (codexask.PATCH_LINES_MOST, codexask.PATCH_MOST) == (400, 40_000)
+    ctx, pane, item = made(tmp_path, ("call_a", {"cmd": cmd}), work=SHORT, cwd=SHORT)
+    assert is_approval(item) and item["marks"]["needs_pane"] is None and all(one["enabled"] for one in item["options"])
+    assert item["context"] == f"Files:\n\n- `{SHORT}/made-up-notes.txt`\n\n```text\n{own}\n```"
+    path = f"/v1/items/{item['id'].replace(':', '%3A')}"
+
+    async def go():
+        async with client_for(build_app(ctx)) as client:
+            def get(target, query=""):
+                return signed(client, "GET", target, keyid=ctx.device + ".sig", scalar=1, created=int(ctx.clock.now()),
+                              query=query)
+            one = await get(path)
+            listed = await get("/v1/items", f"ids={item['id']}")
+            opened = await get("/v1/items", "state=open")
+            tagged = await get("/v1/items", f"tag={item['tag']}")
+            return [(reply.status, await reply.json()) for reply in (one, listed, opened, tagged)]
+    (status, one), (_, listed), (_, opened), (_, tagged) = run(go())
+    assert status == 200 and one["item"] == get_item(ctx.db, ID) and one["item"]["context"] == item["context"]
+    assert len(one["item"]["context"]) > 40_000 and one["item"]["display_digest"] == item["display_digest"]
+    for other in (listed["items"][0], tagged["item"], next(row for row in opened["items"] if row["id"] == ID)):
+        assert other["id"] == ID and other["context"] is None and "made-up made-up" not in json.dumps(other)
+    events = [json.loads(row["data"]) for row in ctx.db.execute("SELECT data FROM events WHERE type = 'item'")]
+    assert events and all(event["context"] is None for event in events if event["id"] == ID)
+    note = compose_item(get_item(ctx.db, ID), level="active", key=b"k" * 32, tz="UTC", issue=lambda *button: "t" * 22,
+                        later=lambda: "L" * 22)
+    assert "made-up made-up" not in json.dumps(note) and "Begin Patch" not in json.dumps(note)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and pane.took == {"call_a": "yes"} and receipt(ctx)["state"] == "recorded"
+
+
+def test_a_patch_of_one_line_more_is_served_cut_and_takes_no_tap(tmp_path):
+    cmd = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: made-up-notes.txt\n" + "".join(
+        f"+A made-up line {number}.\n" for number in range(398)) + "*** End Patch\nPATCH\n"
+    ctx, pane, item = made(tmp_path, ("call_a", {"cmd": cmd}), work=SHORT, cwd=SHORT)
+    assert item["marks"]["needs_pane"] is not None and not any(one["enabled"] for one in item["options"])
+    assert item["context"].endswith("Shown: the first 400 of the patch's 401 lines. Not shown: 1.")
+    status, _ = answer(ctx, item, "1")
+    assert status != 202 and pane.keys == [] and pane.took == {}
 
 
 # What stops it before a key.
