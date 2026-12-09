@@ -69,6 +69,10 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "steward_not_ready": (422, "Answer at the terminal or on Discord: the steward has not read the app's label yet."),
     "invalid_choice": (422, "Not one of its options."),
     "choice_needs_pane": (422, "This option needs the terminal."),
+    # A tap on an option that the reader's look disabled meanwhile, the question's box at its editor of a typed
+    # answer (C8.15; CC-168): the option's own reason, which is what he can do, and not `choice_needs_pane`.
+    "editor_open": (422, "The box is at its typed answer: reply in words."),
+    "editor_holds": (422, "Something is typed in the question's box: answer at the terminal."),
     "condition_not_allowed": (422, "A condition goes only with a steward's letter."),
     "use_answer_bar": (422, "Use the answer bar."),
     "confirm_control": (422, "Confirm: {effect}."),
@@ -162,12 +166,13 @@ NO_TERMINAL = "The session's terminal cannot be reached"
 # C8.15, C8.19 (CC-168): the reason of each option of a Pi question whose box the reader saw at its editor of a
 # typed answer, where no list stands to choose from: while the editor is empty, his own words still answer it,
 # by the item's Reply; once it holds words nothing of the inbox's is typed there, and the Reply says the same.
-# Neither is the item's `marks.needs_pane`: the question stays a row.
+# Neither is the item's `marks.needs_pane`: the question stays a row. Each is the line of the refusal that a tap
+# on such an option meets at the answer call, without its period (`editor_open`, `editor_holds`; C11.1).
+EDITOR_OPEN = REFUSALS["editor_open"][1].removesuffix(".")
+EDITOR_HOLDS = REFUSALS["editor_holds"][1].removesuffix(".")
 # C3.4, C1.2 (CC-170): the mark of a session's chat of the direct route, and the reason of its Chat, while the
 # reader reads the session standing in a call's dialog, where typed text would go into the dialog's box.
 CHAT_UNDER_QUESTION = "A question is open in the session: answer it first"
-EDITOR_OPEN = "The box is at its typed answer: reply in words"
-EDITOR_HOLDS = "Something is typed in the question's box: answer at the terminal"
 # C8.15, C8.16, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type
 # into a Pi session's box or a Claude session's dialog, by what stopped it (`executors.native`): each says that
 # nothing was sent, and why. The lines of an arrow are a Claude session's alone, whose dialog takes no digit.

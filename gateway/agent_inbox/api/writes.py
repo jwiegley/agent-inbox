@@ -137,8 +137,8 @@ from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
                                set_return_at, txn)
-from agent_inbox.vocab import (ANSWER_IN_PANE, HELD_UNTITLED, REASONS, RECEIPTS, GatewayError, error_body, line,
-                               not_answerable)
+from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, HELD_UNTITLED, REASONS, RECEIPTS,
+                               GatewayError, error_body, line, not_answerable)
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
@@ -160,9 +160,12 @@ _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord"
 # The line of a needs-pane mark, or an option's reason, where the labels differ (§4.9; C8.2's label_mismatch), and the
 # refusal of a choice of an option that its own reason disables (C11.1), whatever mark the item has: so that a Pi or
 # Codex option whose label the sanitizer changed, which marks no item, is refused as its labels differing (the ruling
-# carried to Task 31). Any other reason refuses it as needing the pane.
+# carried to Task 31). An option of a Pi question whose box stands at its editor of a typed answer is refused by
+# that reason's own code and line, which say what he can do (C8.15; CC-168). Any other reason refuses it as needing
+# the pane.
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
-_DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready"}
+_DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready",
+             EDITOR_OPEN: "editor_open", EDITOR_HOLDS: "editor_holds"}
 
 
 def binding_sha256(*parts: object) -> str:
