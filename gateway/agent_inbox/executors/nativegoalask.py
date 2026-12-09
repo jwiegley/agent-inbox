@@ -34,6 +34,14 @@ Under the session's lock, which every executor shares:
    result yet and the dialog seen gone, `sent`, `dialog_closed`; with the dialog there still, or a look that
    could not be had, `uncertain`, never a success.
 
+**A page of a task list's review** (CC-171) is answered as any of these, a page an answer: the item is the page
+that the dialog shows, and its first row, on every page but the last, is `Next page`. Enter on it writes nothing
+to the record and opens the next page, so what came of it is the screen's alone to say, as for a tab: the same
+call's dialog seen at the page after this one is `sent`, `dialog_closed`, and the next page is then a question
+of its own, with its own item and his own answer. Anything else after that Enter is `uncertain`: the page
+standing as it was, another page, a dialog gone, a result. The last page's first row and `Keep current tasks`
+on any page end the call, and are read by its result as the whole list's are.
+
 The review of a questionnaire is the gateway's own to submit (`executors.ownsubmit`): its answer comes here as
 any other, by the gateway's pseudo device. The audit's records and the settling of an answer whose executor was
 cut off are `executors.native`'s own.
@@ -121,8 +129,9 @@ async def _after(terminal: Terminal, reading: pinative.Reading,
                  asked: QuestAsked | TasksAsked) -> tuple[bool, bool]:
     """After Enter, with no key sent: whether this call's dialog is seen gone at two looks in a row, and whether,
     for a tab of several questions, the same call's dialog is seen with this question ticked and another tab
-    shown; within `native.LOOKS_MOST` looks `native.SETTLE_S` apart. One look can fall between two drawings of
-    the screen, so one proves no dialog gone."""
+    shown, or, for a page of a task list's review, the same call's dialog at the page after it; within
+    `native.LOOKS_MOST` looks `native.SETTLE_S` apart. One look can fall between two drawings of the screen, so
+    one proves no dialog gone."""
     gone = 0
     for look in range(native.LOOKS_MOST):
         if look:
@@ -138,6 +147,10 @@ async def _after(terminal: Terminal, reading: pinative.Reading,
         box = questbox.read(screen[1:]) if isinstance(asked, QuestAsked) and asked.question is not None else None
         if isinstance(box, questbox.Box) and box.tabs is not None and len(box.tabs) == asked.of \
                 and box.tabs[asked.step - 1] and not (cause is None and found.asked == asked):
+            return False, True
+        if isinstance(asked, TasksAsked) and asked.page is not None and cause is None \
+                and isinstance(found.asked, TasksAsked) and found.asked.page == asked.page + 1 \
+                and goaldialogs.call_of(found.asked.call_id) == goaldialogs.call_of(asked.call_id):
             return False, True
     return False, False
 
@@ -177,9 +190,12 @@ def review_outcome(answers: tuple[str, ...], result: str | None, closed: bool) -
     return (_ANSWERED, DONE) if closed else (_UNCERTAIN, None)
 
 
-def tasks_outcome(wanted: int, result: str | None, closed: bool) -> tuple[str, str | None]:
+def tasks_outcome(wanted: int, result: str | None, closed: bool, last: bool | None = None) -> tuple[str, str | None]:
     """What Enter on the row `wanted` of the task list's dialog came to: by the call's `result`, the tool's own
-    word of that choice."""
+    word of that choice. `last` is False for a page of a review that is not its last: its first row turns the
+    page, which no result and no dialog gone ever says, so that Enter on it is never read here as a success."""
+    if last is False and wanted == CONFIRM:
+        return _UNCERTAIN, None
     if result is not None:
         said = result.startswith(SET) if wanted == CONFIRM else wanted == KEEP and result == KEPT
         return (_ANSWERED if said else _UNCERTAIN), None
@@ -227,12 +243,13 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
                 raise _Stop(_NOT_SENT, "arrow_stuck" if terminal.arrows else "changed")
             await terminal.enter()
             closed, moved = await _after(terminal, reading, asked)
-            if moved:
+            # A tab's answer, and a page's turning: Keep on a page shows no next page, whatever a look then shows.
+            if moved and (isinstance(asked, QuestAsked) or (asked.last is False and wanted == CONFIRM)):
                 outcome, done = _ANSWERED, DONE
             else:
                 result = await _came(ctx, session, destination, goaldialogs.call_of(asked.call_id))
                 if isinstance(asked, TasksAsked):
-                    outcome, done = tasks_outcome(wanted, result, closed)
+                    outcome, done = tasks_outcome(wanted, result, closed, asked.last)
                 elif asked.question is None:
                     outcome, done = review_outcome(asked.answers, result, closed)
                 elif asked.of == 1:
