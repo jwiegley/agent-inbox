@@ -44,7 +44,8 @@ from typing import TYPE_CHECKING
 
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.currency import answers_john, human_request, in_flight, waits_on_held, went_on
+from agent_inbox.currency import (answers_john, human_request, in_flight, stands_undelivered, waits_on_held,
+                                  went_on)
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
@@ -400,7 +401,8 @@ class Withdrawal:
         question did (`_waiting_since`). A chat that holds a prose question's message, its location and kind kept in
         `native` (CC-9), leaves the same way as `Answered at the terminal`, but not while a send of the gateway's to its
         session is `sending` or `sent` (`send_in_flight`), since John's own answer may be what took the question
-        away. A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
+        away, nor while the chat stands for a message of his that did not reach the session
+        (`currency.stands_undelivered`; CC-180). A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
         after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
         (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
         if not snap.state_changed or snap.state is None or snap.state.pass_result is None:
@@ -420,7 +422,8 @@ class Withdrawal:
                         continue
                     if not item["id"].startswith("chat:"):
                         written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
-                    elif not send_in_flight(self.ctx.db, item["chat"]["session_id"]):
+                    elif not (send_in_flight(self.ctx.db, item["chat"]["session_id"])
+                              or stands_undelivered(self.ctx.db, item)):
                         written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None))
                 elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
                     cleared = copy.deepcopy(item)
@@ -583,7 +586,12 @@ class Withdrawal:
         the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
         for a chat that a declaration stands on, and for one that shows a message of John's that ended held and
         that nothing has answered (`currency.waits_on_held`): its session is then still at work on his own
-        message, which is not a session that went on. No chat leaves as `moved_on` while a write of John's to it
+        message, which is not a session that went on. Nor does a chat leave as `moved_on`, by either reading,
+        that stands for a message of his which parked it and did not reach the session
+        (`currency.stands_undelivered`; CC-180): whatever its session does by itself, the chat says that his
+        message did not go until he or the session's answer ends it.
+        A request that he typed at the terminal himself still closes such a chat, `Answered at the terminal`: it
+        is his own word to the session. No chat leaves as `moved_on` while a write of John's to it
         is in flight (`currency.in_flight`)."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
@@ -615,7 +623,7 @@ class Withdrawal:
         elif (self._declared_on(current) or waits_on_held(self.ctx.db, current)
               or not went_on(read, current, self._chat_said)):
             return None
-        if in_flight(self.ctx.db, current):
+        if in_flight(self.ctx.db, current) or stands_undelivered(self.ctx.db, current):
             return None
         return self._close(current, "resolved_elsewhere", "moved_on", snap.now, None)
 
