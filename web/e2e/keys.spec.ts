@@ -463,6 +463,35 @@ test("thePaletteFindsAnActionASessionAndAnItemById", async ({ page }, info) => {
   expect(await said(page)).toEqual({ path: expect.stringMatching(/^\/item\/[0-9a-f]{16}$/), query: "", fragment: "", title: expect.stringMatching(OWN_TITLE), state: { v: 1, item_id: item } });
 });
 
+// An arrow pressed at once after the palette opened moves its highlight: the palette tells the page's listener of itself in the
+// commit that draws it and puts the focus in its field. Told after the paint, the listener knew of no palette for a frame, and the
+// first arrow moved nothing (read on eight openings in a row here: lost on seven of them). Each opening: Cmd-K, the field focused,
+// the down arrow with nothing waited for between, and the second entry is the highlighted one.
+test("anArrowPressedAsThePaletteOpensMovesItsHighlight", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  openForm(MENU);
+  noteFleet(page);
+  await openStream(page);
+  await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const sheet = page.locator(PALETTE_SHEET), field = page.getByTestId("palette-field");
+  const stood: (string | null)[] = [];
+  for (let opening = 0; opening < 8; opening += 1) {
+    await atHand(page);
+    await page.keyboard.press("Meta+k");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    // Two frames, in which a move is drawn; what it lists is read in the same look.
+    stood.push(await page.evaluate(() => new Promise<string | null>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const entries = [...document.querySelectorAll('[data-testid="palette-entry"]')];
+      const at = entries.findIndex((one) => one.getAttribute("data-highlighted") === "true");
+      done(at < 0 ? null : String(at));
+    })))));
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+  }
+  expect(stood, "where the highlight stands after the one arrow, opening by opening").toEqual(Array.from({ length: 8 }, () => "1"));
+});
+
 test("commandKWorksInsideAFieldAndABareKeyDoesNot", async ({ fresh }, info) => {
   test.skip(onAPhone(info), "the desktop projects: a keyboard");
   test.setTimeout(KEYS_TEST_MS);

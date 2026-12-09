@@ -39,7 +39,7 @@
 // hook (PaletteView, PaletteSheet); the hooks are Palette's alone.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { KeyContext } from "../../core/app/keyMap";
 import { PaletteHighlight } from "../../core/app/palette";
 import type { PaletteTarget } from "../../core/app/palette";
@@ -178,10 +178,14 @@ export function Palette({ session, screen, backGoes, opener, now, timeZone, keys
   const drawn = paletteScreen(found, highlight.entry(ids), fleet.line);
 
   // The page's key listener finds the palette for as long as it stands, and
-  // moves the highlight over what the latest drawing found.
+  // moves the highlight over what the latest drawing found. The palette tells
+  // the listener of itself in the commit that draws it, the one in which its
+  // sheet puts the focus in the field: told after the paint, as it was, the
+  // listener did not know of it for a frame, and an arrow pressed at once
+  // after the palette opened moved nothing.
   const taking = useRef({ ids });
   taking.current = { ids };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const taker: PaletteTaker = { move: (down) => {
       highlight.move(down, taking.current.ids);
       moved.value += 1;
