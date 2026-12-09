@@ -6057,8 +6057,10 @@ questions, came behind it in the half hour he was away from the page.
   dev-menu's question and dev-positron's stand; after the purge the same
   rows in the same order and sections, each row's box where it was,
   dev-positron's without its text, the numbers unchanged; a question
-  that dev-prose asks during the spell is the list's last row, under
-  NEW, whole, with its two answers, nothing above it moved and the
+  that comes during the spell, the own-call session's (`dev-fleet
+  own-call`: a session with no other row in the list, where dev-prose's
+  chat row would leave as its question came), is the list's last row,
+  under NEW, whole, with its answers, nothing above it moved and the
   numbers one higher; his input, a bare key at a keyboard and a touch of
   the heading on a phone, brings dev-positron's text back where its row
   stands; and his press on dev-menu's option is taken by its pane.
