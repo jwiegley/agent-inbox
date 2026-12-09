@@ -17,8 +17,8 @@ from agent_inbox.shape.piask import REVIEW_ASK, native_id
 from agent_inbox.vocab import SUBMIT_ANSWERS
 from agent_inbox.store import get_item, open_items
 from tests.fakes import FakeSources
-from tests.goalpanes import (MANY, MANY_KEYS, ONE, ONE_KEYS, TASKS, TASKS_KEYS, THIRTY, GoalPane, quest, recorded,
-                             screen, tasks)
+from tests.goalpanes import (EXTENSION, FIRST_KEYS, MANY, MANY_KEYS, ONE, ONE_KEYS, PAGED, TASKS, TASKS_KEYS, THIRTY,
+                             TWO, WIDE, GoalPane, installed, paged, paged_recorded, quest, recorded, screen, tasks)
 from tests.helpers import CTX_NOW, make_ctx, run
 from tests.test_native_answer import Catalog
 from tests.test_piasks import PI, SID
@@ -355,3 +355,231 @@ def test_a_look_that_fails_closes_no_item_of_these_dialogs(tmp_path):
     pane.fail = set()
     pane.at = None
     assert read(ctx, 1).state == "none"
+
+
+# The task list as the build that hera installs draws it since 2026-12-06: a page of the review at a time (CC-171;
+# `fixtures/goal_tasks_paged.json`). Until then every such dialog read `unknown`, by the cause `title`.
+
+PROPOSED = ('- "t1": "Write the index page"', '- "t2": "Run the fixture\'s checks"', '  - "t2a": "Check the links"')
+FIRST_PAGE = ("Current completion gate: disab", "led", "", "Proposed completion gate: disa")
+
+
+def paged_seen(name, *blocks, size="120x50"):
+    return on_screen(waiting(*blocks), paged(name, size))
+
+
+def test_the_installed_builds_task_list_is_a_question_and_no_dialog_unread():
+    assert paged_seen("first-1", tasks("s1", change_summary="First plan"))[1] is None
+
+
+def test_the_paged_captures_calls_are_the_ones_that_these_tests_make():
+    def made_at(name, tool="set_goal_tasks"):
+        return [block["arguments"] for one in paged_recorded(name) if one.get("type") == "message"
+                and one["message"]["role"] == "assistant" for block in one["message"]["content"]
+                if block.get("name") == tool]
+    assert made_at("first-1") == [{"tasks": TASKS, "change_summary": "First plan"}]
+    assert made_at("first-kept") == [{"tasks": TASKS, "block_completion": True}]
+    assert made_at("gated-confirmed") == [{"tasks": THIRTY, "change_summary": "A long plan"}]
+    assert made_at("long-escaped") == [{"tasks": WIDE, "block_completion": False}]
+    assert made_at("wide-kept-midway") == [{"tasks": TWO}]
+    assert made_at("allwide-1") == [{"tasks": WIDE, "block_completion": True}]
+
+
+@pytest.mark.parametrize("size", ["120x50", "80x30"])
+def test_a_page_of_the_review_is_the_calls_question_at_that_page(size):
+    reading, cause = paged_seen("first-1", tasks("s1", change_summary="First plan"), size=size)
+    assert cause is None and reading == Reading("pending", TasksAsked(
+        goaldialogs.PAGE_CALL + "1#s1", AT, PROPOSED, False, page=1, pages=3, shown=FIRST_PAGE))
+    assert reading.asked.pointer == 1 and reading.asked.summary == "First plan"
+    assert paged_seen("first-1-down", tasks("s1"), size=size)[0].asked.pointer == 2
+    second = paged_seen("first-2", tasks("s1"), size=size)[0].asked
+    assert (second.call_id, second.page, second.pages) == (goaldialogs.PAGE_CALL + "2#s1", 2, 3)
+    assert second != reading.asked and second.lines == PROPOSED
+    third = paged_seen("first-3", tasks("s1"), size=size)[0].asked
+    assert (third.call_id, third.shown) == (goaldialogs.PAGE_CALL + "3#s1", ('  - "t2a": "Check the links"',))
+    assert paged_seen("small-pane", tasks("s1"), size="50x18")[0].asked == dataclasses.replace(reading.asked)
+
+
+def test_the_gate_that_a_page_shows_must_be_the_calls_own_word_of_it():
+    gated, cause = paged_seen("gated-1", tasks("s1", block_completion=True))
+    assert cause is None and gated.asked.gate is True and gated.asked.page == 1
+    assert paged_seen("gated-1", tasks("s1"))[1] == "match"                 # a call with no word of it keeps the goal's
+    assert paged_seen("gated-1", tasks("s1", block_completion=False))[1] == "match"
+    assert paged_seen("first-1", tasks("s1", block_completion=True))[1] == "match"
+    assert paged_seen("first-1", tasks("s1", block_completion=False))[1] is None
+    kept, cause = paged_seen("long-3", tasks("s1", THIRTY))                  # the goal's gate, kept by a call with none
+    assert cause is None and kept.asked.gate is False
+    assert kept.asked.shown[2:] == ("Proposed completion gate: enab", "led")
+    assert paged_seen("long-3", tasks("s1", THIRTY, block_completion=True))[1] is None
+    assert paged_seen("long-3", tasks("s1", THIRTY, block_completion=False))[1] == "match"
+    assert paged_seen("long-1", tasks("s1", THIRTY, block_completion="yes"))[1] == "match"  # no word the tool takes
+
+
+def test_a_page_is_the_calls_by_its_place_and_by_every_line_of_the_proposal_that_it_shows():
+    for name, page in (("long-1", 1), ("long-2", 2), ("long-3", 3), ("long-4", 4), ("long-5", 5), ("long-17", 17),
+                       ("long-18", 18)):
+        reading, cause = paged_seen(name, tasks("s1", THIRTY))
+        assert cause is None and (reading.asked.page, reading.asked.pages) == (page, 18), name
+        assert reading.asked.call_id == f"{goaldialogs.PAGE_CALL}{page}#s1" and len(reading.asked.lines) == 30
+    renamed = [THIRTY[0], dict(THIRTY[1], title="Made-up step 2 of another plan"), *THIRTY[2:]]
+    assert paged_seen("long-4", tasks("s1", renamed))[1] == "match"           # a line that the page shows
+    assert paged_seen("long-5", tasks("s1", renamed))[1] is None              # and a page that does not show it
+    assert paged_seen("long-18", tasks("s1", THIRTY[:29]))[1] == "match"      # the last page ends the proposal
+    assert paged_seen("long-17", tasks("s1", THIRTY[:29]))[1] is None         # a page before it cannot say where
+    more = [*THIRTY, *({"id": f"u{n}", "title": "One more made-up step"} for n in range(6))]
+    assert paged_seen("long-2", tasks("s1", more))[1] == "match"            # a proposal that eighteen pages cannot hold
+    assert paged_seen("long-2", tasks("s1", THIRTY[:29]))[1] is None          # the goal's own lines: by its place alone
+    assert paged_seen("first-1", tasks("s1", TASKS[:2]))[1] == "match"        # two pages' worth is not three pages
+    assert paged_seen("first-2", tasks("s1", [TASKS[1], TASKS[2], TASKS[0]]))[1] == "match"
+    assert paged_seen("first-2", tasks("s1", [TASKS[0], TASKS[2], TASKS[1]]))[1] is None     # the same tree
+    assert paged_seen("long-4", tasks("s1"))[1] is None                       # by its place alone, of any call's
+    assert paged_seen("long-18", tasks("s1"))[1] == "match" and paged_seen("long-3", tasks("s1"))[1] == "match"
+    assert paged_seen("first-3", tasks("s1", [*TASKS[:2], {"id": "t2a", "title": "Check the links"}]))[1] == "match"
+    longer = [{"id": "t0", "title": "One more"}, *TASKS]                   # its last line is the page's, a line too far
+    assert paged_seen("first-3", tasks("s1", longer))[1] == "match"
+    assert paged_seen("first-1", tasks("s1"), tasks("s2"))[1] == "match"      # which call's it is
+    assert paged_seen("first-1", tasks("s1", "x"))[1] == "match"
+    assert paged_seen("first-1", quest("q1"))[1] == "no-dialog"
+
+
+@pytest.mark.parametrize("size", ["120x50", "80x30"])
+def test_words_that_are_not_ascii_alone_wrap_as_the_dialog_wrapped_them(size):
+    names = [run["name"] for run in PAGED[size] if run["name"].startswith("allwide-") and run["name"][-1].isdigit()]
+    assert len(names) >= 4 and "allwide-5" in names
+    for name in names:
+        reading, cause = paged_seen(name, tasks("s1", WIDE, block_completion=True), size=size)
+        assert cause is None and (reading.asked.page, reading.asked.pages) == (int(name[-1]), 5), name
+    reading, cause = paged_seen("wide-4", tasks("s1", WIDE, block_completion=False), size=size)
+    assert cause is None and (reading.asked.page, reading.asked.pages) == (4, 6)
+    assert reading.asked.lines[0] == '- "w1": "Move the notes \u2192 the archive store" contract: "The index lists ' \
+                                     'all three pages"'
+    assert reading.asked.lines[3] == '- "w3": "Mark it done \u2705 and say \\"so\\" with a back\\\\slash"'
+
+
+def test_a_line_wraps_at_thirty_columns_and_nothing_of_it_is_dropped():
+    wrapped = goaldialogs.wrapped
+    assert wrapped("Current completion gate: disabled") == ["Current completion gate: disab", "led"]
+    assert wrapped("") == [""] and wrapped("x" * 30) == ["x" * 30] and wrapped("x" * 31) == ["x" * 30, "x"]
+    assert wrapped("x" * 61) == ["x" * 30, "x" * 30, "x"]
+    assert wrapped("x" * 29 + "\u6f22y") == ["x" * 29, "\u6f22y"]            # a wide character never straddles the edge
+    assert wrapped("x" * 28 + "\u6f22y") == ["x" * 28 + "\u6f22", "y"]
+    assert wrapped("e\u0301" * 31) == ["e\u0301" * 30, "e\u0301"]            # a mark stays with its letter
+    assert wrapped("x" * 30 + "\u0301y") == ["x" * 30 + "\u0301", "y"]
+    assert wrapped("a" + " " * 40 + "b") == ["a" + " " * 29, " " * 11 + "b"]
+    assert wrapped("ab   ") == ["ab   "] and wrapped("x" * 30 + "  ") == ["x" * 30, "  "]
+    line = '- "w4": "A  title   with    runs     of      spaces       in        it         here"'
+    assert "".join(wrapped(line)) == line
+
+
+def test_the_proposed_lines_are_the_paged_tools_own_rendering():
+    lines = goaldialogs.paged_lines({"tasks": [
+        {"id": " a ", "title": " First "}, {"id": "b", "title": "Second", "lightweight_subtasks": True},
+        {"id": "c", "title": "Third", "parent_id": "b", "verification_contract": " seen "},
+        {"id": "d", "title": "Fourth", "parent_id": "c", "verification_contract": "  "},
+        {"id": "e", "title": "Fifth", "parent_id": " a "}]})
+    assert lines == ['- "a": "First"', '  - "e": "Fifth"', '- "b": "Second" (lightweight)',
+                     '  - "c": "Third" contract: "seen"', '    - "d": "Fourth"']
+    assert goaldialogs.paged_lines({"tasks": []}) == []
+    assert goaldialogs.paged_lines({"tasks": [{"id": 'q"1', "title": 'Say "so"\\ and\tmore\nlines'}]}) == [
+        '- "q\\"1": "Say \\"so\\"\\\\ and\\tmore\\nlines"']
+    # what the dialog's own cleaning of the review's text escapes besides: a control and a mark of direction
+    assert goaldialogs.paged_lines({"tasks": [{"id": "x", "title": "a\x7fb\u202ec\x01d"}]}) == [
+        '- "x": "a\\u007fb\\u202ec\\u0001d"']
+    for refused in (None, {}, {"tasks": "x"}, {"tasks": [7]}, {"tasks": [{"id": "a"}]},
+                    {"tasks": [{"id": "", "title": "x"}]},
+                    {"tasks": [{"id": "a", "title": "x"}, {"id": "a", "title": "y"}]},
+                    {"tasks": [{"id": "a", "title": "x", "parent_id": "z"}]},
+                    {"tasks": [{"id": "a", "title": "x", "parent_id": "b"},
+                               {"id": "b", "title": "y", "parent_id": "a"}]},
+                    {"tasks": [{"id": "a", "title": "x", "parent_id": 7}]},
+                    {"tasks": [{"id": "a", "title": "x", "verification_contract": 7}]},
+                    {"tasks": [{"id": "a", "title": "x", "lightweight_subtasks": True}]},   # a parent's alone
+                    {"tasks": [{"id": f"t{n}", "title": "x"} for n in range(51)]}):
+        assert goaldialogs.paged_lines(refused) is None, refused
+
+
+def test_a_pages_question_names_its_call_and_its_page_whatever_the_calls_id_holds():
+    assert goaldialogs.call_of(goaldialogs.PAGE_CALL + "2#s1") == "s1"
+    assert goaldialogs.call_of(goaldialogs.PAGE_CALL + "12#a#b:c") == "a#b:c"
+    assert goaldialogs.call_of(TASKS_CALL + "2#s1") == "2#s1"                 # the whole list's: the call's id as it is
+    for none in ("s1", "#s1", "x#s1", "0#s1", "02#s1", "2#"):
+        assert goaldialogs.call_of(goaldialogs.PAGE_CALL + none) is None, none
+    reading, _ = paged_seen("first-2", tasks("a#b:c"))
+    assert reading.asked.call_id == goaldialogs.PAGE_CALL + "2#a#b:c"
+    assert goaldialogs.call_of(reading.asked.call_id) == "a#b:c"
+
+
+def test_a_page_that_is_not_whole_and_a_page_under_a_scripts_call_are_unfit_by_their_cause():
+    drawn = paged("first-1")
+    at = next(index for index, line in enumerate(drawn) if "Task list confirmation (1/3)" in line)
+    broken = [*drawn[:at], drawn[at].replace("(1/3)", "(4/3)"), *drawn[at + 1:]]
+    assert on_screen(waiting(tasks("s1")), broken) == (pinative.unknown("screen-unfit"), "title")
+    script = call("c1", "codemode", code="await tools.set_goal_tasks({})")
+    assert on_screen(waiting(script), paged("first-2")) == (pinative.unknown("screen-unfit"), "script")
+    assert on_screen(waiting(script), paged("allwide-confirmed")) == (None, "no-dialog")
+
+
+def test_the_reader_keeps_a_pages_question_and_its_item_shows_the_page_and_the_whole_proposal(tmp_path):
+    ctx, pane = made(tmp_path, tasks("s1", change_summary="First plan"), FIRST_KEYS, "first-1", draft=False,
+                     screens=paged)
+    reading = read(ctx)
+    assert reading.state == "pending" and reading.asked.call_id == goaldialogs.PAGE_CALL + "1#s1"
+    item = item_of(ctx)
+    assert item["id"] == native_id(SID, goaldialogs.PAGE_CALL + "1#s1")
+    assert goalask.is_tasks(item) and not goalask.is_quest(item)
+    assert item["ask"] == "Task list confirmation"
+    proposed = 'Proposed tasks:\n- "t1": "Write the index page"\n- "t2": "Run the fixture\'s checks"\n' \
+               '  - "t2a": "Check the links"'
+    assert item["context"] == "First plan\n\nPage 1 of 3:\nCurrent completion gate: disab\nled\n\nProposed " \
+                              "completion gate: disa\n\n" + proposed
+    assert [(one["key"], one["label"], one["description"], one["enabled"]) for one in item["options"]] == [
+        ("1", "Next page", "Continue reviewing the task changes.", True),
+        ("2", "Keep current tasks", "Leave the existing task list unchanged.", True)]
+    assert item["risk"] == {"level": "risky", "rule": goalask.TASKS_RULE, "context_word": None}
+    pane.at = "first-3"                                                       # he went on at the terminal
+    read(ctx, 1)
+    last = item_of(ctx)
+    assert last["id"] == native_id(SID, goaldialogs.PAGE_CALL + "3#s1")
+    assert last["context"] == 'First plan\n\nPage 3 of 3:\n  - "t2a": "Check the links"\n\n' + proposed
+    assert [(one["label"], one["description"]) for one in last["options"]] == [
+        ("Confirm task list", "Replace the current task list with this structure."),
+        ("Keep current tasks", "Leave the existing task list unchanged.")]
+    assert last["risk"] == item["risk"] and goalask.is_tasks(last)
+    gone = get_item(ctx.db, item["id"])
+    assert (gone["state"], gone["stream"]) == ("resolved_elsewhere", None)    # Answered at the terminal
+
+
+def test_a_proposal_of_no_task_has_no_list_under_its_page():
+    asked = TasksAsked(goaldialogs.PAGE_CALL + "1#s1", AT, (), False, page=1, pages=1,
+                       shown=("Current completion gate: disab", "led", "", "Proposed completion gate: disa"))
+    shaped = goalask.shape_tasks(PI, asked, positron_hosts=(), first_seen=AT)
+    assert shaped["context"] == "Page 1 of 1:\nCurrent completion gate: disab\nled\n\nProposed completion gate: disa"
+    assert [one["label"] for one in shaped["options"]] == ["Confirm task list", "Keep current tasks"]
+    assert goaldialogs.paged_lines({"tasks": []}) == [] and goalask.is_tasks(shaped)
+
+
+def test_a_gated_proposal_says_so_on_every_page_and_a_page_that_matches_no_call_reaches_health(tmp_path):
+    block = tasks("s1", block_completion=True)
+    ctx, pane = made(tmp_path, block, FIRST_KEYS, "gated-2", draft=False, screens=paged)
+    assert read(ctx).state == "pending"
+    assert item_of(ctx)["context"].endswith('  - "t2a": "Check the links"\n\n' + goalask.GATED)
+    pane.at = "long-18"                                                       # another call's page: no item of this one
+    assert read(ctx, 1) == pinative.unknown("screen-unfit")
+    ctx.clock.advance(DIALOG_UNREAD_AFTER_S)
+    read(ctx, 1)
+    assert [(one["session_id"], one["cause"]) for one in ctx.pinative.unread_sessions(ctx.clock.now())] == [
+        (SID, DIALOG_UNREAD)]
+
+
+# Which build a live case runs (`tests/test_goal_dialogs_live.py`): the one that the running system installs.
+
+def test_the_installed_build_is_the_systems_one_and_several_are_never_guessed_among():
+    one, two = "/nix/store/" + "0" * 32 + "-pi-goal-x-0.35.6", "/nix/store/" + "1" * 32 + "-pi-goal-x-0.35.6"
+    others = "/nix/store/" + "2" * 32 + "-pi-goal-x-0.35.6.lock\n/nix/store/" + "3" * 32 + "-pi-warden-2.6.1\n" \
+             "/nix/store/" + "4" * 32 + "-pi-goal-x-source\n/nix/store/" + "5" * 32 + "-pi-goal-x-0.35.6-doc/x\n" \
+             "/nix/store/" + "6" * 31 + "-pi-goal-x-0.35.6\n /nix/store/" + "7" * 32 + "-pi-goal-x-0.35.6\n"
+    assert installed(others) is None and installed("") is None
+    assert installed(f"{others}{one}\n") == f"{one}/{EXTENSION}"
+    assert installed(f"{one}\n{one}\n") == f"{one}/{EXTENSION}"                # the same path twice is one build
+    with pytest.raises(AssertionError, match="holds 2 builds of pi-goal-x"):
+        installed(f"{two}\n{others}{one}\n")                                  # the first by name would be a guess

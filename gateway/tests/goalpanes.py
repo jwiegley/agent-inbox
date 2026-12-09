@@ -1,7 +1,10 @@
 """pi-goal-x's questionnaire and its task list confirmation in a Pi session's pane, for the tests that read them
 and answer them: the screens are the real captures of `fixtures/goal_dialogs.json`, shown one after another as
-the keys moved the real dialogs, and the calls are the ones that were captured."""
+the keys moved the real dialogs, and the calls are the ones that were captured. The task list as hera's installed
+build draws it since 2026-12-06, a page of four lines at a time, is `fixtures/goal_tasks_paged.json`'s (CC-171):
+`paged` and the keys' tables after FIRST_KEYS."""
 import json
+import re
 from pathlib import Path
 
 from tests.test_pinative import header, user
@@ -9,6 +12,8 @@ from tests.wardenboxes import WardenPane, calling, ran
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PANES = json.loads((FIXTURES / "goal_dialogs.json").read_text())["panes"]
+PAGED_FILE = json.loads((FIXTURES / "goal_tasks_paged.json").read_text())
+PAGED, SMALL_PANES = PAGED_FILE["panes"], PAGED_FILE["small"]
 ONE = {"question": "Which fixture store should the notes go to?",
        "options": ["The scratch store", "The archive store", "Both stores"], "recommended": 1,
        "context": "The notes are three made-up pages.\n\nOnly one store is indexed."}
@@ -20,6 +25,16 @@ MANY = [{"question": "Which fixture store should the notes go to?",
 TASKS = [{"id": "t1", "title": "Write the index page"}, {"id": "t2", "title": "Run the fixture's checks"},
          {"id": "t2a", "title": "Check the links", "parent_id": "t2"}]
 THIRTY = [{"id": f"t{n}", "title": f"Made-up step {n} of the fixture's plan"} for n in range(1, 31)]
+# The lists of the paged captures besides: words that are not ASCII alone, a contract, a lightweight parent, quotes,
+# a backslash and runs of spaces; and a list of two
+WIDE = [{"id": "w1", "title": "Move the notes \u2192 the archive store",
+         "verification_contract": "The index lists all three pages"},
+        {"id": "w2", "title": "Caf\u00e9 page \u2014 check the accents\u2026", "lightweight_subtasks": True},
+        {"id": "w2a", "title": "\u6f22\u5b57\u306e\u30da\u30fc\u30b8\u3092\u78ba\u304b\u3081\u308b fixture page",
+         "parent_id": "w2"},
+        {"id": "w3", "title": "Mark it done \u2705 and say \"so\" with a back\\slash"},
+        {"id": "w4", "title": "A  title   with    runs     of      spaces       in        it         here"}]
+TWO = [{"id": "t1", "title": "Write the index page"}, {"id": "t9", "title": "Sweep the scratch store"}]
 DRAFT = {"type": "custom", "customType": "pi-goal-draft", "timestamp": "2026-11-30T02:09:00.000Z",
          "data": {"version": 1, "mode": "goal", "seed": "Tidy the fixture notes into one page",
                   "startedAt": "2026-11-30T02:09:00.000Z", "auditorEnabled": True}}
@@ -29,8 +44,33 @@ CANCELLED = "The user cancelled the questionnaire. Continue drafting conversatio
 KEPT, SET = "Task list kept unchanged.", "Task list set and confirmed. 3 tasks."
 
 
+# Which build of pi-goal-x a live case runs (CC-171; `tests/test_goal_dialogs_live.py`)
+SYSTEM = "/run/current-system"
+PACKAGE = re.compile(r"/nix/store/[0-9a-z]{32}-pi-goal-x-[0-9][0-9.]*")  # a build of pi-goal-x, whatever its version
+EXTENSION = "share/pi-packages/pi-goal-x/extensions/goal.ts"
+
+
+def installed(requisites: str) -> str | None:
+    """pi-goal-x's extension as the running system installs it: of `requisites`, the store paths of the system's
+    closure a line each (`nix-store -q --requisites /run/current-system`), the one that is a build of pi-goal-x.
+    None where the closure holds none. Where it holds several this fails, and guesses none: the reader is held to
+    what one build draws, and the builds of one version do not draw alike."""
+    found = sorted({line for line in requisites.splitlines() if PACKAGE.fullmatch(line)})
+    assert len(found) <= 1, f"{SYSTEM} holds {len(found)} builds of pi-goal-x; name one with AGENT_INBOX_GOAL_LIVE_EXT"
+    return f"{found[0]}/{EXTENSION}" if found else None
+
+
 def screen(name, size="120x50"):
     return list(next(run["screen"] for run in PANES[size] if run["name"] == name))
+
+
+def paged(name, size="120x50"):
+    """The screen of the run `name` of the paged captures; of a small pane's one run where `size` is one's."""
+    return list(next(run["screen"] for run in (PAGED.get(size) or SMALL_PANES[size]) if run["name"] == name))
+
+
+def paged_recorded(name, size="120x50"):
+    return next(run["entries"] for run in (PAGED.get(size) or SMALL_PANES[size]) if run["name"] == name)
 
 
 def recorded(name, size="120x50"):
@@ -62,6 +102,15 @@ MANY_KEYS = {"many-open": {"Enter": "many-q2-editor"}, "many-q2-editor": {},
              "many-submit-unanswered": {}}
 TASKS_KEYS = {"tasks-open": {"Down": "tasks-down", "Up": "tasks-down", "Enter": SET},
               "tasks-down": {"Down": "tasks-open", "Up": "tasks-open", "Enter": KEPT}}
+# The paged captures: the three tasks over no list, three pages; and the same with `block_completion`. Enter on the
+# first row of a page that is not the last opens the next page, its pointer on its first row again.
+FIRST_KEYS = {"first-1": {"Down": "first-1-down", "Up": "first-1-down", "Enter": "first-2"},
+              "first-1-down": {"Down": "first-1", "Up": "first-1", "Enter": KEPT},
+              "first-2": {"Enter": "first-3"},
+              "first-3": {"Down": "first-3-down", "Up": "first-3-down", "Enter": SET},
+              "first-3-down": {"Down": "first-3", "Up": "first-3", "Enter": KEPT}}
+GATED_KEYS = {"gated-1": {"Enter": "gated-2"}, "gated-2": {"Enter": "gated-3"},
+              "gated-3": {"Enter": "Task list set and confirmed. 3 tasks. (blockCompletion enabled)"}}
 
 
 class GoalPane(WardenPane):
@@ -70,9 +119,9 @@ class GoalPane(WardenPane):
     on a row that answers the call writes the tool's result to the record and leaves the pane with no dialog.
     Every key but Down, Up and Enter is refused, as in the pane that this one is made of."""
 
-    def __init__(self, root, block, keys, at, *, far=False, draft=True, size="120x50"):
+    def __init__(self, root, block, keys, at, *, far=False, draft=True, size="120x50", screens=screen):
         super().__init__(root, block, far=far, held=[])
-        self.table, self.at, self.size = keys, at, size
+        self.table, self.at, self.size, self.screens = keys, at, size, screens
         self.entries = [header(), *([DRAFT] if draft else []), user("Do the scripted step."), calling(block)]
         self.save()
 
@@ -83,7 +132,7 @@ class GoalPane(WardenPane):
     def shown(self):
         if self.lines is not None:
             return self.lines
-        return screen(self.at or "cancelled", self.size)
+        return self.screens(self.at, self.size) if self.at else screen("cancelled", self.size)
 
     def press(self, key):
         self.keys.append(key)

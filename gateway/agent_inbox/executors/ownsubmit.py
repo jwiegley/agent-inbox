@@ -182,7 +182,7 @@ def approve_only(item: dict) -> str | None:
         return None
     if call_id.startswith(codexnative.APPROVAL_CALL):  # Codex's approval of a command or a patch: John's (C8.28)
         return None
-    if call_id.startswith((goaldialogs.QUEST_CALL, goaldialogs.TASKS_CALL)):  # pi-goal-x's two dialogs: John's (C8.29)
+    if call_id.startswith((goaldialogs.QUEST_CALL, *goaldialogs.TASKS_CALLS)):  # pi-goal-x's dialogs: John's (C8.29)
         return None
     if item["kind"] not in _KINDS or item["state"] != "open" or item["form"] is not None:
         return None

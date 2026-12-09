@@ -5,8 +5,11 @@ fleet. The dialogs are the real ones; the reader that makes each item, the signe
 `executors.nativegoalask` are the gateway's own, unpatched and at their real pace.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_GOAL_LIVE is 1 and `pi`, tmux and
-pi-goal-x's extension are found (AGENT_INBOX_GOAL_LIVE_EXT names the extension's `goal.ts`; else the store's
-0.35.6)."""
+pi-goal-x's extension are found. The extension is the one that the running system installs (CC-171;
+`tests.goalpanes.installed`): the store holds many builds of one version of pi-goal-x, nix-config's patches change
+what a build draws, and until 2026-12-08 this took the first of them by name, which was none that any session
+ran. AGENT_INBOX_GOAL_LIVE_EXT names another extension's `goal.ts`, for a run against a build that is not
+installed."""
 import glob
 import json
 import os
@@ -18,10 +21,11 @@ from pathlib import Path
 
 import pytest
 
-from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALL
+from agent_inbox.executors import tasksbox
+from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL
 from agent_inbox.shape import goalask
 from agent_inbox.store import get_item, open_items
-from tests.goalpanes import MANY, ONE, TASKS
+from tests.goalpanes import MANY, ONE, SYSTEM, TASKS, installed
 from tests.helpers import run
 from tests.test_goal_live import NAME, Gateway
 from tests.test_native_answer import receipt
@@ -40,9 +44,13 @@ def parts():
         pytest.skip("pi or tmux absent")
     agent = Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent"
     faux = glob.glob(str(agent / "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))
-    ext = os.environ.get("AGENT_INBOX_GOAL_LIVE_EXT") or next(iter(sorted(glob.glob(
-        "/nix/store/*-pi-goal-x-0.35.6/share/pi-packages/pi-goal-x/extensions/goal.ts"))), None)
-    if not faux or ext is None or not Path(ext).is_file():
+    ext = os.environ.get("AGENT_INBOX_GOAL_LIVE_EXT")
+    if not ext and shutil.which("nix-store") is not None:
+        listed = subprocess.run(["nix-store", "-q", "--requisites", SYSTEM], capture_output=True, text=True,
+                                timeout=120)
+        assert listed.returncode == 0, f"the closure of {SYSTEM} could not be listed: {listed.stderr[:200]}"
+        ext = installed(listed.stdout)
+    if not faux or not ext or not Path(ext).is_file():
         pytest.skip("pi-ai's scripted provider or pi-goal-x's extension not found")
     return pi, faux[0], ext
 
@@ -171,21 +179,33 @@ def test_the_real_dialogs_are_read_and_answered_by_down_up_and_enter_alone(tmp_p
         pane.say("/goal-cancel")
         time.sleep(2)
 
-        # The task list: Keep by Down and Enter, and then Confirm by Enter alone.
+        # The task list, which the installed build reviews a page at a time (CC-171): Keep on its first page by
+        # Down and Enter; and then, proposed again, every page turned by Enter alone, a page an item and an
+        # answer of its own, and the last confirmed.
         pane.arm(("set_goal_tasks", {"tasks": TASKS}), ("set_goal_tasks", {"tasks": TASKS}), then=PAUSED)
         pane.say("/goal-direct Tidy the fixture notes into one page")
-        item = gateway.item(TASKS_CALL)
+        item = gateway.item(f"{PAGE_CALL}1#")
         assert goalask.is_tasks(item) and item["risk"]["rule"] == goalask.TASKS_RULE
+        assert [one["label"] for one in item["options"]] == [tasksbox.NEXT, tasksbox.ROWS[1]]
+        assert "Page 1 of 3:\nCurrent completion gate: disab\nled\n\nProposed completion gate: disa" in item["context"]
+        assert item["context"].endswith('Proposed tasks:\n- "t1": "Write the index page"\n- "t2": "Run the fixture\'s '
+                                        'checks"\n  - "t2a": "Check the links"')
         steps = gateway.tap(item, "2")
         assert [step["key"] for step in steps if step["does"] == "key"] == ["Down", "Enter"]
         assert receipt(ctx)["state"] == "recorded" and pane.results("set_goal_tasks")[-1] == "Task list kept unchanged."
-        again = gateway.item(TASKS_CALL)
-        assert again["id"] != item["id"]
-        steps = gateway.tap(again, "1")
-        assert [step["key"] for step in steps if step["does"] == "key"] == ["Enter"]
-        assert receipt(ctx)["state"] == "recorded"
+        turned = []
+        for page in (1, 2, 3):
+            again = gateway.item(f"{PAGE_CALL}{page}#")
+            assert again["id"] != item["id"] and again["id"] not in turned and f"Page {page} of 3:" in again["context"]
+            assert again["options"][0]["label"] == (tasksbox.ROWS[0] if page == 3 else tasksbox.NEXT)
+            steps = gateway.tap(again, "1")
+            assert [step["key"] for step in steps if step["does"] == "key"] == ["Enter"]
+            assert (receipt(ctx)["state"], receipt(ctx)["code"]) == (
+                ("recorded", None) if page == 3 else ("sent", "dialog_closed"))
+            assert get_item(ctx.db, again["id"])["state"] == "answered"
+            turned.append(again["id"])
+            assert len(pane.results("set_goal_tasks")) == (2 if page == 3 else 1)   # no page's turning decides it
         assert pane.results("set_goal_tasks")[-1].startswith("Task list set and confirmed. 3 tasks.")
-        assert get_item(ctx.db, again["id"])["state"] == "answered"
     finally:
         subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},
                        capture_output=True)

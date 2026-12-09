@@ -21,6 +21,14 @@ goal cannot complete until every task is done (GATED). It is `risky` by a floor 
 `routine`: Confirm replaces the plan of a goal that then goes on by itself. As for a goal draft, it is assessed
 on the fixed ask and the fixed labels alone, and a task's words are context.
 
+**A page of a task list's review** (CC-171; `readers.goaldialogs`): the same item of the page that the dialog
+shows, under an id of the page's own. Its options are that page's two rows with their descriptions, `Next page`
+before `Keep current tasks` on every page but the last, so that each page is turned by his own answer and
+nothing of the review is passed over for him. Its context is the call's word of what changes, then which page
+this is (PAGE_OF) with the page's own lines as the screen has them, then the whole proposed list under
+PROPOSED, a line a task as that dialog renders it, and GATED where the call sets it. Every page is `risky` by
+the same floor: the review is one act, and its last page confirms.
+
 How each is known wherever it is stored: by the head of its call's id (`is_quest`), which no call of a session's
 own has, and for the task list by its rule too (`is_tasks`), which no other shaper writes.
 
@@ -30,7 +38,7 @@ item is Positron's as its session is (C1.6).
 from agent_inbox.executors import tasksbox
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALL, QuestAsked, TasksAsked
+from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALLS, QuestAsked, TasksAsked
 from agent_inbox.shape.piask import REVIEW_ASK, served, shape_native
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import NO_TERMINAL, SUBMIT_ANSWERS
@@ -39,6 +47,8 @@ TASKS_RULE = "goal-task-list"  # C1.2's rule of the risk that stands on the task
 TASKS_ASK = tasksbox.TITLE
 WHICH = "Question {step} of {of}"
 GATED = "The goal cannot complete until every task is done."
+PAGE_OF = "Page {page} of {pages}:"  # before the lines of a page of the review
+PROPOSED = "Proposed tasks:"  # before the whole proposed list, under a page
 
 
 def _call(item: dict) -> str:
@@ -53,9 +63,9 @@ def is_quest(item: dict) -> bool:
 
 
 def is_tasks(item: dict) -> bool:
-    """Whether `item` is the item of a task list's confirmation: a session's own whose call's id is such a
-    question's and whose risk stands on this shaper's floor."""
-    return _call(item).startswith(TASKS_CALL) and item["risk"]["rule"] == TASKS_RULE
+    """Whether `item` is the item of a task list's confirmation, the whole list's or a page's of its review: a
+    session's own whose call's id is such a question's and whose risk stands on this shaper's floor."""
+    return _call(item).startswith(TASKS_CALLS) and item["risk"]["rule"] == TASKS_RULE
 
 
 def _needs(session: Session) -> str | None:
@@ -90,16 +100,22 @@ def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[st
     """The item of `asked`, a task list that waits for its confirmation in the pane of `session`: all of it but
     `seq`, `rev`, `display_digest` and `tag` (the module's docstring). A tap answers it
     (`executors.nativegoalask`). `progress` is a form's, which this is none of."""
-    listed = []
-    for line in asked.lines:
+    def indented(line: str, mark: str = "") -> str | None:
         text = served(line.strip())
-        if text is not None:
-            listed.append(f"{' ' * (len(line) - len(line.lstrip(' ')))}- {text}")
-    context = "\n\n".join(part for part in (served(asked.summary), "\n".join(listed), GATED if asked.gate else None)
-                          if part) or None
-    item = shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context,
-                        list(zip(tasksbox.ROWS, tasksbox.DESCRIPTIONS)), positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=_needs(session))
+        return None if text is None else f"{' ' * (len(line) - len(line.lstrip(' ')))}{mark}{text}"
+
+    if asked.page is None:
+        listed = "\n".join(text for text in (indented(line, "- ") for line in asked.lines) if text is not None)
+        parts = (served(asked.summary), listed, GATED if asked.gate else None)
+    else:  # a page of the review: its own lines as the screen has them, a blank one blank, and the whole proposal
+        shown = "\n".join([PAGE_OF.format(page=asked.page, pages=asked.pages),
+                           *(indented(line) or "" for line in asked.shown)])
+        listed = [text for text in map(indented, asked.lines) if text is not None]
+        parts = (served(asked.summary), shown, "\n".join([PROPOSED, *listed]) if listed else None,
+                 GATED if asked.gate else None)
+    context = "\n\n".join(part for part in parts if part) or None
+    item = shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(asked.last)),
+                        positron_hosts=positron_hosts, first_seen=first_seen, needs=_needs(session))
     item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
                           floor="risky", floor_rule=TASKS_RULE)
     return item

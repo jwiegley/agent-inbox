@@ -13,15 +13,15 @@ from agent_inbox import settings
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native, nativegoalask, ownsubmit
 from agent_inbox.executors.native import key_argv, look_argv, target_of
-from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALL
+from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL, TASKS_CALL
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.shape import goalask
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items, put_item, txn
 from agent_inbox.vocab import SUBMIT_ANSWERS
 from tests.fakes import FakeSources
-from tests.goalpanes import (CANCELLED, KEPT, MANY, MANY_KEYS, ONE, ONE_ANSWERS, ONE_KEYS, SET, TASKS_KEYS, GoalPane,
-                             quest, screen, tasks)
+from tests.goalpanes import (CANCELLED, FIRST_KEYS, GATED_KEYS, KEPT, MANY, MANY_KEYS, ONE, ONE_ANSWERS, ONE_KEYS, SET,
+                             TASKS_KEYS, GoalPane, paged, quest, screen, tasks)
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
@@ -431,6 +431,13 @@ def test_only_the_tools_own_word_of_the_choice_records_it(choice, said, outcome)
     assert nativegoalask.tasks_outcome(choice, None, False) == (native._UNCERTAIN, None)
 
 
+def test_a_task_list_that_stands_as_it_was_after_enter_is_uncertain(tmp_path):
+    ctx, pane, item = made(tmp_path, tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
+    pane.on_key = lambda key: key == "Enter"                                   # Enter is not taken
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+
+
 def test_a_task_list_of_another_call_than_the_items_takes_no_key(tmp_path):
     ctx, pane, item = made(tmp_path, tasks("s1"), TASKS_KEYS, "tasks-open", draft=False)
     pane.at = "tasks-confirmed-then-long"                                      # another list stands there
@@ -451,3 +458,195 @@ def test_a_session_with_no_terminal_says_so_on_both_items():
                  goalask.shape_tasks(bare, TasksAsked(TASKS_CALL + "s1", T0, ("[ ] t1: x",), False), positron_hosts=(),
                                      first_seen=T0)):
         assert item["marks"]["needs_pane"] is not None and not any(one["enabled"] for one in item["options"])
+
+
+# The task list reviewed a page at a time (CC-171): each page is turned by his own answer, Enter on `Next page`,
+# and the last is confirmed; `Keep current tasks` on any page keeps the list.
+
+def page_id(page, call="s1"):
+    return native_id(SID, f"{PAGE_CALL}{page}#{call}")
+
+
+def paged_made(tmp_path, at, block=None, keys=FIRST_KEYS, **more):
+    return made(tmp_path, block or tasks("s1", change_summary="First plan"), keys, at, draft=False, screens=paged,
+                **more)
+
+
+def next_item(ctx, far=False):
+    read(ctx, far)
+    run(ctx.engine.tick())
+    (found,) = open_items(ctx.db)
+    return found
+
+
+def test_a_page_is_turned_by_enter_alone_and_is_sent_once_the_next_page_is_seen(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "first-1")
+    assert item["id"] == page_id(1) and [one["label"] for one in item["options"]] == ["Next page", "Keep current tasks"]
+    status, _ = answer(ctx, item, "1")
+    assert status == 202 and pane.keys == ["Enter"] and pane.at == "first-2"
+    assert argvs(pane)[:3] == [look_argv(target_of(NAME)), look_argv(PANE), key_argv(PANE, "Enter")]
+    assert all(argv == look_argv(PANE) for argv in argvs(pane)[3:])            # after Enter: looks, and no key
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+    assert state(ctx, page_id(1)) == ("answered", None, "answered")
+    assert not any(one.get("message", {}).get("role") == "toolResult" for one in pane.entries)  # nothing is decided yet
+
+
+def test_the_whole_review_is_three_answers_of_his_and_the_last_confirms_the_list(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "first-1")
+    answer(ctx, item, "1")
+    second = next_item(ctx)
+    assert second["id"] == page_id(2) and second["options"][0]["label"] == "Next page"
+    answer(ctx, second, "1")
+    assert pane.at == "first-3" and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+    third = next_item(ctx)
+    assert third["id"] == page_id(3) and third["options"][0]["label"] == "Confirm task list"
+    answer(ctx, third, "1")
+    assert pane.keys == ["Enter"] * 3 and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["message"]["content"][0]["text"] == SET
+    assert [state(ctx, page_id(page))[0] for page in (1, 2, 3)] == ["answered"] * 3
+
+
+def test_a_gated_list_is_confirmed_on_its_last_page_by_the_tools_own_word_with_the_gate(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "gated-3", tasks("s1", block_completion=True), GATED_KEYS)
+    assert item["id"] == page_id(3) and item["context"].endswith(goalask.GATED)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["message"]["content"][0]["text"].endswith("(blockCompletion enabled)")
+
+
+@pytest.mark.parametrize("at, page, keys", [("first-1", 1, ["Down", "Enter"]), ("first-1-down", 1, ["Enter"]),
+                                            ("first-3", 3, ["Down", "Enter"]), ("first-3-down", 3, ["Enter"])])
+def test_keep_on_any_page_keeps_the_list_and_the_tools_result_records_it(tmp_path, at, page, keys):
+    ctx, pane, item = paged_made(tmp_path, at)
+    assert item["id"] == page_id(page)
+    answer(ctx, item, "2")
+    assert pane.keys == keys and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["message"]["content"][0]["text"] == KEPT
+    assert state(ctx, page_id(page)) == ("answered", None, "answered")
+
+
+def test_the_pointer_is_brought_back_to_the_first_row_before_a_page_is_turned(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "first-1-down")
+    answer(ctx, item, "1")
+    assert pane.keys == ["Up", "Enter"] and pane.at == "first-2"
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+
+
+def test_a_page_that_is_not_seen_turned_is_uncertain_whatever_else_came_of_enter(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "first-1")
+    pane.on_key = lambda key: key == "Enter"                                   # Enter is not taken: the page stands
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+    keys = dict(FIRST_KEYS, **{"first-1": {"Enter": "first-3"}})               # another page than the next
+    ctx, pane, item = paged_made(tmp_path / "skipped", "first-1", keys=keys)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+    keys = dict(FIRST_KEYS, **{"first-1": {"Enter": KEPT}})                    # the dialog ended, the list kept
+    ctx, pane, item = paged_made(tmp_path / "ended", "first-1", keys=keys)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+    keys = dict(FIRST_KEYS, **{"first-1": {"Enter": SET}})                  # nor a result that no page's turning writes
+    ctx, pane, item = paged_made(tmp_path / "set", "first-1", keys=keys)
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == "uncertain"
+    ctx, pane, item = paged_made(tmp_path / "gone", "first-1")
+
+    def gone(key):
+        if key == "Enter":
+            pane.at = None                                                     # closed, and no result: no page turned
+            return True
+    pane.on_key = gone
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == "uncertain" and state(ctx, page_id(1))[0] != "answered"
+
+
+def test_keep_that_shows_the_next_page_is_uncertain(tmp_path):
+    keys = dict(FIRST_KEYS, **{"first-1-down": {"Enter": "first-2", "Up": "first-1"}})
+    ctx, pane, item = paged_made(tmp_path, "first-1", keys=keys)
+    answer(ctx, item, "2")
+    assert pane.keys == ["Down", "Enter"] and receipt(ctx)["state"] == "uncertain"
+
+
+@pytest.mark.parametrize("wanted, last, said, closed, outcome", [
+    (1, False, None, False, "_UNCERTAIN"), (1, False, None, True, "_UNCERTAIN"), (1, False, SET, True, "_UNCERTAIN"),
+    (1, False, KEPT, True, "_UNCERTAIN"), (1, True, SET, True, "_ANSWERED"), (1, True, KEPT, True, "_UNCERTAIN"),
+    (2, False, KEPT, True, "_ANSWERED"), (2, False, SET, True, "_UNCERTAIN"), (2, True, KEPT, True, "_ANSWERED"),
+    (1, None, SET, True, "_ANSWERED"), (2, None, KEPT, True, "_ANSWERED"),
+])
+def test_a_pages_outcome_is_the_tools_word_of_the_choice_and_next_page_has_none(wanted, last, said, closed, outcome):
+    assert nativegoalask.tasks_outcome(wanted, said, closed, last)[0] == getattr(native, outcome)
+    assert nativegoalask.tasks_outcome(2, None, True, last) == (native._ANSWERED, nativegoalask.DONE)
+    assert nativegoalask.tasks_outcome(1, None, True, last) == (
+        (native._UNCERTAIN, None) if last is False else (native._ANSWERED, nativegoalask.DONE))
+
+
+def test_another_page_than_the_items_takes_no_key_and_nor_does_a_page_of_the_call_made_again(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "first-1")
+    pane.at = "first-2"                                                        # he turned the page at the terminal
+    answer(ctx, item, "1")
+    stopped(ctx, pane, page_id(1), "other_box")
+    ctx, pane, item = paged_made(tmp_path / "again", "first-1")
+    pane.entries[-1]["message"]["content"][0]["id"] = "s2"                     # the same list, proposed again
+    pane.save()
+    answer(ctx, item, "1")
+    assert pane.keys == [] and state(ctx, page_id(1))[0] == "resolved_elsewhere"
+
+
+def test_a_remote_sessions_page_is_turned_through_its_own_host(tmp_path):
+    ctx, pane, item = paged_made(tmp_path, "first-1", far=True)
+    assert item["id"] == page_id(1)
+    answer(ctx, item, "1")
+    assert pane.keys == ["Enter"] and pane.at == "first-2"
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("sent", "dialog_closed")
+
+
+def test_auto_approve_never_takes_a_page_of_the_review_whatever_its_labels_and_its_level(tmp_path, monkeypatch):
+    ctx, pane, item = paged_made(tmp_path, "first-1")
+    monkeypatch.setattr(ownsubmit.claudenative, "SCREEN_MARK", "\x00")          # by what it is: no accident of its id
+    settings.set_auto_approve(ctx.db, True, "d" * 32, T0)
+    stored = get_item(ctx.db, page_id(1))
+    assert goalask.is_tasks(stored) and ownsubmit.approve_only(stored) is None
+    assert ownsubmit.take(ctx, stored, T0) is None
+    worded = {**stored, "options": [{**one, "label": label} for one, label in zip(stored["options"], ("Yes", "No"))],
+              "risk": {"level": "routine", "rule": None, "context_word": None}}
+    assert ownsubmit.approve_only(worded) is None                              # by what it is, not by its level
+    plain = {**worded, "native": {**worded["native"], "tool_use_id": "call_a"}}
+    assert ownsubmit.approve_only(plain) == "1"                                # the same words on any other call's item
+
+
+def test_no_key_but_down_up_and_enter_is_ever_sent_to_a_page(tmp_path):
+    for at, choice in (("first-1", "1"), ("first-1", "2"), ("first-1-down", "1"), ("first-3", "1"), ("first-3", "2")):
+        ctx, pane, item = paged_made(tmp_path / f"{at}-{choice}", at)
+        answer(ctx, item, choice)
+        assert set(pane.keys) <= set(nativegoalask.KEYS) and pane.keys.count("Enter") == 1, (at, choice)
+
+
+def test_a_page_is_seen_turned_only_by_the_same_calls_next_page():
+    """Two task lists of one message: the page after the item's, of the other call's review, is no turning of
+    this one's."""
+    from agent_inbox.readers.goaldialogs import on_screen
+    from agent_inbox.readers.pinative import Reading
+    from tests.goalpanes import THIRTY
+
+    class Looks:
+        def __init__(self, lines):
+            self.lines = lines
+
+        async def look(self):
+            return ["0 0 1", *self.lines]
+
+    one, other = tasks("s1", THIRTY), tasks("s2")
+    both = Reading("none", waiting=tuple((block["id"], block["name"], block["arguments"]) for block in (one, other)),
+                   waiting_at=T0)
+    seventeen, cause = on_screen(Reading("none", waiting=both.waiting[:1], waiting_at=T0), paged("long-17"))
+    assert cause is None and (seventeen.asked.page, seventeen.asked.pages) == (17, 18)
+    assert run(nativegoalask._after(Looks(paged("long-18")), both, seventeen.asked)) == (False, True)
+    theirs = dataclasses.replace(seventeen.asked, call_id=f"{PAGE_CALL}17#s2")   # the other call's page, as an item's
+    assert run(nativegoalask._after(Looks(paged("long-18")), both, theirs)) == (False, False)
+    assert run(nativegoalask._after(Looks(paged("long-17")), both, seventeen.asked)) == (False, False)   # it stands
+    assert run(nativegoalask._after(Looks(paged("first-kept")), both, seventeen.asked)) == (False, False)  # page 1
+    whole = Reading("none", waiting=((other["id"], other["name"], other["arguments"]),), waiting_at=T0)
+    standing, cause = on_screen(whole, screen("tasks-open"))                   # the whole list's dialog has no page
+    assert cause is None and standing.asked.page is None
+    assert run(nativegoalask._after(Looks(screen("tasks-open")), whole, standing.asked)) == (False, False)
+    assert run(nativegoalask._after(Looks(screen("cancelled")), whole, standing.asked)) == (True, False)
