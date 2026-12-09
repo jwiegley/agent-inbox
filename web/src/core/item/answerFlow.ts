@@ -197,6 +197,7 @@ import type { Refusal } from "../wire/refusal";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import { deviceCanAct } from "./canAct";
+import { answerLabel, chosenOf, labelOfKey, severalKey, takesSeveral } from "./several";
 import type { Shown } from "./copies";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { notDelivered } from "./notDelivered";
@@ -527,7 +528,7 @@ function toneOf(receipt: Receipt): StripTone {
 function saidByLabel(item: Item, receipt: Receipt): Receipt {
   const answer = item.answer, key = answer?.choice ?? null;
   if (receipt.state !== "retrying" || receipt.text === null || answer === null || key === null || answer.text !== null || item.form !== null) return receipt;
-  const label = item.options?.find((option) => option.key === key)?.label ?? null;
+  const label = answerLabel(item, answer);
   return { ...receipt, text: L.retryingSaid(receipt.text, key, label) };
 }
 
@@ -907,8 +908,8 @@ interface Named { said: string; title: string; withheld: { said: string; title: 
 
 // What the answer `key` to `item` is named by, as its held line names it: the option by its label as the strip says it, its key where it has
 // none, and the item's title; and both as they read of the item withheld, for a Positron item whose text the device holds.
-function namedOf(item: Item, key: string): Named {
-  const said = (of: Item): string => L.optionSaid(key, of.options?.find((option) => option.key === key)?.label ?? null);
+function namedOf(item: Item, key: string, several: readonly string[] | null = null): Named {
+  const said = (of: Item): string => L.optionSaid(key, labelOfKey(of, key, several));
   return { said: said(item), title: stripTitle(item),
     withheld: item.positron && !item.withheld ? { said: said(withheldForm(item)), title: stripTitle(withheldForm(item)) } : null };
 }
@@ -1157,17 +1158,23 @@ export class AnswerFlow {
   // until a sync settles it. A 2xx that cannot be read settles uncertain.
   // When John asked to undo it before a 202 that never came, it does not wait
   // in the outbox: hera may hold it, so the Undo waits for a sync.
-  async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string): Promise<FlowResult> {
+  //
+  // An answer of several options (`several`; CC-179, J202): the keys he checked, in the options' order, for a question that takes
+  // several (item/several.ts). `key` is then those keys joined, by which every line here says the answer and its write is
+  // carried, and the body names the keys themselves (`choices`). It is refused, with nothing sent, for a question that takes one
+  // option, as an answer of one is for a question that takes several; with no key, or one that is no enabled option of the
+  // version; and while hera is out of reach, since such an answer does not wait in the outbox.
+  async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string, several?: readonly string[]): Promise<FlowResult> {
     // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
-    let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true));
+    let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true, several));
     if (tap.type === "waits") {
-      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false),
-        { named: namedOf(shown.item, key), undone: (): Tap => ({ type: "done", result: refused(L.sending(key)) }) });
+      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false, several),
+        { named: namedOf(shown.item, key, several ?? null), undone: (): Tap => ({ type: "done", result: refused(L.sending(key)) }) });
       // The press waited for the page's arrival, its item marked as a write's is, and the screen went on from it meanwhile: a refusal that
       // ends the wait, as of an answer that may not wait while hera is still not heard, is said as any answer that did not go.
       if (tap.type === "done" && tap.result.type === "refused") {
         const line = tap.result.line;
-        this.#changing(() => this.#notSentAfterItsWait(shown.item, key, line));
+        this.#changing(() => this.#notSentAfterItsWait(shown.item, key, line, several ?? null));
       }
     }
     if (tap.type === "done") return tap.result;
@@ -2550,9 +2557,9 @@ export class AnswerFlow {
   }
 
   // The tap, up to its line on the strip: `answer` says in which order.
-  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: false): Tap;
-  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: true): Tap | Waits;
-  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: boolean): Tap | Waits {
+  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: false, several?: readonly string[]): Tap;
+  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: true, several?: readonly string[]): Tap | Waits;
+  #tap(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId: string | undefined, wait: boolean, several?: readonly string[]): Tap | Waits {
     const item = shown.item;
     const done = (result: FlowResult): Tap => ({ type: "done", result });
     if (this.#closed) return done(refused(L.deviceRevoked));
@@ -2562,6 +2569,11 @@ export class AnswerFlow {
     if (covered === null) return done(this.#refuse(L.answerInThePane, item.id));
     const unfit = condition === null ? null : conditionRefusal(condition);
     if (unfit !== null) return done(this.#refuse(unfit, item.id));
+    // A question that takes several is answered by its checked options alone, and no other question is (item/several.ts): whatever
+    // would send one option to it sends nothing, and says where it is answered. The keys are the version's own enabled options, each once.
+    if (takesSeveral(item) && several === undefined) return done(this.#refuse(L.severalOnItsScreen, item.id));
+    if (several !== undefined && (!takesSeveral(item) || several.length === 0 || severalKey(chosenOf(item, several)) !== severalKey(several) || condition !== null))
+      return done(this.#refuse(L.severalChanged, item.id));
     const waits = this.#queuedLine(item.id);
     if (waits !== null) return done(refused(waits));
     const first = this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
@@ -2571,9 +2583,10 @@ export class AnswerFlow {
 
     const nowMs = this.#deps.now();
     const parts: AnswerParts = { answer_id: answerId ?? this.#newId(), choice: key, condition, given_at: formatWireTime(nowMs),
-      hold_ms: this.#deps.holdMs(), outbox: false, path };
+      hold_ms: this.#deps.holdMs(), outbox: false, path, ...(several === undefined ? {} : { choices: [...several] }) };
     if (this.#deps.offline()) {
-      if (!mayWait(item)) return done(this.#refuse(L.riskyOutbox, item.id));
+      // An answer of several does not wait in the outbox, whose entry holds one option's key: it is his to give when hera is heard.
+      if (!mayWait(item) || several !== undefined) return done(this.#refuse(L.riskyOutbox, item.id));
       return { type: "entering", entered: this.#queue(shown, parts) };
     }
     // A form's step says what it is, in the device's own words, which stand through the hold: a question's choice and
@@ -2581,14 +2594,14 @@ export class AnswerFlow {
     // The option is named by its label, as the item given holds it (the owner's word of 2026-12-02; `optionSaid`):
     // a Positron item withheld holds none, and its line names the key.
     const form = item.form, submits = form !== null && form.review && (item.options ?? []).length === 1;
-    const said = (of: Item): string => L.optionSaid(key, of.options?.find((option) => option.key === key)?.label ?? null);
+    const said = (of: Item): string => L.optionSaid(key, labelOfKey(of, key, several ?? null));
     const line = (of: Item): string => (form === null || (form.review && !submits) ? L.answered(said(of), stripTitle(of))
       : submits ? L.submittingAnswers(stripTitle(of)) : L.chosenStep(said(of), form.step, form.steps - 1, stripTitle(of)));
     const write = new TrackedWrite([item.id], parts.answer_id, key, item.id);
     // hera's held line names the option by its key: the device's line stands through the hold where it names a label, as a form's step's does.
     write.ownLine = (form !== null && (!form.review || submits)) || said(item) !== key;
     write.withheldLine = withheldLineOf(item, line);
-    write.named = namedOf(item, key);
+    write.named = namedOf(item, key, several ?? null);
     this.#begin(write, line(item));
     return { type: "begun", write, covered, parts };
   }
@@ -3897,14 +3910,14 @@ export class AnswerFlow {
   // not go takes its place, and the item's row says so (`returned`). A
   // refusal that the tap said on no strip, of an item that another write
   // has, is left as it is.
-  #notSentAfterItsWait(item: Item, key: string, line: string): void {
+  #notSentAfterItsWait(item: Item, key: string, line: string, several: readonly string[] | null = null): void {
     const shown = this.#shown;
     if (shown === null || shown.text !== line || shown.undoable || shown.opens !== undefined || this.#stripOwner !== null) return;
     this.#clearStrip();
     this.#returned.add(item.id);
     this.#toSay.add(item.id);
     this.#letGoNotSent(item.id);
-    this.#owed.push({ target: item.id, named: namedOf(item, key), compose: (said, title) => L.answerNotSent(said, title, line) });
+    this.#owed.push({ target: item.id, named: namedOf(item, key, several), compose: (said, title) => L.answerNotSent(said, title, line) });
     this.#showOwed();
   }
 

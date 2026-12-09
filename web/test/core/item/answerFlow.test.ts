@@ -299,7 +299,7 @@ function queuedStrip(w: World, target: string): Strip {
 
 // `it` with C1.2's Answer of this device under `receipt`: the answer `answerId`, given on the screen, of the option 1.
 function withAnswer(it: Item, receipt: Receipt, answerId: string | null = A, over: Partial<Answer> = {}): Item {
-  return { ...it, answer: { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+  return { ...it, answer: { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
     given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt, decision: null, ...over } };
 }
 

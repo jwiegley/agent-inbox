@@ -14,7 +14,7 @@ function poll(overrides: Partial<Item> = {}): Item {
 }
 
 function answer(change: Partial<Answer> = {}, state = "undelivered", text: string | null = LINE): Answer {
-  return { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null, path: "screen", choice: "1", condition: null, text: null,
+  return { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
     given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, receipt: { state, code: "at_terminal", text, at: "2026-11-07T22:19:00.000Z" }, decision: null, ...change };
 }
 

@@ -276,7 +276,7 @@ describe("RowContractTests.swift", () => {
   it("aQuestionThatCameBackSaysWhyAndWhatHeHadAnswered", () => {
     const receipt = { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" };
     const answer = (choice: string | null, text: string | null): Item["answer"] => ({ answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null,
-      path: choice === null ? "text" : "screen", choice, condition: null, text, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, receipt, decision: null });
+      path: choice === null ? "text" : "screen", choice, choices: null, condition: null, text, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, receipt, decision: null });
     const first = poll().options![0]!;
     const tapped = row(poll({ answer: answer(first.key, null) }));
     expect(tapped.notDelivered).toBe("Not delivered: answer at the terminal \u00B7 Your answer: " + first.key + " \u00B7 " + String(first.label));

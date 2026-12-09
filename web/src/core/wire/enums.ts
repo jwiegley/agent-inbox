@@ -17,6 +17,8 @@ export const KNOWN = {
   // `delivering` and `undelivered` since J90 (C8.21): an answer of John's that is kept and tried again, and one whose tries ended.
   itemState: known("open", "held", "sending", "answered", "awaiting_confirmation", "uncertain", "refused", "not_applied",
     "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "delivering", "undelivered"),
+  // How many of an item's options an answer takes, an item's select (CC-179; J202): `one`, or `many` for a choice of several.
+  select: known("one", "many"),
   // The unread stream's two runs, an item's stream when it is in the stream (C1.1).
   streamRun: known("blocking", "rest"),
   // risk.level (C1.2).

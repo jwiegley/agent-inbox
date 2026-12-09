@@ -106,7 +106,7 @@ import { openChatFromList } from "../../core/app/openChat";
 import type { HistoryState, Route } from "../../core/app/routes";
 import { linkLine } from "../../core/app/session";
 import type { InboxSession, OpenResult } from "../../core/app/session";
-import { offersContext, overTheHead, takesField } from "../../core/item/answerBar";
+import { offersContext, overTheHead, takesBoxes, takesField } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
@@ -133,7 +133,7 @@ import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import { AnswerBar } from "./AnswerBar";
-import type { BarActions, TypedField } from "./AnswerBar";
+import type { BarActions, Boxes, TypedField } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
@@ -641,6 +641,29 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       });
     },
   };
+  // The boxes of a choice of several (CC-179, J202): where the item in front is a question that takes several of its options
+  // (the bar's `several`), the screen hands its bar the boxes he has checked, which the session keeps by the item (core's
+  // Checks), so that they stand after a step away and back and after an Undo of his answer. A press on a box is the model's,
+  // which sends nothing; Submit is the model's too, and sends what is checked. While the bar he pressed on is kept in its
+  // place, the boxes are drawn as they last stood on that bar, inert: the item may be another question by then, a form's
+  // next step, whose own boxes are none of these.
+  const livesBoxes = view !== null && view.screen !== null && takesBoxes(view.screen.bar);
+  const boxesBar = livesBoxes || (view !== null && view.kept !== null && takesBoxes(view.kept.bar));
+  void signalOf(session.checks.changes).value;
+  const stoodBoxes = useRef<{ id: string; checked: string[] } | null>(null);
+  const boxesOf = (): Boxes | undefined => {
+    const item = view?.screen?.item ?? null;
+    if (!boxesBar || item === null || shownId === null) return undefined;
+    const checked = livesBoxes ? session.checks.checked(item) : stoodBoxes.current?.id === shownId ? stoodBoxes.current.checked : [];
+    if (livesBoxes) stoodBoxes.current = { id: shownId, checked };
+    return { question: item.ask, checked, cleared: livesBoxes && session.checks.cleared(item), step: item.form !== null && !item.form.review,
+      onToggle: (key) => {
+        current?.toggleOption(key);
+        return session.checks.checked(item).includes(key);
+      },
+      onSubmit: () => void current?.submitChecked() };
+  };
+  const boxes = boxesOf();
   const press = (which: "reply" | "chat" | "pane"): boolean => {
     // R on a question that only his words answer: the field of his answer takes the focus, which is what its row's Reply comes to.
     if (which === "reply" && fieldOf() !== null) {
@@ -928,7 +951,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
   const panel = screen === null ? null
-    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} />;
+    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} boxes={boxes} />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} data-waits={flag(view?.away === true)} ref={root} onPointerDown={touched}>

@@ -15,6 +15,7 @@
 // group, which hera would refuse with `host_unreachable`.
 import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
 import { takesWords } from "../item/replyText";
+import { takesSeveral } from "../item/several";
 import { optionsReason } from "../item/itemScreen";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
@@ -125,9 +126,13 @@ function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean):
 // device holds and how risky it is: a poll or yes/no that is open, or refused
 // while it is still in the stream; that is not being re-read; and that has an
 // enabled option. A steward that has not read S2 and S3 disables every
-// option, so a row never answers its items (S6.4, C1.7).
+// option, so a row never answers its items (S6.4, C1.7). Nor a question that
+// takes several of its options, which no one option answers.
 function hasAnswerableQuestion(item: Item): boolean {
   if (item.kind !== "poll" && item.kind !== "yesno") return false;
+  // A question that takes several of its options is answered on its own screen, by its boxes and Submit (item/several.ts; CC-179,
+  // J202): a row's button, its swipe and its key each name one option, and would send that one alone.
+  if (takesSeveral(item)) return false;
   if (item.state !== "open" && !(item.state === "refused" && item.stream !== null)) return false;
   return !item.marks.rereading && (item.options ?? []).some((option) => option.enabled);
 }

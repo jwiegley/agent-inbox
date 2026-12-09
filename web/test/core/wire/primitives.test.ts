@@ -99,6 +99,7 @@ describe("WirePrimitivesContractTests.swift", () => {
       itemSource: ["menu", "review", "goal-draft", "prose-yesno", "permission", "steward", "discussion", "conductor", "page", "pipeline", "declared"],
       itemState: ["open", "held", "sending", "answered", "awaiting_confirmation", "uncertain", "refused", "not_applied", "resolved_elsewhere",
         "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "delivering", "undelivered"],
+      select: ["one", "many"],
       streamRun: ["blocking", "rest"],
       riskLevel: ["routine", "risky", "protected"],
       contextFormat: ["markdown", "pane", "plain"],

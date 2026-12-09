@@ -39,7 +39,7 @@ import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { typedState } from "../../src/core/item/replyText";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
-import type { BarActions, TypedField } from "../../src/ui/item/AnswerBar";
+import type { BarActions, Boxes, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
@@ -156,6 +156,90 @@ describe("Markdown as elements (P3)", () => {
     const text = readText("src/ui/markdown/Markdown.tsx");
     expect(text).not.toMatch(/href|innerHTML|dangerouslySet/);
     expect(text).toContain("if (anchor !== null) setLinkTarget(anchor, target);");
+  });
+});
+
+// CC-179; J202: a question of which several options may be chosen. Its bar, on the screen that keeps its boxes: a group named by the
+// question, a checkbox of the look's own for each option on a line with its key, its label and its description, and Submit, which says
+// how many are checked. On a screen that keeps none, the options are words under the line that says where it is answered.
+describe("the bar of a question that takes several of its options (CC-179)", () => {
+  const many = item("c17-poll", { select: "many" });
+  const withBoxes = (boxes: Partial<Boxes> & { done?: string[] } = {}, of: Item = many, busy: boolean | "settling" = false): Node[] => {
+    const screen = screenOf(of), done = boxes.done ?? [];
+    return expand(AnswerBar({ bar: screen.bar, itemId: of.id, offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy, actions: recorder().actions,
+      boxes: { question: of.ask, checked: [], cleared: false, step: false, onToggle: (key) => done.push("toggle:" + key) > 0, onSubmit: () => void done.push("submit"), ...boxes } }));
+  };
+  const boxOf = (drawn: Node[], key: string): El => withId(drawn, "check").find((el) => el.props["data-key"] === key)!;
+
+  it("isAGroupOfBoxesNamedByTheQuestionAndASubmitThatSaysItsCount", () => {
+    const none = withBoxes();
+    expect(ids(none).filter((id) => id !== "check-row" && id !== "check")).toEqual(["bar", "bar-offline-room", "bar-checks", "bar-submit", "bar-cleared"]);
+    expect(withId(none, "option")).toEqual([]);
+    const group = byTestId(none, "bar-checks");
+    expect([byTestId(none, "bar").props["data-several"], group.tag, group.props.class, group.props["aria-label"]]).toEqual(["true", "fieldset", "item-checks", many.ask]);
+    // Each option: a label that holds the look's checkbox, the key, the label and the first line of the description.
+    const lines = withId(none, "check-row");
+    expect(lines.map((el) => [el.tag, el.props.class, el.props["data-key"], el.props["data-checked"], el.props["data-enabled"]]))
+      .toEqual(many.options!.map((one) => ["label", "item-check", one.key, "false", "true"]));
+    expect(withId(none, "check").map((el) => [el.tag, el.props.type, el.props.class, el.props.checked, el.props.disabled])).toEqual(many.options!.map(() => ["input", "checkbox", "check", false, false]));
+    const bar = screenOf(many).bar;
+    expect(lines.map((el) => textOf(el))).toEqual(bar.type === "options" ? bar.buttons.map((one) => one.key + one.label + (one.detail ?? "") + (one.recommended ? "\u2605" : "")) : []);
+    expect(lines.map((el) => textOf(el)).join("")).toContain(String(many.options![0]!.label));
+    // Submit: the filled button, off with none checked, and named by its count in words.
+    const submit = byTestId(none, "bar-submit");
+    expect([submit.tag, submit.props.class, textOf(submit), submit.props.disabled, submit.props["aria-label"], submit.props["data-count"]])
+      .toEqual(["button", "btn btn--primary", "Submit", true, "Submit: no option chosen", "0"]);
+    expect([byTestId(none, "bar-cleared").props.role, textOf(byTestId(none, "bar-cleared"))]).toEqual(["status", ""]);
+  });
+
+  it("checksABoxAtItsPressAndSendsAtSubmitAlone", () => {
+    const done: string[] = [];
+    const two = withBoxes({ checked: ["1", "3"], done });
+    expect(withId(two, "check").map((el) => el.props.checked)).toEqual([true, false, true]);
+    expect(withId(two, "check-row").map((el) => el.props["data-checked"])).toEqual(["true", "false", "true"]);
+    const submit = byTestId(two, "bar-submit");
+    expect([textOf(submit), submit.props.disabled, submit.props["aria-label"]]).toEqual(["Submit 2", undefined, "Submit: 2 options chosen"]);
+    // A box's change is its press: the hand is told its key, and nothing else.
+    const changed = boxOf(two, "2").props.onChange as (event: { currentTarget: unknown }) => void;
+    changed({ currentTarget: null });
+    expect(done).toEqual(["toggle:2"]);
+    press(submit);
+    expect(done).toEqual(["toggle:2", "submit"]);
+    // While the screen's controls wait their settle time Submit waits, and the boxes take a press.
+    const settling = withBoxes({ checked: ["1"] }, many, "settling");
+    expect([byTestId(settling, "bar-submit").props.disabled, byTestId(settling, "bar-submit").props["aria-busy"], withId(settling, "check").map((el) => el.props.disabled)])
+      .toEqual([true, "true", [false, false, false]]);
+    // On a step of a form the button is the step's Next; and where his boxes were cleared the line says so.
+    const step = withBoxes({ checked: ["1", "2"], step: true, cleared: true });
+    expect([textOf(byTestId(step, "bar-submit")), byTestId(step, "bar-submit").props["aria-label"], textOf(byTestId(step, "bar-cleared"))])
+      .toEqual(["Next 2", "Next: 2 options chosen", "The options changed: choose again."]);
+  });
+
+  it("drawsAnOptionThatCannotBeChosenWithItsBoxOffAndItsReasonUnderIt", () => {
+    const options = many.options!.map((one, at) => (at === 1 ? { ...one, enabled: false, disabled_reason: "Not offered for this branch" } : one));
+    const drawn = withBoxes({ checked: ["1", "2"] }, { ...many, options });
+    expect(withId(drawn, "check").map((el) => [el.props.disabled, el.props["aria-describedby"]])).toEqual([[false, undefined], [true, "option-reason-" + many.id + "-2"], [false, undefined]]);
+    const reason = withId(drawn, "option-reason");
+    expect(reason.map((el) => [el.props.id, textOf(el)])).toEqual([["option-reason-" + many.id + "-2", "Not offered for this branch"]]);
+    // Its box is not counted, checked or not.
+    expect(textOf(byTestId(drawn, "bar-submit"))).toBe("Submit 1");
+  });
+
+  it("isWordsThatNoPressAnswersOnAScreenThatKeepsNoBoxesAndInertAsARoom", () => {
+    const { done, actions } = recorder();
+    const plain = barOf(screenOf(many), actions);
+    expect(ids(plain).filter((id) => id !== "option")).toEqual(["bar", "bar-offline-room", "bar-reason", "bar-options"]);
+    expect([textOf(byTestId(plain, "bar-reason")), withId(plain, "option").map((el) => el.props.disabled), withId(plain, "check"), withId(plain, "bar-submit")])
+      .toEqual(["More than one option may be chosen: open the question to choose.", [true, true, true], [], []]);
+    for (const one of withId(plain, "option")) press(one);
+    expect(done).toEqual([]);
+    // The bar he pressed on, kept in its place: the boxes as they stood, under no name, and none takes a press.
+    const room = withBoxes({ checked: ["1", "3"], room: true });
+    expect(ids(room)).toEqual(["bar", "bar-offline-room"]);
+    const inputs = all(room, (el) => el.tag === "input");
+    expect(inputs.map((el) => [el.props.checked, el.props.disabled, el.props.onChange])).toEqual([[true, true, undefined], [false, true, undefined], [true, true, undefined]]);
+    const kept = all(room, (el) => el.tag === "button" && String(el.props.class).includes("btn--primary"))[0]!;
+    expect([textOf(kept), kept.props.disabled, kept.props.onClick]).toEqual(["Submit 2", true, undefined]);
   });
 });
 
@@ -1514,7 +1598,7 @@ describe("the frame's place for the item (3.2)", () => {
     // The item's own panel is never collapsed.
     // The item's own screen heads what scrolls with the question (Context.tsx), and says so to its panel, which draws none (the owner's ruling of 2026-11-30).
     // And it hands the panel the field of a typed answer, where it keeps one (J189; `field`, undefined for every other item).
-    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} />");
+    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} boxes={boxes} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);

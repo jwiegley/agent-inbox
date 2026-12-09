@@ -139,7 +139,7 @@ describe("a row of the stream (S5.2)", () => {
   // row that is a row of what was draws the same. No other row has the line.
   it("aRowOfAQuestionThatCameBackSaysWhyUnderItsQuestion", () => {
     const poll = item("c17-poll");
-    const back: Item = { ...poll, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null, path: "screen", choice: "1", condition: null,
+    const back: Item = { ...poll, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null, path: "screen", choice: "1", choices: null, condition: null,
       text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
       receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" } } };
     const SAID = "Not delivered: answer at the terminal \u00B7 Your answer: 1 \u00B7 " + String(poll.options![0]!.label);

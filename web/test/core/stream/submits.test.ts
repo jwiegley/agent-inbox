@@ -32,7 +32,7 @@ const atRisk = (of: Item, level: string): Item => ({ ...of, risk: { ...of.risk, 
 
 // An answer of the app's on an item, its receipt in `state`.
 function answered(state: string): Item["answer"] {
-  return { answer_id: "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", by: "app", device_id: "0f0e0d0c0b0a", via: null, path: "screen", choice: "1", condition: null, text: null,
+  return { answer_id: "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", by: "app", device_id: "0f0e0d0c0b0a", via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
     given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt: { state, code: null, text: null, at: "2026-11-07T22:20:08.000Z" }, decision: null };
 }
 

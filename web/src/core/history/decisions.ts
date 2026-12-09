@@ -10,6 +10,7 @@
 // says what its item's row of Read may say: a Positron item whose snapshot
 // is withheld has its title only where the session holds its copy, and no
 // question, and its answer by its key.
+import { answerKey, answerLabel } from "../item/several";
 import * as L from "../lines";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
@@ -47,7 +48,9 @@ function answerOf(item: Item): string {
   const answer = item.answer;
   if (answer !== null && item.form === null) {
     if (answer.text !== null && firstLine(answer.text) !== "") return firstLine(answer.text);
-    if (answer.choice !== null) return L.optionSaid(answer.choice, item.options?.find((option) => option.key === answer.choice)?.label ?? null);
+    // The option by its label, and of an answer of several their labels, joined (item/several.ts).
+    const key = answerKey(answer);
+    if (key !== null) return L.optionSaid(key, answerLabel(item, answer));
   }
   return item.reason === null ? "" : L.inTodaysWords(item.reason.text);
 }

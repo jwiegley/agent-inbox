@@ -349,7 +349,7 @@ function asksFirst(taken: (request: SentRequest) => Scripted): (request: SentReq
 // by the path `path`, its choice the row's number, with `text`, given at
 // `atMs`, held no longer, with `receipt`.
 function textAnswer(messageId: string, path: "text" | "chat", choice: string, text: string | null, atMs: number, receipt: Receipt): Answer {
-  return { answer_id: messageId, by: "app", device_id: DEVICE, via: null, path, choice, condition: null, text, given_at: formatWireTime(atMs), hold_id: null,
+  return { answer_id: messageId, by: "app", device_id: DEVICE, via: null, path, choice, choices: null, condition: null, text, given_at: formatWireTime(atMs), hold_id: null,
     due_at: null, receipt, decision: null };
 }
 

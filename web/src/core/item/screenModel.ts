@@ -187,6 +187,7 @@ import { chatAction } from "./escapeAction";
 import { shownScreen } from "./itemScreen";
 import type { ShownScreen } from "./itemScreen";
 import { ItemPager } from "./pager";
+import { severalKey } from "./several";
 import type { Walk } from "./pager";
 
 // What the item screen draws, as one value.
@@ -743,9 +744,33 @@ export class ItemScreenModel {
   // wait, and while a screen pushed over the item covers it.
   tapOption(key: string): Promise<FlowResult | null> {
     const bar = this.view.get().screen?.bar;
-    if (this.#holds() || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
+    if (this.#holds() || bar === undefined || bar.type !== "options" || bar.several === true
+      || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
       return Promise.resolve(null);
     return this.#answer(key, "screen");
+  }
+
+  // A press on the box of the option `key` of a question that takes several (item/several.ts; CC-179, J202): the box is
+  // checked where it was not, and not where it was, and nothing is sent. False, with no box changed, where the bar on screen
+  // takes no boxes or offers no such option, enabled, and while a screen pushed over the item covers it. A box takes a press
+  // while the screen's other controls wait their settle time: it writes nothing, and what it changed stands to be read
+  // before Submit, which waits as every control that sends does.
+  toggleOption(key: string): boolean {
+    const screen = this.view.get().screen;
+    if (this.#closed || this.#covered || screen === null || screen.bar.type !== "options" || screen.bar.several !== true) return false;
+    if (!screen.bar.buttons.some((button) => button.key === key && button.enabled)) return false;
+    return this.#session.checks.toggle(screen.item, key);
+  }
+
+  // Submit, on a question that takes several: the options checked are sent as one answer, by `path`, against the version on
+  // screen, under the hold; the screen then goes on as from any answer. Null, with nothing sent, where the bar on screen
+  // takes no boxes, with no box checked, while the screen's controls wait, and while a screen pushed over the item covers it.
+  submitChecked(path: AnswerPath = "screen"): Promise<FlowResult | null> {
+    const screen = this.view.get().screen;
+    if (this.#holds() || screen === null || screen.bar.type !== "options" || screen.bar.several !== true) return Promise.resolve(null);
+    const keys = this.#session.checks.checked(screen.item);
+    if (keys.length === 0) return Promise.resolve(null);
+    return this.#answer(severalKey(keys), path, keys);
   }
 
   // What a press on More options opens (S6.4): the sheet of every option,
@@ -781,6 +806,11 @@ export class ItemScreenModel {
     if (action.type === "confirm") return view.armedKey === null ? Promise.resolve(null) : this.#answer(view.armedKey, "keyboard");
     const option = optionFor(action, screen);
     if (option === null) return Promise.resolve(null);
+    // On a question that takes several, an option's digit checks its box, or clears it, and sends nothing, whatever the item's risk.
+    if (screen.bar.type === "options" && screen.bar.several === true) {
+      this.toggleOption(option.key);
+      return Promise.resolve(null);
+    }
     if (screen.bar.type === "options" && screen.bar.armed) {
       this.#armed = { itemId: screen.item.id, key: option.key };
       this.refresh();
@@ -1400,11 +1430,11 @@ export class ItemScreenModel {
     if (current !== null && this.#owed.delete(current)) this.#asked.delete(current);
   }
 
-  // Answers the version on screen with `key`, by `path`. Null while the
+  // Answers the version on screen with `key`, by `path`; with `several`, the keys of an answer of several, which `key` then joins. Null while the
   // screen shows no version to answer. The screen goes on at the press
   // (`#made`); but a form's question stays, the step he answered, whose next
   // step the model takes when hera serves it (`#stepping`).
-  #answer(key: string, path: AnswerPath): Promise<FlowResult | null> {
+  #answer(key: string, path: AnswerPath, several?: readonly string[]): Promise<FlowResult | null> {
     const shown = this.view.get().shown;
     if (shown === null) return Promise.resolve(null);
     this.#armed = null;
@@ -1419,7 +1449,7 @@ export class ItemScreenModel {
       this.#steppingSince = this.#deps.now();
       this.#deps.setTimeout(() => this.refresh(), STEP_WAIT_MS + 100);
     }
-    return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path, step);
+    return this.#made(id, () => this.#session.flow.answer(shown, key, null, path, undefined, several), "answered", key, path, step);
   }
 
   // The form whose step he answered here has no next step for this screen to draw: its last step was the review with

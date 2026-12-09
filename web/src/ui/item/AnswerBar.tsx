@@ -107,6 +107,22 @@ export interface TypedField {
   onCommand: (yes: boolean) => void;
 }
 
+// The boxes of a choice of several, on the bar of a question that takes several of its options (the bar's `several`;
+// CC-179, J202), as the item's own screen hands them: the question, which names the group for a reader of the page; the
+// keys of the options checked; whether his boxes were cleared because the options are others now; whether the question
+// is a step of a form, whose one button is then its Next; and the hands. `room` is set on the bar he pressed on while it
+// is kept in its place, inert: the boxes are drawn as they stood, under no name a test or a key could find.
+export interface Boxes {
+  question: string | null;
+  checked: readonly string[];
+  cleared: boolean;
+  step: boolean;
+  room?: boolean;
+  // The box of the option of this key was pressed: whether it is checked now.
+  onToggle: (key: string) => boolean;
+  onSubmit: () => void;
+}
+
 export interface AnswerBarProps {
   bar: Bar;
   // The item the bar is of, by id: the ids of its reasons are made of it.
@@ -123,6 +139,8 @@ export interface AnswerBarProps {
   actions: BarActions;
   // The field of a typed answer, where the screen keeps one for the bar's item; a screen that keeps none draws the bar's Reply instead.
   field?: TypedField;
+  // The boxes of a choice of several, where the screen keeps them for the bar's item; a screen that keeps none draws the options as words.
+  boxes?: Boxes;
 }
 
 // The options' box. Its layout is the attribute `data-style`, which the
@@ -252,7 +270,8 @@ function OfflineRoom({ line, room }: { line: string | null; room?: boolean }): V
 // offers it: it is the bar's own, seen and live, and stands where the
 // answers' bar will have it, so that the context can be read while the host
 // is away and the button does not move when it is back.
-function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffered: boolean; contextFront: boolean; onContext: () => void; field?: TypedField }): VNode[] {
+function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffered: boolean; contextFront: boolean; onContext: () => void; field?: TypedField;
+  boxes?: Boxes }): VNode[] {
   const { answers } = props;
   const nothing = (): void => undefined;
   // The room of a question that only his words answer is the field's, as it stands, where the screen keeps one.
@@ -267,6 +286,19 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
   const kept = (button: EscapeButton | null): VNode | null => (button === null || !button.enabled ? null : (
     <div class="item-escape"><Button variants={["quiet"]} disabled>{button.title}</Button></div>
   ));
+  // The room of a question that takes several is its boxes' and its Submit's, as they stand, where the screen keeps them.
+  if (answers.several === true && props.boxes !== undefined) {
+    return [
+      <OfflineRoom key="offline" line={null} room />,
+      ...Several({ bar: answers, itemId: props.itemId, boxes: { ...props.boxes, room: true }, busy: false }),
+      <div key="escapes" class="item-escapes">
+        {kept(answers.more)}
+        {kept(answers.reply)}
+        {kept(answers.chat)}
+        {props.contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={props.contextFront} onClick={props.onContext}>{L.context}</Button>}
+      </div>,
+    ];
+  }
   return [
     <OfflineRoom key="offline" line={null} room />,
     <Options key="options" buttons={answers.buttons} layout={answers.style} itemId={props.itemId} risky={answers.armed} armedKey={null} disabled busy={false}
@@ -357,9 +389,76 @@ function Words({ bar, itemId, field, busy }: { bar: OptionsBar; itemId: string; 
   ];
 }
 
-export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions, field }: AnswerBarProps): VNode {
+// The answers' place of a question that takes several of its options (CC-179; J202, John's word of 2026-12-09: "a set
+// of checkboxes where I check all of the items that I want ... and then a submit button that submits the items that
+// I've checked"). Each option is a line of the options' own kind, with a box before its key: a press anywhere on the
+// line checks its box, or clears it, and sends nothing. The boxes are a group that the question names, each a
+// checkbox of the browser's own, so that Tab goes from box to box and then to Submit, and Space checks the one that
+// has the focus. An option that cannot be chosen has its box disabled and hera's reason under it. Under the group,
+// Submit, the filled button, which says how many are checked and is disabled with none; beside it the room of one
+// line, always there, which says that his boxes were cleared where the options are others now. Checking a box changes
+// that box's mark and Submit's words, and moves nothing: Submit has the width of its longest words from the start.
+// On the bar of a screen that keeps no boxes (a chat's pinned panel), the options are words under one line that says
+// where the question is answered: no button of one option answers a question that takes several.
+function Several({ bar, itemId, boxes, busy }: { bar: OptionsBar; itemId: string; boxes: Boxes; busy: Busy }): VNode[] {
+  const room = boxes.room === true;
+  const count = bar.buttons.filter((option) => option.enabled && boxes.checked.includes(option.key)).length;
+  // The box shows what the screen keeps, whatever the press made of it: a press that changed nothing leaves it as it was.
+  const pressed = (key: string) => (event: Event): void => {
+    const box: unknown = event.currentTarget, now = boxes.onToggle(key);
+    if (typeof box === "object" && box !== null && "checked" in box) Reflect.set(box, "checked", now);
+  };
+  return [
+    <fieldset key="boxes" class="item-checks" data-testid={room ? undefined : "bar-checks"} aria-label={boxes.question ?? undefined}>
+      {bar.buttons.map((option) => {
+        const checked = boxes.checked.includes(option.key);
+        const reason = room || option.disabledReason === null ? undefined : reasonId(itemId, option.key);
+        return [
+          <label key={option.key} class="item-check" data-key={option.key} data-checked={checked ? "true" : "false"} data-enabled={option.enabled ? "true" : "false"}
+            data-testid={room ? undefined : "check-row"}>
+            <input type="checkbox" class="check" data-testid={room ? undefined : "check"} data-key={option.key} checked={checked} disabled={!option.enabled || room}
+              aria-describedby={reason} onChange={room ? undefined : pressed(option.key)} />
+            <span class="item-option-key">{option.key}</span>
+            <span class="item-option-text">
+              <span class="item-option-label">{option.label}</span>
+              {option.detail !== null && <span class="item-option-detail">{option.detail}</span>}
+            </span>
+            {option.recommended && <span class="item-option-mark" aria-hidden="true">&#9733;</span>}
+          </label>,
+          option.disabledReason !== null && <p key={"reason-" + option.key} class="option-reason" id={reason} data-testid={room ? undefined : "option-reason"}>{option.disabledReason}</p>,
+        ];
+      })}
+    </fieldset>,
+    <div key="foot" class="item-several-foot">
+      <Button variants={["primary"]} testid={room ? undefined : "bar-submit"} name={L.submitSeveralName(count, boxes.step)} disabled={count === 0 || room} busy={room ? false : busy}
+        data={{ count: String(count) }} onClick={room ? undefined : boxes.onSubmit}>{L.submitSeveral(count, boxes.step)}</Button>
+      <p class="option-reason item-several-note" role="status" data-testid={room ? undefined : "bar-cleared"}>{boxes.cleared ? L.severalChanged : null}</p>
+    </div>,
+  ];
+}
+
+export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions, field, boxes }: AnswerBarProps): VNode {
   switch (bar.type) {
     case "options": {
+      // A question that takes several of its options: its boxes and Submit, on the screen that keeps them; on any other, its
+      // options as words that no press answers, under the line that says where it is answered.
+      if (bar.several === true) {
+        return (
+          <div class="item-bar" data-testid="bar" data-several="true">
+            <OfflineRoom line={offlineLine} />
+            {boxes !== undefined ? Several({ bar, itemId, boxes, busy }) : [
+              <p key="where" class="quote" data-testid="bar-reason">{L.severalOnItsScreen}</p>,
+              <Options key="options" buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={false} onAnswer={() => undefined} />,
+            ]}
+            <div class="item-escapes">
+              <Escape which="more" button={bar.more} busy={busy} onPress={actions.more} />
+              <Escape which="reply" button={bar.reply} busy={busy} onPress={actions.reply} />
+              <Escape which="chat" button={bar.chat} busy={busy} onPress={actions.chat} />
+              {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
+            </div>
+          </div>
+        );
+      }
       // A question that only his words answer, on the screen that keeps its field: the field in the answers' place.
       if (bar.words === true && field !== undefined) {
         return (
@@ -449,7 +548,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
     case "unreachable":
       return (
         <div class="item-bar" data-testid="bar" data-away={bar.answers === null ? undefined : "true"}>
-          {bar.answers !== null && <AnswersRoom answers={bar.answers} itemId={itemId} contextOffered={contextOffered} contextFront={contextFront} onContext={actions.context} field={field} />}
+          {bar.answers !== null && <AnswersRoom answers={bar.answers} itemId={itemId} contextOffered={contextOffered} contextFront={contextFront} onContext={actions.context} field={field} boxes={boxes} />}
           <p class="quote item-bar-away" data-tone="attention" role="status" data-testid="bar-line">{bar.line}</p>
         </div>
       );

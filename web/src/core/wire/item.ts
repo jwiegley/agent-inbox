@@ -35,6 +35,9 @@ export interface Item {
   context_format: string | null;
   // In the producer's order: [] for a chat or a notice, null when withheld.
   options: ItemOption[] | null;
+  // How many of the options an answer takes (CC-179; J202): `one`, or `many` for a question of which he may choose several, whose answer
+  // names each of them (`choices`). Null from a gateway that sends none, which is `one`.
+  select: string | null;
   escapes: Escapes;
   blocking: Blocking;
   time_sensitive: TimeSensitive;
@@ -255,6 +258,9 @@ export interface Answer {
   path: string | null;
   // An option key.
   choice: string | null;
+  // The keys of the options chosen, for an answer to a question that takes several (CC-179; J202), `choice` then being null; null for
+  // every other answer, and from a gateway that sends none.
+  choices: string[] | null;
   // A steward's condition. Null when withheld.
   condition: string | null;
   // A reply's text. Null when withheld.
@@ -417,6 +423,7 @@ const decodeAnswer: Read<Answer> = (raw, at) => ({
   via: strOrNull(raw, "via", at),
   path: strOrNull(raw, "path", at),
   choice: strOrNull(raw, "choice", at),
+  choices: raw["choices"] === undefined || raw["choices"] === null ? null : strArr(raw, "choices", at),
   condition: strOrNull(raw, "condition", at),
   text: strOrNull(raw, "text", at),
   given_at: time(raw, "given_at", at),
@@ -473,6 +480,7 @@ export function decodeItem(raw: JsonValue, path: string = ""): Item {
     context_format: strOrNull(item, "context_format", path),
     // Each named by its index; null for a null and for no key.
     options: partsOrNull(item, "options", path, decodeOption),
+    select: strOrNull(item, "select", path),
     escapes: part(item, "escapes", path, decodeEscapes),
     blocking: part(item, "blocking", path, decodeBlocking),
     time_sensitive: part(item, "time_sensitive", path, decodeTimeSensitive),
@@ -514,7 +522,7 @@ function outside(list: ReadonlySet<string>, value: string | null): boolean {
 }
 
 // True when a field that C1.1 or C1.2 gives a list of values holds one the
-// list does not have (C0.2): kind, source, shape, state, stream, risk.level,
+// list does not have (C0.2): kind, source, shape, state, select, stream, risk.level,
 // context_format, notice_action, asker.tool, blocking.how,
 // time_sensitive.how, chat.route, chat.turn, answer.by, answer.via,
 // answer.path or answer.receipt.state. Or when an escape, enabled or not,
@@ -542,6 +550,7 @@ export function hasUnknownValues(item: Item): boolean {
   if (item.superseded) return true;
   if (!isKnown(KNOWN.itemKind, item.kind) || !isKnown(KNOWN.itemSource, item.source) || !isKnown(KNOWN.itemState, item.state)
     || !isKnown(KNOWN.riskLevel, item.risk.level) || !isKnown(KNOWN.itemShape, item.shape)) return true;
+  if (outside(KNOWN.select, item.select)) return true;
   if (outside(KNOWN.streamRun, item.stream) || outside(KNOWN.contextFormat, item.context_format) || outside(KNOWN.noticeAction, item.notice_action)
     || outside(KNOWN.askerTool, item.asker.tool) || outside(KNOWN.blockingHow, item.blocking.how)
     || outside(KNOWN.timeSensitiveHow, item.time_sensitive.how)) return true;
