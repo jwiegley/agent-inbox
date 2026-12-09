@@ -501,6 +501,14 @@ export interface MessageBody {
   // its own newest message, which may be one that came after the tap (C3.4),
   // so the key is always sent.
   shown_message_id: string | null;
+  // True for a message that parks its chat as hera takes it (C3.4, CC-180):
+  // the chat is put down as Done for now puts one down, in the accepting
+  // transaction, so that no row of it stands in the stream on any device
+  // while the session works; its reply brings it back once, and so does a
+  // delivery that did not reach the session. A press on a link of the
+  // fleet's summary sends it (`InboxSession.quickSay`, J198); a message
+  // from a chat's own composer, and an outbox's, say false.
+  park: boolean;
 }
 
 // The body of `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4;
@@ -602,6 +610,7 @@ export function postMessage(chatId: string, body: MessageBody, journalId: string
     confirm: body.confirm,
     hold_ms: body.hold_ms,
     shown_message_id: shownOf(body.shown_message_id),
+    park: body.park,
   };
   return heldChatWrite(chatId, "messages", { ...sent }, journalOf(journalId, sent.message_id, "message"));
 }

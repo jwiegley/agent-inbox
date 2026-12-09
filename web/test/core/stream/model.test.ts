@@ -27,7 +27,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { filterLabel, filterMatches } from "../../../src/core/stream/filter";
 import type { StreamFilter } from "../../../src/core/stream/filter";
 import { NO_MARKS } from "../../../src/core/stream/local";
-import type { LocalState, QuietChat, Run } from "../../../src/core/stream/local";
+import type { LocalState, Run } from "../../../src/core/stream/local";
 import { DEPARTURES_KEPT, FILTER_IDLE_MS, StreamModel, rowId } from "../../../src/core/stream/model";
 import type { StreamRow, StreamView } from "../../../src/core/stream/model";
 import { presentRow } from "../../../src/core/stream/row";
@@ -524,35 +524,30 @@ describe("StreamModelContractTests.swift", () => {
   });
 
   // John, 2026-12-09 (J198): "I just want to be able to very quickly just click on items and resume them or send that question". A press
-  // on a link of the fleet's summary writes into its session's chat, and hera puts a chat that is opened into the stream at once: as a row it
-  // would end the empty Inbox the summary stands under, at his first press. So from the press on that session's chat is no row, until its
-  // agent has said more than it had said when hera was asked at the press; then it is the row any chat is, which is where an answer is read.
-  it("aChatThatAPressOfTheFleetsSummaryWroteIntoIsNoRowUntilItsAgentHasSaidMore", () => {
+  // on a link of the fleet's summary writes into its session's chat, and a chat row at the press would end the empty Inbox the summary stands
+  // under (seen in a browser on the first form). The message parks its chat as hera takes it (CC-180), so she lists none; and while the
+  // press's calls are out the list makes no row of that session's chat, whatever frame of it comes before her answer. Once she has answered
+  // the chat is a row wherever she lists it: at its session's reply, and at a delivery that did not reach the session.
+  it("aChatThatAPressOfTheFleetsSummaryIsWritingIntoIsNoRowWhileThePresssCallsAreOut", () => {
     const chat = basicItems().find((one) => one.kind === "chat" && one.chat !== null && one.asker.steward === null && one.asker.conductor === null);
     if (chat === undefined || chat.chat === null) throw new Error("the sample stream holds no session's chat");
     const info = chat.chat, others = basicItems().filter((other) => other.id !== chat.id);
-    const pressed = (state: QuietChat, session: string = info.session_id): LocalState =>
-      ({ ...NO_MARKS, quiet: new Map([[session, state]]) });
-    const said = (at: string | null): Item => ({ ...chat, chat: { ...info, last_agent_at: at } });
+    const pressing = (...sessions: string[]): LocalState => ({ ...NO_MARKS, quiet: new Set(sessions) });
     const lists = (one: Item, local: LocalState): boolean => modelOf({ items: [...others, one], local }).orderedIds.includes(one.id);
     expect(NO_MARKS.quiet.size).toBe(0);
     expect(lists(chat, NO_MARKS)).toBe(true);
-    // From the press until hera has said what the agent last said: nothing of the session's chat is a row, whatever it says.
-    expect([lists(chat, pressed({ heard: false })), lists(said(null), pressed({ heard: false })), lists(said("2026-11-07T22:30:00.000Z"), pressed({ heard: false }))]).toEqual([false, false, false]);
-    // Then, while the agent's last word is the one that stood at the press, a chat with none yet among them: no row.
-    expect(lists(chat, pressed({ heard: true, lastAgentAt: info.last_agent_at }))).toBe(false);
-    expect(lists(said(null), pressed({ heard: true, lastAgentAt: null }))).toBe(false);
-    // The agent has said more, or its first word: the row any chat is.
-    expect(lists(said("2026-11-07T22:30:00.000Z"), pressed({ heard: true, lastAgentAt: info.last_agent_at }))).toBe(true);
-    expect(lists(said("2026-11-07T22:30:00.000Z"), pressed({ heard: true, lastAgentAt: null }))).toBe(true);
-    // Whose turn the chat says it is decides nothing: his word is on its way in one frame and the agent's turn in the next.
-    for (const turn of ["agent", "john"]) expect(lists({ ...chat, chat: { ...info, turn } }, pressed({ heard: true, lastAgentAt: info.last_agent_at })), turn).toBe(false);
+    // While a press on its session is out: no row, whoever's turn it says it is and whatever its agent last said.
+    expect(lists(chat, pressing(info.session_id))).toBe(false);
+    for (const turn of ["agent", "john"]) expect(lists({ ...chat, chat: { ...info, turn, last_agent_at: "2026-11-07T22:30:00.000Z" } }, pressing(info.session_id)), turn).toBe(false);
+    // Once the press's calls are answered the list knows nothing of it: the chat hera brings back is a row, with its agent's reply or with his
+    // own line that did not go, which says nothing new of its agent.
+    expect(lists({ ...chat, chat: { ...info, parked: false, turn: "john" } }, pressing())).toBe(true);
     // A press on another session's line takes no row of this one's; and this session's question is a row as before.
-    expect(lists(chat, pressed({ heard: false }, "0f0e0d0c-1793000000"))).toBe(true);
+    expect(lists(chat, pressing("0f0e0d0c-1793000000"))).toBe(true);
     const poll = item("qna:2b3b5c56de32");
-    expect(modelOf({ local: pressed({ heard: false }, poll.asker.session_id ?? "") }).orderedIds).toContain(poll.id);
+    expect(modelOf({ local: pressing(poll.asker.session_id ?? "") }).orderedIds).toContain(poll.id);
     // No row, so no number counts it and the keys pass it by; it is in the stream still, where a chat's screen finds it.
-    const quiet = modelOf({ items: [...others, chat], local: pressed({ heard: false }) });
+    const quiet = modelOf({ items: [...others, chat], local: pressing(info.session_id) });
     expect([quiet.unfiltered.map((one) => one.id).includes(chat.id), quiet.unlisted.map((one) => one.id).includes(chat.id)]).toEqual([false, true]);
   });
 

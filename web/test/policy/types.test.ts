@@ -15,9 +15,10 @@
 // The one compile judges every file under test/types, and each file's
 // expectations are counted here beside the test that names what it holds:
 //
-// - messageBody.typetest.ts, 3: aBodyWithoutTheKeyDoesNotCompile (7.7 point 5;
+// - messageBody.typetest.ts, 4: aBodyWithoutTheKeyDoesNotCompile (7.7 point 5;
 //   W3's Review Focus 2). A message's body and a Send again's are no body
-//   without `shown_message_id`, and undefined is no null there; each line
+//   without `shown_message_id`, and undefined is no null there; nor is a
+//   message's without `park` (CC-180), which each caller says; each line
 //   that must not compile stands under one of its type that does.
 // - tap.typetest.ts, 17: aTapIsNoArgumentAnyoneElseCanMake (7.7 point 2; W3's
 //   Review Focus 1). What a send names is a ShownAtTap, which the record of
@@ -50,7 +51,7 @@ describe("what must not compile", () => {
     expect(done.stdout + done.stderr).toBe("");                     // an expectation that no longer errs fails the compile
     expect(done.status).toBe(0);
     expect(readText("test/types/shown.typetest.ts").split("@ts-expect-error").length - 1).toBe(21);
-    expect(readText("test/types/messageBody.typetest.ts").split("@ts-expect-error").length - 1).toBe(3);
+    expect(readText("test/types/messageBody.typetest.ts").split("@ts-expect-error").length - 1).toBe(4);
     expect(readText("test/types/tap.typetest.ts").split("@ts-expect-error").length - 1).toBe(17);
     expect(readText("test/types/linkTarget.typetest.ts").split("@ts-expect-error").length - 1).toBe(2);
   }, 180000);

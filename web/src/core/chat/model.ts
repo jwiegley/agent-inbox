@@ -1338,7 +1338,7 @@ export class ChatModel {
       if (this.#deps.offline()) return await this.#keep(message, holdMs, message.again);
       this.#set();
       const body = { message_id: message.id, text: message.text, as_command: message.asCommand, confirm: message.confirm, hold_ms: holdMs,
-        shown_message_id: message.tap.shown_message_id };
+        shown_message_id: message.tap.shown_message_id, park: false };
       const reply = await flow.call(() => postMessage(chatId, body, message.id));
       if (this.#closed) {
         if (reply.type === "accepted") flow.track(reply.value, this.#chat, () => this.#undone(message));

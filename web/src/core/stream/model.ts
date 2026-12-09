@@ -170,17 +170,13 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // was: the mark comes and goes with each question the session asks, and a row that left and came back with it
   // would move the list twice by no press of his.
   // And of 2026-12-09 (J198), of the fleet's summary under an Inbox that lists nothing: "I just want to be able to very
-  // quickly just click on items and resume them or send that question". A press there writes into its session's chat,
-  // and hera puts a chat that is opened into the stream at once, where it waits on its agent: as a row it would end
-  // the empty Inbox at his first press, and take the summary from under his second. So the chat of a session that
-  // such a press wrote to (`local.quiet`) is no row from the press on, until its agent has said more than it had said
-  // when hera was asked at the press; then it is the row any chat is, which is where the answer to his question is
-  // read. By what the agent last said, hera's own time against hera's own, and not by whose turn the chat says it
-  // is: his word is on its way in one frame and the turn the agent's only in the next.
-  const quiet = (item: Item): boolean => {
-    const pressed = item.chat === null ? undefined : local.quiet.get(item.chat.session_id);
-    return item.chat !== null && pressed !== undefined && (!pressed.heard || pressed.lastAgentAt === item.chat.last_agent_at);
-  };
+  // quickly just click on items and resume them or send that question". A press there writes into its session's
+  // chat, and a chat row at that press would end the empty Inbox and take the summary from under his next (seen in a
+  // browser on the first form). The message parks its chat as hera takes it (C3.4, CC-180), so she lists none; and
+  // while the press's calls are out (`local.quiet`) the list makes no row of that session's chat, whatever frame of
+  // it comes before her answer. Once she has answered, the chat is a row where she lists it: at its session's reply,
+  // and at a delivery that did not reach the session.
+  const quiet = (item: Item): boolean => item.chat !== null && local.quiet.has(item.chat.session_id);
   const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item)
     && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));
   const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));

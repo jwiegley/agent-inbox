@@ -15,8 +15,11 @@
 // (support/fleet.ts). What is missing for a goal of the fixture's own is a
 // word of `dev-fleet` that appends to that session's record an entry that
 // says its goal's state, as pi-goal-x's own tools' results do.
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { objectOf } from "./digest";
+import { readEnv } from "./env";
 import { alter } from "./page";
 
 // For every page of `context`, loaded from now on: only the items whose `ask` begins with `mine` are rows of the
@@ -166,35 +169,37 @@ export function lineBoxes(all: Boxes): Record<string, number[]> {
 export interface Taken { chat: string; body: Record<string, unknown> }
 
 // From now on a message that `page` posts to any chat is taken by the test, in hera's own form of a 202, and does
-// not reach hera: nothing is typed into any session. The Done for now that the page sends after a message hera
-// took is taken in the same way, since hera, who never had the message, holds the chat out of her stream and would
-// refuse it; `parked` is the chats it was asked for, in order. The chat itself and its reading are hera's own. For
-// the cases that hold what a press sends and to whom, on sessions of the fleet that have no pane to type into. The
-// function that is given back ends the two routes.
-export async function takeMessages(page: Page): Promise<{ taken: Taken[]; parked: string[]; end: () => Promise<void> }> {
-  const taken: Taken[] = [], parked: string[] = [];
-  const messages = "**/v1/chats/*/messages", dones = "**/v1/chats/*/done";
-  const accepted = (op: string, chat: string, message: unknown): string => JSON.stringify({ hold_id: crypto.randomUUID(), due_at: new Date().toISOString(), op, target: chat,
-    answer_id: null, message_id: message, replayed: false });
-  const chatOf = (url: string): string => decodeURIComponent(new URL(url).pathname.split("/")[3] ?? "");
+// not reach hera: nothing is typed into any session. The chat itself is hera's own, made closed and out of her
+// stream. For the cases that hold what a press sends and to whom, on sessions of the fleet that have no pane to
+// type into. The function that is given back ends the route.
+export async function takeMessages(page: Page): Promise<{ taken: Taken[]; end: () => Promise<void> }> {
+  const taken: Taken[] = [];
+  const messages = "**/v1/chats/*/messages";
   await page.route(messages, async (route) => {
     const request = route.request();
     if (request.method() !== "POST") return route.continue();
-    const body = objectOf(request.postDataJSON()), chat = chatOf(request.url());
+    const body = objectOf(request.postDataJSON());
+    const chat = decodeURIComponent(new URL(request.url()).pathname.split("/")[3] ?? "");
     taken.push({ chat, body });
-    return route.fulfill({ status: 202, contentType: "application/json", body: accepted("message", chat, body["message_id"] ?? null) });
+    return route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ hold_id: crypto.randomUUID(), due_at: new Date().toISOString(), op: "message",
+      target: chat, answer_id: null, message_id: body["message_id"] ?? null, replayed: false }) });
   });
-  await page.route(dones, async (route) => {
-    const request = route.request();
-    if (request.method() !== "POST") return route.continue();
-    const chat = chatOf(request.url());
-    parked.push(chat);
-    return route.fulfill({ status: 202, contentType: "application/json", body: accepted("done", chat, null) });
-  });
-  return { taken, parked, end: async () => {
-    await page.unroute(messages);
-    await page.unroute(dones);
-  } };
+  return { taken, end: () => page.unroute(messages) };
+}
+
+// The fixture fleet's one-use switch, armed for the session `sessionId` (the gateway's `devfleet.fleet.fail_next_send`,
+// C4.6): the next line that agent-deck's stand-in would type into that session's pane fails instead, with nothing
+// typed and no record written, and the switch is off again. The switch is the file `fleet/send-fails/<id>` of the
+// run's state directory, which the stand-in alone reads, written here as that function writes it: `dev-fleet` has
+// no word for it, which is what a spec lacks to make a delivery fail by the fleet's own command.
+export function failNextSend(sessionId: string): void {
+  const env = readEnv();
+  if (!env.fleet) throw new Error("the run has no fixture fleet");
+  if (!/^[0-9a-f]{8}-\d{10}$/.test(sessionId)) throw new Error("no session id of the fleet's form: " + sessionId);
+  const directory = join(env.stateDir, "fleet", "send-fails");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  chmodSync(directory, 0o700);
+  writeFileSync(join(directory, sessionId), "", { mode: 0o600 });
 }
 
 // From before a press: what the line titled `title` says of it, each word once as it changes; whether the summary
