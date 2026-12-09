@@ -7,7 +7,8 @@ from agent_inbox.executors import codexbox
 from agent_inbox.executors.codexbox import (APPROVAL_FOOT, NO, YES, Approval, asked_by, command_of, destinations_of,
                                             files_of, read, read_approval)
 from agent_inbox.readers.codexnative import judge
-from tests.codexrecords import FIX, approval_lines, approval_record
+from tests.codexboxes import DESTINATIONS, LABEL, MADE, width_of
+from tests.codexrecords import APPROVALS, FIX, approval_lines, approval_record
 
 MULTI = ("printf '%s\\n' made-up-one made-up-two made-up-three made-up-four made-up-five made-up-six made-up-seven "
          "made-up-eight made-up-nine made-up-ten made-up-eleven > made-up-list.txt\nfor n in 1 2 3; do\n"
@@ -85,7 +86,8 @@ def test_a_dialog_whose_body_a_short_pane_cut_is_not_whole(name):
 
 
 @pytest.mark.parametrize("name", ["approval/approved", "approval_no/declined", "approval_two/done", "patch/approved",
-                                  "patch_no/declined", "approval_letter/after_y", "approval_digit/after_3"])
+                                  "patch_no/declined", "approval_letter/after_y", "approval_digit/after_3",
+                                  "dest_fit/declined"])
 def test_a_pane_with_no_dialog_shows_none(name):
     assert read_approval(approval_lines(name)) is None
     assert read_approval([]) is None and read_approval(["", ""]) is None
@@ -185,3 +187,121 @@ def test_a_patch_dialog_is_a_calls_only_where_its_destinations_are_that_patchs_f
     assert asked_by(nested, (call("p", PATCH.format(files="*** Add File: a.txt\n+x\n*** Add File: b/a.txt\n+y\n")),
                              )) is None
     assert codexbox.FILES_MOST >= 2
+
+
+# A patch's destinations as the pane's width draws them (the captures of 2026-12-08, `dest_*`): Codex wraps each
+# `Destination: <path>` as one line of words, so a path stands on its label's line where it fits there.
+
+SHOTS = sorted(name for name in APPROVALS["screens"] if name.split("/")[0] in DESTINATIONS)
+WHOLE = [name for name in SHOTS if width_of(name) >= 47 and not name.endswith("/declined")
+         and not name.startswith("dest_label/")]
+DESCRIPTION = "Description: Apply proposed file edits"
+
+
+def said(name):
+    return read_approval(approval_lines(name)).said
+
+
+@pytest.mark.parametrize("name", WHOLE)
+def test_a_patchs_destinations_are_read_whole_however_the_panes_width_draws_them(name):
+    scenario = name.split("/")[0]
+    box = read_approval(approval_lines(name))
+    assert isinstance(box, Approval) and box.kind == "edits" and box.pointer == (3 if name.endswith("/on_no") else 1)
+    assert box.rows == (YES, "Yes, and don't ask again for these files (a)", NO)
+    paths = sorted(f"{MADE}/{file}" for file in DESTINATIONS[scenario])   # the dialog lists them by their paths
+    read_paths = destinations_of(box)
+    assert read_paths is not None and len(read_paths) == len(paths)
+    for mine, path in zip(read_paths, paths):
+        # Whole and in the dialog's order; a blank at which the pane broke a line is the one thing not in it
+        assert squeezed(mine) == squeezed(path) and (mine == path or " " in path)
+    [(call_id, _, _)] = waiting(f"{scenario}/open")
+    assert call_id.startswith("call_fixture_d") and asked_by(box, waiting(f"{scenario}/open")) == call_id
+
+
+def test_the_captures_hold_both_forms_of_a_destination_and_the_widths_at_which_one_becomes_the_other():
+    assert len(WHOLE) >= 30 and {width_of(name) for name in WHOLE} >= {110, 97, 96, 60, 47}
+    path = f"{MADE}/made-up-note.txt"
+    one = (DESCRIPTION, f"Destination: {path}")
+    assert said("dest_fit/open") == one == said("dest_fit/w097") == said("dest_fit/on_no")
+    assert len(f"  Destination: {path}") == 97 - 2                   # at 97 columns it ends at the dialog's margin
+    assert said("dest_fit/w096") == (DESCRIPTION, "Destination:", path)   # one column less: under its label
+    assert said("dest_fit/w084") == (DESCRIPTION, "Destination:", path) and len(path) == 84 - 4   # a full line
+    assert said("dest_fit/w083") == (DESCRIPTION, "Destination:", path[:79], path[79:])
+    assert said("dest_fit/w060") == said("dest_fit_fresh_60/open")   # a pane that began narrow draws the same
+    # A path with blanks in it is broken at a blank, and its label's line may hold only its first words
+    spaced = f"{MADE}/made-up dir/made-up note.txt"
+    assert said("dest_space/open") == (DESCRIPTION, f"Destination: {spaced}")
+    assert said("dest_space/w108") == (DESCRIPTION, f"Destination: {MADE}/made-up dir/made-up", "note.txt")
+    assert said("dest_space/w088") == (DESCRIPTION, f"Destination: {MADE}/made-up", "dir/made-up note.txt")
+    assert said("dest_space/w087") == (DESCRIPTION, "Destination:", f"{MADE}/made-up dir/made-up", "note.txt")
+    assert said("dest_space/w075") == (DESCRIPTION, "Destination:", f"{MADE}/made-up", "dir/made-up note.txt")
+    assert len(f"{MADE}/made-up") == 75 - 4          # a full line that ends at a blank: as a line that was cut
+    assert destinations_of(read_approval(approval_lines("dest_space/w087"))) == (
+        f"{MADE}/made-up dir/made-upnote.txt",)      # so the blank of a line's end is in no path that is read
+    assert len(said("dest_spaces/open")) == 4 and said("dest_spaces/open")[1].startswith("Destination: /")
+    # The files of one patch are each drawn by their own length
+    mixed = said("dest_mixed/w097")
+    assert sum(line.startswith("Destination: /") for line in mixed) == 3 and mixed.count("Destination:") == 2
+    assert [line for line in said("dest_short_files/open")[1:] if not line.startswith("Destination: /")] == []
+
+
+@pytest.mark.parametrize("name", ["dest_fit/w040", "dest_fresh_40/open"])
+def test_a_patchs_dialog_in_a_pane_too_narrow_for_its_frame_is_refused(name):
+    assert read_approval(approval_lines(name)) == "foot"
+
+
+def edits(*body):
+    return Approval("edits", (DESCRIPTION, *body), (YES, NO), 1)
+
+
+def test_a_body_that_is_not_in_either_form_has_no_destinations():
+    assert destinations_of(edits("Destination: /w/a.txt")) == ("/w/a.txt",)
+    assert destinations_of(edits("Destination:", "/w/a.txt")) == ("/w/a.txt",)
+    assert destinations_of(edits("Destination: /w/a", "b.txt", "Destination:", "/w/c", ".txt")) == (
+        "/w/ab.txt", "/w/c.txt")
+    for body in ((), ("Destination:",), ("Destination: ",), ("Destination:", "Destination: /w/a.txt"),
+                 ("Destination: /w/a.txt", "Destination:"), ("/w/a.txt",), ("/w/a.txt", "Destination: /w/b.txt"),
+                 ("Destination: /w/a.txt", " b.txt"), ("Destination: /w/a.txt", ""), ("Destination:/w/a.txt",),
+                 ("Destination:  /w/a.txt",), ("Destinations: /w/a.txt",)):
+        assert destinations_of(edits(*body)) is None, body
+    assert destinations_of(Approval("edits", ("Destination: /w/a.txt", "Destination: /w/b.txt"), (YES, NO), 1)) is None
+    assert destinations_of(Approval("edits", ("Destination: /w/a.txt",), (YES, NO), 1)) is None   # no description
+    assert destinations_of(Approval("command", (DESCRIPTION, "Destination: /w/a.txt"), (YES, NO), 1)) is None
+    one = PATCH.format(files="*** Add File: a.txt\n+x\n")
+    assert asked_by(edits("Destination: /w/a.txt"), (call("p", one),)) == "p"
+    assert asked_by(edits("Destination: /w/b.txt"), (call("p", one),)) is None
+    assert asked_by(edits("Destination: /w/a.txt", "Destination: /w/a.txt"), (call("p", one),)) is None
+
+
+def test_a_file_whose_name_holds_the_dialogs_own_label_is_tied_to_no_call():
+    """Real (`dest_label`): where the pane breaks such a name before the label, one file's dialog is drawn
+    character for character as a patch of two files is. No reader can tell the two apart, so an edits dialog is
+    no call's while any waiting call's input names a file by a name that holds the label."""
+    mine = waiting("dest_label/open")
+    assert files_of(mine[0][2]["cmd"]) == (LABEL,)
+    box = read_approval(approval_lines("dest_label/w090"))
+    assert box.said == (DESCRIPTION, f"Destination: {MADE}/made-up-x", "Destination: /made-up-y/made-up-z.txt")
+    assert destinations_of(box) == (f"{MADE}/made-up-x", "/made-up-y/made-up-z.txt")
+    two = call("b", PATCH.format(files="*** Add File: made-up-x\n+x\n*** Add File: made-up-y/made-up-z.txt\n+y\n"))
+    assert asked_by(box, (two,)) == "b"                              # what it is, of a patch of those two files
+    assert asked_by(box, mine) is None and asked_by(box, (*mine, two)) is None and asked_by(box, (two, *mine)) is None
+    for name in ("dest_label/open", "dest_label/w080"):              # and so at every width, whatever is drawn
+        assert asked_by(read_approval(approval_lines(name)), mine) is None
+    tool = ("t", "apply_patch", "*** Begin Patch\n*** Add File: x Destination: /y.txt\n+x\n*** End Patch\n")
+    assert asked_by(box, (tool, two)) is None                        # a call whose input is its words alone
+    assert asked_by(box, (("t", "apply_patch", "*** Add File: x\n"), two)) == "b"
+    for named in ("  *** Add File: x Destination: /y.txt\n+x\n",      # a line of the patch's own, however it stands
+                  "*** Update File: a.txt\n*** Move to: b Destination: /c.txt\n@@\n-x\n+y\n"):
+        assert asked_by(box, (call("n", PATCH.format(files=named)), two)) is None
+    assert asked_by(box, (("s", "exec", {"script": "run()\n*** Add File: x Destination: /y.txt\n"}), two)) is None
+    # The label in a file's lines, or in a command, names no file: such a call is read as any other
+    lines = PATCH.format(files="*** Add File: made-up-x\n+Destination: /made-up-y/made-up-z.txt\n-Destination: x\n"
+                               "*** Add File: made-up-y/made-up-z.txt\n+y\n")
+    assert asked_by(box, (call("c", lines),)) == "c"
+    assert asked_by(box, (call("g", "grep 'Destination: ' made-up-notes.txt"), two)) == "b"
+    for other in (("o", "exec_command", None), ("o", "exec", ["*** Add File: x Destination: /y.txt"]),
+                  call("o", "touch made-up-file.txt", yield_time_ms=1000, login=None)):
+        assert asked_by(box, (other, two)) == "b"                    # an input that is no text names no file
+    run = read_approval(approval_lines("approval/open"))             # a command's dialog has no such label
+    reason = "Make the made-up file?"
+    assert asked_by(run, (call("a", "touch made-up-file.txt", justification=reason), *mine)) == "a"

@@ -981,6 +981,234 @@
      0,
      0
     ]
+   ],
+   "forms": [
+    1,
+    0
+   ]
+  },
+  {
+   "run": "a patch of a long path",
+   "receipt": [
+    "recorded",
+    null
+   ],
+   "said": "applied",
+   "steps": [
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": 1
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": 1
+    },
+    {
+     "by": "answer",
+     "does": "key",
+     "key": "Enter"
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": null
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": null
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    }
+   ],
+   "audit": [
+    [
+     "calling",
+     null,
+     null,
+     null
+    ],
+    [
+     "answered",
+     null,
+     0,
+     0
+    ]
+   ],
+   "forms": [
+    0,
+    1
+   ]
+  },
+  {
+   "run": "a patch of both forms",
+   "receipt": [
+    "recorded",
+    null
+   ],
+   "said": "aborted",
+   "steps": [
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": 1
+    },
+    {
+     "by": "answer",
+     "does": "key",
+     "key": "Up"
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": 3
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": 3
+    },
+    {
+     "by": "answer",
+     "does": "key",
+     "key": "Enter"
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": null
+    },
+    {
+     "by": "answer",
+     "does": "look",
+     "shows": null
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "tmux",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "ps",
+     "ok": true
+    },
+    {
+     "by": "answer",
+     "does": "process",
+     "program": "lsof",
+     "ok": true
+    }
+   ],
+   "audit": [
+    [
+     "calling",
+     null,
+     null,
+     null
+    ],
+    [
+     "answered",
+     null,
+     1,
+     0
+    ]
+   ],
+   "forms": [
+    1,
+    1
    ]
   },
   {
@@ -1018,5 +1246,5 @@
    "audit": []
   }
  ],
- "approvals_about": "The same test's second run of that day, of Codex's approval dialogs (C8.28), kept as the question's runs are: a look says the pointer's row in an approval's dialog whole, `cut` for one whose body a short pane cut, or null for none; `said` is what the session's record and the scratch directory then showed of the command, `ran`, `aborted` or `applied`. The chat's run is a send through the gateway's own way, refused before any command."
+ "approvals_about": "The same test's second case, of Codex's approval dialogs (C8.28), run by hand on 2026-12-08 against the Codex CLI 0.172.0 that the system installs and kept as the question's runs are: a look says the pointer's row in an approval's dialog whole, `cut` for one whose body a short pane cut, or null for none; `said` is what the session's record and the scratch directory then showed of the command, `ran`, `aborted` or `applied`. A patch's run says in `forms` what the real screen drew before the tap: how many of its files' paths stood on their label's own line, and how many under a label that stood alone (CC-172). The chat's run is a send through the gateway's own way, refused before any command."
 }

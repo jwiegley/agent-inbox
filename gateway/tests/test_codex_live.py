@@ -355,9 +355,17 @@ def escalated(call_id: str, cmd: str, reason: str | None = None) -> dict:
             "arguments": json.dumps(arguments)}
 
 
+def patching(call_id: str, *files: str) -> dict:
+    """A call that applies a patch which adds `files`, each of one made-up line: Codex asks an approval for it."""
+    added = "".join(f"*** Add File: {file}\n+A made-up line.\n" for file in files)
+    cmd = f"apply_patch <<'PATCH'\n*** Begin Patch\n{added}*** End Patch\nPATCH\n"
+    return {"type": "function_call", "id": "fc_" + call_id, "call_id": call_id, "name": "exec_command",
+            "arguments": json.dumps({"cmd": cmd})}
+
+
 def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     pane, gateway = live
-    work, runs = pane.base / "work", []
+    work, runs = (pane.base / "work").resolve(), []
 
     def asked(*calls, said="Make the fixture file."):
         pane.arm(list(calls))
@@ -431,20 +439,64 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
     assert (work / "made-up-live-4.txt").exists() and (work / "made-up-live-5.txt").exists()
     runs.append(kept("second of two", gateway, got, "ran"))
 
-    # 5. A patch: asked by its files, and applied at a Yes.
-    patch = ("apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: made-up-live-note.txt\n+A made-up line.\n"
-             "*** End Patch\nPATCH\n")
-    item = asked({"type": "function_call", "id": "fc_call_live_p1", "call_id": "call_live_p1", "name": "exec_command",
-                  "arguments": json.dumps({"cmd": patch})}, said="Write the fixture note.")
+    # 5 to 7. A patch, in both the forms in which its dialog names a file (CC-172). Which one is drawn goes by the
+    #    path's length against the pane's width, so the test sets both itself and leaves neither to the length
+    #    of a temporary directory's name: it says what the real screen drew before every tap.
+    def forms():
+        """How the dialog on the real screen names its files: how many paths stand on their label's own line,
+        and how many under a label that stands alone."""
+        lines = pane.screen()
+        return [sum(line.startswith("  Destination: /") for line in lines), lines.count("  Destination:")]
+
+    def wide(columns):
+        pane.tmux("resize-window", "-t", f"={NAME}:", "-x", str(columns), "-y", "40")
+        time.sleep(1.5)
+
+    short = "made-up-live-note.txt"
+    deep = "/".join(f"made-up-directory-{number:02d}" for number in range(1, 7)) + "/made-up-live-long.txt"
+    fits = max(110, len(f"Destination: {work}/{short}") + 4)         # the narrowest pane that holds it on one line
+    assert len(deep) > 110 and len(f"Destination: {work}/{deep}") + 4 > fits   # no pane of the test's holds this one
+
+    # 5. A path on its label's own line, as a short path in an ordinary pane is drawn: applied at a Yes.
+    wide(fits)
+    item = asked(patching("call_live_p1", short), said="Write the fixture note.")
+    assert f"  Destination: {work}/{short}" in pane.screen() and forms() == [1, 0]
     assert item["ask"] == "Would you like to make the following edits?" and item["command"] is None
-    assert item["context"].startswith("Files:\n\n- made-up-live-note.txt\n\n")
+    assert item["context"].startswith(f"Files:\n\n- {short}\n\n")
     got = gateway.tap(item, "1")
     assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
     pane.gone()
-    assert (work / "made-up-live-note.txt").read_text() == "A made-up line.\n"
-    runs.append(kept("a patch", gateway, got, "applied"))
+    assert (work / short).read_text() == "A made-up line.\n"
+    runs.append({**kept("a patch", gateway, got, "applied"), "forms": [1, 0]})
 
-    # 6. A pane too short for the dialog's body: no item of it, no key for the one that stood, and it stands.
+    # 6. A path that no line of the pane holds, under its label and cut at the pane's width: applied at a Yes.
+    #    Its directory is made first by the test's own hand: Codex applies a patch into a directory that is
+    #    there, and failed to make this one's parents itself.
+    wide(110)
+    (work / deep).parent.mkdir(parents=True)
+    item = asked(patching("call_live_p2", deep), said="Write the fixture note.")
+    assert forms() == [0, 1] and item["context"].startswith(f"Files:\n\n- {deep}\n\n")
+    got = gateway.tap(item, "1")
+    assert keys_of(gateway) == ["Enter"] and got["state"] in ("recorded", "sent")
+    pane.gone()
+    assert (work / deep).read_text() == "A made-up line.\n"
+    runs.append({**kept("a patch of a long path", gateway, got, "applied"), "forms": [0, 1]})
+
+    # 7. Both forms in one dialog, and a No: one arrow, Up, round to the last row; nothing is written.
+    wide(fits)
+    other, deeper = "made-up-live-also.txt", deep.replace("-long.txt", "-longer.txt")
+    assert len(other) == len(short)                                  # one character more would not fit its line
+    item = asked(patching("call_live_p3", deeper, other), said="Write the fixture notes.")
+    assert f"  Destination: {work}/{other}" in pane.screen() and forms() == [1, 1]
+    got = gateway.tap(item, "2")
+    assert keys_of(gateway) == ["Up", "Enter"] and (got["state"], got["code"]) == ("recorded", None)
+    pane.gone()
+    assert not (work / other).exists() and not (work / deeper).exists()
+    assert output("call_live_p3").rstrip().endswith("aborted by user")
+    runs.append({**kept("a patch of both forms", gateway, got, "aborted"), "forms": [1, 1]})
+    wide(110)
+
+    # 8. A pane too short for the dialog's body: no item of it, no key for the one that stood, and it stands.
     item = asked(escalated("call_live_a6", "touch made-up-live-6.txt", "Make the last made-up file?"))
     pane.tmux("resize-window", "-t", f"={NAME}:", "-x", "110", "-y", "7")
     time.sleep(1.5)
@@ -460,9 +512,12 @@ def test_the_gateway_reads_and_answers_a_real_codex_approval(live):
         whole = json.loads(Path(out).read_text()) if Path(out).exists() else {}
         whole["approvals"] = runs
         whole["approvals_about"] = (
-            "The same test's second run of that day, of Codex's approval dialogs (C8.28), kept as the question's "
-            "runs are: a look says the pointer's row in an approval's dialog whole, `cut` for one whose body a "
-            "short pane cut, or null for none; `said` is what the session's record and the scratch directory "
-            "then showed of the command, `ran`, `aborted` or `applied`. The chat's run is a send through the "
-            "gateway's own way, refused before any command.")
+            "The same test's second case, of Codex's approval dialogs (C8.28), run by hand on 2026-12-08 against "
+            "the Codex CLI 0.172.0 that the system installs and kept as the question's runs are: a look says the "
+            "pointer's row in an approval's dialog whole, `cut` for one whose body a short pane cut, or null for "
+            "none; `said` is what the session's record and the scratch directory then showed of the command, "
+            "`ran`, `aborted` or `applied`. A patch's run says in `forms` what the real screen drew before the "
+            "tap: how many of its files' paths stood on their label's own line, and how many under a label that "
+            "stood alone (CC-172). The chat's run is a send through the gateway's own way, refused before any "
+            "command.")
         Path(out).write_text(json.dumps(whole, indent=1) + "\n")
