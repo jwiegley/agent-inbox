@@ -263,6 +263,8 @@ describe("RowContractTests.swift", () => {
     // hera never serves both; were she to, the terminal's mark alone is said.
     expect(row({ ...words, marks: marks("c17-poll", { needs_pane: TYPED }) }).marks).toEqual([{ kind: "needsPane" }]);
     expect(row(poll({ escapes: words.escapes })).marks).toEqual([]);
+    // Nor has one whose options are all disabled with hera's reason for a box at its typed answer (CC-168): its row lists them under that reason, which says it.
+    expect(row(poll({ escapes: words.escapes, options: poll().options!.map((one) => ({ ...one, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" })) })).marks).toEqual([]);
     expect(row({ ...words, state: "answered", stream: null }).marks).toEqual([]);
   });
 

@@ -25,7 +25,7 @@ import { answerMenuInThePane, MENU_OPEN, openForm } from "./support/fleet";
 import { answersOf, HOLD_S, LIST_SETTLE_MS, middleOf, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched as Calls } from "./support/page";
 import { readEnv } from "./support/env";
-import { movedOver, watchPoint, watchRows } from "./support/still";
+import { movedOver, onlyItsAge, watchPoint, watchRows } from "./support/still";
 import { typedAnswers } from "./support/typedRow";
 
 // The session whose question stands in, and hera's line for a question that takes only a typed answer (the gateway's `vocab.TYPED_ANSWER`).
@@ -57,14 +57,6 @@ function reads(seen: Calls): number[] {
 // The row's mark that its item is answered at its terminal, among whatever other marks the row bears, as that hera read it again.
 function markOf(row: Locator): Locator {
   return row.getByTestId("row-mark").filter({ hasText: new RegExp("^" + MARK + "$") });
-}
-
-// Whether a change of what stands under the mouse is only the row's age read anew, `4m` become `5m`: the clock's
-// own tick in a row that stood, at a minute's end, which is no move of the list's and comes whatever the list does.
-function onlyItsAge(change: string): boolean {
-  const sides = /^\d+ ms: \[(.*)\] -> \[(.*)\]$/s.exec(change);
-  const ageless = (side: string): string => side.replace(/(\u00B7 hera)(?:now|\d+[mhd])/, "$1");
-  return sides !== null && sides[1] !== sides[2] && ageless(sides[1] ?? "") === ageless(sides[2] ?? "");
 }
 
 test.beforeEach(() => {

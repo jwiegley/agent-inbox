@@ -927,6 +927,11 @@ describe("ItemScreenContractTests.swift", () => {
     // Out of reach: hera's line, with the bar kept for its room.
     const away = bar(words, { hostDown: true });
     expect([away.type, takesField(away), takesField(overTheHead(away))]).toEqual(["unreachable", true, false]);
+    // Every option disabled and the Reply on, the box at its typed answer's editor (CC-168): the bar says it too, with the options as they are, none to press.
+    const editor = withOptions(words.options!.length === 0 ? escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) }) : words,
+      (option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" }));
+    expect([options(bar(editor)).words, takesField(bar(editor)), options(bar(editor)).buttons.map((button) => button.enabled), optionButtons(bar(editor), null).some((button) => button.enabled)])
+      .toEqual([true, true, [false, false, false], false]);
     // No other bar says it.
     const none: [string, Item][] = [
       ["options and a typed row", escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) })],

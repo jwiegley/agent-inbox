@@ -359,3 +359,10 @@ export async function watchPoint(page: Page, x: number, y: number): Promise<() =
   };
 }
 
+// Whether a change of what stands under the mouse is only the row's age read anew, `4m` become `5m`: the clock's
+// own tick in a row that stood, at a minute's end, which is no move of the list's and comes whatever the list does.
+export function onlyItsAge(change: string): boolean {
+  const sides = /^\d+ ms: \[(.*)\] -> \[(.*)\]$/s.exec(change);
+  const ageless = (side: string): string => side.replace(/(\u00B7 hera)(?:now|\d+[mhd])/, "$1");
+  return sides !== null && sides[1] !== sides[2] && ageless(sides[1] ?? "") === ageless(sides[2] ?? "");
+}
