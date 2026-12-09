@@ -301,6 +301,37 @@ def test_the_review_is_read_with_each_questions_answer_and_its_pointer(name, que
     assert reviewed(tabs, questions) == answers
 
 
+def test_the_review_of_claude_code_2_1_336_is_read_with_its_line_over_the_rows():
+    """2.1.336 draws `Ready to submit your answers?` and a blank line between the answers and the two rows, and
+    each question behind a bar; until 2026-12-09 the reader took such a review for none, so that a form's last
+    step was his to press at the terminal. Captures of that day, made-up text."""
+    two = read_tabs(screen("v336-two-review"))
+    squeeze = lambda words: "".join(words.split())  # the reader keeps a review's words with their white space out
+    first = "TEST FORM HJK6428, first of two: do not answer. A script checks two boxes here and goes on. Which made-up fixtures would be kept?"
+    second = "TEST FORM HJK6428, second of two: do not answer. Which made-up colour would the fixture take?"
+    assert two.box is None and two.headers == (("HJK6428", True), ("Colour", True)) and two.submit == 1
+    assert two.review == ((squeeze(first), squeeze("Gamma index, Alpha notes")), (squeeze(second), "Plain"))
+    kept = Question(first, "HJK6428", (("Alpha notes", None), ("Beta ledger", None), ("Gamma index", None)), True)
+    colour = Question(second, "Colour", (("Plain", None), ("Striped", None)), False)
+    assert reviewed(two, (kept, colour)) is None                     # an answer of several labels is no one label's
+    # Its second question alone, as a call of one question with that tab's header would have it: the label is read.
+    assert reviewed(Tabs((("Colour", True),), None, two.review[1:], 1), (colour,)) == ("Plain",)
+    one = read_tabs(screen("v336-one-review"))
+    assert one.headers == (("WQM3071", True),) and one.submit == 1
+    assert [answer for _, answer in one.review] == [squeeze("Alpha notes, Beta ledger, Gamma index, None of these")]
+    # The line out of its place, or with no blank under it, is no review that is read; and neither is the review
+    # of a dialog in which nothing was answered, which has no answer's line at all.
+    lines = screen("v336-two-review")
+    at = lines.index("Ready to submit your answers?")
+    assert read_tabs(lines[:at + 1] + lines[at + 2:]).review is None
+    assert read_tabs(lines[:at] + ["Ready to submit?"] + lines[at + 1:]).review is None
+    assert read_tabs(lines[:at] + lines[at:at + 2] + lines[at:]).review is None      # the line twice
+    none = read_tabs(screen("v336-none-review"))
+    assert none is not None and none.review is None and none.submit is None
+    # 2.1.329's review, with no such line, is read as it was.
+    assert reviewed(read_tabs(screen("two-review")), TWO) == ("Red", "Small")
+
+
 def test_the_review_fits_only_the_calls_questions_each_with_one_of_its_own_labels():
     tabs = read_tabs(screen("two-review"))
     assert reviewed(tabs, (COLOUR,)) is None and reviewed(tabs, (SIZE, COLOUR)) is None
