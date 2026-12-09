@@ -106,7 +106,7 @@ export function typedIntoNothing(watch: TypingWatch, event: Parameters<typeof pr
 // What the listener reads of the document's active element: its tag, whether
 // its content can be edited, and the nearest element about it, itself among
 // them, that a selector names.
-export interface ActiveElement { tagName: string; isContentEditable?: boolean; closest?: (selector: string) => unknown }
+export interface ActiveElement { tagName: string; isContentEditable?: boolean; closest?: (selector: string) => unknown; type?: unknown }
 
 // Whether what has the focus is, or stands in, a region of the page that
 // scrolls by the keys (core's SCROLL_REGION): a pane's box, on the pane's
@@ -191,7 +191,10 @@ export function keyStep(active: ActiveElement | null, press: KeyPress, front: Ke
   read: (press: KeyPress, context: KeyContext) => KeyAction | null = keyAction): KeyStep {
   if (press.repeat && onControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
-  const action = read(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed,
+  // The send key made while a box of a choice of several has the focus is read as one made in a field (CC-179, J202): the key map's
+  // `send`, which the item's screen takes for the Submit of its boxes. Every other key there is the screen's, as boxHasFocus says.
+  const sendsBoxes = boxHasFocus(active) && press.key === "Enter" && press.meta !== press.ctrl && !press.alt && !press.shift;
+  const action = read(press, { screen: front.screen, fieldFocused: fieldHasFocus(active) || sendsBoxes, sheetOpen: front.sheetOpen, armed: front.armed,
     listFocused: front.listFocused === true, scrollFocused: scrollHasFocus(active) });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
   return action === null ? { type: "leave" } : { type: "hand", action };

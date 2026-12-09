@@ -768,6 +768,8 @@ export class ItemScreenModel {
   submitChecked(path: AnswerPath = "screen"): Promise<FlowResult | null> {
     const screen = this.view.get().screen;
     if (this.#holds() || screen === null || screen.bar.type !== "options" || screen.bar.several !== true) return Promise.resolve(null);
+    // By the keyboard's send key a risky or protected question is not sent: its Submit is his deliberate press on the screen (S6.7).
+    if (path === "keyboard" && screen.bar.armed) return Promise.resolve(null);
     const keys = this.#session.checks.checked(screen.item);
     if (keys.length === 0) return Promise.resolve(null);
     return this.#answer(severalKey(keys), path, keys);

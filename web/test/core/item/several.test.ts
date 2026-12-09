@@ -15,7 +15,7 @@ import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
-import { boxHasFocus, fieldHasFocus, pressesControl } from "../../../src/ui/keys";
+import { boxHasFocus, fieldHasFocus, keyStep, pressesControl } from "../../../src/ui/keys";
 import { fixture } from "../../support/node";
 
 const NOW = Date.parse("2026-11-07T22:19:55.000Z");
@@ -217,5 +217,23 @@ describe("a box that has the focus", () => {
     expect([fieldHasFocus(box), fieldHasFocus(elsewhere), fieldHasFocus({ tagName: "INPUT" }), fieldHasFocus({ tagName: "TEXTAREA" })]).toEqual([false, true, true, true]);
     // Space is the box's own, which checks it; Return is not, and nor is a digit.
     expect([pressesControl(box, space), pressesControl(box, { ...space, key: "Enter" }), pressesControl(box, { ...space, key: "2" }), pressesControl(elsewhere, space)]).toEqual([true, false, false, false]);
+  });
+
+  // The send key, Return with Cmd or with Ctrl, made while a box has the focus is read as one made in a field: the item's screen is
+  // handed `send`, which is the Submit of its boxes. Nowhere else on an item's screen is it a key of the screen's.
+  it("handsItsScreenTheSendKeyAsAFieldDoes", () => {
+    const front = { screen: "item" as const, sheetOpen: false, armed: false };
+    const enter = { ...space, key: "Enter" };
+    expect(keyStep(box, { ...enter, meta: true }, front)).toEqual({ type: "hand", action: { type: "send" } });
+    expect(keyStep(box, { ...enter, ctrl: true }, front)).toEqual({ type: "hand", action: { type: "send" } });
+    // Not with both, with Shift or with Alt, nor on its repeat; and plain Return on a box is no key of the screen's.
+    for (const held of [{ meta: true, ctrl: true }, { meta: true, shift: true }, { ctrl: true, alt: true }, { meta: true, repeat: true }, {}])
+      expect(keyStep(box, { ...enter, ...held }, front), JSON.stringify(held)).toEqual({ type: "leave" });
+    // With the focus on nothing, on a button or on a checkbox of another screen, the send key is not the item's screen's.
+    for (const active of [null, { tagName: "BODY" }, { tagName: "BUTTON" }]) expect(keyStep(active, { ...enter, meta: true }, front), JSON.stringify(active)).toEqual({ type: "leave" });
+    expect(keyStep(elsewhere, { ...enter, meta: true }, { ...front, screen: "settings" })).toEqual({ type: "hand", action: { type: "send" } });
+    // A digit on a focused box is the screen's, which checks that option's box; Space is the box's own.
+    expect(keyStep(box, { ...space, key: "2" }, front)).toEqual({ type: "hand", action: { type: "choose", index: 1 } });
+    expect(keyStep(box, space, front)).toEqual({ type: "leave" });
   });
 });

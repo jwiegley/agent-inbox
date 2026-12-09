@@ -2055,7 +2055,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).not.toContain("sheetOpen");
     // Escape shuts what the record holds. A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("shut: () => over.shut(),");
-    expect(text).toMatch(/send: \(\) => \{\n\s+const standing = over\.standing;\n\s+return standing !== null && send\(standing\);\n\s+\},/);
+    expect(text).toMatch(/send: \(\) => \{\n\s+const standing = over\.standing;\n\s+if \(standing !== null\) return send\(standing\);\n/);
+    // With no sheet, the send key made on a box of a choice of several is the Submit of its boxes, where Submit takes a press (CC-179).
+    expect(text).toContain('if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;\n      void current?.submitChecked("keyboard");');
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
     expect(text.match(/void afterText\(which, textOut\(which\), which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
     // The model is told of a text sheet's Send before the sheet makes it, where the sheet will send, and of a Send that came to nothing held (John's word of
