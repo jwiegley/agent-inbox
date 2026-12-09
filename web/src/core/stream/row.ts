@@ -8,7 +8,7 @@
 import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
   rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
 import { notDelivered } from "../item/notDelivered";
-import { saysItTakesWords } from "../item/replyText";
+import { takesWords } from "../item/replyText";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -175,7 +175,7 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   if (rereadAt !== null) marks.push({ kind: "reread", time: rereadAt });
   if (queued) marks.push({ kind: "queued" });
   if (item.marks.needs_pane !== null || hasUnknownValues(item)) marks.push({ kind: "needsPane" });
-  else if (saysItTakesWords(item) && item.stream !== null) marks.push({ kind: "typed" });
+  else if (takesWords(item) && item.stream !== null) marks.push({ kind: "typed" });
   return marks;
 }
 

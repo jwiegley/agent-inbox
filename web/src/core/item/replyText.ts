@@ -122,18 +122,11 @@ export function isTypedAnswer(item: Item): boolean {
 // visible in the Inbox but I can't actually answer." Its row says that it takes his words and offers the Reply, and
 // its screen has the field in the answers' place (stream/row.ts, stream/rowActions.ts, item/answerBar.ts). A
 // question that has an option he can choose and a row for a typed answer besides (C8.19) is none: its options
-// answer it, and its Reply stays the sheet's. `saysItTakesWords` is the narrower one, with no option at all.
+// answer it, and its Reply stays the sheet's.
 export function takesWords(item: Item): boolean {
   const reply = item.escapes.reply;
   return (item.kind === "poll" || item.kind === "yesno") && item.options !== null && item.options.every((option) => !option.enabled)
     && reply !== null && reply.enabled && reply.via === "native-text" && !hasUnknownValues(item);
-}
-
-// Whether the row of `item` says in a mark of its own that it takes his words (`type an answer`): a question that
-// only his words answer and that has no option at all. One whose options are listed says it by the reason under
-// them, hera's own line, and the mark would say it twice.
-export function saysItTakesWords(item: Item): boolean {
-  return takesWords(item) && item.options !== null && item.options.length === 0;
 }
 
 // From how many code points on a typed answer's field says its count: four fifths of the most it holds.

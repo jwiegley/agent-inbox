@@ -69,11 +69,7 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
   // the answers' room under her line: the block would go again when the
   // host is back, and move what stands under it then.
   const laid = keptBar === null ? screen.bar : keptBar;
-  // A bar that has the field of a typed answer in the answers' place holds no option's button (answerBar's `words`): the options of a
-  // question whose box stands at its typed answer (CC-168) are listed here, under their one reason, whatever the bar he typed on is kept for.
-  const holds = (bar: AnswerBar): boolean => (bar.type === "options" && bar.words !== true) || bar.type === "stewardNotReady"
-    || (bar.type === "unreachable" && bar.answers !== null && bar.answers.words !== true);
-  const inThePanel = holds(laid);
+  const inThePanel = laid.type === "options" || laid.type === "stewardNotReady" || (laid.type === "unreachable" && laid.answers !== null);
   // The order of an item's screen (the owner's ruling of 2026-11-30): the
   // question first, as the screen's heading; then what the asker wrote
   // beside it; then its options, every one, with why where some cannot be
