@@ -7207,6 +7207,15 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
     chat's pinned questions) draws the options as words under one line;
     and the answer's flow refuses an answer of one option for it, as it
     refuses one of several for any other question.
+  - **How it is said.** hera names an answer of several by its keys,
+    joined (`Answered 1, 3`), wherever a line of hers names a key, since
+    those lines travel on Positron items. The page puts the labels,
+    joined, in that place exactly where it puts one option's label
+    today, the strip's line, a returned question's, Read's and a
+    retried receipt's, and never for an item whose options it does not
+    hold. A question of several that stays its terminal's is drawn as
+    any item for the terminal; her context says that several may be
+    chosen.
   - **Checking a box moves nothing.** The bar stands in one layout from
     its first frame through every box he checks and clears: Submit has
     the width of its longest words from the start, and the line that
@@ -7219,9 +7228,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
     refused while hera is out of reach as a risky answer is; the send
     key (Cmd-Return, Ctrl-Return) is a sheet's and a field's and submits
     no boxes, since giving it to the item's screen is a row of the key
-    map and of its help; the page's digest of an item does not cover
-    `select`; and hera's own line of an answer of several is shown as
-    she sends it, with no label put in a key's place.
+    map and of its help; and the page's digest of an item does not
+    cover `select`.
   Held by `test/core/item/several.test.ts`, five cases of
   `test/core/item/screenModel.test.ts` and four of `test/ui/item.test.ts`
   under "takes several" (a question served anew with the same options

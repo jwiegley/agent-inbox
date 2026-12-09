@@ -2,6 +2,7 @@
 // has checked, and what of the page may not answer such a question with one option. The client's own; the gateway's side is CC-179's.
 import { describe, expect, it } from "vitest";
 import { answerBar, takesBoxes } from "../../../src/core/item/answerBar";
+import { answerSaid } from "../../../src/core/history/days";
 import { Checks } from "../../../src/core/item/checks";
 import { notDelivered } from "../../../src/core/item/notDelivered";
 import { answerKey, answerLabel, chosenOf, labelOfKey, severalKey, severalLabel, takesSeveral } from "../../../src/core/item/several";
@@ -112,6 +113,36 @@ describe("a question that takes several of its options", () => {
     expect([markText({ kind: "several" }), L.severalMark]).toEqual(["choose several", "choose several"]);
     expect(presentRow(several({ stream: null }), NO_MARKS, NOW, "UTC").marks).toEqual([]);
     expect(presentRow(poll(), NO_MARKS, NOW, "UTC").marks).toEqual([]);
+  });
+
+  // The lead's word of 2026-12-09: hera names an answer of several by its keys, joined, wherever a line of hers says the key, since those
+  // lines travel on Positron items; and the page puts the labels, joined, in that place exactly where it puts one option's label today,
+  // and never for an item whose options it does not hold.
+  it("isNamedByItsLabelsInTheKeysPlaceOfHerasLinesWhereOneOptionsLabelIsPutToday", () => {
+    const item = several({ stream: null, state: "answered", answer: answer({ receipt: { state: "recorded", code: null, text: "Recorded", at: null } }) });
+    const labels = item.options!.map((one) => String(one.label)), both = labels[0] + ", " + labels[2];
+    expect(answerSaid(item, "Answered 1, 3 \u00B7 9 s")).toBe("Answered: " + L.optionSaid("1, 3", both) + " \u00B7 9 s");
+    // Her line as sent: for an item whose options the page does not hold, for a form, and where the line names other keys.
+    expect(answerSaid({ ...item, options: null, withheld: true }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
+    expect(answerSaid({ ...item, form: { step: 2, steps: 3, review: false } }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
+    expect(answerSaid(item, "Answered 1, 2 \u00B7 9 s")).toBe("Answered 1, 2 \u00B7 9 s");
+    // An answer of one option, as before.
+    expect(answerSaid({ ...item, answer: answer({ choice: "2", choices: null }) }, "Answered 2 \u00B7 9 s")).toBe("Answered: " + L.optionSaid("2", labels[1]!) + " \u00B7 9 s");
+    // Her receipt of an answer that she keeps and tries again, by the same rule.
+    expect(L.retryingSaid("Answered 1, 3, not delivered yet: boxes are already checked at the terminal; trying again", "1, 3", both))
+      .toBe("Answered " + L.optionSaid("1, 3", both) + ", not delivered yet: boxes are already checked at the terminal; trying again");
+  });
+
+  // The lead's word of 2026-12-09: a question of several that stays its terminal's says `many` too, with its mark and its options disabled,
+  // and is drawn as any item for the terminal; hera's context says that several may be chosen.
+  it("isDrawnAsAnyItemForItsTerminalWhereHeraMarksItSo", () => {
+    const line = "Answer at the terminal";
+    const marked = several({ marks: { ...several().marks, needs_pane: line }, options: several().options!.map((one) => ({ ...one, enabled: false, disabled_reason: line })) });
+    expect(answerBar(marked, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: line });
+    expect(takesBoxes(answerBar(marked, null, "standard", NO_MARKS))).toBe(false);
+    expect(presentRow(marked, NO_MARKS, NOW, "UTC").marks).toEqual([{ kind: "needsPane" }]);
+    const actions = rowActions(marked, NO_MARKS, true, false);
+    expect([actions.options, actions.leading, actions.leadingFullSwipe]).toEqual([[], [{ type: "open" }], false]);
   });
 
   it("saysItsSubmitByTheCountOfItsCheckedBoxes", () => {
