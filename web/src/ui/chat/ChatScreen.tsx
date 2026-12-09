@@ -410,7 +410,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // flow's strip, and says when to draw again.
   const strip = signalOf(session.flow.strip).value;
   void signalOf(controls.changes).value;
-  const offered = controls.drawn(entries, strip, id);
+  const offered = controls.drawn(entries, strip, id, view?.bottom.type === "needsPane");
 
   // Whether John writes, in this drawing: core's record says, of where the
   // focus and each press landed, by the page's clock, and of whether the chat

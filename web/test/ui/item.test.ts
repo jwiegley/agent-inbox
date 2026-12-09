@@ -42,7 +42,7 @@ import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
-import { ItemBar, itemMenu, menuFocus, standsInItsQuestion } from "../../src/ui/item/ItemBar";
+import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
@@ -438,19 +438,12 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     expect([item("c17-poll").escapes.chat?.enabled, item("notice-stall").escapes.chat]).toEqual([false, null]);
     expect(entries(item("c17-poll"))).toEqual([["read", "Mark read"], ["noise", "Not a question"], ["copy", "Copy id"], CHAT_WITH]);
     expect(entries(item("notice-stall"))).toEqual([["read", "Mark read"], ["copy", "Copy id"], CHAT_WITH]);
-    // But not on a question its session stands in, by hera's own word (J189, CC-166; the lead's word of 2026-12-08): while the item is in the stream and
-    // hera disables its Chat with her line for a typed answer, the session is inside that call and takes no message, and its chat from here offered a
-    // composer that could deliver nothing (J123). With any other reason, with the Chat enabled, and once the item has left the stream, it is offered.
+    // On a question its session stands in too (the lead's ruling of 2026-12-08, once CC-170 was live): hera marks the session's chat while the
+    // question is open, the chat then takes no text and says why, and he reaches it from here to read it. For some hours before that mark came
+    // the entry was left out of such an item's menu (215a2e9a).
     const TYPED = "A typed answer: answer at the terminal", poll = item("c17-poll");
-    const chatOf = (escape: Item["escapes"]["chat"], change: Partial<Item> = {}): Item => ({ ...poll, escapes: { ...poll.escapes, chat: escape }, ...change });
-    const inItsCall = chatOf({ enabled: false, via: null, reason: TYPED });
-    expect([standsInItsQuestion(inItsCall), entries(inItsCall)]).toEqual([true, [["read", "Mark read"], ["noise", "Not a question"], ["copy", "Copy id"]]]);
-    expect(entries({ ...inItsCall, options: [], escapes: { ...inItsCall.escapes, reply: { enabled: true, via: "native-text", reason: null } } }).map(([act]) => act)).toEqual(["read", "noise", "copy"]);
-    for (const other of [chatOf({ enabled: false, via: null, reason: TYPED + "." }), chatOf({ enabled: false, via: null, reason: "Needs the pane for now" }), chatOf({ enabled: false, via: null, reason: null }),
-      chatOf({ enabled: true, via: "router-chat", reason: null }), chatOf({ enabled: true, via: "router-chat", reason: TYPED }), chatOf(null), chatOf({ enabled: false, via: null, reason: TYPED }, { stream: null })])
-      expect([standsInItsQuestion(other), entries(other).at(-1)], JSON.stringify([other.escapes.chat, other.stream === null])).toEqual([false, CHAT_WITH]);
-    // The line is hera's own, and the page has it once: the list's rule for a row reads the same constant.
-    expect(readText("src/ui/item/ItemBar.tsx")).toContain('import { TYPED_ANSWER } from "../../core/stream/model";');
+    const inItsCall: Item = { ...poll, options: [], escapes: { ...poll.escapes, reply: { enabled: true, via: "native-text", reason: null }, chat: { enabled: false, via: null, reason: TYPED } } };
+    expect(entries(inItsCall)).toEqual([["read", "Mark read"], ["noise", "Not a question"], ["copy", "Copy id"], CHAT_WITH]);
     // An item no session asks, as the gateway's own notice, has no session to chat with.
     const unasked = item("notice-stall");
     expect(entries({ ...unasked, asker: { ...unasked.asker, session_id: null } })).toEqual([["read", "Mark read"], ["copy", "Copy id"]]);

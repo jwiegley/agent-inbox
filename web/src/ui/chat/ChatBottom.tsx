@@ -67,6 +67,7 @@ import type { Leave as LeaveShown } from "../../core/chat/held";
 import type { ChatView } from "../../core/chat/model";
 import { chipsDrawn, chipsSettle, chipsWait } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
+import { CHAT_UNDER_QUESTION } from "../../core/chat/underQuestion";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
 import { Chips, Replies } from "./Chips";
@@ -144,7 +145,8 @@ export function ChatBottom(props: ChatBottomProps): VNode {
         <section class="panel">
           <Line line={view.line} />
           <div class="quote" data-tone="attention">
-            <p class="label">{L.answerInThePaneHeading}</p>
+            {/* A chat marked while its session stands in a question is answered at no terminal: the mark's line says what to do, under no such head (CC-170). */}
+            {bottom.reason !== CHAT_UNDER_QUESTION && <p class="label">{L.answerInThePaneHeading}</p>}
             <p data-testid="chat-reason">{bottom.reason}</p>
           </div>
           <div class="chat-acts">

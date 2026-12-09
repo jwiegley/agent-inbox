@@ -30,6 +30,7 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState, Run } from "../../../src/core/stream/local";
 import { DEPARTURES_KEPT, FILTER_IDLE_MS, StreamModel, rowId } from "../../../src/core/stream/model";
 import type { StreamRow, StreamView } from "../../../src/core/stream/model";
+import { presentRow } from "../../../src/core/stream/row";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -498,6 +499,26 @@ describe("StreamModelContractTests.swift", () => {
   // mark is exactly that line is a row, and is counted in every number; an item marked with any other reason for its
   // terminal is none, as J123 has it, a line that only resembles hera's among them; a steward's or a conductor's is
   // none, whatever its mark; and a notice is a row whatever its mark, as before.
+  // CC-170: while a session stands in a question, hera marks its chat `A question is open in the session: answer it first`, and takes the
+  // mark off when the question is answered. A chat so marked is the row it was, with the words it had: the mark comes and goes by no act of
+  // his, and a row that left and came back with each question would move the list twice (J117). A chat with any other mark is none, as before,
+  // and a question with this line is none either: the line is a chat's.
+  it("aChatMarkedWhileItsSessionStandsInAQuestionStaysTheRowItWas", () => {
+    const QUESTION = "A question is open in the session: answer it first";
+    expect(readText(repoRoot + "/gateway/agent_inbox/vocab.py")).toContain('\nCHAT_UNDER_QUESTION = "' + QUESTION + '"\n');
+    expect(readText("src/core/chat/underQuestion.ts")).toContain('export const CHAT_UNDER_QUESTION = "' + QUESTION + '";');
+    const chat = basicItems().find((one) => one.kind === "chat" && one.asker.steward === null && one.asker.conductor === null);
+    if (chat === undefined) throw new Error("the sample stream holds no session's chat");
+    const marked = (reason: string | null): Item => ({ ...chat, marks: { ...chat.marks, needs_pane: reason } });
+    const lists = (one: Item): boolean => modelOf({ items: [...basicItems().filter((other) => other.id !== one.id), one] }).orderedIds.includes(one.id);
+    expect([lists(marked(null)), lists(marked(QUESTION)), lists(marked("Answer at the terminal")), lists(marked(QUESTION + "."))]).toEqual([true, true, false, false]);
+    const poll = item("qna:2b3b5c56de32");
+    expect(lists({ ...poll, marks: { ...poll.marks, needs_pane: QUESTION } })).toBe(false);
+    // And it reads as it read: no mark for a terminal is put on its row.
+    const drawn = (one: Item): unknown => presentRow(one, NO_MARKS, T0, "UTC").marks;
+    expect([drawn(marked(QUESTION)), drawn(marked(null)), drawn(marked("Answer at the terminal"))]).toEqual([drawn(marked(null)), drawn(marked(null)), [...(drawn(marked(null)) as unknown[]), { kind: "needsPane" }]]);
+  });
+
   it("aSessionsQuestionThatTakesOnlyATypedAnswerIsARowAndNoOtherThatNeedsItsTerminalIs", () => {
     const TYPED = "A typed answer: answer at the terminal";
     // The line is hera's own, read from her vocabulary: the page compares the mark with it whole.

@@ -22,6 +22,7 @@
 import * as L from "../lines";
 import { Cell } from "../observe";
 import type { Health } from "../wire/health";
+import { underQuestion } from "../chat/underQuestion";
 import type { Item } from "../wire/item";
 import { cameBack, submitOnly } from "./submits";
 import type { Counts } from "../wire/sync";
@@ -128,7 +129,7 @@ function byNewestThenId(a: Item, b: Item): number {
 
 // Hera's line for a session's own question that only words of John's answer (the gateway's `vocab.TYPED_ANSWER`,
 // C8.15): the wire's value, compared whole, never shown from here.
-export const TYPED_ANSWER = "A typed answer: answer at the terminal";
+const TYPED_ANSWER = "A typed answer: answer at the terminal";
 
 // The rows of the items whose `stream` is not null and that are not being
 // sent, each in its section (sectionOf), a section's newest `since` first,
@@ -165,8 +166,11 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // be answered in order to progress the goal." A session's own question that takes only a typed answer is marked as
   // one for its terminal by hera's fixed line (TYPED_ANSWER, the gateway's `vocab.TYPED_ANSWER`), and it is a row
   // from now on: a session stands still on it. Every other question that needs its terminal stays out, as J123 says.
+  // And a chat that hera marks while its session stands in a question (CC-170; chat/underQuestion.ts) is the row it
+  // was: the mark comes and goes with each question the session asks, and a row that left and came back with it
+  // would move the list twice by no press of his.
   const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item)
-    && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER);
+    && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));
   const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);
   // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed

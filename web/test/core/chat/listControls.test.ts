@@ -58,6 +58,16 @@ describe("the write controls under John's messages", () => {
     expect(rowControls({ ...held, delivery: { ...held.delivery!, resend: false } }, null, CHAT)).toEqual({ undo: false, sendAgain: false });
   });
 
+  // CC-170: while hera marks a chat as one that takes no text, as while its session stands in a question, she refuses a Send again to it. It is
+  // then not offered (J123: a control he cannot use is not drawn), and is offered again once the chat takes text; an Undo is the hold's still.
+  it("sendAgainIsNotOfferedWhileTheChatTakesNoText", () => {
+    expect([rowControls(held, null, CHAT, true), rowControls(held, null, CHAT, false)]).toEqual([{ undo: false, sendAgain: false }, { undo: false, sendAgain: true }]);
+    expect(rowControls(inHold(), strip(), CHAT, true)).toEqual({ undo: true, sendAgain: false });
+    const clock = new TestClock(), list = controls(clock), entries = entriesOf([held]);
+    expect([list.drawn(entries, null, CHAT).rows.get(held.message_id), list.drawn(entries, null, CHAT, true).rows.size, list.drawn(entries, null, CHAT, false).rows.get(held.message_id)])
+      .toEqual([{ undo: false, sendAgain: true }, 0, { undo: false, sendAgain: true }]);
+  });
+
   it("onlyAMessageOfJohnsHasAControl", () => {
     expect(rowControls(agents, strip(), CHAT)).toEqual({ undo: false, sendAgain: false });
     // A sender this build does not know, though the message carries a delivery; and a message of John's that carries none.

@@ -7,6 +7,7 @@
 // the age, and no line.
 import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
   rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
+import { underQuestion } from "../chat/underQuestion";
 import { notDelivered } from "../item/notDelivered";
 import { takesWords } from "../item/replyText";
 import { hasUnknownValues } from "../wire/item";
@@ -174,7 +175,9 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   const rereadAt = item.marks.reread_at === null ? null : clockTime(item.marks.reread_at, timeZone);
   if (rereadAt !== null) marks.push({ kind: "reread", time: rereadAt });
   if (queued) marks.push({ kind: "queued" });
-  if (item.marks.needs_pane !== null || hasUnknownValues(item)) marks.push({ kind: "needsPane" });
+  // A chat marked while its session stands in a question (chat/underQuestion.ts; CC-170) reads as it read: the mark
+  // comes and goes by no act of his, the question is a row of its own, and nothing of it is answered at a terminal.
+  if ((item.marks.needs_pane !== null && !underQuestion(item)) || hasUnknownValues(item)) marks.push({ kind: "needsPane" });
   else if (takesWords(item) && item.stream !== null) marks.push({ kind: "typed" });
   return marks;
 }

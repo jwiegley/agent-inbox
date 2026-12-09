@@ -104,12 +104,15 @@ const NO_CONTROLS: RowControls = { undo: false, sendAgain: false };
 //   very hold, of a write to this chat. The strip's Undo undoes John's newest
 //   write, so only then does it undo this message (S6.6).
 // - Send again: hera offers it, `delivery.resend` (C2.2), which is true only
-//   for a message held before anything was typed.
-export function rowControls(message: ChatMessage, strip: Strip | null, chatId: string): RowControls {
+//   for a message held before anything was typed. Not while the chat takes
+//   no text, `takesNoText`: hera refuses a Send again to a chat she marks,
+//   as while its session stands in a question (CC-170), and a control he
+//   cannot use is not drawn (J123); it is offered again once the mark is off.
+export function rowControls(message: ChatMessage, strip: Strip | null, chatId: string, takesNoText = false): RowControls {
   const delivery = message.delivery;
   if (message.from !== "john" || delivery === null) return NO_CONTROLS;
   const undo = delivery.state === "in_hold" && strip !== null && strip.target === chatId && offersUndoOfHold(strip, delivery.hold_id);
-  return { undo, sendAgain: delivery.resend };
+  return { undo, sendAgain: delivery.resend && !takesNoText };
 }
 
 // What a drawing of the list is told: the controls under each message that
@@ -152,11 +155,11 @@ export class ListControls {
   // list left with none has nothing to hold. The list is told to draw again
   // once the wait is over, by one timer, which is set again while a later
   // change still holds the controls.
-  drawn(entries: readonly ChatEntry[], strip: Strip | null, chatId: string): ListDrawn {
+  drawn(entries: readonly ChatEntry[], strip: Strip | null, chatId: string, takesNoText = false): ListDrawn {
     const rows = new Map<string, RowControls>();
     for (const entry of entries) {
       if (entry.type !== "message") continue;
-      const offered = rowControls(entry.message, strip, chatId);
+      const offered = rowControls(entry.message, strip, chatId, takesNoText);
       if (offered.undo || offered.sendAgain) rows.set(entry.message.message_id, offered);
     }
     const face = JSON.stringify([...rows].map(([id, offered]) => [id, offered.undo, offered.sendAgain]));

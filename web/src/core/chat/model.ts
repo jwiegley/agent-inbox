@@ -601,6 +601,8 @@ export class ChatModel {
   #sendLine: string | null = null;
   #connectionLine: string | null = null;
   #line: string | null = null;
+  // Whether the send's line is hera's refusal of a send for a chat that takes no text (`needs_pane`): it gives way to the chat's own mark.
+  #paneRefused = false;
   // The message the send's line says waits in the outbox, and whether the flow's reading of the outbox has shown it there.
   #queuedId: string | null = null;
   #queuedSeen = false;
@@ -1204,8 +1206,10 @@ export class ChatModel {
     if (this.#closed || this.#posting || this.#ofAnotherChat(tap)) return false;
     this.#prompt = null;
     this.#pending = null;
-    if (paneLine(this.#chat) !== null) {
-      this.#setSendLine(L.answerInThePane);
+    const marked = paneLine(this.#chat);
+    if (marked !== null) {
+      // The line is the chat's own for why it takes no text: its mark's, where hera marks it, as for a Send that raced a chat just marked (CC-170).
+      this.#setSendLine(marked);
     } else if (this.#standing() !== null) {
       // A switch of hera's stands against the send, and the composer says so already: nothing goes.
     } else if (tap === null) {
@@ -1490,6 +1494,9 @@ export class ChatModel {
     if (error.code === "confirm_command") this.#ask({ type: "command" }, message);
     else if (control !== null) this.#ask({ type: "control", name: control.name, effect: control.effect }, message);
     else this.#setSendLine(error.reason);
+    // hera refused the send because the chat takes no text now (`needs_pane`), which the page had not heard: her line
+    // stands until the chat's own mark comes, and gives way to it then (`#drawn`).
+    this.#paneRefused = error.code === "needs_pane";
   }
 
   // Asks `question` about `message`, which waits for the answer. The
@@ -1858,6 +1865,9 @@ export class ChatModel {
       return this.#holdsText;
     }
     this.#chat = stored;
+    // hera's refusal of a send for a chat that takes no text is said no more once the chat's own mark has come: the bottom says the mark's line
+    // from now on, and when the mark is off again her line is not said of a chat that takes text.
+    if (this.#paneRefused && paneLine(stored) !== null) this.#setSendLine(null);
     if (was.positron) {
       this.#holdsText = false;
       this.#keepDraft();
@@ -2335,6 +2345,7 @@ export class ChatModel {
   // is the message it says waits in the outbox, where it says that. The
   // connection's line shows while there is none.
   #setSendLine(text: string | null, queuedId: string | null = null): void {
+    this.#paneRefused = false;
     this.#sendLine = text;
     this.#queuedId = text === null ? null : queuedId;
     this.#queuedSeen = this.#queuedId !== null && this.#deps.flow.waitingMessages.get().has(this.#queuedId);
@@ -2375,8 +2386,10 @@ export class ChatModel {
       entries: this.#listed ? this.#entries : NO_ENTRIES, firstUnreadId: this.#firstUnreadId, draft: this.#draft, bottom,
       quickReplies: empty && reason === null ? chat.chat?.quick_replies ?? [] : [],
       liveLine: chat.chat?.turn === "agent" ? chat.chat.live_line : null, prompt: this.#prompt,
-      // A reason that stands is said once, in its own place by the field.
-      line: standing !== null && this.#line === standing ? null : this.#line, standing,
+      // A reason that stands is said once, in its own place by the field. And hera's refusal of a send for a chat that takes no text
+      // (`needs_pane`) gives way to the chat's own mark once that has come: the bottom says the mark's line, and hers is said no more.
+      line: (standing !== null && this.#line === standing) || (reason !== null && this.#paneRefused && this.#line === this.#sendLine) ? null : this.#line,
+      standing,
       leaveTitle: isChatId(chat.id) ? L.doneForNowAction : L.markReadAction, queued: this.#queuedStill(),
       // The pane is the one of the session that asks the item (`paneSession`), as the item's own screen has it.
       offersPane: reason !== null && paneSession(chat) !== null,

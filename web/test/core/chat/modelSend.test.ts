@@ -435,6 +435,34 @@ describe("the plan's own cases", () => {
     expect(posts().length).toBe(2);
   });
 
+  // CC-170: the mark of a chat whose session stands in a question comes and goes while the chat is open. A Send that reached hera before the
+  // page had heard of the mark is refused by her (422 `needs_pane`, in her general line for it); his words stay in the composer, and her line
+  // stands until the chat's own mark comes, when the bottom says the mark's line and hers is said no more. When the mark is off again the
+  // composer has his words still, and nothing was sent meanwhile.
+  it("aSendRefusedForAChatJustMarkedGivesWayToTheMarksOwnLineAndKeepsHisWords", async () => {
+    const QUESTION = "A question is open in the session: answer it first", plain = item("chat-handover");
+    const model = await open(plain, rawMessagesOf(CHAT));
+    f.on("POST", POST, refuses(422, "needs_pane", "Answer at the terminal."));
+    model.typed("Skip them and migrate.");
+    await model.send(tap(model));
+    expect([view(model).bottom.type, view(model).line, view(model).draft]).toEqual(["send", "Answer at the terminal.", "Skip them and migrate."]);
+    // The mark comes: the bottom is the mark's, and her refusal's line is gone; his words are kept.
+    snapshots.set(CHAT, { ...withMarks(plain, { needs_pane: QUESTION }), rev: plain.rev + 1 });
+    model.changed(NOTHING);
+    expect([view(model).bottom, view(model).line, view(model).draft]).toEqual([{ type: "needsPane", reason: QUESTION }, null, "Skip them and migrate."]);
+    // The mark goes: the composer again, with his words, and nothing sent but the one refused.
+    snapshots.set(CHAT, { ...plain, rev: plain.rev + 2 });
+    model.changed(NOTHING);
+    expect([view(model).bottom.type, view(model).line, view(model).draft, posts().length]).toEqual(["send", null, "Skip them and migrate.", 1]);
+    // A refusal of another kind is not taken from under a mark that comes.
+    f.on("POST", POST, refuses(503, "host_unreachable", "hera unreachable: answer when it is back."));
+    await settled();
+    await model.send(tap(model));
+    snapshots.set(CHAT, { ...withMarks(plain, { needs_pane: QUESTION }), rev: plain.rev + 3 });
+    model.changed(NOTHING);
+    expect([view(model).bottom.type, view(model).line]).toEqual(["needsPane", "hera unreachable: answer when it is back."]);
+  });
+
   it("aChatNotListedTakesNoSend", async () => {
     f.on("GET", POST, { status: 503, json: refusal("host_unreachable", "hera unreachable: not sent.") });
     const model = await open(item("chat-handover"), null);
@@ -3387,24 +3415,30 @@ describe("ChatModelContractTests.swift", () => {
     expect(view(model).bottom).toEqual({ type: "doneForNow" });
   });
 
-  // Its sends, which the device refuses with `Answer at the terminal.`; the rest is modelRead.test.ts's.
+  // Its sends, which the device refuses with the chat's own line for why it takes no text: the mark's, where hera marks it (since CC-170, by
+  // the lead's word of 2026-12-08: a Send that raced a chat just marked says the mark's own line; until then every such send read `Answer at
+  // the terminal.`), and `Answer at the terminal.` for a chat with no mark and for one that holds a value this build does not know. The rest is
+  // modelRead.test.ts's.
   it("aChatThatTakesNoTextNeedsThePane", async () => {
-    const cases: Item[] = [
-      item("prose-page"),
-      withMarks(item("prose-page"), { needs_pane: null }),
-      withMarks(item("chat-discussion"), { needs_pane: "Answer in the pane: the binding was lost" }),
-      withMarks(withChat(item("chat-discussion"), { route: "telepathy" }), { needs_pane: "a mark" }),
-      item("chat-discussion", { chat: null }),
+    const LOST = "Answer in the pane: the binding was lost", QUESTION = "A question is open in the session: answer it first";
+    const cases: [Item, string][] = [
+      [item("prose-page"), "Answer in the pane"],
+      [withMarks(item("prose-page"), { needs_pane: null }), IN_THE_PANE],
+      [withMarks(item("chat-discussion"), { needs_pane: LOST }), LOST],
+      [withMarks(item("chat-discussion"), { needs_pane: QUESTION }), QUESTION],
+      [withMarks(withChat(item("chat-discussion"), { route: "telepathy" }), { needs_pane: "a mark" }), IN_THE_PANE],
+      [item("chat-discussion", { chat: null }), IN_THE_PANE],
     ];
-    for (const chat of cases) {
+    expect(item("prose-page").marks.needs_pane, "the sample's own mark").toBe("Answer in the pane");
+    for (const [chat, line] of cases) {
       const model = await open(chat);
       model.typed("hello");
       await settled();
       await model.send(tap(model));
-      expect([view(model).line, view(model).draft], chat.id).toEqual([IN_THE_PANE, "hello"]);
+      expect([view(model).line, view(model).draft], chat.id + " " + line).toEqual([line, "hello"]);
       model.heardHera();
       await model.sendQuickReply("Yes", tap(model));
-      expect([view(model).line, view(model).draft], chat.id).toEqual([IN_THE_PANE, "hello"]);
+      expect([view(model).line, view(model).draft], chat.id + " " + line).toEqual([line, "hello"]);
       model.typed("");
     }
     expect(posts()).toHaveLength(0);

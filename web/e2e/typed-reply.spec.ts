@@ -217,11 +217,11 @@ test("itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit",
   await expect(item.locator('button[data-settling="true"]')).toHaveCount(0);
   expect((await controlsOf(item)).filter(([name, , off]) => off && name !== "item-prev" && name !== "item-next").map(([name]) => name), "the controls of the item's screen that are disabled").toEqual(["bar-send"]);
 
-  // The item's menu offers no chat with the session, which stands in this question and takes no message; what it offers can be pressed.
+  // The item's menu: every entry can be pressed, the chat with the session among them, which says there that a question is open (CC-170).
   await item.getByTestId("item-menu").click();
   await expect(page.getByTestId("menu-copy")).toBeVisible();
   expect(await page.locator('[data-testid^="menu-"]').evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), (one as HTMLButtonElement).disabled])), "the menu's entries")
-    .toEqual([["menu-read", false], ["menu-noise", false], ["menu-copy", false]]);
+    .toEqual([["menu-read", false], ["menu-noise", false], ["menu-copy", false], ["menu-chat", false]]);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("menu-copy")).toHaveCount(0);
 

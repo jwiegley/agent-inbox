@@ -543,7 +543,8 @@ describe("the chat's list", () => {
     for (const made of ["new DrawnList(id), [session, id]", "new ChatList(now)", "new ListControls({"]) expect(screen, made).toContain(made);
     // What the list's controls offer and whether they wait is asked in the drawing, of core's record, and the list is handed both as the record
     // gave them: its controls are drawn waiting by core's answer and nothing else (the fix wave's m23).
-    expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
+    // (Since CC-170 the record is told too whether the chat takes no text, the bottom being its mark's: a Send again is then none of the list's.)
+    expect(screen).toContain('const offered = controls.drawn(entries, strip, id, view?.bottom.type === "needsPane");');
     expect(screen).toContain('rows={offered.rows} waits={offered.settles ? "settling" : offered.waits}');
     expect(screen.match(/\bwaits=\{/g)).toEqual(["waits={", "waits={"]);
     expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits}");
@@ -907,6 +908,16 @@ describe("the chat's pinned bottom", () => {
     // Where core says they take none only for the bottom's settle time, they are disabled and drawn as ready (base.css, the settling button).
     const settling = withId(bottom(viewOf({ waits: true }), { replies: { words: ["Go ahead", "Not now"], disabled: true, settling: true } }).nodes, "reply");
     expect(settling.map((el) => [el.props.disabled, el.props["data-settling"]])).toEqual([[true, "true"], [true, "true"]]);
+  });
+
+  // CC-170: a chat that hera marks while its session stands in a question says the mark's line under no head: it is answered at no terminal,
+  // and `Answer at the terminal` over `A question is open in the session: answer it first` would say two things.
+  it("aChatWhoseSessionStandsInAQuestionSaysItsMarkUnderNoHead", () => {
+    const reason = "A question is open in the session: answer it first";
+    const { nodes } = bottom(viewOf({ bottom: { type: "needsPane", reason }, offersPane: true }));
+    const quote = all(nodes, (el) => el.props.class === "quote")[0]!;
+    expect((quote.children as El[]).filter((el) => typeof el === "object" && el !== null).map((el) => [el.props.class, el.props["data-testid"], textOf(el)])).toEqual([[undefined, "chat-reason", reason]]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
   });
 
   it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {

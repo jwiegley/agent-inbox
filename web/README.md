@@ -6846,19 +6846,13 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   (`typedState`).
   *The question hera cannot type into* keeps the form of the bullet
   above, mark and screen, and its cases are run beside these.
-  *Chat with the session* is not offered in the menu of an item whose
-  session stands in that very question, by hera's own word: while the
-  item is in the stream and hera disables its Chat with her line for a
-  typed answer (`standsInItsQuestion` of `src/ui/item/ItemBar.tsx`; the
-  reason of the Chat of every call of a session's own that the inbox
-  answers, and of one that only words typed at its terminal answer).
-  Looked at on the fixture while a session stood in its menu: hera
-  opened the session's chat, its composer took a message, hera held it
-  and, at the hold's end, the message read `Not sent: a menu or a draft
-  is open in the session`: a field he could not use (J123). The entry is
-  left out, as every entry that cannot be used is, and is there again
-  once the item has left the stream. An item whose Chat hera disables
-  for another reason, or enables, keeps it.
+  *Chat with the session* is in the menu of such an item as of any that
+  a session asks: since CC-170 the chat itself says that a question is
+  open, takes no text meanwhile, and is his to read (the bullet on the
+  chat's mark, below). For the hours between 215a2e9a and that mark's
+  coming the entry was left out, since the chat then offered a composer
+  whose message hera held and gave back `Not sent: a menu or a draft is
+  open in the session`.
   *The palette* lists Reply on the stream now, since it lists what the
   key map has there; like a digit, it acts on the selected row or on
   nothing. *In a browser* every case stands on the fleet's own session
@@ -6892,7 +6886,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | Test | Holds |
   |---|---|
   | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
-  | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu with no chat with the session; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
+  | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu, every entry to press; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
   | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, which hera takes (202): the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed his words into the session's form and the session has taken them, `Recorded`; the row is gone; three calls, one answer id, one digest, the same text |
 - **A question whose answer was not delivered comes back and says why**
   (CC-167). Once hera's tries of an answer to a session's own question
@@ -7039,10 +7033,10 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   it, `Not delivered: the box is at its typed answer; reply in words
   \u00B7 Your answer: 1 \u00B7 ...`, its options listed and Reply as its act (the
   bullet above). A tap on a row whose item hera has already served
-  otherwise is refused at the call in her own words, as before (`Item
-  changed: look again.`, or `This option needs the terminal.` for an
-  option she disabled), and the row is then drawn of the item as it
-  stands; the page puts no words of its own in place of hers.
+  otherwise is refused at the call in her own words (since b7b75d6d the
+  option's own reason, `The box is at its typed answer: reply in
+  words.`), and the row is then drawn of the item as it stands; the page
+  puts no words of its own in place of hers.
   Held by `test/core/item/replyText.test.ts`,
   `theRowOfAQuestionWhoseBoxStandsAtItsTypedAnswerListsItsOptionsUnderOneReasonAndOffersReplyWhereHeraDoes`
   of `test/core/stream/rowActions.test.ts`,
@@ -7062,6 +7056,60 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered` | `pi-ask --options --words`: the row lists the three options under hera's other reason; Open, Mark read and the menu, none disabled, no Reply; its screen has the three options, none to press, with the reason, no field, no Reply, no Chat, and the Terminal view live; nothing is written |
   | `aBoxThatGoesToItsTypedAnswerUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd` | `pi-ask --options`, a mouse at rest on the row's first option, then Up and Enter typed into the pane: under the mouse the same control with the same words at the same place in every frame, once become the row of what was's own, which takes no press; no other row moved; the row of what was says `Changed: see the end`; the new form is the list's last row, its options listed under the reason, Reply first; a press where the mouse rests answers nothing; nothing is written |
   | `aTapAtABoxThatHasJustGoneToItsTypedAnswerComesBackSayingSoAndHisWordsAnswerIt` | the same change, and a tap on the first option before hera's reader has looked: `Answered`, then her line on the strip, and the question back with that line and his answer named, its options listed, Reply first; Reply, his words, Send: `Replied`, then `Recorded`, the row gone; hera's answers to the tap and to the Reply 202 |
+- **A chat's mark that comes and goes** (CC-170). While hera's reader
+  reads a call pending in a session, that session's chat of the direct
+  route carries the mark `A question is open in the session: answer it
+  first`, its Chat disabled with that line, and hera refuses a message
+  and a Send again to it (422 `needs_pane`); when the call is over the
+  mark comes off. The page drew a chat with a mark as one that takes no
+  text already (`paneLine` of `src/core/chat/model.ts`). New is that the
+  mark turns while the chat is listed and while it is open, by no act of
+  his, with every question its session asks
+  (`src/core/chat/underQuestion.ts`):
+  *Its row stays the row it was.* A chat so marked is a row of the Inbox
+  still (`src/core/stream/model.ts`; every other mark for a terminal
+  keeps an item out, as J123 has it), and reads as it read, with no mark
+  `answer at the terminal`: nothing of it is answered at a terminal, and
+  the question is a row of its own. Until now the row left at the mark's
+  coming and came back, at the list's end, at its going.
+  *Its bottom says the mark's line under no head*: `Answer at the
+  terminal` over `A question is open in the session: answer it first`
+  said two things (`src/ui/chat/ChatBottom.tsx`).
+  *A message's Send again is not offered while the mark stands*, hera
+  serving `resend` for it all the same and refusing the press
+  (`rowControls` of `src/core/chat/listControls.ts`, told by the screen
+  that the bottom is the mark's); it is offered again once the mark is
+  off.
+  *What he typed is kept*: the composer's draft through the mark's coming
+  and going, neither cleared nor sent.
+  *A Send that races the mark.* Where the page holds the mark at his
+  press, the line is the mark's own (the model's `#post`; until now the
+  page's general `Answer at the terminal.`, whatever the mark said).
+  Where hera holds it and the page has not heard, she refuses the
+  message at the call in her general line for `needs_pane`, `Answer at
+  the terminal.`, which the page shows as hers, his words kept in the
+  composer; once the mark has come the bottom says the mark's line and
+  hers is said no more, and it is not said again when the mark is off.
+  Held by `test/core/chat/listControls.test.ts`
+  (`sendAgainIsNotOfferedWhileTheChatTakesNoText`),
+  `aChatThatTakesNoTextNeedsThePane` and
+  `aSendRefusedForAChatJustMarkedGivesWayToTheMarksOwnLineAndKeepsHisWords`
+  of `test/core/chat/modelSend.test.ts`,
+  `aChatMarkedWhileItsSessionStandsInAQuestionStaysTheRowItWas` of
+  `test/core/stream/model.test.ts`,
+  `aChatWhoseSessionStandsInAQuestionSaysItsMarkUnderNoHead` of
+  `test/ui/chat.test.ts`, and in a browser by `e2e/chat-mark.spec.ts`,
+  in chromium-desktop, webkit-desktop, Firefox and webkit-phone, on the
+  fleet's own session dev-ask, with nothing on a stand-in: `dev-fleet
+  pi-ask` puts the mark on within a round of hera's reader, and a Reply
+  to the question, made from the panel pinned in the chat, takes it off.
+
+  | Test | Holds |
+  |---|---|
+  | `aDraftInTheComposerIsKeptThroughTheMarksComingAndGoingAndIsNotSent` | his words in the composer, the session asks: the mark's line and no composer; the question answered: the composer with his words; no message asked of hera |
+  | `aMessagesSendAgainIsNotOfferedWhileTheMarkStandsAndIsAgainOnceItIsOff` | a message hera took (202), the session asking inside its hold: `Not sent: ...` under it; under the mark no Send again; the mark off, Send again there and live, and his press taken (202) |
+  | `aListedChatsRowIsTheSameRowInItsPlaceThroughTheMarksComingAndGoing` | the chat listed by his message; the session asks: its question's row comes, and the chat's row is the same item's, where it stood, with its words but for its age, no row moved, no row of what was, no mark on it; opened, the chat says the mark; the mark off: the same again |
+  | `aSendThatRacesTheMarkIsRefusedInHerasWordsThenTheMarksOwnLineStandsAndHisWordsAreKept` | hera's stream kept from the page for a round while the session asks: the composer still drawn, his Send refused (422) in hera's line, his words kept; the stream let go: the mark's line, hera's gone, no composer; the question answered: the composer with his words and no line; one message asked of hera, the one refused |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list
