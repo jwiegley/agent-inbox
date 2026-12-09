@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { glance, glanceActs, glanceColour, glanceHead, glanceStays, glanceWord, whyText, GOAL_RESUME, WHY_TEXT } from "../../../src/core/stream/glance";
 import type { FleetRow } from "../../../src/core/side/rows";
+import { expectDecls } from "../../support/css";
 import { readText } from "../../support/node";
 
 const row = (id: string, title: string, status: string, roleMark: string | null = null): FleetRow =>
@@ -79,6 +80,24 @@ describe("the fleet at a glance (J158)", () => {
     expect(screen).toContain("  const why = whyText(signalOf(session.settings).value);");
     expect(screen).toContain("new Map(snapshot.sessions.map((one) => [one.id, one.tool])), why);");
     expect(screen.indexOf("const why = whyText(")).toBeLessThan(screen.indexOf("if (snapshot === null) return null;"));
+  });
+
+  // Seen in a browser on 2026-12-09, on the first form: the line's word of a press stood between the links and the line's own word, a title cut
+  // by its ellipsis gave it its room, and the links moved left by as much under the finger that had just pressed one. The screen's drawing and
+  // its sheet, read from their text; that nothing moves is e2e/glance-links.spec.ts's to hold, in a browser.
+  it("whatALineSaysOfAPressStandsInTheRoomOfItsWordAndHostAndIsAStatusFromTheLinesFirstDrawing", () => {
+    const screen = readText("src/ui/stream/FleetGlance.tsx"), sheet = readText("src/styles/stream.css");
+    // The word and the host stand in the line's end, and what the line says of a press with them, after both.
+    expect(screen).toMatch(/<span class="glance-end" data-said=\{word === null \? undefined : ""\}>\n\s+<span class="glance-word">[\s\S]+?<span class="glance-host">\{line\.host\}<\/span>[\s\S]+?<span class="glance-said" /);
+    // A status, there with the links before any press, empty: a reader's software hears what comes into one that is there.
+    expect(screen).toContain('{(line.acts.length > 0 || word !== null) && <span class="glance-said" data-testid="fleet-glance-said" role="status" title={word ?? undefined}>{word}</span>}');
+    expect(screen.match(/class="glance-said"/g)).toHaveLength(1);
+    // It is laid over the end's own room and takes none of the line's; the word and the host keep theirs, undrawn, while it says anything.
+    expectDecls(sheet, ".glance-end", { "flex": "1 0 auto", "display": "flex", "gap": "var(--s-3)", "position": "relative" });
+    expectDecls(sheet, ".glance-said", { "position": "absolute", "inset": "0", "overflow": "hidden", "text-overflow": "ellipsis" });
+    for (const part of ["word", "host"]) expectDecls(sheet, ".glance-end[data-said] > .glance-" + part, { "visibility": "hidden" });
+    // A link is the line's own text: no padding, border or size of its own makes a line with links higher than one without.
+    expectDecls(sheet, ".glance-link", { "flex": "none", "margin": "0", "padding": "0", "border": "0", "font": "inherit" });
   });
 
   it("gives each of the nine statuses its colour, and grey to one it does not know", () => {

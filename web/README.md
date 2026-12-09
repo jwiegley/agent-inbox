@@ -7802,9 +7802,11 @@ actually 'need' me. Don't show them in the status list."
   title, the Fleet's word for it and its host, under a head that counts
   each colour (`2 blocked \u00B7 5 waiting \u00B7 4 working \u00B7 6 at rest`). Red
   first, then yellow, green and grey, each by title, so that a line moves
-  only when its session's colour changes. Lines only: nothing of it takes
-  a press, so a line that changes its colour or its place changes no
-  control under a pointer. A session that bears a role's mark, the
+  only when its session's colour changes. A line takes no press, so a
+  line that changes its colour or its place changes no control under a
+  pointer; but a paused or blocked Pi session's line has two links since
+  J198, which have a rule of their own for that (below, "The summary's
+  links, since J198"). A session that bears a role's mark, the
   director's, a steward's or another conductor's, has no line. The rule
   and its words are core's (`src/core/stream/glance.ts`); the rows are
   the Fleet's own (`FleetModel.fleetRow`), so a line says the word the
@@ -7885,6 +7887,111 @@ actually 'need' me. Don't show them in the status list."
 
 Held by `e2e/glance.spec.ts` ("The fleet at a glance, in the browser",
 above), `test/core/stream/glance.test.ts` and `test/ui/glance.test.ts`.
+
+### The summary's links, since J198
+
+John, 2026-12-09 (J198): "When the inbox is empty and I see the indicators
+that show me whether all of the current sessions are active or paused or
+stopped, I want to be able to click on those lines. If it's a PI session
+that's paused, clicking on it sends goal resume. If it's a PI session
+that's blocked, clicking on it sends some predefined text ... I just want
+to be able to very quickly just click on items and resume them or send
+that question if they happen to be PI sessions". Minutes on (J199): "for
+all of the blocked and the paused I would like there to be two links next
+to the session name. One is the resume link to send the goal resume
+command, and the other is a Y link which sends that question". And
+(J200): "This is the text for the "why" question, although it should be
+customizable in the Settings: `Why are you blocked, or paused? What is
+needed and how can I help you to continue?`"
+
+- **What it is.** The line of a Pi session (the fleet's `tool` is `pi`)
+  whose goal's word on the line is `Paused` or `Blocked` has two links
+  after its title, `Resume` and then `Why`, each a button named for what
+  it does and of which session (`Resume the goal: <title>`, `Ask why it
+  is paused: <title>`). No other line has one: not a session that is no
+  Pi's, not a goal that has failed, is out of its budget or waits, not a
+  paused goal under a status in error, which reads `Error`, and not a
+  line as of an old listing, whose word may be so no longer
+  (`glanceActs` and `glance` of `src/core/stream/glance.ts`).
+- **What a press sends.** At once, with no hold and no second step
+  (`InboxSession.quickSay`): hera is asked for the session's chat (`POST
+  /v1/chats`), the chat is read whole, and one message is posted to it
+  with `hold_ms` 0, `confirm` null and `shown_message_id` null: for
+  Resume `/goal-resume` with `as_command` true, for Why his question
+  with `as_command` false. The line says `Sending\u2026`, then `Sent`
+  for 20 s, or hera's own reason where she refused.
+- **The question is a setting.** Settings has a field, `Why question`,
+  after the quick replies: the text Why sends, kept when he leaves the
+  field (and when Settings goes while a text stands typed), with `Use
+  the default`. It is the ninth key of the settings' record,
+  `why_question`: null while he has written none, else one trimmed text
+  of 1 to 500 characters on one line or several. Null is sent as the
+  build's own text (`WHY_TEXT`), so a later change of that text reaches
+  every device that never wrote its own; a blank text and the default
+  typed out are kept as null; a longer one is cut at 500
+  (`whyQuestionKept` of `src/core/settings/rules.ts`; the editor is
+  `src/core/settings/why.ts`). The record is this device's. *A question
+  of his that begins with `/` or `!` is refused by hera* as
+  `confirm_command`, since Why sends it as no command; the line says her
+  reason.
+- **A press leaves the Inbox empty.** hera makes a chat closed and out
+  of her stream, and her taking of a message of his puts it in, where it
+  waits on its agent: as a row it ended the empty Inbox at his first
+  press and took the summary, and every other line's links, away (the
+  first form, seen in a browser on 2026-12-09). Two things together keep
+  the summary standing for his next press. From the press on, the list
+  makes no row of that session's chat until its agent has said more than
+  it had said when hera was asked at the press (`quiet` of
+  `LocalState`; `arrange` of `src/core/stream/model.ts`); then it is the
+  row any chat is, which is where the answer to his question is read. A
+  second press on a session never moves what the first found. And once
+  hera has taken the message, the chat is closed by her own Done for now
+  with no hold (`POST /v1/chats/{id}/done`), which parks a chat whose
+  turn of his is unfinished and brings it back at its reply (C3.4): that
+  holds on every device and after a reload, which the list's own memory
+  does not outlast. It is asked for a chat she has just made, or serves
+  as standing in her stream; one that was there and is out of it, parked
+  or left for now before, stays out whatever he sends in it until its
+  agent's reply, and none is asked, nor after a message she refused. *What this costs:* one read of the chat at each
+  press, and one Done for now, which hera records as any other, for each
+  press that brings a chat into her stream. *What it does not cover:* a page loaded anew in the
+  moment between hera's taking of the message and of the Done for now
+  shows the chat's row until its session answers.
+- **Nothing moves under the finger.** A line that has changed its place
+  or its colour takes no press on a link for 600 ms (`GLANCE_STILL_MS`):
+  the press on a line that has just come under his pointer sends
+  nothing, and after that a press sends to the session of the line that
+  is pressed. No press is taken while a word of the line is on its way,
+  and the same link takes none while the line says `Sent`; the other
+  link does. What the line says of a press stands in the room of its own
+  word and host, which are not drawn meanwhile and keep their room
+  (`.glance-end`, `.glance-said` of `src/styles/stream.css`): its coming
+  and going change no width on the line. In the first form it stood
+  between the links and the word, a title cut by its ellipsis gave it
+  its room, and the links moved left by as much (9 px in the pane
+  beside a list at 1,440 wide, measured), so that a second tap at one
+  place could press the other link. A line with links is as high as one without. *On a phone
+  hera's reason is cut by its ellipsis* at the width of the word and the
+  host; it is whole in the status a reader's software hears and under a
+  pointer that rests on it.
+- **Its size on a phone.** A link is the line's own text, 21.75 px high
+  in a line of 25.75, the two 6 px apart (`--s-3`); measured by
+  `eachLinkIsNamedForWhatItDoesReachedByTabAndPressedByEnterAndSpace` in
+  the phone projects, which holds no size. Lines are 25.75 px apart, so
+  no link can be given 32 px of height without either overlapping the
+  line under it or making every line taller.
+
+Held by `e2e/glance-links.spec.ts`, eight cases, in chromium-desktop,
+webkit-phone, webkit-desktop and Firefox: the Pi session of the two that
+type is the fixture fleet's own (`dev-warden`, `dev-fleet warden
+--steer`), and a goal's state is stood in on the page's read of the fleet
+everywhere, since no session of the fixture fleet has a goal
+(`e2e/support/glancePage.ts`, which says what `dev-fleet` lacks for one).
+And by `test/core/app/sessionQuickSay.test.ts`,
+`test/core/settings/why.test.ts`, `test/core/stream/glance.test.ts` and
+the list's case of `test/core/stream/model.test.ts`; the setting in a
+browser by `theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBack`
+of `e2e/settings.spec.ts`.
 
 ### A session's goal on the Fleet
 

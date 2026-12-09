@@ -632,6 +632,17 @@
   text-overflow: ellipsis;
 }
 
+/* A line's end: its word and, at the far end, its host. It takes what the
+   title and the links leave and gives none of it up, so the two stand as
+   they stood when they were the line's own parts. */
+.glance-end {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  position: relative;
+}
+
 .glance-word,
 .glance-host {
   flex: none;
@@ -659,11 +670,20 @@
   cursor: pointer;
 }
 
-/* What came of a press on a link: on its way, taken, or hera's reason. */
+/* What came of a press on a link: on its way, taken, or hera's reason. It
+   stands in the room of the line's word and host, which are not drawn while
+   it says anything and keep their room: so its coming and its going change
+   no width on the line and move nothing, the links that were just pressed
+   least of all. A reason longer than that room is cut by its ellipsis. */
 .glance-said {
-  flex: 0 1 auto;
-  min-width: 0;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-muted);
+}
+
+.glance-end[data-said] > .glance-word,
+.glance-end[data-said] > .glance-host {
+  visibility: hidden;
 }
