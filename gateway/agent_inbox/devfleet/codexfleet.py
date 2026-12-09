@@ -57,13 +57,19 @@ def capture(cfg: Config) -> str:
     return done.stdout
 
 
-def ask(cfg: Config, *, approval: bool = False) -> None:
+def ask(cfg: Config, *, approval: bool = False, patch_lines: int | None = None) -> None:
     """A fresh question of dev-codex's (the module's docstring); with `approval`, a fresh command's call that
-    Codex asks an approval for, in that dialog (C8.28). The session is made where the fleet lists none:
+    Codex asks an approval for, in that dialog (C8.28), or with `patch_lines` beside it the call of a patch of
+    that many lines (`codexpanes.patch_of`; CC-177), a FleetError under four. The session is made where the
+    fleet lists none:
     its record begun with a rollout's first line, its row, a Codex session's at work in its dialog, and its pane
     started on the fleet's tmux server; else a new turn of its record and its pane started again. A fleet that
     is not up, and a question that still waits, are each a FleetError, and nothing is written."""
     fleet._development(cfg)
+    if patch_lines is not None and not approval:
+        raise FleetError("dev-fleet codex takes --patch-lines with --approval")
+    if patch_lines is not None and patch_lines < codexpanes.PATCH_LINES_LEAST:
+        raise FleetError(f"a patch has four lines at the least, not {patch_lines}")
     if fleet._running(cfg) != {fixture.title for fixture in fleet.FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     fixture, file = CODEX, record(cfg)
@@ -85,8 +91,9 @@ def ask(cfg: Config, *, approval: bool = False) -> None:
                                                 "cwd": str(cfg.state_dir / "fleet"), "originator": "codex-tui",
                                                 "cli_version": "0.172.0", "source": "cli"}, now)
         fleet._write(file, json.dumps(meta) + "\n")
-    opened = codexpanes.approving if approval else codexpanes.asking
-    talkback.append(file, opened(f"call_{uuid.uuid4().hex[:24]}", str(uuid.uuid4()), now))
+    call_id, turn = f"call_{uuid.uuid4().hex[:24]}", str(uuid.uuid4())
+    talkback.append(file, codexpanes.approving(call_id, turn, now, patch_lines) if approval
+                    else codexpanes.asking(call_id, turn, now))
     if not listed:
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
         doc["sessions"].append({"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),

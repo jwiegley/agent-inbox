@@ -49,7 +49,7 @@ from agent_inbox.formsteps import Progress
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexApproval, CodexAsked
-from agent_inbox.shape.claudeask import PREVIEW_CUT, PREVIEW_LINES_MOST, PREVIEW_MOST, _listed, _ticks
+from agent_inbox.shape.claudeask import PREVIEW_CUT, _listed, _ticks
 from agent_inbox.shape.piask import DIGITS_MOST, _served, _titled, shape_native
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_QUESTIONS
@@ -117,6 +117,9 @@ YES_LABEL, NO_LABEL = "Yes, proceed", "No, and tell Codex what to do differently
 STOPS = "Stops the session's turn: it then waits for your instruction."  # what the real dialog's No does
 YES, NO = 1, 2  # the item's two options, by their keys
 COMMAND_MOST = 4000  # the most characters served of a command
+# The most of a patch that its item shows, and so the most that is approved from the inbox (CC-177; John's J196
+# of 2026-12-08). Its own, not an option's preview's (`shape.claudeask`), which it was until then
+PATCH_LINES_MOST, PATCH_MOST = 400, 40_000
 
 
 def is_approval(item: dict) -> bool:
@@ -156,7 +159,7 @@ NOT_AS_IT_IS = "Not shown as it is: a value of this patch is masked, or a charac
 
 def _patch(cmd: str) -> tuple[str | None, str | None, bool]:
     """The patch that the command `cmd` applies, its own lines from its first to its last, as the item shows
-    them: cleaned and fenced as Markdown, cut at PREVIEW_LINES_MOST lines and PREVIEW_MOST characters; the line
+    them: cleaned and fenced as Markdown, cut at PATCH_LINES_MOST lines and PATCH_MOST characters; the line
     that says what of it is not shown, None where all of it is; and whether the item shows the patch whole, so
     that a Yes writes no line that was not shown. Whole is what a command's is (`_whole`): the served text is
     the record's patch character for character. A patch that is cut says how many of its lines are shown whole
@@ -170,8 +173,8 @@ def _patch(cmd: str) -> tuple[str | None, str | None, bool]:
     if text is None:
         return None, None, False
     shown, said = text.split("\n"), None if text == own else NOT_AS_IT_IS
-    if len(shown) > PREVIEW_LINES_MOST or len(text) > PREVIEW_MOST:
-        served, shown = shown, text[:PREVIEW_MOST].split("\n")[:PREVIEW_LINES_MOST]
+    if len(shown) > PATCH_LINES_MOST or len(text) > PATCH_MOST:
+        served, shown = shown, text[:PATCH_MOST].split("\n")[:PATCH_LINES_MOST]
         whole = sum(1 for index, line in enumerate(shown) if line == served[index])
         said = f"Shown: the first {whole} of the patch's {len(served)} lines. Not shown: {len(served) - whole}."
         shown = [*shown, PREVIEW_CUT]

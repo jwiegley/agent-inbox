@@ -1,7 +1,8 @@
 """The fixture fleet's pane programs for dev-codex (`codexfleet`; the contracts' C8.27, C8.28): a Codex session
 stopped in the dialog of its `request_user_input` call, as `python3 -u codexpanes.py question <state> <title>`, or
-in the dialog that asks whether a command may run, as `codexpanes.py approval <state> <title>`, and the screens
-that they draw. As a script it uses the standard library alone, and `panes` and `talkback` from its own directory.
+in the dialog that asks whether a command may run, or a patch be applied, as `codexpanes.py approval <state>
+<title>`, and the screens that they draw. As a script it uses the standard library alone, and `panes` and
+`talkback` from its own directory.
 
 The dialog is drawn as Codex CLI 0.172.0 was captured drawing it (`tests/fixtures/codex_question.json`, to which
 the tests hold this drawing line for line), and moved as the real one was seen to move: Down and Up move the
@@ -17,6 +18,10 @@ at once and a digit its row, as was seen, and `p` the row of the standing permis
 name those keys. A Yes, of either kind, writes
 the call's output as a command that ran has it and ends the turn; a No writes an interrupted call's and the
 turn's abort, as the real dialog does.
+
+Where the record's waiting call applies a patch (`patch_of`; CC-177), the same program draws the dialog of a
+patch, as the same captures have it: its other title, the file's whole path under the turn's directory, and the
+row that gives a standing permission for these files, whose letter is `a`.
 
 Every text here is made up, and nothing is run: the session's "call" is a line in a record."""
 import codecs
@@ -63,6 +68,13 @@ REASON = "Make the fixture's scratch file?"  # and the reason that its call give
 APPROVAL_REQUEST = "Make the fixture's scratch file."  # what John typed
 RAN = "Chunk ID: f1x7u2\nWall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
 ABORTED_CALL = "Wall time: 1.0 seconds\naborted by user"  # the output of a call that the dialog's No interrupted
+EDIT_TITLE = "  Would you like to make the following edits?"
+PATCH_ROW = "Yes, and don't ask again for these files (a)"
+PATCH_FILE = "made-up/fixture-notes.txt"  # the one file that the fixture's patch adds, under DIRECTORY
+PATCH_REQUEST = "Write the fixture's notes."  # what John typed
+PATCH_LINES_LEAST = 4  # a patch's first line, its file's, one line of the file, and its last
+APPLIED = ("Wall time: 0.0000 seconds\nOutput:\nExit code: 0\nWall time: 0 seconds\nOutput:\n"
+           f"Success. Updated the following files:\nA {PATCH_FILE}\n")  # the output of a patch that was applied
 
 
 def line(kind: str, payload: dict, now: float) -> dict:
@@ -95,26 +107,48 @@ def answered(call_id: str, turn: str, question: dict, label: str | None, now: fl
             line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": DONE}, now)]
 
 
-def approving(call_id: str, turn: str, now: float) -> list[dict]:
+def patch_of(lines: int) -> str:
+    """The command that applies the fixture's patch of exactly `lines` lines, counted from its first to its
+    last as the item's bound counts them (`shape.codexask.PATCH_LINES_MOST`; CC-177): it adds PATCH_FILE with
+    `lines` less three made-up lines, each 99 characters with its mark, so that 400 lines are a little under
+    40,000 characters. A ValueError under PATCH_LINES_LEAST."""
+    if lines < PATCH_LINES_LEAST:
+        raise ValueError(f"a patch has four lines at the least, not {lines}")
+    body = "".join("+" + f"A made-up line of the fixture's notes, number {number}. ".ljust(98, ".") + "\n"
+                   for number in range(1, lines - 2))
+    return f"apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: {PATCH_FILE}\n{body}*** End Patch\nPATCH\n"
+
+
+def patched(arguments: dict) -> list[str]:
+    """The files that the call's command adds as a patch, by its own lines; none for a command that is none."""
+    return [one.split(": ", 1)[1] for one in arguments["cmd"].split("\n") if one.startswith("*** Add File: ")]
+
+
+def approving(call_id: str, turn: str, now: float, patch_lines: int | None = None) -> list[dict]:
     """The lines of a turn that begins with John's request and stops in a command's call that asks to run
-    outside the sandbox, which Codex asks an approval for."""
+    outside the sandbox, which Codex asks an approval for; or, with `patch_lines`, in the call of a patch of
+    that many lines (`patch_of`), which Codex asks an approval for too."""
     arguments = {"cmd": COMMAND, "sandbox_permissions": "require_escalated", "justification": REASON}
+    if patch_lines is not None:
+        arguments = {"cmd": patch_of(patch_lines)}
     return [line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn}, now),
             line("turn_context", {"turn_id": turn, "cwd": DIRECTORY}, now),  # the turn's own directory (CC-174)
-            line("response_item", {"type": "message", "role": "user",
-                                   "content": [{"type": "input_text", "text": APPROVAL_REQUEST}]}, now),
+            line("response_item", {"type": "message", "role": "user", "content": [{
+                "type": "input_text", "text": APPROVAL_REQUEST if patch_lines is None else PATCH_REQUEST}]}, now),
             line("response_item", {"type": "function_call", "id": "fc_" + call_id, "name": EXEC_TOOL,
                                    "arguments": json.dumps(arguments), "call_id": call_id}, now)]
 
 
-def decided(call_id: str, turn: str, yes: bool, now: float) -> list[dict]:
+def decided(call_id: str, turn: str, yes: bool, now: float, applied: bool = False) -> list[dict]:
     """The lines that end the command's call and its turn: after a Yes its output as a command that ran has
-    it, and what the session then says; after a No an interrupted call's, and the turn aborted."""
+    it, or with `applied` as a patch that was applied has it, and what the session then says; after a No an
+    interrupted call's, and the turn aborted."""
     if not yes:
         return [line("response_item", {"type": "function_call_output", "call_id": call_id, "output": ABORTED_CALL},
                      now),
                 line("event_msg", {"type": "turn_aborted", "turn_id": turn, "reason": "interrupted"}, now)]
-    return [line("response_item", {"type": "function_call_output", "call_id": call_id, "output": RAN}, now),
+    return [line("response_item", {"type": "function_call_output", "call_id": call_id,
+                                   "output": APPLIED if applied else RAN}, now),
             line("response_item", {"type": "message", "role": "assistant",
                                    "content": [{"type": "output_text", "text": DONE}]}, now),
             line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": DONE}, now)]
@@ -138,22 +172,31 @@ def waiting(record: Path) -> tuple[str, str, dict] | None:
 
 
 def approval_rows(arguments: dict) -> list[str]:
-    return [YES_ROW, STANDING_ROW.format(cmd=arguments["cmd"]), NO_ROW]
+    return [YES_ROW, PATCH_ROW if patched(arguments) else STANDING_ROW.format(cmd=arguments["cmd"]), NO_ROW]
 
 
 def approval_lines(arguments: dict, pointer: int) -> list[str]:
-    """The approval dialog's lines, from its title to its keys' line, the pointer before the row `pointer`."""
-    reason = arguments.get("justification")
-    return [RUN_TITLE, "", "  Environment: local", "", *([f"  Reason: {reason}", ""] if reason else []),
-            f"  $ {arguments['cmd']}", "", "",
-            *(f"{POINTER if number == pointer else ' '} {number}. {row}"
-              for number, row in enumerate(approval_rows(arguments), 1)), "", APPROVAL_FOOT]
+    """The approval dialog's lines, from its title to its keys' line, the pointer before the row `pointer`: a
+    command's, or for a call that applies a patch the patch's, each of its files by its whole path."""
+    reason, files = arguments.get("justification"), patched(arguments)
+    body = [RUN_TITLE, "", "  Environment: local", "", *([f"  Reason: {reason}", ""] if reason else []),
+            f"  $ {arguments['cmd']}"]
+    if files:
+        body = [EDIT_TITLE, "", "  Description: Apply proposed file edits",
+                *(f"  Destination: {DIRECTORY}/{file}" for file in sorted(files))]
+    return [*body, "", "", *(f"{POINTER if number == pointer else ' '} {number}. {row}"
+                             for number, row in enumerate(approval_rows(arguments), 1)), "", APPROVAL_FOOT]
 
 
-def approval_screen(arguments: dict, pointer: int, said: str = APPROVAL_REQUEST) -> str:
+def approval_screen(arguments: dict, pointer: int, said: str | None = None) -> str:
     """The pane with the approval dialog at its foot, its keys' line the pane's last, under Codex's head, what
-    the user asked and Codex's own line of the call at work."""
+    the user asked and Codex's own line of the call at work, or of the file that its patch adds."""
+    files = patched(arguments)
+    said = said if said is not None else PATCH_REQUEST if files else APPROVAL_REQUEST
     top = [*TOP, f"{POINTER} {said}", "", "", f"\u2022 Running {arguments['cmd']}"]
+    if files:
+        added = arguments["cmd"].count("\n+")
+        top = [*top[:-1], f"\u2022 Added {files[0]} (+{added} -0)"]
     drawn = approval_lines(arguments, pointer)
     return "\n".join([*top, *([""] * (HEIGHT - len(top) - len(drawn))), *drawn])
 
@@ -263,6 +306,7 @@ def approval(state: Path, title: str) -> None:
     tty.setraw(0)
     decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
     rows, pointer, taken = len(approval_rows(arguments)), 1, 0
+    letters = {"y": 1, "a" if patched(arguments) else "p": 2}  # the rows' own letters, which take them at once
     while not taken:
         panes._draw(approval_screen(arguments, pointer))
         data = os.read(0, 1024)
@@ -277,14 +321,14 @@ def approval(state: Path, title: str) -> None:
                 taken = pointer
             elif key in ("Esc", "\x03"):
                 taken = rows
-            elif key in ("y", "p"):  # the rows' own letters take them at once
-                taken = 1 if key == "y" else 2
+            elif key in letters:
+                taken = letters[key]
             elif key.isdigit() and 1 <= int(key) <= rows:
                 taken = int(key)
             if taken:
                 break
     yes = taken != rows
-    talkback.append(record, decided(call_id, turn, yes, time.time()))
+    talkback.append(record, decided(call_id, turn, yes, time.time(), applied=bool(patched(arguments))))
     said = DONE if yes else STOPPED
     talkback.write_live(state, row["id"], status="waiting", response=said)
     _idle(said)
