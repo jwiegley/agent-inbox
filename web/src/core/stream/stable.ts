@@ -43,9 +43,8 @@
 //   last items, take it out at the press. Inside a group that he has open,
 //   the row of an item another hand takes stands as a row of what was too.
 // - `reopen` is the fresh open, and is made only where nothing of the list
-//   is painted: John's own Refresh, his own filter, the idle cover's lift,
-//   and his return to the list from another screen, which makes this record
-//   anew. The next taking sorts the list, before the first frame that shows
+//   is painted: John's own Refresh, his own filter, and his return to the
+//   list from another screen, which makes this record anew. The next taking sorts the list, before the first frame that shows
 //   a row of it. A row is its item's, by the item's id, at every open: one
 //   that still stands is the same row.
 //

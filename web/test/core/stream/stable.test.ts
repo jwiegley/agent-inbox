@@ -806,7 +806,7 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.settled = true;
     bench.now += 10 * GATHER_MS;
     expect(keys(bench.take())).toEqual(keys(back));
-    // A fresh open sorts it: his own Refresh, his own filter, the idle cover's lift.
+    // A fresh open sorts it: his own Refresh, his own filter.
     bench.reopen();
     const fresh = bench.take();
     expect([fresh.appended, [...keys(fresh)].sort()]).toEqual([[], [...keys(back)].sort()]);

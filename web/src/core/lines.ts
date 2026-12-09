@@ -276,10 +276,6 @@ export const newRows = "NEW";
 // J91. What the list says while it gathers what its first drawing shows.
 export const gatheringList = "Loading";
 
-// J91, the idle cover: what stands in the list's place from the purge of ten
-// idle minutes until John's own press on it, which shows the list anew.
-export const listIdle = "Idle for 10 minutes \u00B7 Show the list";
-
 // C11.7.
 export const offlineSends = "Offline: sends within 10 min of reconnecting";
 

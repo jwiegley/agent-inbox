@@ -178,12 +178,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const fingers = useRef(new PointersDown());
   // The timers that run: the ring's, and the one that draws the screen again when a wait has had its time.
   const timers = useRef(new Set<number>());
-  // What the list was last opened under: the filter, the count of the
-  // session's purges, and whether the page was hidden. A change of any is a
-  // fresh open (J91).
-  const openedUnder = useRef<{ stable: StableStream; filter: StreamFilter | null; purges: number; hidden: boolean } | null>(null);
-  // Whether the idle cover stands in the list's place: from the purge of ten idle minutes until John's own press on it (below).
-  const idleCover = useRef(false);
+  // What the list was last opened under: the filter, and the count of the
+  // session's purges. Another filter is a fresh open (J91); a purge takes
+  // the rows' text and leaves each row at its place.
+  const openedUnder = useRef<{ stable: StableStream; filter: StreamFilter | null; purges: number } | null>(null);
   // The rows on screen: the observer, and the item each watched element is a row of.
   const watching = useRef<{ observer: IntersectionObserver; ids: Map<Element, string> } | null>(null);
   const openGroups = useSignal<ReadonlySet<string>>(new Set<string>());
@@ -281,48 +279,27 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // screen only asks it for a fresh open where one is owed (J91), and tells
   // it of a purge, which takes every Positron text the rows were drawn of.
   //
-  // The idle cover (J91; the coordinator's ruling of 2026-12-01: "an
-  // idle-purged list is covered, his tap on the cover only lifts it, and what
-  // he then sees is a fresh open, sorted, with text. His first tap after a
-  // purge must never land on a row"). The purge of ten idle minutes found
-  // nobody at the page: the list he comes back to is not the one he left,
-  // and his first press is aimed at what he remembers. So from that purge
-  // the list's place holds one control and no row, and the list is drawn
-  // again only by his press on that control (`uncover`), or by a key of the
-  // list's, which does nothing else, or when the page is shown again after
-  // it was hidden: each a fresh open. The cover goes at the press's click,
-  // never at its pointer's coming down, so that no row is under the pointer
-  // while it is down.
+  // No cover is laid at the purge of ten idle minutes (J207, John's word of 2026-12-09: "The Inbox currently has a
+  // badge with "5" on it, but the Inbox list in the middle is empty! ... It should *always* show me anything
+  // actionable, always."). From the coordinator's ruling of 2026-12-01 until that day that purge put one control in
+  // the list's place, `Idle for 10 minutes \u00B7 Show the list`, and no row was drawn until he pressed it: five items,
+  // three of them blocking questions, came behind it in the half hour he was away from the page, and he read the list
+  // as empty under a badge of 5. Given up with it, by his word: that his first press after an idle purge lands on no
+  // row. The list's stillness holds a row that has just come to its place, as ever (stream/stillness.ts).
   const view = signalOf(stream.view).value;
   const purges = signalOf(session.purges).value;
   const under = openedUnder.current;
-  if (under === null || under.stable !== stable) openedUnder.current = { stable, filter: view.filter, purges, hidden };
-  else if (under.filter !== view.filter || under.purges !== purges || (under.hidden && !hidden)) {
+  if (under === null || under.stable !== stable) openedUnder.current = { stable, filter: view.filter, purges };
+  else if (under.filter !== view.filter || under.purges !== purges) {
     // A fresh open is made only where nothing of the list is painted (John's word of 2026-12-03; stable.ts): at a
-    // filter that changed, at the purge of ten idle minutes, which puts the cover in the list's place, and when the
-    // page is shown again under that cover, which had no row. A page that is put away and shown again, the list
-    // having stood, asks nothing of the list: its rows stand in their order, and what came meanwhile is at its end.
-    // The purge of a page that is put away takes the rows' text, and each row stands at its place.
-    // No cover is laid at the purge of ten idle minutes any more (J207, John's word of 2026-12-09: "The Inbox currently
-    // has a badge with "5" on it, but the Inbox list in the middle is empty! ... It should *always* show me anything
-    // actionable, always."). Until that day that purge put one control in the list's place, `Idle for 10 minutes \u00B7 Show
-    // the list`, and no row was drawn until he pressed it: five items, three of them blocking questions, came behind it
-    // in the half hour he was away from the page, and he read the list as empty under a badge of 5. Now that purge is
-    // told to the list as any other is: its rows stand at their places, a Positron row without its text until his next
-    // input brings it back, and what comes meanwhile is drawn at the list's end, as an arrival is.
-    if (under.filter !== view.filter || idleCover.current) stable.reopen();
-    else if (under.purges !== purges) stable.purged();
-    if (under.hidden && !hidden) idleCover.current = false;
-    openedUnder.current = { stable, filter: view.filter, purges, hidden };
-  } else under.hidden = hidden;
-  const covered = idleCover.current;
-  const uncover = (): void => {
-    if (!idleCover.current) return;
-    idleCover.current = false;
-    stable.reopen();
-    refreshed.value += 1;
-    list.current?.closest(".scroll")?.scrollTo({ top: 0 });
-  };
+    // filter that changed. A page that is put away and shown again asks nothing of the list: its rows stand in their
+    // order, and what came meanwhile is at its end. A purge, of a page that is put away or of ten idle minutes, takes
+    // the rows' text: each row stands at its place, a Positron row without its text until the page may hold it again,
+    // at his next input after an idle spell, and what comes meanwhile is drawn at the list's end, as an arrival is.
+    if (under.filter !== view.filter) stable.reopen();
+    else stable.purged();
+    openedUnder.current = { stable, filter: view.filter, purges };
+  }
 
   // The id of the item whose row a pointer's event is over; null where it is over no row.
   const rowUnder = (event: PointerEvent): string | null =>
@@ -790,11 +767,6 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // it into view.
   const onKey = (action: KeyAction): boolean => {
     stream.touched(now());
-    // Under the idle cover a key of the list's shows the list anew, and does nothing else: no row was there for it.
-    if (idleCover.current) {
-      uncover();
-      return true;
-    }
     if (action.type === "escape") {
       const kind = over.kind(layout);
       switch (escapeOrder({ sheet: kind === "sheet", menu: kind === "menu", panel: kind === "panel", select: picking.value !== null })) {
@@ -897,9 +869,6 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // settle time and no longer (stream/stillness.ts, `marked`).
   writes.still.marked(new Set([...local.sending, ...local.queued]));
   writes.drew(screen, (id) => stable.nthOf(id));
-  // Under the idle cover no row is drawn, whatever the list's model holds: the rows he lifts the cover to come to their places then, and wait
-  // their settle time from his press on it (the rows' `drewNone`).
-  if (covered) writes.drewNone();
   // And the session is told the order of what the list draws, which the pass
   // of an item's screen goes on through (J104; the session's `listed`): of a
   // list that has drawn, and as it was last drawn while the list gathers. It
@@ -952,8 +921,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     telling.current?.(selectedId);
   }, [selectedId]);
   useEffect(() => () => telling.current?.(null), []);
-  // And whether the list reads clear, likewise: its line drawn, which the idle cover stands in the place of.
-  const clear = screen.clear !== null && !covered;
+  // And whether the list reads clear, likewise: its line drawn.
+  const clear = screen.clear !== null;
   const tellingClear = useRef(onClear);
   tellingClear.current = onClear;
   useEffect(() => {
@@ -1043,17 +1012,6 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         return <ReviewRow key={row.key} row={row} onReview={review} />;
     }
   };
-
-  // The idle cover stands in the list's place: one control, and no row, no tool and no line of the list's under it.
-  if (covered) {
-    return (
-      <div class="stream" data-testid="stream" data-covered="true" ref={list}>
-        <div class="stream-cover">
-          <Button variants={["row"]} testid="stream-cover" onClick={uncover}>{L.listIdle}</Button>
-        </div>
-      </div>
-    );
-  }
 
   // The tools of this drawing (core/stream/tools.ts): Filter while a filter is set, its form is open, or the list draws a row that the form has a
   // part for; Select while the list draws a notice's row, and for as long as he is in its mode. Their room is drawn always, so that no row moves

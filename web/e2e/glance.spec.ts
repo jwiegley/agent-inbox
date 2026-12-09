@@ -460,7 +460,6 @@ test("tenIdleMinutesTakeTheSummaryAwayFromBesideAClearListAndHisNextInputBringsI
   await expect(glanceOf(page), "no summary on an idle page, in the list or beside it").toHaveCount(0);
   await expect(page.locator('[data-testid="fleet-glance-line"]')).toHaveCount(0);
   // The list is under no cover: its own line stands, as it read.
-  await expect(page.getByTestId("stream-cover")).toHaveCount(0);
   await expect(clear).toBeVisible();
   await expect(clear).toHaveText(line);
   await expect(page.getByTestId("row"), "a clear list has no row").toHaveCount(0);
