@@ -297,9 +297,30 @@ def test_at_the_editor_a_tap_is_refused_before_any_hold_and_his_words_are_typed_
     run(ctx.engine.tick())
     status, body = answer(ctx, get_item(ctx.db, ID), "2", again=False)
     assert status == 422 and pane.keys == []
+    # By the option's own reason, in the refusal's own code and line: not `This option needs the terminal.`
+    assert (body["error"]["code"], body["error"]["reason"]) == ("editor_open", EDITOR_OPEN + ".")
     assert reply(ctx, TEXT, ID)[0] == 202
     assert pane.keys == [("type", TEXT), "Enter"] and receipt(ctx)["state"] == "recorded"
     assert get_item(ctx.db, ID)["reason"]["code"] == "answered_text"
+
+
+def test_a_tap_on_an_option_under_an_editor_that_holds_words_is_refused_with_that_line(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.editing, pane.text = True, "left here"
+    read(ctx)
+    run(ctx.engine.tick())
+    status, body = answer(ctx, get_item(ctx.db, ID), "2", again=False)
+    assert status == 422 and pane.keys == [] and pane.text == "left here"
+    assert (body["error"]["code"], body["error"]["reason"]) == ("editor_holds", EDITOR_HOLDS + ".")
+    assert EDITOR_HOLDS + "." == "Something is typed in the question's box: answer at the terminal."
+
+
+def test_the_two_refusals_say_what_the_disabled_options_already_read():
+    from agent_inbox.vocab import REFUSALS
+    assert REFUSALS["editor_open"] == (422, "The box is at its typed answer: reply in words.")
+    assert REFUSALS["editor_holds"] == (422, "Something is typed in the question's box: answer at the terminal.")
+    assert [REFUSALS[code][1].removesuffix(".") for code in ("editor_open", "editor_holds")] == [
+        EDITOR_OPEN, EDITOR_HOLDS]
 
 
 def test_a_reply_to_an_editor_that_holds_words_is_refused_at_the_call(tmp_path):
