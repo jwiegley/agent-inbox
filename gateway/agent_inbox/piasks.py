@@ -108,6 +108,7 @@ from agent_inbox.readers.codexnative import CodexApproval, CodexAsked
 from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
+from agent_inbox.shape.cards import classify
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
 from agent_inbox.readers.goaldialogs import QuestAsked, TasksAsked
@@ -293,6 +294,29 @@ class NativeAsks:
         except Exception as error:
             log_event("piasks.readings_failed", error=type(error).__name__.lower())
             self._pane_gone = frozenset()
+
+    def _tell_menus(self, snap: Snapshot) -> None:
+        """Tell the reader which Claude sessions the router holds an open card of a menu for, as this tick's
+        snapshot read its store: by session id, the newest such row's id and when the router made it
+        (`PiNative.menus`). The reader looks at the pane of such a session while its transcript reads `none`,
+        for the dialog of a question whose line Claude Code has not written yet (`readers.menuscreen`; CC-178).
+        It is told of the router's row, not of the card's item: an item waits to be settled before it is
+        stored (J91), and the look is what would settle it. A reader that takes no such word is told nothing,
+        and neither is any at a tick that could not read the router's store: what it was last told stands."""
+        from agent_inbox.withdrawal import OPEN_ROWS  # which imports this module
+        told = getattr(self.ctx.pinative, "menus", None)
+        if not callable(told) or snap.router_rows is None:
+            return
+        cards: dict[str, tuple[str, float]] = {}
+        for row in snap.router_rows:
+            session_id = row.identity.get("session")
+            session = snap.sessions.get(session_id) if isinstance(session_id, str) else None
+            if row.status not in OPEN_ROWS or session is None or session.tool != "claude" \
+                    or classify(row.snapshot)[0] != "menu":
+                continue
+            if session.id not in cards or row.created > cards[session.id][1]:
+                cards[session.id] = (row.id, row.created)
+        told(cards)
 
     def _is_read(self, session: Session | None) -> bool:
         """Whether `session` is one whose own record the gateway's reader reads: a Pi or a Claude session of any

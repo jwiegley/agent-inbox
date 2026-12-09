@@ -56,6 +56,8 @@ directories in all are looked at. A session on another host is read by the Pi re
 host (`readers.pinative`), which takes a path for each Claude session; `remote_path_ok` says which paths may be
 given to it, and its script refuses every other whatever it is given.
 """
+import hashlib
+import json
 import os
 import re
 import stat
@@ -121,6 +123,11 @@ SCREEN_MARK = "#"  # between a script's call id and the number of its dialog, in
 REPL_TOOL = "REPL"  # the tool by which a Code Mode session runs a script
 REPL_ASK = "tools.AskUserQuestion("  # what a script that asks holds
 CODE_MOST = 64 * 1024  # the most characters of a script that is kept: a longer one is no dispatch that is read
+# The head of the id of a call read from a screen under a scanner's card of a menu, where the transcript holds no
+# line of the call yet (CC-178): after it the card's row in the router's store, SCREEN_MARK, and a digest of the
+# dialog's words (`menu_call`). No call of Claude's has an id that begins so.
+MENU_CALL = "menu-"
+_MENU_CARD = re.compile(re.escape(MENU_CALL) + r"([0-9a-f]{1,64})" + re.escape(SCREEN_MARK) + r"[0-9a-f]{12}")
 
 
 @dataclass(frozen=True)
@@ -147,6 +154,22 @@ class Asked:
     # Whether the question was read from the terminal's screen, a Code Mode session's (C8.20): its words are then
     # what the dialog drew, and its `call_id` the script's call with the dialog's number in it, `<id>#<n>`.
     screen: bool = False
+
+
+def menu_call(card: str | None, question: Question) -> str:
+    """The id that `question`, a dialog's question as a screen drew it (`executors.claudebox.asked_on`), goes by
+    where it was read under the scanner's card whose row in the router's store is `card` (CC-178): the card,
+    and a digest of the dialog's words. It is the same for the same card and the same words, whichever gateway
+    reads them and however often, and another for another card, or for a dialog that differs in a word of its
+    question, its header, a label or a description."""
+    words = json.dumps([question.question, question.header, question.options], ensure_ascii=True)
+    return f"{MENU_CALL}{card}{SCREEN_MARK}{hashlib.sha256(words.encode()).hexdigest()[:12]}"
+
+
+def menu_card(call_id: object) -> str | None:
+    """The card under which the call `call_id` was read from a screen (`menu_call`); None for any other call's id."""
+    found = _MENU_CARD.fullmatch(call_id) if isinstance(call_id, str) else None
+    return None if found is None else found[1]
 
 
 LIMIT_ERROR = "rate_limit"  # the `error` of the record that Claude Code writes for a request refused at the usage limit
@@ -632,12 +655,45 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
                       and block.get("tool_use_id") == call_id), None) if isinstance(content, list) else None
         if block is None:
             continue
-        result = entry.get("toolUseResult")
-        answers = result.get("answers") if isinstance(result, dict) else None
-        if not (isinstance(answers, dict) and all(isinstance(key, str) and isinstance(value, str)
-                                                  for key, value in answers.items())):
-            answers = None
-        found = {"answers": answers, "error": block.get("is_error") is True}
+        found = _came_of(entry, block)
+    return found
+
+
+def _came_of(entry: dict, block: dict) -> dict:
+    """What the `user` line `entry` says came of the call that its `tool_result` block `block` names (`result_of`)."""
+    result = entry.get("toolUseResult")
+    answers = result.get("answers") if isinstance(result, dict) else None
+    if not (isinstance(answers, dict) and all(isinstance(key, str) and isinstance(value, str)
+                                              for key, value in answers.items())):
+        answers = None
+    return {"answers": answers, "error": block.get("is_error") is True}
+
+
+def asks_of(lines: Sequence[bytes] | Sequence[str]) -> dict[str, tuple[Asked, dict | None]]:
+    """Every `AskUserQuestion` call that `lines` hold, no sidechain's, by its id and in the lines' order: the call
+    as its line has it (`_asked`), and what came of it as `result_of` says it, the newest result that names it,
+    None for a call that none names. For the answer to a dialog whose call had no line when its item was made
+    (CC-178): which calls the transcript had answered before a key was sent, and which it gained after."""
+    found: dict[str, tuple[Asked, dict | None]] = {}
+    for line in lines:
+        if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
+            continue
+        entry = _entry_of(line, LINE_MOST)
+        if entry is None or entry.get("isSidechain") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        if entry.get("type") == "assistant":
+            for call_id, asked in _asked(entry, content).items():
+                found.setdefault(call_id, (asked, None))
+        elif entry.get("type") == "user":
+            for block in content:
+                call_id = block.get("tool_use_id") if isinstance(block, dict) \
+                    and block.get("type") == "tool_result" else None
+                if isinstance(call_id, str) and call_id in found:
+                    found[call_id] = (found[call_id][0], _came_of(entry, block))
     return found
 
 

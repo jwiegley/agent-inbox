@@ -379,6 +379,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         self._follow_chats(snap)
         seen = _first_start_read(self.ctx.db)
         self._read_native()
+        try:
+            self._tell_menus(snap)
+        except Exception as error:  # the reader's hint of where to look: its failure stops nothing of the tick
+            log_event("engine.menus_failed", error=type(error).__name__.lower())
         if snap.router_rows is not None:
             await self._register_cards(snap, seen)
         try:

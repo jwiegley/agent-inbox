@@ -696,6 +696,8 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
             and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
         from agent_inbox.executors import nativescreen  # which builds on this module
+        if claudenative.menu_card(item["native"]["tool_use_id"]) is not None:  # one whose line is late (CC-178)
+            return await nativescreen.send_menu(ctx, item, answer, session, terminal, destination)
         return await nativescreen.send_choice(ctx, item, answer, session, terminal, destination)
     if answer.get("text") is not None and item["form"] is None:  # John's own words, typed into the box (C8.19)
         from agent_inbox.executors import nativetext  # which builds on this module

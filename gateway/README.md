@@ -556,6 +556,19 @@ A Claude session in Code Mode (the Positron profile's default on hera) asks from
 - **What is refused**, and left to the director's card: several questions, several choices, a dialog with previews, a question or label that the script builds from variables, and a dialog that changed between two looks.
 - **What is weaker.** A wrapped line's spacing is inferred, and a label long enough to wrap cannot be told from a description. There is no call id before the answer, so a dialog is known by its script and its place in it. The item appears a round after the dialog and leaves a round after it.
 
+## A Claude question whose transcript line is late
+
+Claude Code does not always write the line of an `AskUserQuestion` call to the transcript before the dialog opens: one was seen to come more than seven minutes late, together with its result (Claude Code 2.1.336, a session mirrored by Remote Control). Until the line is there the transcript reads `none`, and the only thing in the inbox was the scanner's card, for the terminal. The gateway now reads such a dialog from the screen too (the contracts' C8.20, CC-178).
+
+- **When a pane is looked at.** Only for a Claude session with no script that asks, whose transcript reads `none`, while the router holds an open card of a menu for it; and then for as long as the dialog that was read stands. One command a round that sends no key. A transcript that shows its call pending, as nearly every question's does, is read as ever and its pane is never looked at.
+- **When the dialog becomes an item.** At the second look, a round after the first, that shows the same dialog. There is no script to hold the words to: they are the screen's alone.
+- **What John sees.** The same row as a Code Mode question, its context beginning with `Read from the terminal's screen`, its Reply off. Auto-approve never answers it. The scanner's card gives way to it as to any call's item.
+- **When the line comes.** The row stays the one row that it was, whether the line comes with its call still pending or together with its result: it is not closed and opened again, and nothing new is notified.
+- **Answering it.** By the same arrows and Enter, after the screen is looked at again for the very dialog that the item shows, word for word (`Not sent: the screen shows another question` otherwise), and the transcript is read for either no call or this dialog's own. The only confirmation is a result that the transcript did not hold before the keys, with this question and the chosen option. Else `Uncertain: check the session`.
+- **What stays the terminal's**, under the card as before: several questions, several choices, a dialog with previews, a row that holds typed words, and a dialog whose top or foot is off the screen.
+- **What is weaker.** A label long enough to wrap is shown with its later lines as its description. The item appears one to two rounds after the card (10 to 20 s on hera, 30 to 60 s for another host). A session with an open menu card of another kind has its pane looked at each round while its transcript reads `none`. What is kept is in memory: after a gateway restart a question whose line has come meanwhile is shown once more, as the call's own item.
+- **The log** says how often it happens: `pinative.menu_from_screen` when a question is first read so, and `pinative.menu_row_joined` when its line comes while it stands, each with ids, counts and seconds alone.
+
 ## pi-goal-x's questionnaire and its task list
 
 Two dialogs of pi-goal-x's are asked and answered from the inbox as pi-warden's approval dialog is (the contracts' C8.29).
