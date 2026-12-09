@@ -17,6 +17,7 @@
 // keeps nothing.
 import type { VNode } from "preact";
 import type { AnswerBar } from "../../core/item/answerBar";
+import { isWholeReview } from "../../core/item/goalReview";
 import type { ShownScreen } from "../../core/item/itemScreen";
 import { headerParts } from "../../core/item/screenModel";
 import { earlierAnswerNotSent, options, terminalCapture, wardenForm } from "../../core/lines";
@@ -109,11 +110,16 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
   // wrap inside their box, as the command's own block does, where any other context's block, a drawing in
   // characters among them, keeps its lines and scrolls sideways in itself (item.css).
   const commands = wardenForm(screen.item.risk.rule) === "hold";
+  // And the block of a task list's whole review, which he reads to confirm it, up to 240 lines of tasks and subtasks: it wraps inside its box
+  // too, and each line under its own indent, so that the second half of a subtask's line does not read as a task (CC-176; Markdown's `hang`).
+  // On a phone its lines of 64 characters and more were cut at the box's edge, to be dragged into view a line at a time.
+  const review = isWholeReview(screen.item);
   const body = (
     <>
       {context !== null && !content.contextIsCapture && (
-        <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined} data-commands={commands ? "true" : undefined}>
-          {content.contextFormat === MARKDOWN ? <Markdown text={context} origin={origin} /> : <pre class="mono">{context}</pre>}
+        <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined} data-commands={commands ? "true" : undefined}
+          data-review={review ? "true" : undefined}>
+          {content.contextFormat === MARKDOWN ? <Markdown text={context} origin={origin} hang={review} /> : <pre class="mono">{context}</pre>}
         </div>
       )}
       {content.optionsBlock.length > 0 && !inThePanel && (

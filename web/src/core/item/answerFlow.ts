@@ -200,6 +200,7 @@ import { deviceCanAct } from "./canAct";
 import { answerKey, answerLabel, chosenOf, labelOfKey, severalKey, takesSeveral } from "./several";
 import type { Shown } from "./copies";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
+import { walkEnded } from "./goalReview";
 import { notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
@@ -542,6 +543,15 @@ function isChosenStep(receipt: Receipt): boolean {
   return receipt.state === "sent" && receipt.code === "chosen";
 }
 
+// hera's word of how far the sending of an answer has come, where `receipt` has one: `sending`, under a code, with
+// words. An answer that she delivers a step at a time says so at each step: one Confirm of a task list's whole
+// review has her turn every page at the terminal, `Confirming: page 4 of 18` under `turning`, up to 59 times and
+// some twenty seconds long (CC-176). The words are hers and are shown under whatever code they come, as a
+// receipt's are; the `sending` of every other answer has no code, and is the page's own `Sending {key}` as before.
+function progressOf(receipt: Receipt): string | null {
+  return receipt.state === "sending" && receipt.code !== null && receipt.text !== null && receipt.text !== "" ? receipt.text : null;
+}
+
 // The codes of a `sent` that is final as it stands, hera having seen what
 // her keys did and not what came of it: a row of a Claude session's
 // rate-limit options menu taken, the menu seen gone (C8.24's `menu_closed`;
@@ -639,6 +649,9 @@ class TrackedWrite {
   withheldLine: string | null = null;
   // What an answer is named by where the strip says that it did not go; null for a write that is no answer.
   named: Named | null = null;
+  // hera's last word of how far the sending of an answer has come (`progressOf`), which the bar of its item says in the place of
+  // `Sending {key}`; null until she has said one.
+  progress: string | null = null;
   // Whether the device's line stands through the hold, hera's held line not
   // taking its place: a form's step, whose line says which step it is,
   // where hera's says `Answered` as of a final answer (C8.18); and an
@@ -900,7 +913,7 @@ function sameDrafts(a: ReadonlyMap<string, SheetDraft>, b: ReadonlyMap<string, S
 function sameStrip(a: Strip | null, b: Strip | null): boolean {
   if (a === null || b === null) return a === b;
   return a.text === b.text && a.undoable === b.undoable && a.tone === b.tone && a.target === b.target && a.untilMs === b.untilMs && a.holdId === b.holdId
-    && a.opens === b.opens && a.sinceMs === b.sinceMs;
+    && a.opens === b.opens && a.sinceMs === b.sinceMs && a.shut === b.shut;
 }
 
 // What an answer is named by on the line that says it did not go (`showNotSent`): the option as the strip said it and the item's title, and both
@@ -916,7 +929,8 @@ function namedOf(item: Item, key: string, several: readonly string[] | null = nu
 }
 
 // A line that says an answer did not go, which waits for the strip: what it reads of the names it is given, and the answer's item and names.
-interface NotSent { target: string; named: Named; compose: (said: string, title: string) => string }
+// `shut` is set, and only then present, for hera's line of a walk that stopped, whose item is closed (`showStopped`): the strip's line has no control.
+interface NotSent { target: string; named: Named; compose: (said: string, title: string) => string; shut?: true }
 
 export class AnswerFlow {
   // The line about John's latest write, or null.
@@ -2075,6 +2089,10 @@ export class AnswerFlow {
   // An answer to a steward's question that settled on `sent` settles a
   // second time when its receipt moves on: the strip shows that receipt's
   // text for 2 s, unless a newer write's Undo strip is live.
+  //
+  // And an answer of the flow's that hera delivers a step at a time says
+  // her word of each step, in the strip and on its item's line
+  // (`progressed`).
   itemsChanged(items: readonly Item[], serverTime: string | null): void {
     const serverMs = this.#heras(serverTime);
     this.#changing(() => {
@@ -2090,6 +2108,8 @@ export class AnswerFlow {
           for (const write of this.#writes)
             if (write.mayBeHeldUnseen && write.byReceipt && write.marks.includes(item.id) && write.answerId === answerId) write.heldBeforeReply = { holdId, dueAtMs };
         }
+        const progress = progressOf(answer.receipt);
+        if (progress !== null) this.#progressed(item.id, answerId, progress);
         if (!FINAL_RECEIPTS.has(answer.receipt.state)) continue;
         if (this.#onTheirWay.some((write) => write.answerId === answerId && write.marks.includes(item.id))) this.#settle(item.id, answerId, saidByLabel(item, answer.receipt));
       }
@@ -2282,10 +2302,11 @@ export class AnswerFlow {
 
   // John pressed the strip's control beside such a line, at `nowMs`: the
   // item it opens, the line gone with the press; null, and nothing done,
-  // where the strip is no such line or the line still rests.
+  // where the strip is no such line, the line has no control (`shut`) or
+  // the line still rests.
   opened(nowMs: number): string | null {
     const shown = this.#shown;
-    if (shown === null || shown.opens === undefined || stripRests(shown, nowMs)) return null;
+    if (shown === null || shown.opens === undefined || shown.shut === true || stripRests(shown, nowMs)) return null;
     this.#changing(() => this.#clearStrip());
     return shown.opens;
   }
@@ -3135,13 +3156,59 @@ export class AnswerFlow {
   // `sent` is watched on for the receipt the steward's turn leaves, but for
   // a form's chosen step, a limit menu's taken row and pi-warden's dialog
   // answered Yes, each final as it stands (`isSentForGood`).
+  //
+  // A receipt that says hera's walk of a task list's review stopped is not
+  // an outcome of 2 s: it is said as the line of an answer that did not
+  // go, standing (`showStopped`).
   #settle(itemId: string, answerId: string, receipt: Receipt): void {
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
     this.#onTheirWay = this.#onTheirWay.filter((write) => write.answerId !== answerId);
     for (const write of this.#writes.filter((one) => one.answerId === answerId)) this.#forget(write);
     if (receipt.state === "sent" && !isSentForGood(receipt)) this.#awaitingSteward.set(answerId, itemId);
+    const stopped = walkEnded(receipt);
+    if (stopped !== null) {
+      this.#showStopped(itemId, stopped);
+      return;
+    }
     if (receipt.text === null || this.#undoStripIsLive(null)) return;
     this.#showOutcome(receipt.text, toneOf(receipt), itemId);
+  }
+
+  // hera's word `text` of how far the sending of the answer `answerId` to
+  // `itemId` has come (`progressOf`; CC-176), where that answer is a write
+  // of the flow's on its way: the bar of the item says it from now, in the
+  // place of `Sending {key}` (`marksNow`), and so does the strip, in the
+  // place of the write's own line and then of her word before, each for
+  // AFTER_HOLD_MS from its coming as the write's line is kept past its hold
+  // (`keepLine`): so the strip is never empty while she goes on saying, and
+  // is empty that long after a word that nothing followed. The outcome
+  // takes the last word's place, as it takes the write's line.
+  //
+  // She sends the answer, so its hold is over, whatever the device's clock
+  // reads and though the frame of the hold's end has not come: a strip that
+  // still offers its Undo lets it go as at an applied hold.
+  //
+  // No word takes the place of a line that is not this write's: another
+  // write's, with its Undo or after it, an outcome in its 2 s, a line that
+  // says an answer did not go. Such a line has its time, and the next word
+  // comes into the strip once it is free. And a line that waits to say an
+  // answer did not go waits for no word of this: her word that stands
+  // gives it the strip at her next, and none comes while it waits or
+  // stands.
+  #progressed(itemId: string, answerId: string, text: string): void {
+    const write = this.#onTheirWay.find((one) => one.answerId === answerId && one.marks.includes(itemId));
+    if (write === undefined) return;
+    write.progress = text;
+    if (this.#stripOwner === write) this.#settleApplied(write);
+    const kept = this.#keptLine, own = kept !== null && kept.write === write && this.#shown === kept.strip;
+    if (this.#owed.length > 0) {
+      if (own) this.#clearStrip();
+      return;
+    }
+    if (this.#shown !== null && !own) return;
+    const strip: Strip = { text, undoable: false, tone: "neutral", target: write.target, untilMs: this.#deps.now() + AFTER_HOLD_MS, holdId: null };
+    this.#show(strip, null, null);
+    this.#keptLine = { strip, write };
   }
 
   // `item`, a steward's question whose answer of this device's settled on
@@ -3922,6 +3989,24 @@ export class AnswerFlow {
     this.#showOwed();
   }
 
+  // hera's line `line` of a walk of a task list's review that stopped
+  // (`walkEnded`; CC-176), of his Confirm of the item `target`. She closed
+  // the item in that step: no row comes back to say it, and the item of
+  // the review's next page is listed only up to ten seconds later. As an
+  // outcome the line had the strip for 2 s, and for the rest of that time
+  // nothing on the page said that his Confirm had confirmed nothing. So it
+  // is said as the line of an answer that did not go is (`showNotSent`): in
+  // the danger's tone, for no set time, until his next act, waiting where
+  // the strip is another line's. It is her line alone, which says where she
+  // stopped and what he is to do, and it is `shut`: its item is closed, and
+  // it has no control (strip.ts). Nothing is marked: the item is no row
+  // that is his to answer again.
+  #showStopped(target: string, line: string): void {
+    this.#letGoNotSent(target);
+    this.#owed.push({ target, named: { said: "", title: "", withheld: null }, compose: () => line, shut: true });
+    this.#showOwed();
+  }
+
   // What the strip says, or waits to say, of an answer to `target` that did
   // not go is said no more: a later word of the same answer takes its place,
   // hera has the answer after all, or he answers the item again.
@@ -3937,7 +4022,8 @@ export class AnswerFlow {
     if (owed === undefined) return;
     const { named } = owed;
     this.#show({ text: owed.compose(named.said, named.title), undoable: false, tone: "danger", target: owed.target, untilMs: null, holdId: null, opens: owed.target,
-      sinceMs: this.#deps.now() }, null, named.withheld === null ? null : owed.compose(named.withheld.said, named.withheld.title));
+      sinceMs: this.#deps.now(), ...(owed.shut === true ? { shut: true as const } : {}) }, null,
+    named.withheld === null ? null : owed.compose(named.withheld.said, named.withheld.title));
     this.#standing = owed;
   }
 
@@ -4089,15 +4175,16 @@ export class AnswerFlow {
   // The marks as the writes on their way and the outbox's entries make them.
   // An item's line in `sendingLines` is that of the oldest write on its way
   // to it: `Sending {key}` for an answer, `Sending` for a Reply or a held
-  // Chat, and for any other write its own line, the device's at the tap,
-  // then the 202's `receipt.text`, without the Undo its strip's button
-  // stands for.
+  // Chat, or hera's own word of how far its sending has come once she has
+  // said one (`progressed`); and for any other write its own line, the
+  // device's at the tap, then the 202's `receipt.text`, without the Undo
+  // its strip's button stands for.
   #marksNow(): FlowMarks {
     const sending = new Set<string>(), sendingLines = new Map<string, string>();
     for (const write of this.#onTheirWay) {
       for (const itemId of write.marks) {
         sending.add(itemId);
-        if (!sendingLines.has(itemId)) sendingLines.set(itemId, write.byReceipt ? L.sending(write.key) : withoutUndo(write.line));
+        if (!sendingLines.has(itemId)) sendingLines.set(itemId, write.byReceipt ? write.progress ?? L.sending(write.key) : withoutUndo(write.line));
       }
     }
     // And the taps that wait for the page's arrival, after them: each marks what its write would (`#arrived`).

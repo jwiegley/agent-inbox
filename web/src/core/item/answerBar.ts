@@ -13,6 +13,7 @@ import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing, paneSession } from "./canAct";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
+import { walkEndedOf } from "./goalReview";
 import { isTypedAnswer, takesWords } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
 
@@ -229,7 +230,12 @@ function isRiskyOrProtected(item: Item): boolean {
 // The reason of an item that an answer of one option closed, his own from the app or an approval of hera's, names
 // what was answered by its label where the page holds it, in the same words as the item's row of Read
 // (`answerSaid`), so that the screen a row opens says what the row said. A receipt's line is hera's as it stands.
+// And an item that she closed as her walk of a task list's review stopped reads her line of that, the receipt's,
+// whatever reason it closed under: `Superseded` says nothing of his Confirm, which confirmed nothing (CC-176;
+// `walkEndedOf`).
 function settledLine(item: Item): string {
+  const stopped = walkEndedOf(item);
+  if (stopped !== null) return stopped;
   return item.reason === null ? item.answer?.receipt.text ?? "" : answerSaid(item, item.reason.text);
 }
 

@@ -21,6 +21,7 @@ import { openChatFromList } from "../app/openChat";
 import type { ChatAsker } from "../app/openChat";
 import type { Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
+import { walkEndedOf } from "../item/goalReview";
 import * as L from "../lines";
 import { Cell } from "../observe";
 import { idleLine } from "../side/header";
@@ -78,7 +79,13 @@ function rowAction(action: HistoryAction): HistoryRowAction {
 // option, his own from the app or an approval of hers, by the label of what it took where the page holds one
 // (`answerSaid`, which says when it does); null for an item with none. A purge empties Read whole, rows and all, and what is read again afterwards is served as before:
 // no row stands without its options for that.
+//
+// An item that hera closed as her walk of a task list's review stopped reads her line of that, the receipt of his
+// Confirm, and not the reason, which says nothing of it (CC-176; `walkEndedOf`): as the bar of the item's own
+// screen does, so that the screen a row opens says what the row said.
 function reasonOf(item: Item): string | null {
+  const stopped = walkEndedOf(item);
+  if (stopped !== null) return stopped;
   return item.reason === null ? null : answerSaid(item, L.inTodaysWords(item.reason.text));
 }
 
