@@ -725,7 +725,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     back,
     send: () => {
       const standing = over.standing;
-      return standing !== null && send(standing);
+      if (standing !== null) return send(standing);
+      // With no sheet over the item, the send key made on a box of a question that takes several (keyStep of keys.ts) submits its checked
+      // boxes, where Submit takes a press.
+      if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;
+      void current?.submitChecked("keyboard");
+      return true;
     },
     field: fieldKey,
   });
