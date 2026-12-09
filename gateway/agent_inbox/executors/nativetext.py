@@ -22,13 +22,17 @@ steps are the native executor's (`executors.native`), with these for the text:
    another host as a line of the step's standard input that no shell expands (`native.type_argv`, `REMOTE_TYPE`).
    Then the screen must show it: the row, under the pointer, or the editor, holding exactly the text, compared
    with white space taken out, since both wrap it at spaces.
-5. **What is not seen as typed is never entered.** Where the row or editor shows a part of the text, or nothing,
-   as many Backspaces as the text has characters are sent at once, straight after the typing, while the cursor
-   still stands at the text's end, and the row or editor must then be seen empty: `refused`, `draft_mismatch`,
-   C11.2's `Not sent: the typed text did not match; nothing entered`. Where it shows other words, cannot be read,
-   or is not seen empty after the Backspaces, nothing more is sent, and the answer says that text may stand in
-   the box (`text_left`). The pointer never leaves Claude Code's typed row between the typing and Enter: once it
-   has, the cursor there stands at the text's start, and neither Backspace nor more text does what it should.
+5. **What is not seen as typed is never entered.** Where the row or editor shows a part of the text, as many
+   Backspaces as the text has characters are sent at once, straight after the typing, while the cursor still
+   stands at the text's end, and the row or editor must then be seen empty: `refused`, `draft_mismatch`, C11.2's
+   `Not sent: the typed text did not match; nothing entered`. Where it shows NOTHING of the text after the
+   keys, nothing was seen taken out, and the answer says that text may stand in the box (`text_left`), never
+   that nothing was entered; the Backspaces follow the text only into pi-ask-user's editor, where an empty
+   editor is known to take none (`_Text.wipes_empty`), and no key goes into Claude Code's row. Where it shows
+   other words, cannot be read, or is not seen empty after the Backspaces, nothing more is sent, and the answer
+   says that text may stand in the box (`text_left`). The pointer never leaves Claude Code's typed row between
+   the typing and Enter: once it has, the cursor there stands at the text's start, and neither Backspace nor
+   more text does what it should.
 6. **The record is read again before Enter**; where it no longer shows the call, no Enter is sent, and the
    screen is looked at again: the text is erased as above only where that look shows this question's row or
    editor holding it still, and where the box is gone with its call, or is another's, no key goes at all
@@ -289,16 +293,25 @@ async def _line_typed(terminal: Terminal, asked: pinative.Asked, text: str, widt
 class _Text:
     """How one tool's box takes a typed answer: `kind`, the type of its calls; `answerable`, why the inbox does
     not answer a call; `holds`, the words that a screen shows in the typed answer's row or editor; `said`, what
-    the record says came of the call; and `way`, the tool's lines of a stop (`native._Way`)."""
+    the record says came of the call; `way`, the tool's lines of a stop (`native._Way`); and `wipes_empty`,
+    whether Backspace into the typed answer's EMPTY row or editor is KNOWN to do nothing, so that the Backspaces
+    may follow a text that was typed and not seen (`_typed`).
+
+    It is known of pi-ask-user's editor of a typed answer alone: on a real Pi 1.8.0 with pi-ask-user 0.17.2
+    under a scripted provider (2026-12-08), 1, 40 and 300 Backspaces in one command into the empty editor left
+    the screen as it was and wrote nothing, and the editor then took text, lost its last characters to
+    Backspace, and gave the text as the call's answer. It was not measured for Claude Code's row, whose dialog
+    only a model's call opens, nor for the page of a batch or the tab of a call of several."""
     kind: type
     answerable: Callable
     holds: Callable
     said: Callable
     way: native._Way
+    wipes_empty: bool = False
 
 
 _CLAUDE = _Text(claudenative.Asked, claudeask.answerable, _claude_holds, _claude_said, native._CLAUDE)
-_PI = _Text(pinative.Asked, piask.answerable, _pi_editor, _pi_said, native._PI)
+_PI = _Text(pinative.Asked, piask.answerable, _pi_editor, _pi_said, native._PI, wipes_empty=True)
 
 
 # The answer.
@@ -326,11 +339,9 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
 
 async def _erased(terminal: Terminal, tool: _Text, asked: object, text: str, shown: str | None) -> bool:
     """Take the gateway's own text out again, straight after it typed it: where the row or editor shows a part of
-    it, as many Backspaces as it has characters, and whether the row or editor was then seen empty; true at once
-    where it shows nothing, and false, with no key sent, where it shows other words or cannot be read."""
-    if shown == "":
-        return True
-    if shown is None or not squeezed(text).startswith(shown):
+    it, as many Backspaces as it has characters, and whether the row or editor was then seen empty; false, with
+    no key sent, where it shows nothing (`_typed` judges that itself), other words, or cannot be read."""
+    if not shown or not squeezed(text).startswith(shown):
         return False
     screen = await terminal.wipe(len(text))
     for look in range(LOOKS_MOST):
@@ -344,8 +355,9 @@ async def _erased(terminal: Terminal, tool: _Text, asked: object, text: str, sho
 
 async def _typed(terminal: Terminal, tool: _Text, asked: object, text: str) -> None:
     """Type `text` and see the row or editor hold exactly it, within LOOKS_MOST looks SETTLE_S apart (the module's
-    steps 4 and 5); or end the answer with nothing entered: `draft_mismatch` where the text was seen taken out
-    again, and `not_sent`, `text_left`, where it may stand in the box."""
+    steps 4 and 5); or end the answer with nothing entered: `draft_mismatch` where a part of the text was seen
+    and then seen taken out again, and `not_sent`, `text_left`, where it may stand in the box, a row or editor
+    that showed NOTHING of it among them."""
     screen = await terminal.type(text)
     shown = None
     for look in range(LOOKS_MOST):
@@ -355,6 +367,15 @@ async def _typed(terminal: Terminal, tool: _Text, asked: object, text: str) -> N
         shown = tool.holds(screen, asked)
         if shown == squeezed(text):
             return
+    if shown == "":
+        # The keys went and the row or editor is empty, in a box just read as this call's: the tool stalled, or
+        # a far step that timed out here may yet run there. As in Pi's input form (`_line_typed`), the
+        # Backspaces go all the same, behind the text in the pane's own queue, but only where an empty editor is
+        # known to take none (`_Text.wipes_empty`); and nothing was SEEN taken out, so it is not said that
+        # nothing was entered.
+        if getattr(tool, "wipes_empty", False):
+            await terminal.wipe(len(text))
+        raise _Stop(_NOT_SENT, "text_left")
     if await _erased(terminal, tool, asked, text, shown):
         raise _Done(_MISMATCH)
     raise _Stop(_NOT_SENT, "text_left")

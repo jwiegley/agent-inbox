@@ -54,10 +54,13 @@ to 3 are as above. Then, in place of the pointer's walk to an option, the text's
   editor, seen open and empty. A row or an editor that holds words already gets no key (`typed_into`); an editor
   that stands open and empty is used as it is;
 - the text is typed as one literal argument and must be seen there exactly; what is not seen as typed is taken
-  out again and never entered (`draft_mismatch`, or `text_left`);
-- the record is read again; then Enter, which records the words as that question's answer and shows the next
-  question or the review, and submits nothing. The proof is the screen's, as for an option: the question's tab or
-  mark ticked, and another step shown. Then `chosen`, the item back `open` at that step.
+  out again and never entered (`draft_mismatch`, or `text_left`), but a row or an editor that shows nothing of
+  it gets no Backspace here, where an empty one's taking of it was not measured (`text_left`);
+- the record is read again, and where it no longer shows the call the screen is looked at before any Backspace,
+  which goes only where the step's row holds the text still; then Enter, which records the words as that
+  question's answer and shows the next question or the review, and submits nothing. The proof is the screen's,
+  as for an option: the question's tab or mark ticked, and another step shown. Then `chosen`, the item back
+  `open` at that step.
 
 What was typed is kept with the step (`formsteps.Progress.typed`), so that the review is read with it: a review
 that shows exactly those words for that question is the one the item shows, and any other words there, typed at
@@ -507,7 +510,11 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                     # The screen cannot tell this call's dialog from the same questions asked again: the record can.
                     reading, _ = await read_now(ctx, session, destination)
                     if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-                        gone = await nativetext._erased(terminal, holder, asked, text, squeezed(text))
+                        # The dialog may be gone with its call: as for a question of one (`nativetext.send_text`),
+                        # the Backspaces go only where a look NOW shows this step's row holding the text still
+                        shown = holder.holds(await terminal.look(), asked)
+                        gone = shown == squeezed(text) and await nativetext._erased(terminal, holder, asked, text,
+                                                                                    shown)
                         raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
                     chosen = text
                 await terminal.enter()

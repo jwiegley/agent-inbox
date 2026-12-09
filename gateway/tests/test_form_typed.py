@@ -416,6 +416,41 @@ def test_text_that_the_row_does_not_show_as_typed_is_erased_and_never_entered(tm
         ("calling", None, None), ("draft_mismatch", len(TEXT), len(TEXT))]
 
 
+def test_keys_that_left_a_tabs_row_empty_get_no_backspace_and_are_not_said_to_be_gone(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.mangle = lambda text: ""                                    # the keys went; the row shows none of them
+    assert reply(ctx, TEXT)[0] == 202
+    assert pane.keys == ["Down", "Down", "Down", ("type", TEXT)] and pane.ticked == [False, False]
+    kept_as(receipt(ctx), "text_left")
+
+
+@pytest.mark.parametrize("left", ["gone", "less"])
+def test_a_row_that_no_longer_holds_the_text_when_the_record_shows_the_call_over_gets_no_backspace(tmp_path, left):
+    ctx, pane = made(tmp_path)
+    looks = []
+
+    def answered_meanwhile(key):
+        if isinstance(key, tuple):
+            pane.entries.append(said("toolu_q", {COLOUR["question"]: "Red", SIZE["question"]: "Small"}))
+            pane.save()
+            looks.append(0)
+        return False
+    shown = pane.shown
+
+    def later():
+        if looks:
+            looks.append(1)
+            if len(looks) > 2 and left == "gone":
+                pane.open = False                                    # the dialog went with its call
+            elif len(looks) > 2:
+                pane.typed = pane.typed[:5]                          # a hand at the terminal took most of it out
+        return shown()
+    pane.on_key, pane.shown = answered_meanwhile, later
+    assert reply(ctx, TEXT)[0] == 202
+    assert typed(pane) == [TEXT] and "BSpace" not in pane.keys and "Enter" not in pane.keys
+    kept_as(receipt(ctx), "text_left")
+
+
 def test_a_dialog_at_another_question_gets_no_text_and_the_item_is_put_there(tmp_path):
     ctx, pane = made(tmp_path)
     pane.pick(3)                                                     # Blue, chosen at the terminal meanwhile
@@ -567,6 +602,14 @@ def test_text_that_a_pages_editor_does_not_show_as_typed_is_erased_and_never_ent
     assert reply(ctx, TEXT, PI_ID)[0] == 202
     assert pane.keys.count("BSpace") == len(TEXT) and pane.keys.count("Enter") == 1 and pane.text == ""
     assert receipt(ctx)["code"] == "draft_mismatch" and pane.answers == [None, None]
+
+
+def test_keys_that_left_a_pages_editor_empty_get_no_backspace_where_it_was_not_measured(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+    pane.mangle = lambda text: ""                                    # a batch's page: its editor was not measured
+    assert reply(ctx, TEXT, PI_ID)[0] == 202
+    assert "BSpace" not in pane.keys and typed(pane) == [TEXT] and pane.keys.count("Enter") == 1
+    assert receipt(ctx)["code"] == "text_left" and pane.answers == [None, None]
 
 
 def test_a_batchs_result_that_gives_a_typed_question_an_option_is_uncertain(tmp_path):

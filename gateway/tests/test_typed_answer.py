@@ -367,7 +367,66 @@ def test_a_type_command_that_fails_gets_no_enter_and_the_row_is_looked_at_for_wh
     pane.fail.add("type")                                            # the command failed, and typed nothing
     assert reply(ctx, TEXT)[0] == 202
     assert "Enter" not in pane.keys and "BSpace" not in pane.keys
-    assert receipt(ctx)["code"] == "draft_mismatch"                  # the row was seen empty: nothing entered
+    # The row was seen empty, and nothing was SEEN taken out: it is not said that nothing was entered. And no
+    # Backspace goes into Claude Code's empty row, where what it does was never measured (the review of CC-166)
+    not_sent(ctx, "text_left")
+
+
+def test_keys_that_went_and_left_claudes_row_empty_get_no_backspace_and_are_not_said_to_be_gone(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.mangle = lambda text: ""                                    # the keys went; the row shows none of them yet
+    assert reply(ctx, TEXT)[0] == 202
+    assert pane.keys == ["Down", "Down", "Down", ("type", TEXT)]     # no Backspace, no Enter
+    not_sent(ctx, "text_left")
+    assert [(one["status"], one.get("typed"), one.get("erased")) for one in records(ctx)][-1][1:] == (len(TEXT), 0)
+
+
+def test_backspace_into_the_real_editor_while_it_is_empty_changed_nothing_as_it_was_captured():
+    # What `_Text.wipes_empty` rests on for pi-ask-user's editor: the capture of 2026-12-08 from a real Pi under a
+    # scripted provider (`fixtures/pi_editor_backspace.json`), read here by the gateway's own reader of that editor.
+    from pathlib import Path
+    from agent_inbox.executors import nativetext, pibox
+    runs = {one["name"]: one for one in json.loads(
+        (Path(__file__).parent / "fixtures" / "pi_editor_backspace.json").read_text())["runs"]}
+    empty = [runs[name] for name in ("empty-open", "empty-after-1", "empty-after-40", "empty-after-300")]
+    assert [one["backspaces"] for one in empty] == [0, 1, 40, 300]
+    assert [pibox.read_editor(one["screen"]).text for one in empty] == [""] * 4      # open and empty, each time
+    assert all(one["screen"] == empty[0]["screen"] for one in empty)                # the screen as it was, whole
+    assert [one["results"] for one in empty] == [0] * 4                             # and nothing written of the call
+    # And the editor worked after them: it took text, lost its last four characters to four Backspaces, and
+    # gave the whole text as the call's answer at Enter
+    assert pibox.read_editor(runs["typed"]["screen"]).text == pibox.squeezed("Neither of them")
+    assert pibox.read_editor(runs["typed-after-4"]["screen"]).text == pibox.squeezed("Neither of ")
+    assert runs["entered"]["result"] == {"isError": False, "text": "User answered: Neither of them",
+                                         "response": {"kind": "freeform", "text": "Neither of them"},
+                                         "cancelled": False}
+    assert (nativetext._PI.wipes_empty, nativetext._CLAUDE.wipes_empty) == (True, False)   # measured, and not
+
+
+def test_nothing_is_called_taken_out_of_a_row_that_shows_nothing_or_cannot_be_read():
+    from types import SimpleNamespace
+    from agent_inbox.executors import nativetext
+    no_key = SimpleNamespace(wipe=lambda count: 1 / 0, look=lambda: 1 / 0)   # any key or look fails the case
+    for shown in ("", None, "other words"):
+        assert run(nativetext._erased(no_key, None, None, "Teal, at 50%", shown)) is False, shown
+
+
+@pytest.mark.parametrize("fault", ["stalled", "failed"])
+def test_keys_that_left_pis_editor_empty_are_followed_by_their_backspaces_and_not_said_to_be_gone(tmp_path, fault):
+    # Measured on a real Pi 1.8.0 with pi-ask-user 0.17.2 (2026-12-08): 1, 40 and 300 Backspaces in one command
+    # into the EMPTY editor of a typed answer leave the screen as it was and write nothing, and the editor takes
+    # text after them. So they go all the same, behind the text in the pane's own queue, as into Pi's input form.
+    ctx, pane = made_pi(tmp_path)
+    if fault == "stalled":
+        pane.mangle = lambda text: ""
+    else:
+        pane.fail.add("type")
+    assert reply(ctx, TEXT, PI_ID)[0] == 202
+    assert pane.keys.count("BSpace") == len(TEXT) and pane.keys[-1] == "BSpace"     # and no Enter: it would cancel
+    assert pane.text == "" and pane.open and pane.editing
+    assert state(ctx, PI_ID) == kept_as(receipt(ctx), "text_left") == ("undelivered", None, "not_delivered")
+    assert [(one["status"], one.get("typed"), one.get("erased")) for one in records(ctx)][-1][1:] == (
+        len(TEXT), len(TEXT))
 
 
 def test_a_record_that_no_longer_shows_the_call_before_enter_gets_the_text_erased_and_no_enter(tmp_path):
@@ -494,6 +553,8 @@ class Editing(Pane):
         if argv[2:4] == ["send-keys", "-l"] and not (len(argv[-1]) == 1 and argv[-1] in "123456789"):
             self.calls.append((list(argv), None))
             assert argv == type_argv(PANE, as_tmux_reads(argv[-1]))
+            if "type" in self.fail:
+                return TextResult(1, "", False)                      # the command failed, and typed nothing
             self.press(("type", as_tmux_reads(argv[-1])))
             return TextResult(0, "", False)
         if argv[2] == "send-keys" and argv[-1] in ("Up", "Down"):
