@@ -1630,7 +1630,13 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).toContain("const streamShowing = session === null ? null : signalOf(session.stream.view).value.showing;");
     expect(shell).toContain("if (session === null || onItsWay === null || layout.value === \"one\" || route.value.name !== \"item\" || streamShowing !== 0) return undefined;\n"
       + "    if (!under.had || under.unsent) return undefined;\n");
-    // A write on its way is waited for, since it may be refused and its item given back to the pane; one that waits in the outbox is not, hera
+    // With nothing in front, his own act having ended the pass on the Inbox's last row, the pane is the stream's at once, before any wait and
+    // whatever is on its way (J206, John's word of 2026-12-09: "I never want to be held waiting while transmission is going on"): the check
+    // stands before the one for a write on its way, and it sets no timer.
+    expect(shell).toContain("    if (frontId === null) {\n      toStream();\n      return undefined;\n    }\n");
+    expect(shell.indexOf("    if (frontId === null) {\n      toStream();")).toBeLessThan(shell.indexOf("    if (onItsWay) return undefined;\n"));
+    expect(shell.indexOf("    if (!under.had || under.unsent) return undefined;\n")).toBeLessThan(shell.indexOf("    if (frontId === null) {\n      toStream();"));
+    // With a screen still in front, a write on its way is waited for, since it may be refused and its item given back to the pane; one that waits in the outbox is not, hera
     // being out of reach for as long as she is (the browser run of 2026-12-03: a chat stood beside an empty Inbox while one answer waited).
     // Whether one is on its way is read as one word, and the wait depends on that word and not on the marks, which are made anew at every try of an
     // answer that waits: the wait was begun again at each and never had its time.

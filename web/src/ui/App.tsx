@@ -707,6 +707,17 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   useEffect(() => {
     if (session === null || onItsWay === null || layout.value === "one" || route.value.name !== "item" || streamShowing !== 0) return undefined;
     if (!under.had || under.unsent) return undefined;
+    // Nothing in front: his own act ended the pass on the last row the Inbox listed. The pane is the stream's at once,
+    // whatever is on its way (J206, John's word of 2026-12-09: "I never want to be held waiting while transmission is
+    // going on", and of a send that fails, "it can return back to the inbox as something I need to review"). Until
+    // that day the empty pane stood under the strip's line through the hold and the delivery, some six seconds, and
+    // for good where a new row came to the list meanwhile (the list then shows something, and nothing below runs). A
+    // write that hera refuses gives its item back as a row of the list (J100), and the fleet's summary stands beside
+    // a list that reads clear from this moment (J201).
+    if (frontId === null) {
+      toStream();
+      return undefined;
+    }
     // A write on its way may yet be refused and its item given back to this pane (S5.7), so it is waited for. One that
     // waits in the outbox is not: hera may be out of reach for hours, and the entry stood for as long.
     if (onItsWay) return undefined;
