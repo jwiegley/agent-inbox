@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glance, glanceColour, glanceHead, glanceWord } from "../../../src/core/stream/glance";
+import { glance, glanceAct, glanceColour, glanceHead, glanceWord, GOAL_RESUME, ASK_WHY } from "../../../src/core/stream/glance";
 import type { FleetRow } from "../../../src/core/side/rows";
 import { readText } from "../../support/node";
 
@@ -13,6 +13,30 @@ const of = (status: string, goal?: string | null, wait: boolean = false): Pick<F
     : { state: goal, since: "2026-12-04T19:27:00.000Z", wait: wait ? { until: "2026-12-06T23:00:00.000Z", next_check: null } : null } });
 
 describe("the fleet at a glance (J158)", () => {
+  // John, 2026-12-09 (J198): "If it's a PI session that's paused, clicking on it sends goal resume. If it's a PI session
+  // that's blocked, clicking on it sends some predefined text".
+  it("aPressOnAPausedPiSessionsLineResumesItsGoalAndOnABlockedOnesAsksWhyAndNoOtherLineTakesOne", () => {
+    expect(glanceAct(of("idle", "paused"), "pi")).toEqual({ kind: "resume", text: GOAL_RESUME, asCommand: true, hint: "Resume" });
+    expect(glanceAct(of("working", "blocked"), "pi")).toEqual({ kind: "ask", text: ASK_WHY, asCommand: false, hint: "Ask why" });
+    expect([GOAL_RESUME, ASK_WHY]).toEqual(["/goal-resume", "Why are you blocked, and what can I do to help you get back to working on the goal?"]);
+    // No session that is not Pi's, whatever its goal says; and a tool the fleet does not name.
+    for (const tool of ["claude", "codex", "Pi", "", null]) for (const goal of ["paused", "blocked"]) expect(glanceAct(of("idle", goal), tool), tool + " " + goal).toBeNull();
+    // No other word of a goal, and no line with no goal: failed, out of budget, waiting, active, complete.
+    for (const goal of ["failed", "budget_limited", "active", "complete", "something-new", null]) expect(glanceAct(of("idle", goal), "pi"), String(goal)).toBeNull();
+    expect(glanceAct(of("idle", "active", true), "pi")).toBeNull();
+    // The line he reads decides: a paused goal under an error reads Error, and takes no press; a blocked one reads Blocked whatever the status.
+    expect(glanceAct(of("error", "paused"), "pi")).toBeNull();
+    expect(glanceAct(of("error", "blocked"), "pi")?.kind).toBe("ask");
+  });
+
+  it("aLineHasItsPressOnlyForASessionWhoseToolIsNamedAndNoneForARowOfAnOldListing", () => {
+    const goal = { state: "paused", since: "2026-12-04T19:27:00.000Z", wait: null };
+    const paused = { ...row("1", "atlas", "idle"), goal } as FleetRow, old = { ...row("2", "old", "idle"), goal, grey: true } as FleetRow;
+    expect(glance([paused, old]).lines.map((line) => line.act)).toEqual([null, null]);
+    expect(glance([paused, old], new Map([["1", "pi"], ["2", "pi"]])).lines.map((line) => [line.title, line.act?.kind ?? null])).toEqual([["atlas", "resume"], ["old", null]]);
+    expect(glance([paused], new Map([["1", "claude"]])).lines[0]?.act).toBeNull();
+  });
+
   it("gives each of the nine statuses its colour, and grey to one it does not know", () => {
     // Each as before, the rule now reading the row: with no goal served, the status alone decides.
     expect(glanceColour(of("working"))).toBe("green");

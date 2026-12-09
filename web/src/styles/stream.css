@@ -558,8 +558,10 @@
 }
 
 /* The fleet at a glance (J158), under the line of an Inbox that lists
-   nothing: one line a session, its dot in one of four colours. Lines only;
-   nothing here takes a press. */
+   nothing: one line a session, its dot in one of four colours. A line takes
+   no press, but a Pi session's whose goal reads Paused or Blocked (J198):
+   that one is a button as wide as its line, drawn as the line is, with what
+   a press does at its end. */
 .glance {
   padding: 0 var(--s-6) var(--s-8);
 }
@@ -639,4 +641,38 @@
 
 .glance-host {
   margin-left: auto;
+}
+
+/* A line that takes a press (J198): the line's own parts, in a button that
+   is the whole line and looks as a line does. */
+.glance-press {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.glance-press:disabled {
+  cursor: default;
+}
+
+/* What a press does, and what came of one: the line's own word for it. */
+.glance-act {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent, var(--text));
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }

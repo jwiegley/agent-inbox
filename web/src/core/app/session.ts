@@ -178,7 +178,7 @@ import { openSessionChat } from "../chat/sessionChat";
 import { StandingRefusals } from "../chat/standing";
 import type { SessionChatOpened } from "../chat/sessionChat";
 import { sameServedDigest, servedDigestDiffers } from "../digest";
-import { AnswerFlow } from "../item/answerFlow";
+import { AnswerFlow, unsentLine } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
@@ -194,7 +194,7 @@ import { KeptLetters } from "../item/sheets";
 import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
-import { presence, readItem, readItemByTag, readItems } from "../net/endpoints";
+import { postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
 import type { Endpoint } from "../net/endpoints";
 import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
@@ -1154,6 +1154,30 @@ export class InboxSession {
   // (chat/sessionChat.ts).
   startChat(sessionId: string): Promise<SessionChatOpened> {
     return openSessionChat(this.flow, sessionId, () => this.offlineLine());
+  }
+
+  // Sends the session `sessionId` the line `text` at one press, through its
+  // chat (the fleet's summary under an empty Inbox, J198): the chat is asked
+  // for, or made, and the message posted with no hold, since the press is
+  // the whole of it and no composer stands by to take the text back. Null
+  // once hera took it; else the line to show, hera's own reason for a
+  // refusal, as `chat_under_question` while the session stands in a
+  // question. `asCommand` says that the line is one of the session's
+  // composer's own (C3.4), which he confirmed by pressing a line that says so.
+  async quickSay(sessionId: string, text: string, asCommand: boolean): Promise<string | null> {
+    const opened = await this.startChat(sessionId);
+    if (opened.chatId === null) return opened.line ?? L.answerInThePane;
+    const chatId = opened.chatId, id = newUuid();
+    const reply = await this.flow.call(() => postMessage(chatId, { message_id: id, text, as_command: asCommand, confirm: null, hold_ms: 0,
+      shown_message_id: null }, id));
+    switch (reply.type) {
+      case "accepted": return null;
+      case "refused": return reply.refusal.error.reason;
+      case "unsent": return unsentLine(reply, L.answerInThePane);
+      case "dropped": return L.deviceRevoked;
+      case "lost":
+      case "unreadable": return this.offlineLine();
+    }
   }
 
   // Chat was opened on the item `itemId`: a correction of the latest
