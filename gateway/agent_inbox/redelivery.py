@@ -57,6 +57,7 @@ from agent_inbox.lifecycle import close, delivering, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
+from agent_inbox.model import answer_key
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import (NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN, NOT_DELIVERED_UNTITLED,
@@ -109,7 +110,8 @@ def reason_of(cause: str, n: int | None = None) -> str:
 def _key(item: dict) -> str:
     """What the lines call the item's answer: its option's key, or `(text)` for John's own words."""
     answer = item["answer"] or {}
-    return TEXT_KEY if answer.get("text") is not None or answer.get("choice") is None else str(answer["choice"])
+    key = answer_key(answer)  # of several options, their keys together (CC-179)
+    return TEXT_KEY if answer.get("text") is not None or key is None else str(key)
 
 
 def _op(item: dict) -> str:

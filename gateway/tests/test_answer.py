@@ -310,7 +310,8 @@ def test_the_202_is_c3_1s_body_with_the_receipt_and_the_item_holds_the_answer(tm
     item = stored(ctx)
     assert (item["state"], item["stream"], item["reason"]) == ("held", None, None)
     assert item["answer"] == {"answer_id": ANSWER_ID, "by": "app", "device_id": d, "via": None, "path": "screen",
-                              "choice": "1", "condition": None, "text": None, "given_at": "2026-11-07T22:20:05.123Z",
+                              "choice": "1", "choices": None, "condition": None, "text": None,
+                              "given_at": "2026-11-07T22:20:05.123Z",
                               "hold_id": got["hold_id"], "due_at": got["due_at"], "receipt": held, "decision": None}
 
 # The records and the answer's row.
@@ -353,7 +354,7 @@ def test_each_answer_and_each_refusal_is_recorded_with_the_requests_signature(tm
     assert (row["op"], row["target"], row["state"], receipt["state"]) == ("answer", ITEM, "held", "held")
     assert row["binding_sha256"] == binding_sha256(ITEM, "1", None, D1, "screen")
     assert json.loads(row["signature"])["keyid"] == d + ".sig"
-    assert json.loads(row["payload"]) == {"choice": "1", "condition": None, "display_digest": D1,
+    assert json.loads(row["payload"]) == {"choice": "1", "choices": None, "condition": None, "display_digest": D1,
                                           "given_at": "2026-11-07T22:20:05.123Z", "hold_ms": 3000, "outbox": False,
                                           "path": "screen"}
 

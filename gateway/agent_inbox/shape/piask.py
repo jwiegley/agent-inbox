@@ -27,7 +27,7 @@ pushed or listed (C1.6). The shaper reads no stored state: the engine keeps the 
 """
 from agent_inbox.clock import ts
 from agent_inbox.ids import TMUX_NAME
-from agent_inbox.model import blank_item, option
+from agent_inbox.model import SELECT_MANY, blank_item, option
 from agent_inbox.formsteps import QUESTIONS_MOST, Progress, fit
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.pinative import Asked, call_key
@@ -127,7 +127,8 @@ def _batch(asked: Asked) -> str:
 
 def shape_native(session: Session, call_id: str, asked_at: float | None, ask: str | None, context: str | None,
                  titled: list[tuple[str, str | None]], *, positron_hosts: tuple[str, ...], first_seen: float,
-                 needs: str | None = ANSWER_IN_PANE, typed: bool = False, editor: str | None = None) -> dict:
+                 needs: str | None = ANSWER_IN_PANE, typed: bool = False, editor: str | None = None,
+                 many: bool = False) -> dict:
     """The item of a session's own open call, whichever tool's: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills. `ask`, `context` and the options `titled` are given as they are served, cleaned
     already; an `ask` of None is NO_QUESTION. The options are keyed by their numbers from 1, none recommended.
@@ -140,7 +141,8 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     to answer it (CC-166). `editor` says that a look saw the box of a call that the inbox answers at its editor
     of a typed answer, where no list stands to choose from (CC-168): `empty`, and every option is disabled with
     EDITOR_OPEN while the Reply stays as it is; `words`, and every option and the Reply are disabled with
-    EDITOR_HOLDS. The item has no mark for either, and stays a row. Its risk is
+    EDITOR_HOLDS. The item has no mark for either, and stays a row. `many` says that the question takes several
+    options, and the item's `select` is then `many` (C1.1; CC-179), whether or not the inbox answers it. Its risk is
     `assess` over the ask and the options, with the context as
     context. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
     `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an
@@ -157,6 +159,7 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
         options.append(option(str(number), title, description, enabled=reason is None, disabled_reason=reason))
     ask = ask or NO_QUESTION
     item.update(ask=ask, context=context, context_format=None if context is None else "markdown", options=options,
+                select=SELECT_MANY if many else None,
                 risk=assess(ask=ask, options=options, command=None, context=context))
     item["blocking"] = {"value": True, "how": "modal", "blocks": None}  # a native modal, as `shape.pages` makes one
     words = {"enabled": False, "via": None, "reason": TYPED_ANSWER if needs is None else needs}
@@ -202,7 +205,7 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=answerable(session, asked),
                         typed=not asked.batch and (asked.freeform or not asked.options),
-                        editor=None if asked.batch else asked.editor)
+                        editor=None if asked.batch else asked.editor, many=not asked.batch and asked.multiple)
 
 
 # A call of several questions, answered a question at a time (C8.18).
@@ -228,7 +231,7 @@ def _listing(questions: list[str | None], progress: Progress) -> str:
 def shape_form(session: Session, call_id: str, asked_at: float | None, heading: str | None,
                steps: list[tuple[str | None, str | None, list[tuple[str, str | None]]]], progress: Progress | None,
                *, positron_hosts: tuple[str, ...], first_seen: float, needs: str | None,
-               typed: tuple[bool, ...] = ()) -> dict:
+               typed: tuple[bool, ...] = (), many: tuple[bool, ...] = ()) -> dict:
     """The item of a call of several questions that the inbox answers a question at a time, whichever tool's
     (`shape_native`; C8.18): C1.2's Form, at the step that `progress` says, the first where it says none or is
     not of as many questions (`formsteps.fit`). `steps` are the call's questions, each its words, its own
@@ -239,14 +242,17 @@ def shape_form(session: Session, call_id: str, asked_at: float | None, heading: 
     and `native.question_index` the step from 0, as a card's of a form has them. `typed` says of each question
     whether its own page or tab has the row of a typed answer: at such a question's step the item's Reply is
     enabled, via NATIVE_TEXT, as a box of one question's is (C8.19); at any other, and at the review, it is not.
-    An answer that he typed stands in the list of questions as an option's label does."""
+    An answer that he typed stands in the list of questions as an option's label does. `many` says of each
+    question whether it takes several options: at such a question's step the item's `select` is `many` (CC-179),
+    and its answer stands in the list as the labels chosen, joined as the dialog's review joins them."""
     progress = fit(progress, len(steps))
     review = progress.step > len(steps)
     ask, own, titled = (REVIEW_ASK, None, [(SUBMIT_ANSWERS, None)]) if review else steps[progress.step - 1]
     context = "\n\n".join(filter(None, (heading, own, _listing([step[0] for step in steps], progress))))
     item = shape_native(session, call_id, asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=needs,
-                        typed=not review and len(typed) == len(steps) and typed[progress.step - 1])
+                        typed=not review and len(typed) == len(steps) and typed[progress.step - 1],
+                        many=not review and len(many) == len(steps) and many[progress.step - 1])
     item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review}
     item["native"]["question_index"] = progress.step - 1
     return item

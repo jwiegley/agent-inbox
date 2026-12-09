@@ -160,9 +160,9 @@ _UNAPPROVED = (EXPIRED, "submitting")
 _ROW_KEYS = ("later:", "shown:")
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
-_SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
-           "time_sensitive", "deadline", "default", "risk", "command", "fingerprint", "native", "form", "chat",
-           "notice_action")
+_SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "select", "escapes",
+           "blocking", "time_sensitive", "deadline", "default", "risk", "command", "fingerprint", "native", "form",
+           "chat", "notice_action")
 # What a steward question's ledger says of it, its row and its Items rows: a stored item keeps these while the ledger
 # cannot be read, since a page or a line alone says none of them (the coordinator's ruling on Task 21).
 _LEDGER_SAYS = ("risk", "deadline", "default", "blocking")

@@ -71,6 +71,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "chat_under_question": (422, "A question is open in the session: answer it first."),
     "steward_not_ready": (422, "Answer at the terminal or on Discord: the steward has not read the app's label yet."),
     "invalid_choice": (422, "Not one of its options."),
+    # One option sent for a question that takes several (C3.3; CC-179): the page is one from before such a
+    # question was served with its boxes, and a reload brings the page that sends them.
+    "page_outdated": (422, "This question takes several options. Reload the page to answer it."),
     "choice_needs_pane": (422, "This option needs the terminal."),
     # A tap on an option that the reader's look disabled meanwhile, the question's box at its editor of a typed
     # answer (C8.15; CC-168): the option's own reason, which is what he can do, and not `choice_needs_pane`.
@@ -215,6 +218,14 @@ NATIVE_NOT_SENT = {
     "turn_unsettled": "Not sent: another message to the session is still on its way",
     "session_stopped": "Not sent: the session is stopped",
     "session_changed": "Not sent: the session is not as it was listed",
+    # a question that takes several options (C8.16, "A question that takes several options"; CC-179): boxes
+    # found checked before any key, someone answering at the terminal (not tried again); a stop after a key, with
+    # the boxes that were then seen checked, `{n}` of them; and a key whose effect on the boxes was not seen
+    "boxes_checked": "Not sent: boxes are already checked at the terminal",
+    # the dialog did not stand the same at the second look before the first key: someone is at the terminal
+    "dialog_moved": "Not sent: the dialog changed at the terminal while it was read",
+    "boxes_left": "Not sent: stopped with {n} checked; finish or clear it at the terminal",
+    "box_unseen": "Not sent: a box may be checked; finish or clear it at the terminal",
 }
 # C8.23, C11.2: a goal draft's Confirm that pi-goal-x then refused, by the class of its result
 # (`readers.pinative.GOAL_NOT_DONE`): the keys were sent and nothing was made or changed. The line is the answer's
@@ -348,7 +359,8 @@ NOT_DELIVERED_PLAIN = "nothing was sent"
 # C8.21: the causes that no waiting mends, or under which nothing is typed again unseen: the answer is not tried
 # again, and its notice is raised at once.
 NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch", "copy_lacks_r1",
-                                 "always_allow", "no_text_path", "at_editor"})
+                                 "always_allow", "no_text_path", "at_editor", "boxes_left", "box_unseen",
+                                 "boxes_checked", "dialog_moved"})
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
 # item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
 # none to show.

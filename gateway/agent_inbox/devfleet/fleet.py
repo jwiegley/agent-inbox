@@ -58,7 +58,9 @@ approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 **The own-call session** (`own_call`, `end_own_call`; `dev-fleet own-call`) is one more session, dev-approve, that is
 no part of the fleet which `up` starts: a Claude session whose one open `AskUserQuestion` call asks a question of two
 options, Approve and Reject, or, in its second form, the same of a question that the risk vocabulary classes
-protected. Its transcript is where the development gateway's own reader of transcripts looks, under
+protected; or, in two more (CC-179), a question that takes several options, whose dialog has boxes, alone
+(`choice`) or as the first of a form of two questions (`choice-form`), drawn and moved by `choicepanes`.
+Its transcript is where the development gateway's own reader of transcripts looks, under
 `<state>/fleet/claude` (`readers.claudenative.roots_of`), which no other fixture's is, and its pane draws the dialog
 as Claude Code draws it today (`panes.ask`), which the gateway's own reader of a dialog reads. So the development
 gateway makes the call's own item of it and answers it in the pane itself (C8.14, C8.16), as it does a real
@@ -115,7 +117,7 @@ from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
-from agent_inbox.devfleet import fake_cli, fixture_steward, panes, talkback
+from agent_inbox.devfleet import choicepanes, fake_cli, fixture_steward, panes, talkback
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
 from agent_inbox.readers.declarations import spool_dir
@@ -219,12 +221,28 @@ _PERMISSION_CALL = {"command": panes.PERMISSION_COMMAND, "description": panes.PE
 # Auto-approve takes (C8.22); the protected form's question names an act of that vocabulary, `deploy`.
 _OWN_OPTIONS = [{"label": "Approve", "description": "Go on with the plan as written."},
                 {"label": "Reject", "description": "Stop, and change nothing."}]
+# And its two calls whose dialog has boxes (CC-179; `choicepanes`): `choice`, one question that takes several
+# options, and `choice-form`, a form of two questions of which the first takes several and the second one. No word
+# of them is of the risk vocabulary either.
+_CHOICE = {"question": "Which of the fixture notes shall the index keep, of the three that the last run left "
+                       "in the scratch store?", "header": "Notes", "multiSelect": True,
+           "options": [{"label": "Alpha notes", "description": "The first fixture page."},
+                       {"label": "Beta ledger", "description": "The second fixture page."},
+                       {"label": "Gamma index", "description": "The third fixture page."}]}
+_CHOICE_BANNER = {"question": "And which banner shall the index page take, of the two that the fixture theme has?",
+                  "header": "Banner", "multiSelect": False,
+                  "options": [{"label": "Plain", "description": "No pattern."},
+                              {"label": "Striped", "description": "Two colours."}]}
 OWN_CALLS = {
     None: {"questions": [{"question": "Shall I go on with the fixture plan as written?", "header": "Plan",
                           "multiSelect": False, "options": _OWN_OPTIONS}]},
     "protected": {"questions": [{"question": "Shall I deploy the fixture build as written?", "header": "Build",
                                  "multiSelect": False, "options": _OWN_OPTIONS}]},
+    "choice": {"questions": [_CHOICE]},
+    "choice-form": {"questions": [_CHOICE, _CHOICE_BANNER]},
 }
+CHOICE_FORMS = ("choice", "choice-form")  # whose pane is the program of `choicepanes`
+CHOICE_PANES = Path(choicepanes.__file__).resolve()
 
 FLEET = (
     Fixture(MENU_TITLE, "de0e0001-1794100000", "menu", "interactive-menu", "dev-fleet", None,
@@ -871,9 +889,10 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     _wait_drawn(cfg, (fixture,))
 
 
-def own_call(cfg: Config, *, protected: bool = False) -> None:
+def own_call(cfg: Config, *, protected: bool = False, form: str | None = None) -> None:
     """A fresh call of the own-call session's, dev-approve's (the module's docstring), its plain form or, with
-    `protected`, the one whose question is protected: the session made where the fleet lists none, its row and its
+    `protected`, the one whose question is protected; or, by `form`, one of CHOICE_FORMS, whose dialog has boxes
+    and whose pane is `choicepanes`' program (CC-179): the session made where the fleet lists none, its row and its
     output added to fleet.json and its pane started on the fleet's tmux server; else a new turn of its transcript and
     its pane started again, as `rearm_menu` opens a menu again. The turn is the fixture's request, as John's prompt,
     and the assistant's record that says the form's line (`panes.ASK_PREAMBLES`) and waits on the call. The
@@ -882,7 +901,9 @@ def own_call(cfg: Config, *, protected: bool = False) -> None:
     _development(cfg)
     if _running(cfg) != {fixture.title for fixture in FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    fixture, form = OWN_CALL, "protected" if protected else None
+    if form is not None and (protected or form not in CHOICE_FORMS):
+        raise FleetError(f"dev-approve has no such form: {form}")
+    fixture, form = OWN_CALL, "protected" if protected else form
     doc, transcript = _fleet_doc(cfg), _transcript(cfg, OWN_CALL)
     listed = any(row.get("id") == fixture.id for row in doc["sessions"])
     if listed and transcript.exists() and panes.open_calls(transcript):
@@ -910,6 +931,8 @@ def own_call(cfg: Config, *, protected: bool = False) -> None:
         _write_doc(cfg, doc)
     talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, response=said, form=form)
     program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
+    if form in CHOICE_FORMS:  # a dialog of boxes, drawn and moved by its own program
+        program = [sys.executable, "-u", str(CHOICE_PANES), "choice", str(cfg.state_dir), fixture.title]
     if _own_call_runs(cfg):
         began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
     else:

@@ -68,8 +68,9 @@ def one(**fields):
 
 @pytest.mark.parametrize("asked,session,why", [
     (ASKED, CLAUDE, None),
-    (Asked("toolu_q", None, (STORE, DAYS)), CLAUDE, SEVERAL_QUESTIONS),
-    (Asked("toolu_q", None, (DAYS,)), CLAUDE, SEVERAL_CHOICES),
+    (Asked("toolu_q", None, (STORE, STORE)), CLAUDE, SEVERAL_QUESTIONS),   # two of the same words: no form
+    (Asked("toolu_q", None, (STORE, DAYS)), CLAUDE, None),           # a form, one of its steps of boxes (CC-179)
+    (Asked("toolu_q", None, (DAYS,)), CLAUDE, None),                 # boxes, which the inbox answers (CC-179)
     (Asked("toolu_q", None, ()), CLAUDE, ANSWER_IN_PANE),
     (one(header=None), CLAUDE, ANSWER_IN_PANE),                      # its dialog's header cannot be known
     (one(options=STORE.options[:1]), CLAUDE, ANSWER_IN_PANE),
@@ -87,7 +88,8 @@ def test_only_a_call_of_one_question_that_one_choice_answers_is_answered_from_th
     item = shaped(session, asked)
     assert item["marks"]["needs_pane"] == why
     assert all(option["enabled"] is (why is None) and option["disabled_reason"] == why for option in item["options"])
-    typed = why is None and not asked.questions[0].previews          # the dialog with previews has no typed row
+    # the dialog with previews has no typed row, and the typed row of a dialog of boxes is not used (CC-179)
+    typed = why is None and not asked.questions[0].previews and not asked.questions[0].multiple
     assert item["escapes"]["reply"] == ({"enabled": True, "via": "native-text", "reason": None} if typed
                                         else {"enabled": False, "via": None, "reason": why or TYPED_ANSWER})
     assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": why or TYPED_ANSWER}
@@ -179,8 +181,10 @@ def pending(asked=ASKED):
 
 
 def kept():
-    """A reading of a call that is kept for the terminal, which a card that can be answered is the row before."""
-    return pending(Asked("toolu_q", T0 - 30, (DAYS,)))
+    """A reading of a call that is kept for the terminal, which a card that can be answered is the row before:
+    a question whose dialog has a row that the item does not list (since CC-179 a question that takes several
+    options is no such call by that alone)."""
+    return pending(Asked("toolu_q", T0 - 30, (dataclasses.replace(DAYS, unlisted=True),)))
 
 
 def step(ctx, engine, at, reading=None, **more):
