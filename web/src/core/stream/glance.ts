@@ -186,6 +186,22 @@ export function glanceHead(counts: Glance["counts"]): string {
   return counts.filter((count) => count.n > 0).map((count) => count.n + " " + GLANCE_WORD[count.colour]).join(" \u00B7 ");
 }
 
+// Whether the summary stands beside the list, in the detail's pane (two
+// columns and three). It comes when the Inbox lists nothing, and from then
+// it stays while he is on the stream's own route, though items come to the
+// list meanwhile (John, 2026-12-09, J201: "If I've answered everything in
+// the inbox and then I see the list of sessions with their status icons,
+// and then a new item appears in the inbox, do not change the view of the
+// items with their statuses. I haven't selected one of the new items from
+// the inbox yet, so I want to stay on the list of items so that I can click
+// Resume or Y as I wish. Only when I have clicked a newly appearing inbox
+// item should my view on the right change"). `held` is what this said at
+// the drawing before; an item's screen, or any other route, lets it go, and
+// so does one column, where the summary is the list's own.
+export function glanceStays(held: boolean, at: { wide: boolean; onStream: boolean; clear: boolean }): boolean {
+  return at.wide && at.onStream && (held || at.clear);
+}
+
 // The summary's name, as a screen reader says it.
 export const GLANCE_LABEL = "Fleet";
 

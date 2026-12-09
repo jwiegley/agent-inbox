@@ -56,8 +56,10 @@ describe("where the fleet at a glance stands", () => {
   it("theRootDrawsItBesideAListThatReadsClearOnTheStreamsRouteAndHandsItToTheFrame", () => {
     const shell = readText("src/ui/App.tsx");
     expect(shell).toContain("      onClear={(clear) => {\n        listClear.value = clear;\n      }}");
-    expect(shell).toContain('  const beside = framed && session !== null && layout.value !== "one" && route.value.name === "stream" && listClear.value\n'
-      + "    && <FleetGlance session={session} now={now} timeZone={timeZone} />;");
+    // J201 (John, 2026-12-09): it comes at a list that reads clear and stays, though items come, until he opens something
+    // (`glanceStays` of core, whose cases hold the rule); the root keeps what the rule said at the drawing before.
+    expect(shell).toContain('    glanceHeld.current = glanceStays(glanceHeld.current, { wide: layout.value !== "one", onStream: route.value.name === "stream", clear: listClear.value });');
+    expect(shell).toContain("  const beside = framed && session !== null && glanceHeld.current && <FleetGlance session={session} now={now} timeZone={timeZone} />;");
     expect(shell.match(/<FleetGlance /g)).toHaveLength(1);
     expect(shell).toContain("stream={stream} beside={beside} streamTitle={streamTitle}");
     expect(readText("src/ui/Frame.tsx")).toContain('route.name === "stream" ? beside : null;');

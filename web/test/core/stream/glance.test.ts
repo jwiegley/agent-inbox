@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glance, glanceActs, glanceColour, glanceHead, glanceWord, GOAL_RESUME, WHY_TEXT } from "../../../src/core/stream/glance";
+import { glance, glanceActs, glanceColour, glanceHead, glanceStays, glanceWord, GOAL_RESUME, WHY_TEXT } from "../../../src/core/stream/glance";
 import type { FleetRow } from "../../../src/core/side/rows";
 import { readText } from "../../support/node";
 
@@ -13,6 +13,25 @@ const of = (status: string, goal?: string | null, wait: boolean = false): Pick<F
     : { state: goal, since: "2026-12-04T19:27:00.000Z", wait: wait ? { until: "2026-12-06T23:00:00.000Z", next_check: null } : null } });
 
 describe("the fleet at a glance (J158)", () => {
+  // John, 2026-12-09 (J201): "and then a new item appears in the inbox, do not change the view of the items with their
+  // statuses ... Only when I have clicked a newly appearing inbox item should my view on the right change".
+  it("besideTheListTheSummaryComesAtAClearInboxAndStaysThoughItemsComeUntilHeOpensSomething", () => {
+    const at = (clear: boolean, onStream = true, wide = true) => ({ wide, onStream, clear });
+    // It comes only at a clear list, on the stream's own route, beside the list.
+    expect([glanceStays(false, at(true)), glanceStays(false, at(false)), glanceStays(false, at(true, false)), glanceStays(false, at(true, true, false))])
+      .toEqual([true, false, false, false]);
+    // Once there, an item's coming to the list does not take it away.
+    expect(glanceStays(true, at(false))).toBe(true);
+    // His opening of an item, or of any other screen, does; and so does one column, where the list has it.
+    expect([glanceStays(true, at(false, false)), glanceStays(true, at(true, false)), glanceStays(true, at(false, true, false))]).toEqual([false, false, false]);
+    // Back on the stream's route beside a list that still holds items, it is not there until the list reads clear again.
+    let held = glanceStays(false, at(true));
+    for (const step of [at(false), at(false, false), at(false), at(false), at(true), at(false)]) held = glanceStays(held, step);
+    expect(held).toBe(true);
+    held = glanceStays(true, at(false, false));
+    expect([held, glanceStays(held, at(false))]).toEqual([false, false]);
+  });
+
   // John, 2026-12-09 (J198, J199): "for all of the blocked and the paused I would like there to be two links next to the
   // session name. One is the resume link to send the goal resume command, and the other is a Y link which sends that
   // question I told you asking why are you blocked or paused and what can I do to help you continue work on the goal".

@@ -122,6 +122,7 @@ import { SessionDetail } from "./side/SessionDetail";
 import { StewardDetail } from "./side/StewardDetail";
 import { TopicScreen } from "./side/TopicScreen";
 import { FleetGlance } from "./stream/FleetGlance";
+import { glanceStays } from "../core/stream/glance";
 import { StreamScreen } from "./stream/StreamScreen";
 import { isWriting, watchViewport } from "./viewport";
 
@@ -466,6 +467,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const selected = useSignal<string | null>(null);
   // Whether the stream's list reads clear, as its screen last said (StreamScreen's `onClear`).
   const listClear = useSignal(false);
+  // Whether the fleet's summary stands beside the list: it stays there, once the list read clear, until he opens something (J201; `glanceStays`).
+  const glanceHeld = useRef(false);
 
   // The session of the pairing in force.
   const session = signalOf(app.session).value;
@@ -911,8 +914,13 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // and not under the list's line, where one column has it (FleetGlance.tsx).
   // On the stream's own route alone: an item's screen, or a screen pushed
   // over the list, has the pane while it stands (Frame.tsx).
-  const beside = framed && session !== null && layout.value !== "one" && route.value.name === "stream" && listClear.value
-    && <FleetGlance session={session} now={now} timeZone={timeZone} />;
+  // Once it stands there it stays while he is on the stream's route, though
+  // an item comes to the list meanwhile: only his opening of an item, or of
+  // another screen, takes the pane from it (J201; `glanceStays` of core).
+  if (framed && session !== null) {
+    glanceHeld.current = glanceStays(glanceHeld.current, { wide: layout.value !== "one", onStream: route.value.name === "stream", clear: listClear.value });
+  }
+  const beside = framed && session !== null && glanceHeld.current && <FleetGlance session={session} now={now} timeZone={timeZone} />;
   // The side screen the entry in front names (section 8), a session's
   // detail, a steward's, a topic or a session's pane, around what is pinned
   // under its bar. On the Fleet's route and the stream's the frame gives it
