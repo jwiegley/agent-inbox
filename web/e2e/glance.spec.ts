@@ -282,6 +282,10 @@ test("besideAListTheSummaryStaysThoughAnItemComesUntilHeOpensItAndItsLinksTakeAP
       await expect(item, layout + ": the item's screen is cleared from the pane").toHaveCount(0, { timeout: CLEARED_WAIT_MS });
       await expect(glanceOf(page), layout + ": the summary is back").toBeVisible({ timeout: LIVE_WAIT_MS });
       expect(await stands(page), layout).toEqual([0, 1]);
+      // hera has the answer before the page is loaded anew for the next layout. Since J206 the pane is cleared at the press, some 14 ms on, where
+      // until then it was cleared only once the hold and the delivery were over; and a page loaded anew that soon has not yet made the answer's
+      // call (three loads of four, 2026-12-09): the row was then a row still, and the next layout's list never read clear.
+      await expect(page.getByTestId("strip-line"), layout + ": his answer is recorded").toHaveText("\u2713 Recorded", { timeout: CLEARED_WAIT_MS });
     }
   } finally {
     await end();
