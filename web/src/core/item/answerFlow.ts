@@ -199,6 +199,7 @@ import type { HoldAccepted } from "../wire/writes";
 import { deviceCanAct } from "./canAct";
 import type { Shown } from "./copies";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
+import { notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
@@ -1478,9 +1479,12 @@ export class AnswerFlow {
   // the text of this device's answer of the form's path (`text` for a Reply,
   // `chat` for a No, then chat) whose receipt says hera refused, dropped or
   // cancelled it, once for an answer id, with the receipt's `text` as its
-  // line; or the store's draft of an item whose sheet is of `form` and that
-  // holds no answer, or one whose receipt puts the text back. Where both are
-  // there, the store's text is preferred, as John's latest.
+  // line; or the words of the answer of a question that came back, its
+  // answer not delivered (`#undelivered`; CC-167), once for an answer id and
+  // with no line; or the store's draft of an item whose sheet is of `form`
+  // and that holds no answer, one whose receipt puts the text back, or one
+  // that came back. Where both are there, the store's text is preferred, as
+  // John's latest.
   sheetDraft(item: Item, form: SheetForm): SheetDraft | null {
     const kept = this.#drafts.get(item.id);
     if (kept !== undefined) return kept.form === form ? kept : null;
@@ -3416,13 +3420,14 @@ export class AnswerFlow {
       if (this.#looks.get(key) !== look) return;
       this.#looks.delete(key);
       if (this.#closed || this.#drafts.has(item.id) || this.#isMarked(item.id)) return;
-      const answer = this.#restorable(item.answer, form);
+      const back = this.#undelivered(item, form), answer = this.#restorable(item.answer, form) ?? back;
       let text: string, line: string | null;
       if (answer !== null && answer.answer_id !== null && answer.text !== null) {
         this.#restored.add(answer.answer_id);
         text = stored ?? answer.text;
-        line = answer.receipt.text;
-      } else if (stored !== null && textFormOf(item) === form && (item.answer === null || TEXT_BACK.has(item.answer.receipt.state))) {
+        // Why a question is back is said on its row and at its screen's head (item/notDelivered.ts): the words come back with no line of their own.
+        line = answer === back ? null : answer.receipt.text;
+      } else if (stored !== null && textFormOf(item) === form && (item.answer === null || TEXT_BACK.has(item.answer.receipt.state) || notDelivered(item) !== null)) {
         text = stored;
         line = null;
       } else {
@@ -3439,6 +3444,21 @@ export class AnswerFlow {
     const deviceId = this.#deps.deviceId;
     if (answer === null || answer.answer_id === null || answer.by !== "app" || deviceId === null || answer.device_id !== deviceId) return null;
     if (answer.path !== answerPathOf(form) || answer.text === null || !TEXT_BACK.has(answer.receipt.state)) return null;
+    return this.#restored.has(answer.answer_id) ? null : answer;
+  }
+
+  // `item`'s answer when `item` is a question that came back, its answer not
+  // delivered (item/notDelivered.ts; CC-167), and that answer was words of
+  // his own by `form`'s path whose text hera serves and the flow has not put
+  // back before; else null. hera tried that text and could not deliver it,
+  // and the session still asks: the words are his to send again or to
+  // change, so they stand in the question's field again, on whichever of
+  // his devices he opens it, since the text is the item's own. A Positron
+  // item's answer carries no text (C1.6), and gives none back.
+  #undelivered(item: Item, form: SheetForm): Answer | null {
+    const answer = item.answer;
+    if (notDelivered(item) === null || answer === null || answer.answer_id === null || answer.by !== "app") return null;
+    if (answer.path !== answerPathOf(form) || answer.text === null) return null;
     return this.#restored.has(answer.answer_id) ? null : answer;
   }
 

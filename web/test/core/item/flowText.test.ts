@@ -3211,6 +3211,64 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(draftOf(g, POLL)).toMatchObject({ text: "Rename only", line: MISMATCH });
   });
 
+  // CC-167, and the lead's word of 2026-12-08 for a typed answer whose delivery failed ("leave his typed words
+  // recoverable (not lost from the field)"): a session's own question whose answer was not delivered comes back open,
+  // its `answer` still the earlier one with the receipt `undelivered`. Where that answer was words of his own, they
+  // stand in the question's field again: hera tried them and could not deliver them, and they are his to send again
+  // or to change. They come back once for an answer, with no line under them, since the row and the screen's head
+  // say why the question is back; on whichever device of his he opens it, since the text is the item's own; and the
+  // store's text, his latest, is preferred. Nothing comes back while hera still tries, from a question that has left
+  // the stream, from an option's answer, or from a Positron item, whose answer carries no text.
+  it("theWordsOfAnAnswerThatWasNotDeliveredComeBackIntoTheFieldOfTheQuestionThatCameBack", async () => {
+    const NOT_DELIVERED = "Not delivered: answer at the terminal", ID = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b";
+    const back = (more: Answered = {}, text: string | null = "Use the staging lock."): Item => answered(ID, text, "undelivered", { line: NOT_DELIVERED, ...more });
+    const w = await world();
+    expect(w.flow.sheetDraft(back(), "reply")).toBeNull();
+    await settle();
+    expect(keptDraft(w, POLL)).toMatchObject({ form: "reply", text: "Use the staging lock.", line: null });
+    expect(keptDraft(w, POLL).messageId).not.toBe(ID);
+    // Once for an answer: a field he emptied stays empty.
+    w.flow.keepTyping("", back(), "reply");
+    w.flow.sheetDraft(back(), "reply");
+    await settle();
+    expect(draftOf(w, POLL)).toBeNull();
+    // On another device of his the words are the item's own, and come back there too.
+    const other = await world();
+    other.flow.sheetDraft(back({ deviceId: "another-device" }), "reply");
+    await settle();
+    expect(keptDraft(other, POLL)).toMatchObject({ text: "Use the staging lock.", line: null });
+    // His latest, in the store, is preferred; and a draft typed into a question that came back by an option's answer outlives the flow.
+    const typed = await world();
+    typed.flow.keepTyping("Use the staging lock, and keep the index.", back(), "reply");
+    await settle();
+    const later = await world({}, typed.db);
+    later.flow.sheetDraft(back(), "reply");
+    await settle();
+    expect(keptDraft(later, POLL)).toMatchObject({ text: "Use the staging lock, and keep the index.", line: null });
+    const tapped = await world();
+    const byOption = (): Item => ({ ...back({ path: "screen" }, null), answer: { ...back({ path: "screen" }, null).answer!, choice: "1" } });
+    tapped.flow.keepTyping("Neither: ask again.", byOption(), "reply");
+    await settle();
+    const afterLoad = await world({}, tapped.db);
+    afterLoad.flow.sheetDraft(byOption(), "reply");
+    await settle();
+    expect(keptDraft(afterLoad, POLL)).toMatchObject({ text: "Neither: ask again.", line: null });
+    // Nothing from an answer hera still tries, from a question out of the stream, from an option's answer, from another path's, or from one with no text.
+    const none: [string, Item][] = [
+      ["retrying", answered(ID, "Use the staging lock.", "retrying", { line: "Not sent: the question is not on the session's screen" })],
+      ["out of the stream", { ...back(), stream: null, state: "undelivered" }],
+      ["an option's answer", byOption()],
+      ["a chat's", back({ path: "chat" })],
+      ["no text", back({}, null)],
+    ];
+    for (const [name, of] of none) {
+      const g = await world();
+      g.flow.sheetDraft(of, "reply");
+      await settle();
+      expect(draftOf(g, POLL), name).toBeNull();
+    }
+  });
+
   // The store holds no text of a Positron item after each of this task's
   // flows on one: a Reply refused offline, typed on, lost, and put back by
   // an Undo.

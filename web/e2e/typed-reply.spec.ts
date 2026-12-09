@@ -24,14 +24,11 @@
 // fleet cannot draw, keeps the form typed-row.spec.ts holds on its stand-in.
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { ownDevice } from "./support/chat";
-import { fleet } from "./support/fleet";
+import { ASK, askedDevice, controlsOf, endAsk, pressReply } from "./support/ask";
 import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched as Calls } from "./support/page";
 import { readEnv } from "./support/env";
 
-// The fleet's own session that asks a question with no options.
-const ASK = "dev-ask";
 // The row's mark, the line over the field, and the device's lines for a text that cannot be sent (src/core/lines.ts).
 const MARK = "type an answer", WAITS = "The session waits for your typed answer.";
 const TOO_LONG = "Too long: at most 500 characters.", ONE_LINE = "One line only: no line break or tab.";
@@ -45,53 +42,9 @@ const TYPED_TEST_MS = 300_000;
 // How long hera may take to type his answer into the session's form once the hold has ended, and to read the session's record of it.
 const TYPED_IN_MS = 30_000;
 
-// The ids of the items whose rows the list shows for dev-ask now.
-function askRows(page: Page): Promise<string[]> {
-  return page.locator('[data-testid="stream"] [data-testid="row"][data-item]').evaluateAll((rows, title) => rows
-    .filter((row) => row.querySelector('[data-testid="row-title"]')?.textContent === title).map((row) => row.getAttribute("data-item") ?? ""), ASK);
-}
-
-// A device of the case's own stands at the list, under a hold of HOLD_S, and dev-ask asks its question anew: the
-// device, and the id of the new question's item, whose row is then on the list. hera reads the session's record
-// once a round, so the item of a question that the case before ended may be listed a round longer, and a Reply to
-// it would be one to a call that is over: the rows that the list shows for the session before the question is
-// asked are noted, and the new question's row is the one that is none of them.
-async function askedDevice(fresh: Parameters<typeof ownDevice>[0]): Promise<{ page: Page; seen: Calls; id: string }> {
-  fleet(["pi-ask", "--end"]);
-  const device = await ownDevice(fresh, HOLD_S);
-  await expect(device.page.locator('[data-testid="stream"] [data-testid="row"][data-item]').first()).toBeVisible({ timeout: ROW_WAIT_MS });
-  await waitedOut(device.page, LIST_SETTLE_MS);
-  const before = await askRows(device.page);
-  const asked = fleet(["pi-ask"]);
-  expect([asked.status, asked.stdout + asked.stderr], "dev-fleet pi-ask").toEqual([0, ASK + ": a question waits\n"]);
-  let id = "";
-  await expect.poll(async () => {
-    id = (await askRows(device.page)).find((one) => !before.includes(one)) ?? "";
-    return id;
-  }, { message: "the row of the question just asked", timeout: ROW_WAIT_MS }).not.toBe("");
-  return { ...device, id };
-}
-
-// Every control of `root`: what it is, what it says it does, and whether it is disabled or says so.
-function controlsOf(root: Locator): Promise<[string | null, string | null, boolean][]> {
-  return root.locator("button, a, input, textarea, select").evaluateAll((all) => all.map((one): [string | null, string | null, boolean] =>
-    [one.getAttribute("data-testid"), one.getAttribute("data-action"), (one as HTMLButtonElement).disabled === true || one.getAttribute("aria-disabled") === "true"]));
-}
-
 // The row's mark that its item takes his words, among whatever other marks the row bears.
 function markOf(row: Locator): Locator {
   return row.getByTestId("row-mark").filter({ hasText: new RegExp("^" + MARK + "$") });
-}
-
-// The row's Reply, pressed: its own button at the row's end under a mouse, and its menu's entry on a phone.
-async function pressReply(page: Page, row: Locator, phone: boolean): Promise<void> {
-  if (phone) {
-    await row.dispatchEvent("contextmenu");
-    await page.getByTestId("row-menu").locator('[data-testid="menu-item"][data-action="reply"]').click();
-  } else {
-    await row.hover();
-    await rowButton(row, "reply").click();
-  }
 }
 
 // From the item's screen back to the list: the field left first, where it holds the focus, then the screen's own way back.
@@ -128,7 +81,7 @@ test.beforeEach(() => {
 
 // The session is taken away after each case, whatever the case came to: the fleet that `up` starts has none.
 test.afterEach(() => {
-  if (readEnv().fleet) fleet(["pi-ask", "--end"]);
+  if (readEnv().fleet) endAsk();
 });
 
 // The row, once the question is asked: with its one mark,

@@ -587,6 +587,12 @@ export function yourAnswer(key: string, label: string | null): string {
   return "Your answer: " + key + (label === null || label === key ? "" : " \u00B7 " + label);
 }
 
+// CC-167: what a question that came back says of the answer that was not delivered, on its row and at its screen's
+// head: hera's line for the receipt as it stands, and what he had answered (`yourAnswer`).
+export function notDeliveredLine(line: string, yours: string): string {
+  return line + " \u00B7 " + yours;
+}
+
 // Lines.swift.
 export const context = "Context";
 

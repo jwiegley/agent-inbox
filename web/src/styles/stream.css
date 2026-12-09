@@ -122,6 +122,15 @@
   color: var(--text-muted);
 }
 
+/* Why a question is back, on the row of one whose answer was not delivered
+   (Row.tsx; core/item/notDelivered.ts): hera's line and what he had answered,
+   one line under the question's, cut as that is, in the danger's colour.
+   The row comes with it, as an arrival at the list's end, and leaves at
+   his next answer: no row that stands gains or loses the line. */
+.stream-row > .row-line.row-not-delivered {
+  color: var(--danger);
+}
+
 /* Line two, and under it the marks, on one line: a mark that the row's
    width has no room for is not drawn. A row is as tall with one mark as
    with five, and no taller when a mark's words grow, as a deadline's do:

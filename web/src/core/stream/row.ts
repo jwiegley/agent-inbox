@@ -7,6 +7,7 @@
 // the age, and no line.
 import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
   rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
+import { notDelivered } from "../item/notDelivered";
 import { takesWords } from "../item/replyText";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
@@ -82,6 +83,9 @@ export interface RowPresentation {
   // first line, which every row has, so that its coming and its going make
   // the row no taller and no other row (stable.ts, `shapeOf`).
   notSent: boolean;
+  // Why the row is back, of a question whose answer was not delivered (item/notDelivered.ts; CC-167): hera's line and what
+  // he had answered, as one line under the row's own; null for every other row.
+  notDelivered: string | null;
   // Why the row is dimmed, in the words it shows: `waiting on agent`, or `Changed in the pane: re-reading`.
   dimmed: string | null;
   // True until John opens the item (S5.2).
@@ -194,7 +198,8 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   // An item built by hand whose `since` is no time counts as asked now.
   const sinceMs = parseWireTime(item.since) ?? nowMs;
   const returned = local.returned.has(item.id);
-  const said = returned ? [notSent, ...marks.map(markText)] : marks.map(markText);
+  const back = notDelivered(item)?.said ?? null;
+  const said = [...(returned ? [notSent] : []), ...(back === null ? [] : [back]), ...marks.map(markText)];
   const after = line === null ? said : [line, ...said];
   const spoken = rowSpoken(kindSpoken(item.kind), item.blocking.value, riskSpoken(item.risk.level), title, item.asker.host,
     ageSpoken(sinceMs, nowMs), after);
@@ -204,7 +209,7 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   else if (item.marks.rereading) dimmed = changedInThePane;
 
   return {
-    kindLabel: kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned,
+    kindLabel: kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned, notDelivered: back,
     dimmed, unopened: !local.opened.has(item.id), accessibilityLabel: spoken,
   };
 }

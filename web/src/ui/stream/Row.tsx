@@ -242,6 +242,7 @@ export function WasRow({ row, kind, since, timeZone, picking }: WasRowProps): VN
             </span>
           </span>
           {shown.line !== null && <span class="row-line" data-testid="row-line">{shown.line}</span>}
+          {shown.notDelivered !== null && <span class="row-line row-not-delivered" data-testid="row-not-delivered">{shown.notDelivered}</span>}
           {(shown.marks.length > 0 || shown.dimmed !== null) && (
             <span class="stream-row-marks">
               {shown.marks.map((mark) => <Mark key={mark.kind} mark={mark} />)}
@@ -348,6 +349,7 @@ export function Row(props: RowProps): VNode {
             </span>
           </span>
           {line !== null && <span class="row-line" data-testid="row-line">{line}</span>}
+          {shown.notDelivered !== null && <span class="row-line row-not-delivered" data-testid="row-not-delivered">{shown.notDelivered}</span>}
           {(shown.marks.length > 0 || shown.dimmed !== null) && (
             <span class="stream-row-marks">
               {shown.marks.map((mark) => <Mark key={mark.kind} mark={mark} />)}

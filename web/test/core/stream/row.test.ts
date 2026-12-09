@@ -103,7 +103,7 @@ describe("RowTests.swift", () => {
   it("presentations", () => {
     const sample = item("c17-poll");                            // since 22:08:10.000Z: 11 min 55 s before T0
     expect(presentRow(sample, NO_MARKS, T0, "UTC")).toEqual({ kindLabel: "POLL", bang: false, title: "ares-pipeline", host: "hera", age: "11m",
-      line: "Write the migration for file (2) only, or both?", marks: [], notSent: false, dimmed: null, unopened: true,
+      line: "Write the migration for file (2) only, or both?", marks: [], notSent: false, notDelivered: null, dimmed: null, unopened: true,
       accessibilityLabel: "Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for file (2) only, or both?" });
     // An answer of his to it did not go, and he has neither opened nor answered it since (the device's `returned`; the lead's ruling of
     // 2026-12-05): the row says `Not sent`, to the eye and to a reader after its line and before its marks, and is the row it was in every
@@ -264,6 +264,30 @@ describe("RowContractTests.swift", () => {
     expect(row({ ...words, marks: marks("c17-poll", { needs_pane: TYPED }) }).marks).toEqual([{ kind: "needsPane" }]);
     expect(row(poll({ escapes: words.escapes })).marks).toEqual([]);
     expect(row({ ...words, state: "answered", stream: null }).marks).toEqual([]);
+  });
+
+  // CC-167: a session's own question whose answer was not delivered comes back open, its `answer` still the earlier
+  // one with the receipt `undelivered` and hera's line. Its row says why it is back in a line of its own, hera's
+  // line as it stands and what he had answered, the option's key with its label or `(text)` for words of his own;
+  // the reader's name of the row says it after the question. No other row has the line.
+  it("aQuestionThatCameBackSaysWhyAndWhatHeHadAnswered", () => {
+    const receipt = { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" };
+    const answer = (choice: string | null, text: string | null): Item["answer"] => ({ answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null,
+      path: choice === null ? "text" : "screen", choice, condition: null, text, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, receipt, decision: null });
+    const first = poll().options![0]!;
+    const tapped = row(poll({ answer: answer(first.key, null) }));
+    expect(tapped.notDelivered).toBe("Not delivered: answer at the terminal \u00B7 Your answer: " + first.key + " \u00B7 " + String(first.label));
+    expect(tapped.accessibilityLabel).toContain(". " + String(poll().ask) + ". Not delivered: answer at the terminal \u00B7 Your answer: " + first.key);
+    expect([tapped.marks, tapped.notSent]).toEqual([[], false]);
+    expect(row(poll({ answer: answer(null, "Use the staging lock.") })).notDelivered).toBe("Not delivered: answer at the terminal \u00B7 Your answer: (text)");
+    // An option the question offers no more is named by its key alone.
+    expect(row(poll({ answer: answer("9", null) })).notDelivered).toBe("Not delivered: answer at the terminal \u00B7 Your answer: 9");
+    // None on a question never answered, on one whose answer is tried still or was delivered, or on one out of the stream.
+    expect(row(poll()).notDelivered).toBeNull();
+    for (const state of ["retrying", "recorded", "sent", "refused", "held"])
+      expect(row(poll({ answer: { ...answer("1", null)!, receipt: { ...receipt, state } } })).notDelivered, state).toBeNull();
+    expect(row(poll({ answer: answer("1", null), stream: null, state: "undelivered" })).notDelivered).toBeNull();
+    expect(row(poll({ answer: answer("1", null), state: "answered" })).notDelivered).toBeNull();
   });
 
   it("marksComeInTheDesignsOrder", () => {

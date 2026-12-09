@@ -6894,6 +6894,83 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
   | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu with no chat with the session; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
   | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, which hera takes (202): the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed his words into the session's form and the session has taken them, `Recorded`; the row is gone; three calls, one answer id, one digest, the same text |
+- **A question whose answer was not delivered comes back and says why**
+  (CC-167). Once hera's tries of an answer to a session's own question
+  have ended and the session still stands in its call, she serves the
+  question again: open, in the stream, its options and escapes as the
+  call shapes them now, and `answer` still the earlier one, its receipt
+  `undelivered` with her line, `Not delivered: <reason>`. A router's
+  card, a steward's and a declared question keep the notice with Try
+  again and Answer differently (C8.21; J90). The page's rule for such an
+  item is `notDelivered` of `src/core/item/notDelivered.ts`: a poll or a
+  yes/no, open and in the stream, whose answer's receipt is
+  `undelivered` with a line.
+  *The row is let back in* by the list's own rule for an item that left
+  and returns (`src/core/stream/stable.ts`): an arrival at the list's
+  end, under NEW, which moves no row that stands; nothing of J90's
+  "answer once" keeps it out, since the device's mark of the answer goes
+  when the answer settles. *The row says why it is back*, in a line of
+  its own under the question's, in the danger's colour and cut as the
+  question's line is: hera's line as it stands, then what he had
+  answered, as the notice of an undelivered answer names it (`Your
+  answer: 1 \u00B7 The scratch store`, or `Your answer: (text)` for words of
+  his own; `yourAnswer`). The reader's name of the row says it after the
+  question. *Its screen says the same at its head*, as the head's last
+  line (`ItemView.notDelivered`), under the rule of the line for an
+  answer that was not sent: read as the screen comes to the item and
+  held while it shows it, so that no line comes into a head he is
+  looking at; and once he has answered again on a screen that stays,
+  the words go unseen and their place is kept, so that nothing under
+  them moves (J117). *An answer made again is an ordinary answer*, by
+  the row's button, a key or the screen's, and replaces the receipt.
+  *His own words come back.* Where the answer that was not delivered
+  was a Reply, its words stand in the question's field again (the
+  flow's `#undelivered`; the lead's word of 2026-12-08, "leave his
+  typed words recoverable (not lost from the field)"): once for an
+  answer, with no line of refusal under them, since the row and the head
+  say why; on whichever device of his he opens the question, since the
+  text is the item's own; and a draft he typed since, in the store, is
+  preferred. Until then a Reply's text came back for a refusal, a drop
+  and an Undo alone, and one that hera took and could not deliver was
+  let go. A Positron item's answer carries no text (C1.6) and gives none
+  back.
+  *A notice that goes under him.* Where a notice of the answer stood and
+  the question then comes back, the notice's row stands as a row of
+  what was, as any row hera takes does. An act of the notice made before
+  it went is refused by hera, the question being undelivered no more
+  (`item_changed`, `Item changed: look again.`); where the question
+  stands open in the list again, its answer still the one that was not
+  delivered, the passing line says where it is, `Open again: the
+  question is at the end of the list`, in place of the refusal's
+  (`redeliver` of `src/core/item/screenModel.ts`).
+  Held by `test/core/item/notDelivered.test.ts`,
+  `aQuestionThatCameBackSaysWhyAndWhatHeHadAnswered` of
+  `test/core/stream/row.test.ts`,
+  `theWordsOfAnAnswerThatWasNotDeliveredComeBackIntoTheFieldOfTheQuestionThatCameBack`
+  of `test/core/item/flowText.test.ts`,
+  `anActOfANoticeWhoseQuestionCameBackSaysWhereTheQuestionIs` and
+  `theHeadOfAQuestionThatCameBackSaysWhyUntilHeAnswersItAgain` of
+  `test/core/item/screenModel.test.ts`,
+  `theHeadOfAQuestionThatCameBackSaysWhyAndKeepsItsRoomOnceHeHasAnsweredAgain`
+  of `test/ui/item.test.ts`,
+  `aRowOfAQuestionThatCameBackSaysWhyUnderItsQuestion` of
+  `test/ui/stream.test.ts`, and in a browser by
+  `e2e/not-delivered.spec.ts`, in chromium-desktop, webkit-desktop,
+  Firefox and webkit-phone. The first case is the whole sequence on the
+  fleet's own session, dev-ask (`e2e/support/ask.ts`). The fleet's word
+  that ends an answer not delivered holds for a tap and not for a Reply,
+  so the second stands on a stand-in on the way to the page (`standsIn`
+  of `e2e/support/typedRow.ts`): dev-ask's question with no options,
+  hera's own item, given the answer that such a Reply leaves, which is
+  no part of the item's digest; the Reply sent from the field is then
+  hera's to take, and she types it into the session's form. The notice
+  that goes under him is held by the unit case alone: the fleet draws
+  no notice for a question that comes back.
+
+  | Test | Holds |
+  |---|---|
+  | `aQuestionWhoseAnswerWasNotDeliveredComesBackSaysWhyAndTakesANewAnswer` | dev-ask asks with three options and the fleet ends the next tap not delivered: his answer by the row's button, the row gone at his press, the strip's `Answered` with its Undo; then hera's line on the strip and the same item's row back, last in the list under NEW, no row that stood moved, no notice; the row's line of why and what he had answered, its three options live; the same line at its screen's head; answered again with the fleet's word plain, `Answered` and then `Recorded`, the row gone and still gone a round later; hera's two answers 202 |
+  | `theWordsOfAnAnswerThatWasNotDeliveredStandInTheFieldOfTheQuestionThatCameBack` | on the stand-in: the row's line with `Your answer: (text)`; Reply opens the item with the field holding the focus and his words in it, the head saying why, no line under the field; Send, which hera takes (202): `Replied \u00B7 dev-ask` with its Undo, then `Recorded`, the row gone; the Reply's text his words |
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

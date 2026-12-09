@@ -185,6 +185,26 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(textOf(byTestId(marked, "item-context-mark"))).toBe("Context mentions push");
   });
 
+  // CC-167: the head of a question that came back, its answer not delivered, says why, hera's line and what he had answered, as a line of the
+  // same kind (`ItemView.notDelivered`): said while it holds, unseen with its room kept once he has answered again on a screen that stays, and
+  // no line and no room on any other item.
+  it("theHeadOfAQuestionThatCameBackSaysWhyAndKeepsItsRoomOnceHeHasAnsweredAgain", () => {
+    const screen = screenOf(item("c17-poll"));
+    const SAID = "Not delivered: answer at the terminal \u00B7 Your answer: 1";
+    const head = (notDelivered: { said: string; shown: boolean } | null | undefined): El => {
+      const drawn = expand(Context({ screen, timeZone: "UTC", origin: ORIGIN, onSession: null, ...(notDelivered === undefined ? {} : { notDelivered }) }));
+      return all(drawn, (el) => el.tag === "header" && el.props.class === "item-head")[0]!;
+    };
+    for (const none of [undefined, null]) expect(withId([head(none)], "item-not-delivered")).toEqual([]);
+    const said = head({ said: SAID, shown: true }), line = byTestId([said], "item-not-delivered");
+    expect([textOf(line), line.props["data-said"], line.props["aria-hidden"], line.props.class]).toEqual([SAID, "true", undefined, "item-head-unsent"]);
+    expect(said.children.at(-1), "the head's last line").toBe(line);
+    const kept = byTestId([head({ said: SAID, shown: false })], "item-not-delivered");
+    expect([textOf(kept), kept.props["data-said"], kept.props["aria-hidden"]]).toEqual([SAID, "false", "true"]);
+    // The screen hands the head what its model says, in both of its layouts.
+    expect(readText("src/ui/item/ItemScreen.tsx").split('<Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null}').length).toBe(3);
+  });
+
   // The lead's ruling of 2026-12-05: the head of an item an answer of his to which did not go says so, as its last line, in the danger's colour
   // (`ItemView.earlier`). Where he has answered again and the item stays, the words are unseen and unsaid and the line keeps its room, so that
   // nothing under it moves; on any other item the head has no such line and no room for one.

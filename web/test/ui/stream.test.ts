@@ -134,6 +134,28 @@ describe("a row of the stream (S5.2)", () => {
     expect(opened).toEqual([POLL]);
   });
 
+  // The row of a question that came back, its answer not delivered (CC-167; core/item/notDelivered.ts): why it is back, hera's line and what he
+  // had answered, in a line of its own under the question's, cut as that is and in the danger's colour; the reader's name of the row says it. A
+  // row that is a row of what was draws the same. No other row has the line.
+  it("aRowOfAQuestionThatCameBackSaysWhyUnderItsQuestion", () => {
+    const poll = item("c17-poll");
+    const back: Item = { ...poll, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: "device-1", via: null, path: "screen", choice: "1", condition: null,
+      text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
+      receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" } } };
+    const SAID = "Not delivered: answer at the terminal \u00B7 Your answer: 1 \u00B7 " + String(poll.options![0]!.label);
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([back], POLL) })) as [El];
+    const control = byTestId([li], "row-open");
+    expect(testIds(control)).toEqual(["row-dot", "row-kind", "row-title", "row-host", "row-age", "row-line", "row-not-delivered"]);
+    const line = byTestId([li], "row-not-delivered");
+    expect([line.tag, textOf(line), line.props.class]).toEqual(["span", SAID, "row-line row-not-delivered"]);
+    expect(String(control.props["aria-label"])).toContain("Write the migration for file (2) only, or both?. " + SAID);
+    expect(all(expand(Row({ ...PLAIN, row: itemRow([poll], POLL) })) as El[], (el) => el.props["data-testid"] === "row-not-delivered")).toEqual([]);
+    const sheet = readText("src/styles/stream.css");
+    expect(decl(sheet, ".stream-row > .row-line.row-not-delivered", "color")).toBe("var(--danger)");
+    // The row's two drawings, the row and the row of what was, each have the line after the question's.
+    expect(readText("src/ui/stream/Row.tsx").split('{shown.notDelivered !== null && <span class="row-line row-not-delivered" data-testid="row-not-delivered">{shown.notDelivered}</span>}').length).toBe(3);
+  });
+
   // The row of an item an answer of his to which did not go (the device's `returned`; the lead's ruling of 2026-12-05): `Not sent`, in the
   // danger's colour, in the row's first line after the host and before the age, whole, where the title and the host give way to it. The row
   // has no line more for it, so it is as tall as it was; and the reader's name of the row says it too.

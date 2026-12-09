@@ -1999,6 +1999,56 @@ describe("the item screen's model: the notice of an answer that was not delivere
     await settle();
   });
 
+  // CC-167: a session's own question comes back by itself once the tries have ended, and its notice then goes. An act of
+  // the notice made in the moment before it goes is refused by hera, the question being undelivered no more
+  // (`item_changed`). Where the question stands open in the list again, its answer still the one that was not
+  // delivered, the passing line says where it is, as after Answer differently, in place of hera's refusal: the
+  // question came back, and nothing went wrong. The result is hera's refusal all the same.
+  it("anActOfANoticeWhoseQuestionCameBackSaysWhereTheQuestionIs", async () => {
+    const back = (): Item => item("c17-poll", { context: null, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: DEVICE, via: null, path: "screen",
+      choice: "1", condition: null, text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
+      receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" } } });
+    await synced([notice(), back()]);
+    f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
+    for (const act of ["redeliver", "reanswer"] as const) {
+      const m = await opened(UNDELIVERED);
+      f.on("POST", act === "redeliver" ? REDELIVER : REANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+      expect(await m.redeliver(act)).toEqual({ type: "refused", line: "Item changed: look again." });
+      expect([session.line.get(), m.view.get().id], act).toEqual(["Open again: the question is at the end of the list", UNDELIVERED]);
+      session.line.set(null);
+      m.close();
+    }
+    await settle();
+  });
+
+  // And the head of the question that came back says why it is back (`ItemView.notDelivered`): hera's line and what he
+  // had answered, read as the screen comes to the item and held while it shows it. Once he answers it again there, the
+  // words are said no more and their place is kept; a question that did not come back has no such line.
+  it("theHeadOfAQuestionThatCameBackSaysWhyUntilHeAnswersItAgain", async () => {
+    const back = (): Item => item("c17-poll", { context: null, answer: { answer_id: "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", by: "app", device_id: DEVICE, via: null, path: "screen",
+      choice: "1", condition: null, text: null, given_at: "2026-11-07T22:18:00.000Z", hold_id: null, due_at: null, decision: null,
+      receipt: { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal", at: "2026-11-07T22:19:00.000Z" } } });
+    const SAID = "Not delivered: answer at the terminal \u00B7 Your answer: 1 \u00B7 " + String(label());
+    await synced([back(), item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { answer: back().answer }));
+    const plain = await opened(PERMISSION);
+    expect(plain.view.get().notDelivered).toBeNull();
+    plain.close();
+    const m = await opened(POLL);
+    expect(m.view.get().notDelivered).toEqual({ said: SAID, shown: true });
+    m.refresh();
+    expect(m.view.get().notDelivered).toEqual({ said: SAID, shown: true });
+    // He answers it again: an ordinary answer, held; the words are said no more.
+    f.on("POST", ANSWER, { status: 202, json: { hold_id: H, due_at: "2026-11-07T22:20:35.000Z", op: "answer", target: POLL, answer_id: "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b", message_id: null,
+      replayed: false, receipt: { state: "held", code: null, text: "Answered 2 \u00B7 ares-pipeline \u00B7 Undo", at: null } } });
+    expect((await m.tapOption("2"))?.type).toBe("held");
+    await settle();
+    const after = m.view.get();
+    expect(after.id === POLL ? after.notDelivered : null, "on a screen that stays, the place is kept and the words unseen").toEqual(after.id === POLL ? { said: SAID, shown: false } : null);
+    m.close();
+    await settle();
+  });
+
   it("noActIsTakenOnAnyOtherItemUnderACoverOrWhileTheControlsWait", async () => {
     await synced([notice(), gone(), item("notice-stall", { context: null })]);
     f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));

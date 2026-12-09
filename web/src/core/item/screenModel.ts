@@ -169,6 +169,7 @@ import { openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { REST_MS } from "../stream/stillness";
 import { cameBack, submitOnly } from "../stream/submits";
+import { notDelivered } from "./notDelivered";
 
 // How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
 const STEP_WAIT_MS = 15_000;
@@ -227,6 +228,12 @@ export interface ItemView {
   // the screen moves at his press (J117). Read as the screen comes to the item, and held for as long as it shows it: an answer that is known
   // not to have gone while its item is on screen is the strip's to say, and no line comes into a head he is looking at.
   earlier: boolean | null;
+  // Why the item shown is back, where it is a question whose answer was not delivered (item/notDelivered.ts; CC-167): hera's
+  // line and what he had answered, as its head says them, and whether they are said now. Null on any other item. As
+  // `earlier`, it is read as the screen comes to the item and held for as long as it shows it: no line comes into a
+  // head he is looking at, and once he has answered again on a screen that stays, or hera says another thing of the
+  // answer, the words go and their place stays (J117).
+  notDelivered: { said: string; shown: boolean } | null;
   // Whether the pass ended at an act of John's that closed the item it showed (J104): a screen that is the page's one
   // pane then gives way to the list. False while an item shows, and for a pass that ended by a move of his or of the stream's.
   closedOut: boolean;
@@ -274,7 +281,7 @@ export interface ScreenDeps {
 }
 
 const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, hasPrevious: false, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false, waits: false, away: false, earlier: null, closedOut: false, unasked: false, kept: null };
+  endLine: null, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -342,6 +349,8 @@ export class ItemScreenModel {
   #offered: string | null = null;
   // The item shown whose head keeps the place of the line that an earlier answer of his to it did not go (`ItemView.earlier`); null for any other.
   #earlier: string | null = null;
+  // The item shown whose head keeps the place of the line that says why it is back, with that line and the answer it is of (`ItemView.notDelivered`); null for any other.
+  #notDelivered: { id: string; said: string; answerId: string | null } | null = null;
   // The item the last drawing showed, null for none; `undefined` before any drawing.
   #shownLast: string | null | undefined = undefined;
   // The count of purges the copies were last cleared at.
@@ -559,9 +568,15 @@ export class ItemScreenModel {
     if (this.#shownLast !== id) {
       this.#leftEarlier();
       if (id !== null && this.#session.flow.earlierNotSent(id)) this.#earlier = id;
+      // And whether the item it comes to is a question that came back, its answer not delivered: read now, once, as that is.
+      const back = id === null || item === null ? null : notDelivered(item);
+      this.#notDelivered = id === null || back === null ? null : { id, said: back.said, answerId: back.answerId };
       this.#shownLast = id;
     }
     const earlier = id !== null && this.#earlier === id ? this.#session.flow.earlierNotSent(id) : null;
+    const backNow = item === null ? null : notDelivered(item), marked = this.#session.local.get();
+    const back = id === null || this.#notDelivered === null || this.#notDelivered.id !== id ? null
+      : { said: this.#notDelivered.said, shown: backNow !== null && backNow.answerId === this.#notDelivered.answerId && !marked.sending.has(id) && !marked.queued.has(id) };
     // The item whose write he undid is the one he acted on no longer once its bar is no line: once hera's word that it is his to answer again has come.
     if (this.#undone !== null && (this.#undone !== id || (bar !== "settled" && bar !== "resolved"))) {
       if (this.#stood === this.#undone) this.#stood = null;
@@ -590,7 +605,7 @@ export class ItemScreenModel {
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
-      positron: item?.positron === true, waits, away, earlier, closedOut: id === null && this.#closedOut,
+      positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
       unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
     });
     // The item shown is free once it is drawn with no write of this device's out to it, and for as long.
@@ -667,7 +682,13 @@ export class ItemScreenModel {
       this.#redelivering = false;
     }
     if (this.#closed) return result;
-    this.#session.line.set(result.type === "refused" ? result.line : act === "reanswer" ? openAgain : tryingAgain);
+    // A session's own question comes back by itself once the tries have ended (CC-167), and its notice then goes; an
+    // act of the notice made before it went is refused, the question being undelivered no more. Where the question
+    // stands open in the list again, its answer still the one that was not delivered, the line says where it is,
+    // as after Answer differently, in place of the refusal's: the question came back, and nothing went wrong.
+    const aboutId = notice.about?.item_id ?? null, about = aboutId === null ? null : this.#session.stored(aboutId);
+    const cameBack = result.type === "refused" && about !== null && notDelivered(about) !== null;
+    this.#session.line.set(cameBack ? openAgain : result.type === "refused" ? result.line : act === "reanswer" ? openAgain : tryingAgain);
     if (result.type === "done" && id !== null) {
       this.#passOn(id);
       this.refresh();

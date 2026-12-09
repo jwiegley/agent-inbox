@@ -46,12 +46,15 @@ export interface ContextProps {
   // Whether the head says that an earlier answer of his to the item did not go (`ItemView.earlier`): null or left out, no line and no place
   // for one; true, the line; false, its place kept and the words unseen.
   earlier?: boolean | null;
+  // Why the item is back, where it is a question whose answer was not delivered (`ItemView.notDelivered`): null or left out, no line and no
+  // place for one; else its words, said or, once he has answered again on a screen that stays, unseen with their place kept.
+  notDelivered?: { said: string; shown: boolean } | null;
 }
 
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null, part, earlier = null }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null, part, earlier = null, notDelivered = null }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
@@ -92,6 +95,8 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
           {/* An earlier answer of his to this item did not go (`ItemView.earlier`): the head's last line, over the answers. Once he has answered
               again on a screen that stays, the words are unseen and unsaid and their line keeps its room: nothing under it moves at his press. */}
           {earlier !== null && <p class="item-head-unsent" data-testid="item-not-sent" data-said={earlier ? "true" : "false"} aria-hidden={earlier ? undefined : "true"}>{earlierAnswerNotSent}</p>}
+          {/* The question is back, its answer not delivered (`ItemView.notDelivered`; CC-167): hera's line and what he had answered, under the same rule. */}
+          {notDelivered !== null && <p class="item-head-unsent" data-testid="item-not-delivered" data-said={notDelivered.shown ? "true" : "false"} aria-hidden={notDelivered.shown ? undefined : "true"}>{notDelivered.said}</p>}
         </header>
     </div>
   );
