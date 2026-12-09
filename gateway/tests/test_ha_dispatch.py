@@ -537,7 +537,8 @@ def test_a_routine_answer_reaches_r1_as_app_ha_with_the_notifications_signature(
             assert done["answer"]["receipt"]["text"] == "✓ Recorded"
             assert done["answer"] == {                                      # C7.3's answer, every key of C1.2's
                 "answer_id": answer_id, "by": "ha", "device_id": None, "via": "iphone", "path": "notification",
-                "choice": "1", "condition": None, "text": None, "given_at": ts(ctx.clock.now()), "hold_id": None,
+                "choice": "1", "choices": None, "condition": None, "text": None, "given_at": ts(ctx.clock.now()),
+                "hold_id": None,
                 "due_at": None, "receipt": done["answer"]["receipt"], "decision": None}
             row = ctx.db.execute("SELECT * FROM answers WHERE device_id = 'ha'").fetchone()
             assert (row["answer_id"], row["op"], row["state"], row["hold_id"], row["signature"]) == (

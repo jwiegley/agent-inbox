@@ -122,24 +122,10 @@ def _dialog(header: str, under: list[str]) -> Box | None:
     question that is the bar alone (`BARE`) is one of its lines, behind the bar and empty: the blank line between
     two paragraphs, which adds nothing to its words, wherever it stands."""
     lines = iter(under)
-    if next(lines, None) != "":
+    asked = _asked_of(lines)
+    if asked is None:
         return None
-    asked = []
-    for line in lines:  # the question, to the blank line after it
-        if line == "":
-            break
-        asked.append(line)
-    else:
-        return None
-    barred = [line.startswith(BAR) or line == BARE for line in asked]
-    if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
-        return None
-    # Each line's own words: a line behind the bar without it, and the bar alone, a paragraph's end, none.
-    parts = [(line[len(BAR):] if is_barred else line).strip() for line, is_barred in zip(asked, barred)]
-    prompt = squeezed("".join(parts))
-    if not prompt:
-        return None  # bars alone: a question of no words
-    words = " ".join(part for part in parts if part)
+    prompt, words = asked
     rest = list(lines)
     if rest and BOX_TOP in rest[0]:
         return _with_previews(header, prompt, rest)
@@ -173,6 +159,31 @@ def _dialog(header: str, under: list[str]) -> Box | None:
     rows = tuple(Row(number, text, selected, own.strip(), " ".join(later) or None)
                  for number, text, selected, own, later in found)
     return Box(header, prompt, rows, typed[0], int(last[2]), tuple(pointed), typed_text=held, question=words)
+
+
+def _asked_of(lines) -> tuple[str, str] | None:
+    """The question that stands at the head of `lines`, an iterator over the screen's lines under a dialog's
+    header or its line of tabs, which is left after the blank line under the question: its words squeezed, and
+    as they are drawn, wrapped lines joined by a space. None where they do not begin with a blank line and a
+    question in its form (`_dialog`)."""
+    if next(lines, None) != "":
+        return None
+    asked = []
+    for line in lines:  # the question, to the blank line after it
+        if line == "":
+            break
+        asked.append(line)
+    else:
+        return None
+    barred = [line.startswith(BAR) or line == BARE for line in asked]
+    if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
+        return None
+    # Each line's own words: a line behind the bar without it, and the bar alone, a paragraph's end, none.
+    parts = [(line[len(BAR):] if is_barred else line).strip() for line, is_barred in zip(asked, barred)]
+    prompt = squeezed("".join(parts))
+    if not prompt:
+        return None  # bars alone: a question of no words
+    return prompt, " ".join(part for part in parts if part)
 
 
 def _with_previews(header: str, prompt: str, lines: list[str]) -> Box | None:
@@ -230,6 +241,7 @@ _GIVEN_MORE = re.compile(r" {3,}(?!\u2192 )(\S.*)")  # the later line of an answ
 # them (a capture of 2026-12-01, the screen's `paras-review`): what follows it is the line as any question's.
 REVIEW_BAR = " " + BARE
 SUBMIT, CANCEL = "Submit answers", "Cancel"  # the review's two rows, 1 and 2
+READY = "Ready to submit your answers?"  # the line over them, in the captures of 2026-12-09 (CC-179)
 
 
 @dataclass(frozen=True)
@@ -239,12 +251,14 @@ class Tabs:
     question is, its own header not known from the screen, since the line of tabs marks the tab that is shown
     by its colour alone (`shown_tab` knows it by its question). Or `review`, the review of the answers, each
     question's words with its answer's, squeezed, and `submit`, the row that the pointer is on there, 1 for
-    `Submit answers` and 2 for `Cancel`, None for neither or both. Both None for a screen that shows the line
-    of tabs over anything else, a question that takes several choices among it."""
+    `Submit answers` and 2 for `Cancel`, None for neither or both. Or `checks`, the tab of a question that takes
+    several options, its boxes (`Checks`; CC-179): a dialog of ONE such question has the line of tabs too, with
+    its one header. All None for a screen that shows the line of tabs over anything else."""
     headers: tuple[tuple[str, bool], ...]
     box: Box | None
     review: tuple[tuple[str, str], ...] | None
     submit: int | None
+    checks: "Checks | None" = None
 
 
 def read_tabs(screen: list[str]) -> Tabs | None:
@@ -264,13 +278,15 @@ def read_tabs(screen: list[str]) -> Tabs | None:
     if len(under) > 1 and under[0] == "" and under[1] == REVIEW:
         review, submit = _review(under[2:])
         return Tabs(headers, None, review, submit)
-    return Tabs(headers, _dialog("", under), None, None)
+    box = _dialog("", under)
+    return Tabs(headers, box, None, None, None if box is not None else _checks(under))
 
 
 def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int | None]:
     """The review's questions with their answers, and the row that its pointer is on; (None, None) where it
     cannot be read: a blank line, each question on a line of its own and any later lines of it, its answer under
-    it, a blank line, and the two rows, `1. Submit answers` and `2. Cancel`. A question of several paragraphs has
+    it, a blank line, the line READY and a blank line where the program draws them, and the two rows,
+    `1. Submit answers` and `2. Cancel`. A question of several paragraphs has
     every line of its own behind a bar (`REVIEW_BAR`), the bar alone between two paragraphs, and its answer behind
     none; a question's lines are all behind the bar or none of them is. An answer long enough to wrap, as words of
     John's own may be, is read with its later lines, each set in under its first; no capture holds one, and a
@@ -300,7 +316,10 @@ def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int |
             return None, None
     else:
         return None, None
-    rows = [_ROW.fullmatch(next(rest, None) or ""), _ROW.fullmatch(next(rest, None) or "")]
+    first = next(rest, None)
+    if first == READY:  # Claude Code 2.1.336 asks so over the two rows, a blank line after it; 2.1.329 did not
+        first = next(rest, None) if next(rest, None) == "" else None
+    rows = [_ROW.fullmatch(first or ""), _ROW.fullmatch(next(rest, None) or "")]
     if None in rows or [(row[2], row[3]) for row in rows] != [("1", SUBMIT), ("2", CANCEL)] \
             or not found or not all(answer for _, answer, _ in found):
         return None, None
@@ -345,11 +364,160 @@ def reviewed(tabs: Tabs, questions: tuple[Question, ...], typed: tuple = ()) -> 
         labels = [label for label, _ in question.options if squeezed(label) == answer]
         if own is not None and squeezed(own) == answer:
             answers.append(own)
+        elif question.multiple:
+            several = joined_of(answer, question)
+            if several is None:
+                return None
+            answers.append(several)
         elif len(labels) == 1:
             answers.append(labels[0])
         else:
             return None
     return tuple(answers)
+
+
+# A question that takes several options (CC-179).
+
+JOIN = ", "  # what stands between the labels of the options chosen, in the review and in the call's result
+
+
+def joined(labels) -> str:
+    """The answer that a question which takes several options is given by the options of `labels`, in their
+    order: as the review shows it and as the call's result holds it."""
+    return JOIN.join(labels)
+
+
+def joined_of(answer: str, question: Question) -> str | None:
+    """The answer that `answer`, a review's line of a question that takes several options, squeezed, shows: the
+    labels of one or more of the question's options, no option twice, joined (`joined`) in the order that the
+    line has them, which is the order in which they were checked. None where the line is no such join, and
+    where it is more than one: of labels that hold the join's own comma, which cannot then be told apart."""
+    labels = [label for label, _ in question.options]
+    found: list[tuple[int, ...]] = []
+    between = squeezed(JOIN)
+
+    def walk(at: int, used: tuple[int, ...]) -> None:
+        for index, label in enumerate(labels):
+            word = squeezed(label)
+            if index in used or not word or not answer.startswith(word, at) or len(found) > 1:
+                continue
+            end = at + len(word)
+            if end == len(answer):
+                found.append((*used, index))
+            elif answer.startswith(between, end):
+                walk(end + len(between), (*used, index))
+    walk(0, ())
+    return joined(labels[index] for index in found[0]) if len(found) == 1 else None
+
+
+CHECK = "\u2714"  # in a box that is checked
+FREEFORM_BOX = "Type something"  # the typed answer's row of this dialog, which has a box of its own and no period
+SUBMIT_ROW, NEXT_ROW = "Submit", "Next"  # the row under it: of a dialog of one question, and of a form's step
+ACTION = 0  # where the pointer is on that row, which has no number
+_BOXED = re.compile(rf"({POINTER}| ) (\d{{1,2}})\. \[( |{CHECK})\] (\S.*)")
+_BOXED_MORE = re.compile(r" {9}(\S.*)")  # a description's line, set in under its label
+_ACTION_ROW = re.compile(rf"({POINTER}| ) {{4}}({SUBMIT_ROW}|{NEXT_ROW})")
+
+
+@dataclass(frozen=True)
+class Checked:
+    """One option's row of a dialog of checkboxes: its number, its words squeezed, the label's and under it the
+    description's, whether its box is checked, and whether the pointer is on it."""
+    number: int
+    text: str
+    checked: bool
+    selected: bool
+
+
+@dataclass(frozen=True)
+class Checks:
+    """The dialog of a question that takes several options, as it stands under the line of tabs (the module's
+    "A question that takes several options"): `prompt`, the question's words, squeezed; `rows`, its options' in
+    the screen's order, numbered from 1; `typed`, the number of the typed answer's row, after them, with
+    `typed_checked`, whether that row's box is checked, and `typed_text`, the words that it holds, squeezed, None
+    while it shows its placeholder; `action`, the word of the row under it, SUBMIT_ROW in a dialog of one
+    question and NEXT_ROW at a form's step; `chat`, the number of `Chat about this`; and `pointed`, where the
+    pointer is, the rows' numbers and ACTION for the row that has none."""
+    prompt: str
+    rows: tuple[Checked, ...]
+    typed: int
+    typed_checked: bool
+    typed_text: str | None
+    action: str
+    chat: int
+    pointed: tuple[int, ...]
+
+    def highlighted(self) -> int | None:
+        """Where the pointer is: an option's number, the typed row's, the chat row's, or ACTION; None where it
+        is on no row, or on more than one."""
+        return self.pointed[0] if len(self.pointed) == 1 else None
+
+    def checked(self) -> tuple[int, ...]:
+        """The numbers of the options whose boxes are checked, ascending."""
+        return tuple(row.number for row in self.rows if row.checked)
+
+
+def _checks(under: list[str]) -> Checks | None:
+    """The dialog of checkboxes from `under`, the screen's lines under its line of tabs: the blank line, the
+    question, a blank line, the options' rows each with its box and its description under it, the typed
+    answer's row with a box of its own, the row SUBMIT_ROW or NEXT_ROW, a rule, `Chat about this`, a blank line
+    and the foot. None where it cannot be read as one: a line in no form of its own, a number out of its order,
+    fewer than two options, no foot."""
+    lines = iter(under)
+    asked = _asked_of(lines)
+    if asked is None:
+        return None
+    found: list[list] = []  # each [number, squeezed text, checked, selected, the row's own words]
+    action = None
+    for line in lines:  # the rows, to the row that submits or goes on
+        if (row := _BOXED.fullmatch(line)) is not None:
+            found.append([int(row[2]), squeezed(row[4]), row[3] == CHECK, row[1] == POINTER, row[4]])
+        elif (more := _BOXED_MORE.fullmatch(line)) is not None and found:
+            found[-1][1] += squeezed(more[1])
+        elif (action := _ACTION_ROW.fullmatch(line)) is not None:
+            break
+        else:
+            return None
+    if action is None or _RULE.fullmatch(next(lines, None) or "") is None:
+        return None
+    last = _ROW.fullmatch(next(lines, None) or "")
+    if last is None or next(lines, None) != "":
+        return None
+    foot = next(lines, None) or ""
+    if not (foot.startswith(FOOT) and foot.endswith(FOOT_END)):
+        return None
+    if len(found) < 3 or [row[0] for row in found] != list(range(1, len(found) + 1)):
+        return None
+    typed = found.pop()  # the last numbered row above the action's: its placeholder, or the words typed into it
+    if last[3] != CHAT or int(last[2]) != typed[0] + 1:
+        return None
+    pointed = [row[0] for row in (*found, typed) if row[3]] + ([ACTION] if action[1] == POINTER else []) \
+        + ([int(last[2])] if last[1] == POINTER else [])
+    held = None if typed[4] == FREEFORM_BOX else typed[1]
+    return Checks(asked[0], tuple(Checked(number, text, checked, selected)
+                                  for number, text, checked, selected, _ in found),
+                  typed[0], typed[2], held, action[2], int(last[2]), tuple(pointed))
+
+
+def fits_checks(checks: Checks, question: Question) -> str | None:
+    """Why `checks` is not the dialog of `question`, one that takes several options, as it must be before a key
+    is sent; None where it is. In order, as `fits` has them: `question`, it does not begin with the question's
+    opening words; `options`, its rows are not the question's options, each under its own number with its own
+    label and description, in order and all of them; `typed`, its typed answer's row is checked or holds words;
+    `pointer`, the pointer is on no row, or on more than one. Its header is the line of tabs' to say (`headed`)."""
+    words = squeezed(question.question or "")
+    if not words or not checks.prompt.startswith(words[:OPENING_MOST]):
+        return "question"
+    if len(checks.rows) != len(question.options):
+        return "options"
+    for row, (label, description) in zip(checks.rows, question.options):
+        if not squeezed(label or "") or row.text != squeezed(label or "") + squeezed(description or ""):
+            return "options"
+    if checks.typed_checked or checks.typed_text is not None:
+        return "typed"
+    if checks.highlighted() is None:
+        return "pointer"
+    return None
 
 
 def asked_on(box: Box | None) -> Question | None:

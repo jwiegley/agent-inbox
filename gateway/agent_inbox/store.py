@@ -20,7 +20,7 @@ from urllib.parse import quote
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
-from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
+from agent_inbox.model import CLOSED_STATES, display_digest, select_of, snapshot, tag_of, withhold_message
 
 SCHEMA_VERSION = "12"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
@@ -632,8 +632,9 @@ def append_event(db: sqlite3.Connection, type: str, target: str | None, data: di
 
 
 def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> dict:
-    """Store `item` whole and announce it, and return the item as stored. The store fills `display_digest` (C5.1)
-    and `tag` (C7.1) from the item as given, so a withheld form, which has lost the words the digest covers, is
+    """Store `item` whole and announce it, and return the item as stored. The store fills `display_digest` (C5.1),
+    `tag` (C7.1) and `select` (C1.1; `model.select_of`) from the item as given, so a withheld form, which has lost
+    the words the digest covers, is
     refused with a ValueError rather than stored over the item. When nothing but `seq` and `rev` differs from the
     stored item, that item is returned and nothing is appended. Otherwise the item takes the next `rev` and one
     `item` event, whose seq becomes its own and whose data is its snapshot (C2.1, C1.6). `closed_at` is set when
@@ -643,7 +644,8 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
     (C2.1; the coordinator's ruling of 2026-12-04): what changed is nothing that an event carries, its context,
     or for a Positron item its words, and an event of it would be a frame to every open page for a row that
     shows none of it. The item keeps its `seq` and its `rev`, and the store holds what was given."""
-    item = {**item, "display_digest": display_digest(item), "tag": tag_of(item["id"], tag_key)}
+    item = {**item, "select": select_of(item), "display_digest": display_digest(item),
+            "tag": tag_of(item["id"], tag_key)}
     with txn(db):
         row = db.execute("SELECT rev, closed_at, data FROM items WHERE id = ?", (item["id"],)).fetchone()
         if row is not None:

@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from agent_inbox import ids
 from agent_inbox.clock import local_hhmm, parse_ts
-from agent_inbox.model import group_of, summary_group, summary_tag
+from agent_inbox.model import answer_key, group_of, summary_group, summary_tag
 from agent_inbox.vocab import KIND_LABELS, NOTIFICATION, POSITRON_REASONS, REPLACEMENTS, line, positron_line
 
 # What gives a button its nonce: `(choice, kind, auth, destructive) -> nonce`, for an `answer`, `reply`, `read` or
@@ -352,6 +352,6 @@ def _positron_form(item: dict, tz: str) -> str | None:
     answer = item["answer"]
     try:
         return positron_line(code, tz, time=reason["at"], hhmm=None if found is None else found[1],
-                             key=None if answer is None else answer["choice"])
+                             key=answer_key(answer))
     except KeyError:  # a placeholder of the form with no value
         return None

@@ -237,7 +237,8 @@ def test_chat_on_a_menu_is_held_and_names_the_chat(tmp_path):
     item = get_item(ctx.db, MENU_ID)
     assert (item["state"], item["stream"]) == ("held", None)
     assert item["answer"] == {"answer_id": MID, "by": "app", "device_id": d, "via": None, "path": "chat",
-                              "choice": "4", "condition": None, "text": None, "given_at": ts(CTX_NOW),
+                              "choice": "4", "choices": None, "condition": None, "text": None,
+                              "given_at": ts(CTX_NOW),
                               "hold_id": body["hold_id"], "due_at": body["due_at"], "receipt": body["receipt"],
                               "decision": None}
     chat = get_item(ctx.db, CHAT)

@@ -113,7 +113,7 @@ from agent_inbox.executors import native
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.model import display_digest, display_doc
+from agent_inbox.model import SELECT_MANY, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, txn
@@ -191,6 +191,8 @@ def approve_only(item: dict) -> str | None:
     if not item["id"].startswith("page:") or not isinstance(call_id, str) or not call_id:
         return None
     if claudenative.SCREEN_MARK in call_id:
+        return None
+    if item.get("select") == SELECT_MANY:  # a question that takes several options is John's to check (CC-179)
         return None
     if call_id.startswith(codexnative.APPROVAL_CALL):  # Codex's approval of a command or a patch: John's (C8.28)
         return None
@@ -279,7 +281,8 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
     receipt = new_receipt("sending", None, line(RECEIPTS[("sending", None)], ctx.cfg.tz, key=key), now)
     out.update(state="sending", reason=None, answer={
         "answer_id": answer_id, "by": OWN_BY, "device_id": None, "via": None, "path": None, "choice": key,
-        "condition": None, "text": None, "given_at": given_at, "hold_id": None, "due_at": None, "receipt": receipt,
+        "choices": None, "condition": None, "text": None, "given_at": given_at, "hold_id": None, "due_at": None,
+        "receipt": receipt,
         "decision": None})
     out["stream"] = stream_of(out)
     tried[item_id] = {"reading": reading, "tries": tries}
