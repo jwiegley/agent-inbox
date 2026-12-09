@@ -67,6 +67,7 @@ class Tabbed(Dialog):
         self.tab, self.ticked, self.answers = 0, [False] * len(questions), [None] * len(questions)
         self.entries = [prompt(), asst(ask(call_id, self.questions))]
         self.result = lambda answers: said(self.call_id, answers)
+        self.ready = False  # whether the review is drawn as Claude Code 2.1.336 draws it (`claudeboxes.review`)
         self.path = self.save()
 
     def drawable(self):
@@ -81,7 +82,8 @@ class Tabbed(Dialog):
         if self.drawn is not None:
             return screen(self.drawn)
         if self.tab == len(self.questions):
-            return screen(review(self.drawable(), self.ticked, self.answers, pointer=self.pointer))
+            return screen(review(self.drawable(), self.ticked, self.answers, pointer=self.pointer,
+                                 ready=self.ready))
         return screen(tabbed(self.drawable(), self.ticked, self.tab, pointer=self.pointer))
 
     def pick(self, number):

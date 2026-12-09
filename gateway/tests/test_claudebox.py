@@ -10,6 +10,7 @@ import pytest
 from agent_inbox.executors.claudebox import BAR, POINTER, Box, Tabs, fits, read_box, read_tabs, reviewed, shown_tab
 from agent_inbox.executors.pibox import squeezed
 from agent_inbox.readers.claudenative import Question
+from tests import claudeboxes
 
 SCREENS = json.loads((Path(__file__).parent / "fixtures" / "claude_boxes.json").read_text())
 COLOUR = Question("Which colour for the self-test?", "Colour",
@@ -70,6 +71,139 @@ ONE_LINE = " ".join(PARAGRAPHS.question.split())  # the question's words, each b
 
 def screen(name: str) -> list[str]:
     return [line.rstrip() for line in SCREENS[name]]
+
+
+# Claude Code 2.1.336 (captures of 2026-12-09, 108 columns, a script driving a dialog of made-up words; kept from
+# the rule over the line of tabs down, the pane's own name replaced): the review of a dialog of one question that
+# takes several options, the first tab, the second tab and the review of a form of two.
+LATER = json.loads((Path(__file__).parent / "fixtures" / "claude_checks.json").read_text())
+KEPT = ("TEST DIALOG WQM3071: do not answer. A script checks some boxes and submits this within a few seconds. "
+        "Which made-up fixtures would be kept?")
+FIRST = ("TEST FORM HJK6428, first of two: do not answer. A script checks two boxes here and goes on. Which made-up "
+         "fixtures would be kept?")
+SECOND = Question("TEST FORM HJK6428, second of two: do not answer. Which made-up colour would the fixture take?",
+                  "Colour", (("Plain", "A made-up first option of the second question."),
+                             ("Striped", "A made-up second option of the second question.")), False)
+
+
+def later(name: str) -> list[str]:
+    return [line.rstrip() for line in LATER[name]]
+
+
+def test_the_review_as_2_1_336_draws_it_is_read_with_its_line_over_the_two_rows():
+    one = read_tabs(later("run2-10-Enter"))
+    assert one.headers == (("WQM3071", True),) and one.submit == 1 and one.box is None
+    assert one.review == ((squeezed(KEPT), squeezed("Alpha notes, Beta ledger, Gamma index, None of these")),)
+    two = read_tabs(later("run3-12-Enter"))
+    assert two.headers == (("HJK6428", True), ("Colour", True)) and two.submit == 1
+    assert two.review == ((squeezed(FIRST), squeezed("Gamma index, Alpha notes")),
+                          (squeezed(SECOND.question), "Plain"))
+    lines = later("run3-12-Enter")
+    assert sum(line == claudeboxes.READY for line in lines) == 1
+    at = lines.index(claudeboxes.READY)
+    assert lines[at - 1] == "" and lines[at + 1] == ""
+    moved = [line.replace(f"{POINTER} 1. Submit answers", "  1. Submit answers").replace(
+        "  2. Cancel", f"{POINTER} 2. Cancel") for line in lines]
+    assert read_tabs(moved).submit == 2 and read_tabs(moved).review == two.review
+
+
+def test_a_review_whose_line_over_the_rows_is_out_of_its_form_is_not_read():
+    lines = later("run3-12-Enter")
+    at = lines.index(claudeboxes.READY)
+    assert read_tabs(lines).review is not None
+    for other in (lines[:at + 1] + lines[at + 2:],                   # the line with no blank line under it
+                  lines[:at + 1] + ["Yes?"] + lines[at + 2:],        # or with words where that blank line stands
+                  lines[:at] + ["Ready?"] + lines[at + 1:],          # another line there
+                  lines[:at] + [claudeboxes.READY] * 2 + lines[at + 1:],
+                  lines[:at + 2] + lines[at + 3:]):                  # and no row `Submit answers`
+        tabs = read_tabs(other)
+        assert tabs is not None and tabs.review is None and tabs.submit is None
+
+
+def test_the_reviews_of_2_1_329_which_have_no_such_line_are_read_as_before():
+    for name in ("two-review", "multi-review"):
+        tabs = read_tabs(screen(name))
+        assert tabs.review is not None and tabs.submit == 1, name
+        assert claudeboxes.READY not in screen(name)
+
+
+def test_the_drawing_of_the_later_review_is_the_real_one_line_for_line():
+    def held(name):
+        lines = later(name)[:-1]                                     # all but the pane's own last rule
+        while lines[-1] == "":
+            lines.pop()                                              # and the blank lines that fill the pane
+        return lines
+    assert claudeboxes.review([(KEPT, "WQM3071")], [True], ["Alpha notes, Beta ledger, Gamma index, None of these"],
+                              width=108, ready=True) == held("run2-10-Enter")
+    assert claudeboxes.review([(FIRST, "HJK6428"), (SECOND.question, "Colour")], [True, True],
+                              ["Gamma index, Alpha notes", "Plain"], width=108, ready=True) == held("run3-12-Enter")
+    drawn = claudeboxes.review([(SECOND.question, "Colour"), (KEPT, "WQM3071")], [True, True], ["Plain", "Striped"],
+                               pointer=2, width=108, ready=True)
+    tabs = read_tabs(drawn)
+    assert tabs.submit == 2 and tabs.review == ((squeezed(SECOND.question), "Plain"), (squeezed(KEPT), "Striped"))
+
+
+def test_a_tab_of_one_choice_of_the_later_form_is_read_and_a_tab_of_boxes_is_not():
+    # What else of a Claude dialog differs on 2.1.336, by the captures: nothing that the readers of a dialog of one
+    # choice meet. The second tab of the form is read as ever, its foot `Tab/Arrow keys to navigate` among it; a
+    # question that takes several options draws the line of tabs and boxes, alone or as a form's tab, and is not
+    # read, as 2.1.329's was not: it stays the terminal's.
+    tab = read_tabs(later("run3-11-Enter"))
+    assert tab.headers == (("HJK6428", True), ("Colour", False)) and tab.review is None
+    box = dataclasses.replace(tab.box, header=squeezed(SECOND.header))
+    assert fits(box, SECOND) is None and box.highlighted() == 1 and (box.typed, box.chat) == (3, 4)
+    assert read_box(later("run3-11-Enter")) is None                  # no dialog of one question: it has no header
+    for name, headers in (("run2-00-start", (("WQM3071", False),)),
+                          ("run3-00-start", (("HJK6428", False), ("Colour", False)))):
+        tabs = read_tabs(later(name))
+        assert (tabs.headers, tabs.box, tabs.review, tabs.submit) == (headers, None, None, None), name
+        assert read_box(later(name)) is None
+
+
+# The same program's dialog of ONE question that takes one choice, plain and with previews (captures of
+# 2026-12-09, 108 columns, each step's screen under the key that made it; the dialog's own lines alone are kept, and
+# of the screen after the Enter the three lines that say what was answered). Nothing of them differs from 2.1.329's.
+PLAIN_336 = Question("TEST DIALOG RKT4417: do not answer. A script moves the pointer and picks the first option. "
+                     "Which made-up colour would the fixture take?", "RKT4417",
+                     (("Plain", "A made-up first option of the test."),
+                      ("Striped", "A made-up second option of the test, with a description long enough to wrap onto "
+                                  "a second line of the dialog at this width of pane."),
+                      ("Dotted", "A made-up third option of the test.")), False)
+PREVIEW_336 = Question("TEST DIALOG NVG8850: do not answer. A script moves the pointer and picks the first option. "
+                       "Which made-up layout would the fixture take?", "NVG8850",
+                       (("Columns", None), ("Rows", None)), False, previews=("left | right", "top"))
+
+
+def test_the_plain_dialog_of_one_choice_is_read_on_2_1_336_at_every_step_and_is_gone_after_its_enter():
+    steps = ["v336-plain-0-start", "v336-plain-1-Down", "v336-plain-2-Down", "v336-plain-3-Up", "v336-plain-4-Up"]
+    boxes = [read_box(screen(name)) for name in steps]
+    assert [box.highlighted() for box in boxes] == [1, 2, 3, 2, 1]
+    for box in boxes:
+        assert (box.header, box.preview, box.typed, box.typed_text, box.chat) == ("RKT4417", False, 4, None, 5)
+        assert [row.number for row in box.rows] == [1, 2, 3] and fits(box, PLAIN_336) is None
+    assert boxes[0].rows[1].description == PLAIN_336.options[1][1]              # a description of two lines
+    assert screen(steps[0])[-2] == "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"
+    assert read_tabs(screen(steps[0])) is None                       # one question that takes one has no line of tabs
+    after = screen("v336-plain-5-Enter")
+    assert read_box(after) is None and after[-1].endswith("\u2192 Plain")
+    renamed = dataclasses.replace(PLAIN_336, options=(("Plain", None), *PLAIN_336.options[1:]))
+    assert fits(boxes[0], renamed) == "options" and fits(boxes[0], PREVIEW_336) == "question"
+
+
+def test_the_dialog_with_previews_is_read_on_2_1_336_at_every_step_and_is_gone_after_its_enter():
+    steps = ["v336-preview-0-start", "v336-preview-1-Down", "v336-preview-2-Up"]
+    boxes = [read_box(screen(name)) for name in steps]
+    assert [box.highlighted() for box in boxes] == [1, 2, 1]
+    for box in boxes:
+        assert (box.header, box.preview, box.typed) == ("NVG8850", True, None)
+        assert [(row.number, row.text) for row in box.rows] == [(1, "Columns"), (2, "Rows")]
+        assert fits(box, PREVIEW_336) is None
+    assert fits(boxes[0], dataclasses.replace(PREVIEW_336, previews=())) == "options"   # a call with no previews
+    assert screen(steps[0])[-2] == ("Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 n to add notes "
+                                    "\u00b7 Esc to cancel")
+    assert sum(line.strip() == "Notes: press n to add notes" for line in screen(steps[0])) == 1
+    after = screen("v336-preview-3-Enter")
+    assert read_box(after) is None and after[-1].endswith("\u2192 Columns")
 
 
 def changed(name: str, old: str, new: str) -> list[str]:
