@@ -4,7 +4,10 @@ the keys moved the real dialogs, and the calls are the ones that were captured. 
 build draws it since 2026-12-06, a page of four lines at a time, is `fixtures/goal_tasks_paged.json`'s (CC-171):
 `paged` and the keys' tables after FIRST_KEYS."""
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from tests.test_pinative import header, user
@@ -58,6 +61,19 @@ def installed(requisites: str) -> str | None:
     found = sorted({line for line in requisites.splitlines() if PACKAGE.fullmatch(line)})
     assert len(found) <= 1, f"{SYSTEM} holds {len(found)} builds of pi-goal-x; name one with AGENT_INBOX_GOAL_LIVE_EXT"
     return f"{found[0]}/{EXTENSION}" if found else None
+
+
+def live_extension() -> str | None:
+    """The `goal.ts` that a real-program case of pi-goal-x's dialogs runs: the one that AGENT_INBOX_GOAL_LIVE_EXT
+    names, for a run against a build that is not installed; else the running system's own (`installed`), asked of
+    the system and never taken from the store by name. None where there is no store to ask or the system installs
+    none; a closure that cannot be listed, and one with several builds, fail."""
+    named = os.environ.get("AGENT_INBOX_GOAL_LIVE_EXT")
+    if named or shutil.which("nix-store") is None:
+        return named or None
+    listed = subprocess.run(["nix-store", "-q", "--requisites", SYSTEM], capture_output=True, text=True, timeout=120)
+    assert listed.returncode == 0, f"the closure of {SYSTEM} could not be listed: {listed.stderr[:200]}"
+    return installed(listed.stdout)
 
 
 def screen(name, size="120x50"):

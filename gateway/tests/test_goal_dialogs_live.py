@@ -6,7 +6,7 @@ fleet. The dialogs are the real ones; the reader that makes each item, the signe
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_GOAL_LIVE is 1 and `pi`, tmux and
 pi-goal-x's extension are found. The extension is the one that the running system installs (CC-171;
-`tests.goalpanes.installed`): the store holds many builds of one version of pi-goal-x, nix-config's patches change
+`tests.goalpanes.live_extension`): the store holds many builds of one version of pi-goal-x, nix-config's patches change
 what a build draws, and until 2026-12-08 this took the first of them by name, which was none that any session
 ran. AGENT_INBOX_GOAL_LIVE_EXT names another extension's `goal.ts`, for a run against a build that is not
 installed."""
@@ -25,7 +25,7 @@ from agent_inbox.executors import tasksbox
 from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL
 from agent_inbox.shape import goalask
 from agent_inbox.store import get_item, open_items
-from tests.goalpanes import MANY, ONE, SYSTEM, TASKS, installed
+from tests.goalpanes import MANY, ONE, TASKS, live_extension
 from tests.helpers import run
 from tests.test_goal_live import NAME, Gateway
 from tests.test_native_answer import receipt
@@ -44,12 +44,7 @@ def parts():
         pytest.skip("pi or tmux absent")
     agent = Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent"
     faux = glob.glob(str(agent / "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))
-    ext = os.environ.get("AGENT_INBOX_GOAL_LIVE_EXT")
-    if not ext and shutil.which("nix-store") is not None:
-        listed = subprocess.run(["nix-store", "-q", "--requisites", SYSTEM], capture_output=True, text=True,
-                                timeout=120)
-        assert listed.returncode == 0, f"the closure of {SYSTEM} could not be listed: {listed.stderr[:200]}"
-        ext = installed(listed.stdout)
+    ext = live_extension()
     if not faux or not ext or not Path(ext).is_file():
         pytest.skip("pi-ai's scripted provider or pi-goal-x's extension not found")
     return pi, faux[0], ext

@@ -6,15 +6,20 @@ and `executors.nativegoal` are the gateway's own, unpatched and at their real pa
 and wrote is kept as a transcript.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_GOAL_LIVE is 1 and `pi`, tmux and
-pi-goal-x's extension are found (AGENT_INBOX_GOAL_LIVE_EXT names the extension's `goal.ts` where the store's is
-not found). With AGENT_INBOX_GOAL_LIVE_OUT it writes the transcript there: `fixtures/goal_draft_live.json` is the
-one of 2026-12-04, which `test_goal_live_transcript.py` holds every run of the suite."""
+pi-goal-x's extension are found. The extension is the one that the running system installs
+(`tests.goalpanes.live_extension`; CC-171's follow-up): until 2026-12-08 this took the first build of pi-goal-x
+0.35.1 in the store by name, a version and a build that no session ran. AGENT_INBOX_GOAL_LIVE_EXT names another
+extension's `goal.ts`, for a run against a build that is not installed. With AGENT_INBOX_GOAL_LIVE_OUT it writes the
+transcript there, its head naming the day and the build that it ran: `fixtures/goal_draft_live.json` is the one of
+2026-12-04, of pi-goal-x 0.35.1, which `test_goal_live_transcript.py` holds every run of the suite; the installed
+0.35.6 gave the same readings, items, keys, receipts and audit records for all nine runs on 2026-12-08."""
 import asyncio
 import dataclasses
 import glob
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,6 +36,7 @@ from agent_inbox.readers.run import run_text
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
+from tests.goalpanes import live_extension
 from tests.helpers import CTX_NOW, enrol, make_ctx, run
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
@@ -58,9 +64,8 @@ def parts():
         pytest.skip("pi or tmux absent")
     faux = glob.glob(str(Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent/"
                                                                  "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))
-    ext = os.environ.get("AGENT_INBOX_GOAL_LIVE_EXT") or next(iter(sorted(glob.glob(
-        "/nix/store/*-pi-goal-x-0.35.1/share/pi-packages/pi-goal-x/extensions/goal.ts"))), None)
-    if not faux or ext is None or not Path(ext).is_file():
+    ext = live_extension()
+    if not faux or not ext or not Path(ext).is_file():
         pytest.skip("pi-ai's scripted provider or pi-goal-x's extension not found")
     return pi, faux[0], ext
 
@@ -72,6 +77,7 @@ class Pane:
     def __init__(self, base: Path, tmux_dir: str, found: tuple, *, cols: int = 120, rows: int = 40):
         self.base, self.root, self.env = base, base / "root", {**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""}
         pi, faux, ext = found
+        self.ext = ext  # the build that this pane runs, which a transcript's head names
         for made in ("home", "tmp", "agent", "proj", f"root/{SID}"):
             (base / made).mkdir(parents=True)
         self.script = base / "script.json"
@@ -362,8 +368,11 @@ def test_the_gateways_own_executor_answers_a_real_pis_goal_draft(live, caplog):
 
     out = os.environ.get("AGENT_INBOX_GOAL_LIVE_OUT")
     if out:
-        about = ["The gateway's own executor against a real Pi, 2026-12-04: tests/test_goal_live.py, run by hand with",
-                 "AGENT_INBOX_GOAL_LIVE=1 on hera: Pi 1.8.0 with pi-goal-x 0.35.1 under the scripted provider of",
+        build = re.search(r"-pi-goal-x-([0-9][0-9.]*)/", pane.ext)  # the version of the build that ran, by its path
+        version, day = build[1] if build else "as named", time.strftime("%Y-%m-%d")
+        about = [f"The gateway's own executor against a real Pi, {day}: tests/test_goal_live.py, run by hand with",
+                 f"AGENT_INBOX_GOAL_LIVE=1 on hera: Pi with pi-goal-x {version}, the running system's build or the",
+                 "one that AGENT_INBOX_GOAL_LIVE_EXT named, under the scripted provider of",
                  "goal_draft_faux.ts, in a tmux session on a server of the test's own. Each run: what the test's own",
                  "hand did at the terminal (`hand`), the reader's reading and the item it made, every tmux command",
                  "that the gateway ran for the tap in order (`gateway`: a look with the screen it gave, its first",
