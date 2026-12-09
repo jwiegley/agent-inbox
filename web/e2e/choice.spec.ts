@@ -292,6 +292,10 @@ test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheRevie
     await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ROW_WAIT_MS + DELIVERED_MS }).toContain("Noted: Beta ledger; Striped.");
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form").toHaveCount(0, { timeout: ROW_WAIT_MS });
     expect(answersSent(seen).length, "one answer for each step, and none of his for the review").toBe(2);
+    // The fixture's call is ended two seconds after the pane's word, not at once: the pane says it up to half a second before hera has
+    // read the submit in the session's record, and ending the call takes that record away, which would leave the review unconfirmed
+    // (a real record only gains lines). The strip has no receipt to wait for here: it stays at the last step's `Chosen`.
+    await page.waitForTimeout(2_000);
     // The form is answered, and is no row any more: nothing of it is left for him to check. On a phone the list is come back to first.
     if (phone && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
     await expect(page.getByTestId("stream")).toBeVisible({ timeout: ROW_WAIT_MS });
