@@ -2,6 +2,10 @@
 // checkboxes where I check all of the items that I want ... and then a submit button that submits the items that
 // I've checked"), in a browser.
 //
+// What the two cases hold: the first, the row, the screen's boxes, the answer of several as the page sends it, and its
+// Undo; the second, that checking a box moves nothing, the option that cannot be chosen, the order of Tab, and that
+// Submit is in reach in a phone's window.
+//
 // Every case rides on a stand-in (support/choice.ts): the fixture fleet has no session that asks such a
 // question yet, so the open question of dev-approve is given hera's `select` of `many` and four options on its
 // way to the page. The answer the page sends is held to its form here, `choices` and a null `choice`, and is
@@ -20,8 +24,10 @@ import type { Watched } from "./support/page";
 const OWN = "dev-approve";
 // How long a case may take: hera's reading of the call, the page's waits, an answer's delivery, and the fleet's taking the session away.
 const CHOICE_TEST_MS = 240_000;
-// The row's mark of such a question, and the words of Submit (src/core/lines.ts).
+// The row's mark of such a question (src/core/lines.ts).
 const MARK = "choose several";
+// A phone's smallest window that the page is held to.
+const SMALL = { width: 375, height: 667 };
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -44,6 +50,53 @@ async function atTheStream(fresh: BrowserContext): Promise<{ page: Page; seen: W
 // The boxes of the item's bar, each by its key and whether it is checked, in order.
 function boxes(page: Page): Promise<[string | null, boolean][]> {
   return page.locator('[data-testid="item"] [data-testid="check"]').evaluateAll((all) => all.map((one): [string | null, boolean] => [one.getAttribute("data-key"), one instanceof HTMLInputElement && one.checked]));
+}
+
+// The name, on a page's `window`, of what the watch of the bar's layout keeps.
+const LAID = "__choiceLaid";
+
+// In the page: from now on, at every animation frame in which the item's bar has boxes, how the bar is laid out: whether the item's
+// panel is pinned or flows, the box of every line of the group and of Submit. Each layout that a frame read is kept once.
+function watchLaid(name: string): void {
+  const stood: string[] = [];
+  Reflect.set(window, name, stood);
+  const read = (): void => {
+    if (Reflect.get(window, name) !== stood) return;
+    const lines = [...document.querySelectorAll('[data-testid="item"] [data-testid="check-row"], [data-testid="item"] [data-testid="bar-submit"]')];
+    if (lines.length > 0) {
+      const laid = (document.querySelector('[data-testid="item"]')?.getAttribute("data-flow") === "true" ? "flows " : "pinned ") + lines.map((one) => {
+        const box = one.getBoundingClientRect();
+        return [box.left, box.top, box.width, box.height].map((part) => Math.round(part * 10) / 10).join(",");
+      }).join(" | ");
+      if (!stood.includes(laid)) stood.push(laid);
+    }
+    requestAnimationFrame(read);
+  };
+  requestAnimationFrame(read);
+}
+
+// The layouts of the bar that the watch read since it began, and the watch ended.
+async function laidSince(page: Page): Promise<string[]> {
+  await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+  return page.evaluate((name) => {
+    const stood: unknown = Reflect.get(window, name);
+    Reflect.set(window, name, null);
+    return Array.isArray(stood) ? stood.map(String) : [];
+  }, LAID);
+}
+
+// Where Submit stands: its box, whether it is whole inside the window, whether it is the control under its own middle, whether it takes a
+// press, and whether anything of the page or of the item's own scroller is scrolled.
+function submitStands(page: Page): Promise<{ top: number; bottom: number; inWindow: boolean; under: boolean; takes: boolean; scrolled: number[]; flows: boolean }> {
+  return page.evaluate(() => {
+    const submit = document.querySelector('[data-testid="item"] [data-testid="bar-submit"]');
+    if (submit === null) throw new Error("the bar has no Submit");
+    const box = submit.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return { top: Math.round(box.top), bottom: Math.round(box.bottom), inWindow: box.top >= 0 && box.left >= 0 && box.bottom <= window.innerHeight && box.right <= window.innerWidth,
+      under: hit !== null && submit.contains(hit), takes: submit instanceof HTMLButtonElement && !submit.disabled,
+      scrolled: [window.scrollY, document.documentElement.scrollTop, document.querySelector('[data-testid="item"] .item-scroll')?.scrollTop ?? 0],
+      flows: document.querySelector('[data-testid="item"]')?.getAttribute("data-flow") === "true" };
+  });
 }
 
 // The bodies of the answers that the page sent, as it sent them.
@@ -131,6 +184,92 @@ test("aChoiceOfSeveralIsCheckedBoxByBoxAndSubmitSendsWhatIsCheckedOnce", async (
     expect(await boxes(page), "the boxes, the answer undone").toEqual([["1", true], ["2", false], ["3", true], ["4", false]]);
     await page.waitForTimeout((HOLD_S + 2) * 1_000);
     expect(answersSent(seen).length, "the answers sent, past the hold's end").toBe(1);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// Checking a box changes that box's mark and Submit's words, and moves nothing: the bar stands in one layout from its first frame, through
+// every box he checks and clears, by a press and by a digit. An option that cannot be chosen has its box off and hera's reason under
+// it, which describes it; a press on its line and its digit change nothing, and it is never counted. Tab goes from box to box, past
+// the one that is off, and then to Submit. Submit is inside the window, the control under its own middle, with nothing scrolled: in the
+// project's own window, and on a phone in its smallest (375 by 667), where four options of two lines each still leave it on screen.
+test("theBoxesStandStillWhileHeChecksThemAndSubmitIsInReachInAPhonesSmallestWindow", async ({ fresh, browserName }, info) => {
+  test.setTimeout(CHOICE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  await severalAsked(fresh, OWN, ["4"]);
+  const { page, seen } = await atTheStream(fresh);
+  try {
+    ownCall();
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await page.evaluate(watchLaid, LAID);
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item"), group = item.getByTestId("bar-checks"), submit = item.getByTestId("bar-submit");
+    const line = (key: string): Locator => group.locator('[data-testid="check-row"][data-key="' + key + '"]');
+    await expect(submit).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+
+    // For a reader of the page: a group of four checkboxes, the fourth off and described by hera's reason.
+    await expect(page.getByRole("group", { name: SEVERAL_ASK }).getByRole("checkbox")).toHaveCount(SEVERAL_OPTIONS.length);
+    const fourth = group.locator('[data-testid="check"][data-key="4"]');
+    await expect(fourth).toBeDisabled();
+    await expect(fourth).toHaveAccessibleDescription("Not offered for this branch");
+    await expect(group.getByTestId("option-reason")).toHaveText(["Not offered for this branch"]);
+
+    // Boxes checked and cleared, by a press on a line and by a digit; the line that is off, and its digit, change nothing.
+    await line("1").click();
+    await line("2").click();
+    await line("1").click();
+    await line("4").click({ force: true });
+    if (!phone) {
+      await page.keyboard.press("3");
+      await page.keyboard.press("4");
+    } else await line("3").click();
+    expect(await boxes(page), "the boxes after his presses").toEqual([["1", false], ["2", true], ["3", true], ["4", false]]);
+    await expect(submit).toHaveText("Submit 2");
+    await line("3").click();
+    await expect(submit).toHaveText("Submit 1");
+    const laid = await laidSince(page);
+    expect(laid.length, "the layouts of the bar from its first frame through every box he checked: " + laid.join(" ; ")).toBe(1);
+
+    // Tab: from the first box to the second and the third, past the one that is off, and then to Submit. Safari's Tab goes to fields
+    // alone unless the system is set otherwise, so the engine that has it is left out.
+    if (!phone && browserName !== "webkit") {
+      await group.locator('[data-testid="check"][data-key="1"]').focus();
+      const focused = (): Promise<string> => page.evaluate(() => (document.activeElement?.getAttribute("data-testid") ?? "") + ":" + (document.activeElement?.getAttribute("data-key") ?? ""));
+      const order: string[] = [];
+      for (let press = 0; press < 3; press += 1) {
+        await page.keyboard.press("Tab");
+        order.push(await focused());
+      }
+      expect(order, "what Tab comes to from the first box").toEqual(["check:2", "check:3", "bar-submit:"]);
+    }
+
+    // Submit: in reach, with nothing scrolled.
+    const stands = await submitStands(page);
+    expect([stands.inWindow, stands.under, stands.takes, stands.scrolled], "Submit in the project's window: " + JSON.stringify(stands)).toEqual([true, true, true, [0, 0, 0]]);
+    const said = (size: unknown, of: typeof stands): void => {
+      const words = "Submit in " + JSON.stringify(size) + ": y " + String(of.top) + " to " + String(of.bottom) + ", the panel " + (of.flows ? "flows as one page" : "pinned");
+      info.annotations.push({ type: "measured", description: words });
+      console.log("measured [" + info.project.name + "] " + words);
+    };
+    said(page.viewportSize(), stands);
+    if (phone) {
+      await page.setViewportSize(SMALL);
+      await waitedOut(page, SETTLE_MS);
+      const small = await submitStands(page);
+      said(SMALL, small);
+      expect([small.inWindow, small.under, small.takes, small.scrolled], "Submit in the small window: " + JSON.stringify(small)).toEqual([true, true, true, [0, 0, 0]]);
+      // And there too a box he checks moves nothing.
+      await page.evaluate(watchLaid, LAID);
+      await line("1").click();
+      await line("3").click();
+      await expect(submit).toHaveText("Submit 3");
+      const smallLaid = await laidSince(page);
+      expect(smallLaid.length, "the layouts of the bar in the small window: " + smallLaid.join(" ; ")).toBe(1);
+    }
+    expect(answersSent(seen), "nothing is sent by a box").toEqual([]);
   } finally {
     endOwnCall();
   }

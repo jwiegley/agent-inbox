@@ -3181,4 +3181,47 @@ describe("the item screen's model: a question that takes several of its options"
     expect([posts(), session.flow.marks.get().queued.size, checked(), m.view.get().id]).toEqual([[], 0, ["2"], POLL]);
     m.close();
   });
+
+  // The lead's word of 2026-12-09: "an item that changes under him (hera re-serves it) keeps his checked boxes where the options are the
+  // same and clears them, saying so, where they are not."
+  it("aQuestionServedAnewKeepsHisBoxesWhereItsOptionsAreTheSameAndClearsThemSayingSoWhereTheyAreNot", async () => {
+    const m = await opened(POLL);
+    m.toggleOption("1");
+    m.toggleOption("2");
+    // The same options under another digest, its context other: the bar reads changed and takes no box; the new version has his boxes.
+    const same = mirrored(item("c17-poll", { context: null, select: "many", rev: 2, display_digest: "1".repeat(64) }));
+    await session.changed(changeWith(same)); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.toggleOption("3"), await m.submitChecked(), checked()]).toEqual(["changed", false, null, ["1", "2"]]);
+    m.takeNewVersion();
+    expect([m.view.get().screen!.bar.type, checked(), session.checks.cleared(session.stored(POLL)!)]).toEqual(["options", ["1", "2"], false]);
+    // Other options under the same words: his boxes are of options that are no more, and are cleared; it is said until he checks one.
+    const others = mirrored(item("c17-poll", { context: null, select: "many", rev: 3, display_digest: "2".repeat(64),
+      options: same.options!.map((one) => ({ ...one, label: "Otherwise: " + String(one.label) })) }));
+    await session.changed(changeWith(others)); m.refresh();
+    m.takeNewVersion();
+    expect([m.view.get().screen!.bar.type, checked(), session.checks.cleared(session.stored(POLL)!)]).toEqual(["options", [], true]);
+    expect([m.toggleOption("3"), checked(), session.checks.cleared(session.stored(POLL)!), posts()]).toEqual([true, ["3"], false, []]);
+    m.close(); await settle();
+  });
+
+  // C8.18: a step of a form that takes several is answered the same way, and stays on screen for its next step as any step does.
+  it("aFormsStepThatTakesSeveralSendsItsCheckedOptionsAndStaysOnScreen", async () => {
+    const form = { step: 1, steps: 3, review: false };
+    await synced([item("c17-poll", { context: null, select: "many", form }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many", form }));
+    const m = await opened(POLL);
+    expect(m.view.get().screen!.content.step).toBe("Question 1 of 2");
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    m.toggleOption("1");
+    m.toggleOption("3");
+    expect(await m.submitChecked()).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: null, choices: ["1", "3"] });
+    // The step stays, its bar says what is on its way by the keys, joined, and the boxes he pressed on are kept in their place.
+    const stayed = m.view.get();
+    expect([stayed.id, stayed.screen!.bar, stayed.kept?.bar.type === "options" && stayed.kept.bar.several]).toEqual([POLL, { type: "settled", line: "Sending 1, 3" }, true]);
+    const [first, , third] = labels();
+    expect(session.flow.strip.get()?.text).toBe(L.chosenStep(L.optionSaid("1, 3", String(first) + ", " + String(third)), 1, 2, "ares-pipeline"));
+    expect([await m.submitChecked(), m.toggleOption("2"), posts().length]).toEqual([null, false, 1]);
+    m.close(); await settle();
+  });
 });
