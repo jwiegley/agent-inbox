@@ -1,6 +1,8 @@
 """Codex's approval dialogs, of a command and of a patch, read from a screen's lines (the contracts' C8.28), held
 line for line to the real captures of Codex CLI 0.172.0 (`fixtures/codex_approval.json`): what is whole is read,
 everything else is named by why it is not, and a dialog is a call's only where its body is that call's own."""
+import json
+
 import pytest
 
 from agent_inbox.executors import codexbox
@@ -570,3 +572,35 @@ def test_a_file_named_through_two_dots_is_drawn_without_them_and_is_no_call_that
     box = read_approval(approval_lines("tie_dotdot/open"))
     assert destinations_of(box) == (f"{MADE}/made-up-dd.txt",)
     assert placed(destinations_of(box), ("sub/../made-up-dd.txt",)) is None and asked_by(box, alone) is None
+
+
+def test_a_sub_agents_command_is_asked_as_its_patch_is_and_its_question_is_never_drawn():
+    """Captured (`sub_cmd`, `sub_ask`, `sub_ask_both`). A sub-agent's command approval is drawn in its parent's
+    pane under the same title, a line `Thread: Agent (...)` first in its body and the other keys' line: not
+    the frame that is read, and its body no command's that is. And a sub-agent cannot ask a question: Codex
+    answers its `request_user_input` at once with a refusal, and draws no dialog of it."""
+    lines = approval_lines("sub_cmd/first")
+    assert lines[-1] == "  Press enter to confirm or esc to cancel or o to open thread"
+    assert read_approval(lines) == "foot"
+    as_ours = read_approval([*lines[:-1], APPROVAL_FOOT])              # were its keys' line the one that is read
+    assert as_ours.kind == "command" and as_ours.said[0].startswith("Thread: Agent (") and command_of(as_ours) is None
+    parent, child = (judge(approval_record(f"sub_cmd/first/{who}"), whole=True) for who in ("parent", "child"))
+    assert parent.waiting == () and [one[0] for one in child.waiting] == ["call_fixture_x3"]
+    assert asked_by(as_ours, child.waiting) is None                    # not even by the child's own record
+    assert asked_by(as_ours, (call("a", "touch made-up-child.txt", justification="Make the child's made-up file?"),
+                              )) is None
+    # The child's question: refused by Codex itself in the child's own record, and nothing on the screen
+    refused = [json.loads(raw)["payload"] for raw in APPROVALS["records"]["sub_ask/first/child"]]
+    assert [one.get("output") for one in refused if one.get("type") == "function_call_output"] == [
+        "request_user_input can only be used by the root thread"]
+    assert judge(approval_record("sub_ask/first/child"), whole=True) == judge(
+        approval_record("sub_ask/first/parent"), whole=True)
+    assert judge(approval_record("sub_ask/first/parent"), whole=True).state == "none"
+    assert read(approval_lines("sub_ask/first")) is None and read_approval(approval_lines("sub_ask/first")) is None
+    # Beside a question of the parent's own, the one dialog is the parent's, whole, and its record's call
+    both = judge(approval_record("sub_ask_both/first/parent"), whole=True)
+    assert both.state == "pending" and both.asked.call_id.endswith("call_fixture_z2")
+    box = read(approval_lines("sub_ask_both/first"))
+    assert isinstance(box, codexbox.Box) and codexbox.says(box, both.asked.questions[0])
+    assert judge(approval_record("sub_ask_both/first/child"), whole=True).state == "none"
+    assert read(approval_lines("sub_ask_both/second")) is None
