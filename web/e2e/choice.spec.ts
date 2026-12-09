@@ -240,8 +240,9 @@ test("aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDeliv
 // the step's Next where that has Submit; its answer names the checked keys and the form stays on screen. The next step is a question of
 // one option, drawn with its buttons and no box; its answer names one option and no `choices`. hera submits the review, and the pane
 // says both answers.
-test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheReviewIsSubmitted", async ({ fresh }) => {
+test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheReviewIsSubmitted", async ({ fresh }, info) => {
   test.setTimeout(CHOICE_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
   const { page, seen } = await atTheStream(fresh);
   try {
     ownCall({ choice: "form" });
@@ -281,6 +282,10 @@ test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheRevie
     await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ROW_WAIT_MS + DELIVERED_MS }).toContain("Noted: Beta ledger; Striped.");
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form").toHaveCount(0, { timeout: ROW_WAIT_MS });
     expect(answersSent(seen).length, "one answer for each step, and none of his for the review").toBe(2);
+    // The form is answered, and is no row any more: nothing of it is left for him to check. On a phone the list is come back to first.
+    if (phone && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
+    await expect(page.getByTestId("stream")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its review submitted").toHaveCount(0, { timeout: ROW_WAIT_MS });
   } finally {
     endOwnCall();
   }
@@ -296,6 +301,7 @@ test("anAnswerThatMeetsBoxesCheckedAtTheTerminalReadsHerasLineOfIt", async ({ fr
     ownCall({ choice: "question" });
     const row = ownRows(page);
     await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row.getByTestId("row-line"), "the row is the new question's").toHaveText(NOTES_ASK);
     await row.getByTestId("row-open").click({ position: ROW_START });
     const item = page.getByTestId("item"), submit = item.getByTestId("bar-submit");
     await expect(submit).toBeVisible();
