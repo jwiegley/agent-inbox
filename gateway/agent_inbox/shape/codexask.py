@@ -23,6 +23,9 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
 - for a command, its command is the call's own, as the record holds it, cut at COMMAND_MOST characters, and its
   context the reason that the call gave and the environment's word that the dialog names; for a patch it has no
   command, and its context names the patch's files and holds the patch's own lines, cut as an option's preview is;
+- a command is answered from the inbox only where the item shows it whole (`_whole`): a Yes runs all of the
+  call's command, so an item that shows less of it, or other characters, says so and is answered at the terminal
+  (ANSWER_IN_PANE);
 - its options are two, keyed 1 and 2: Yes, proceed, and No, and tell Codex what to do differently, under which
   the item says what a No does (STOPS): the real dialog interrupts the session's turn. The dialog's rows that
   give a standing permission, for the command's beginning or for the patch's files, are no option: the inbox
@@ -114,6 +117,15 @@ def is_approval(item: dict) -> bool:
     return item["id"].startswith("page:") and isinstance(call, str) and call.startswith(APPROVAL_CALL)
 
 
+def _whole(cmd: str, text: str | None) -> bool:
+    """Whether `text`, what the item serves of the command `cmd`, is that command whole, character for character
+    as the record holds it but for the white space at its ends: nothing cut off its end, and nothing that
+    serving takes out or changes. A credential's mask stands for characters that may be shell, a terminal's
+    sequence that is taken out may hold a command, and a carriage return is not the line's end that it is
+    served as."""
+    return text == cmd.strip() and len(text) <= COMMAND_MOST
+
+
 def _patch(cmd: str) -> str | None:
     """The patch that the command `cmd` applies, its own lines from its first to its last, cleaned and fenced
     as Markdown, cut at PREVIEW_LINES_MOST lines and PREVIEW_MOST characters; None where it holds none."""
@@ -133,8 +145,8 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
     """The item of `asked`, a call of `session` that Codex asks an approval for, whose dialog the screen showed
     whole (the module's docstring): all of it but `seq`, `rev`, `display_digest` and `tag`, which the store
     fills. Its options are enabled, a tap answers it (`executors.nativecodex`); but for a session with no tmux
-    session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL). `progress` is a form's,
-    which this is none of."""
+    session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), and for a command that
+    the item does not show whole (ANSWER_IN_PANE, `_whole`). `progress` is a form's, which this is none of."""
     needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
     command = None
     if asked.kind == "edits":
@@ -146,6 +158,7 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
         command = None if text is None else {"text": text[:COMMAND_MOST], "warning": None,
                                              "clipped": len(text) > COMMAND_MOST}
         reason, environment = _served(asked.reason), _served(asked.environment)
+        needs = ANSWER_IN_PANE if needs is None and not _whole(asked.cmd, text) else needs
         context = "\n\n".join(filter(None, (None if reason is None else f"Reason: {reason}",
                                               None if environment is None else f"Environment: {environment}"))) or None
     item = shape_native(session, asked.call_id, asked.asked_at, ASKS.get(asked.kind, ASKS["command"]), context,
