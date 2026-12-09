@@ -27,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { historyRow } from "../../../src/core/history/screen";
-import { answerBar, offersContext, offlineLine, optionButtons, overTheHead, standsUnderTheScroll, takesField, typeSizeFor } from "../../../src/core/item/answerBar";
+import { answerBar, offersContext, offlineLine, oneReason, optionButtons, overTheHead, standsUnderTheScroll, takesField, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { atTheTerminal, chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
@@ -932,6 +932,11 @@ describe("ItemScreenContractTests.swift", () => {
       (option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" }));
     expect([options(bar(editor)).words, takesField(bar(editor)), options(bar(editor)).buttons.map((button) => button.enabled), optionButtons(bar(editor), null).some((button) => button.enabled)])
       .toEqual([true, true, [false, false, false], false]);
+    // Their one reason is said once: where every option is disabled for the same line. Not where one is enabled, one has no reason, or two differ.
+    const off = options(bar(editor)).buttons;
+    expect([oneReason(off), oneReason([]), oneReason(options(bar(poll())).buttons), oneReason([off[0]!, { ...off[1]!, disabledReason: "Answer at the terminal" }]),
+      oneReason([{ ...off[0]!, disabledReason: null }, off[1]!]), oneReason([off[0]!, { ...off[1]!, enabled: true }])])
+      .toEqual(["The box is at its typed answer: reply in words", null, null, null, null, null]);
     // No other bar says it.
     const none: [string, Item][] = [
       ["options and a typed row", escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) })],

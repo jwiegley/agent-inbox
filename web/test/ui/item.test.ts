@@ -1109,16 +1109,16 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       expect(declsOf(unseen), unseen).toEqual({ visibility: "hidden" });
     expect(declsOf('.item-bar[data-away="true"] > .item-bar-away')).toEqual({ position: "absolute", "inset-inline": "0", top: "0", "margin-top": "0" });
     // While the room is kept the options are no block of what scrolls, which would go again when the host is back.
-    // (Since CC-168 a bar that has the field of a typed answer in the answers' place holds no option's button, and its options are such a block.)
-    expect(readText("src/ui/item/Context.tsx")).toContain('const holds = (bar: AnswerBar): boolean => (bar.type === "options" && bar.words !== true) || bar.type === "stewardNotReady"\n'
-      + '    || (bar.type === "unreachable" && bar.answers !== null && bar.answers.words !== true);\n  const inThePanel = holds(laid);');
+    expect(readText("src/ui/item/Context.tsx")).toContain('const inThePanel = laid.type === "options" || laid.type === "stewardNotReady" || (laid.type === "unreachable" && laid.answers !== null);');
   });
 
-  // CC-168: the box of a session's question that stands at its editor of a typed answer, empty. hera's reader saw no list to choose from: every
-  // option is disabled with her one reason, `The box is at its typed answer: reply in words`, and the Reply is on. On the item's own screen the
-  // bar is the field of his answer, as for a question with no option; and since that bar holds no option's button, what scrolls lists the
-  // options, each whole, under their one reason, said once. Where the box stands at its list the options are the bar's buttons and no block;
-  // where its editor holds words, every option and the Reply disabled, the bar draws the options as it draws any that cannot be pressed.
+  // CC-168, as the lead ruled it on 2026-12-08: the box of a session's question that stands at its editor of a typed answer, empty. hera's
+  // reader saw no list to choose from: every option is disabled with her one reason, `The box is at its typed answer: reply in words`, and the
+  // Reply is on. On the item's own screen the bar shows the options, readable and each disabled, where an options bar has them; their one
+  // reason once under them, and under none of them; and then the field of his answer with its line and its Send, the one control that answers.
+  // What scrolls lists no option, the bar holding them. Where the box stands at its list the options are the bar's buttons with the Reply
+  // under them; where its editor holds words, every option and the Reply disabled, the bar draws the options as it draws any that cannot be
+  // pressed, each with its reason, and no field. The bar he typed on, kept in its place, draws all of it inert and under no name.
   it("aQuestionWhoseBoxStandsAtItsTypedAnswerHasTheFieldAndItsOptionsListedUnderTheirOneReason", () => {
     const { actions } = recorder();
     const OPEN = "The box is at its typed answer: reply in words", HOLDS = "Something is typed in the question's box: answer at the terminal";
@@ -1135,7 +1135,21 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
         reason: withId(body, "item-options-reason").map((el) => textOf(el)) };
     };
     const labels = poll.options!.map((option) => String(option.label));
-    expect(drawn(faced(OPEN, true))).toEqual({ bar: ["bar", "bar-typed", "bar-words", "bar-text", "bar-send"], listed: labels, reason: [OPEN] });
+    expect(drawn(faced(OPEN, true))).toEqual({ bar: ["bar", "bar-options", "option", "option", "option", "bar-options-reason", "bar-typed", "bar-words", "bar-text", "bar-send"], listed: [],
+      reason: [] });
+    const screen = screenOf(faced(OPEN, true));
+    const editor = expand(AnswerBar({ bar: screen.bar, itemId: poll.id, offlineLine: screen.offlineLine, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions, field }));
+    expect(withId(editor, "option").map((el) => [textOf(all([el], (part) => part.props.class === "item-option-label")[0]!), el.props.disabled, el.props["aria-describedby"]]))
+      .toEqual(labels.map((label) => [label, true, "options-reason-" + poll.id]));
+    expect([textOf(byTestId(editor, "bar-options-reason")), byTestId(editor, "bar-options-reason").props.id, withId(editor, "option-reason")]).toEqual([OPEN, "options-reason-" + poll.id, []]);
+    // Options that share no one reason keep each its own under it, and the bar says none once.
+    const mixed: Item = { ...faced(OPEN, true), options: faced(OPEN, true).options!.map((option, at) => ({ ...option, disabled_reason: at === 0 ? "Answer at the terminal" : OPEN })) };
+    const mixedBar = expand(AnswerBar({ bar: screenOf(mixed).bar, itemId: poll.id, offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions, field }));
+    expect([withId(mixedBar, "bar-options-reason").length, withId(mixedBar, "option-reason").map((el) => textOf(el)), withId(mixedBar, "bar-text").length]).toEqual([0, ["Answer at the terminal", OPEN, OPEN], 1]);
+    // Kept in its place, the bar draws the options, the reason and the field under no name.
+    const kept = expand(AnswerBar({ bar: screen.bar, itemId: poll.id, offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: true, actions, field: { ...field, room: true } }));
+    expect([ids(kept), all(kept, (el) => el.tag === "button").map((el) => el.props.disabled), all(kept, (el) => el.props.class === "option-reason").map((el) => [textOf(el), el.props.id])])
+      .toEqual([["bar"], [true, true, true, true], [[OPEN, undefined]]]);
     expect(drawn(faced(null, true))).toEqual({ bar: ["bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply"], listed: [], reason: [] });
     const holding = drawn(faced(HOLDS, false));
     expect([holding.bar.filter((id) => id === "option").length, holding.bar.includes("bar-text"), holding.bar.includes("escape-reply"), holding.listed]).toEqual([3, false, false, []]);

@@ -6991,12 +6991,16 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   row's rule for options it has no button for, as before), and offers
   Reply as its first act, at its end, on its leading edge and in its
   menu, and R on the selected row, exactly as the row of a question with
-  no option does; no option's button, key or swipe answers it. It has no
-  mark `type an answer`: the reason under its options says it
-  (`saysItTakesWords`). Its screen has the field of his answer where the
-  options would stand, and since that bar holds no option's button, what
-  scrolls lists the options, each whole, under the one reason
-  (`src/ui/item/Context.tsx`); his words go by the field's Send, and
+  no option does, and has the same mark, `type an answer`; no option's
+  button, key or swipe answers it. Its screen shows the options where an
+  options bar has them, readable and none to press, their one reason
+  once under them and under none of them (`oneReason` of
+  `src/core/item/answerBar.ts`), and under that the field of his answer
+  with its line and its Send, the one control that answers (the lead's
+  ruling of 2026-12-08; `Words` of `src/ui/item/AnswerBar.tsx`). The
+  options stand where the list's face had them, the offline line's room
+  kept over them, so that a box that goes to its editor while its screen
+  is shown moves no option. His words go by the field's Send, and
   hera types them into the box's editor. The row of a box whose editor
   holds words is the question, its options listed under hera's reason,
   which says where it is answered, and Open and Mark read: no Reply, and
@@ -7034,7 +7038,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 
   | Test | Holds |
   |---|---|
-  | `aBoxAtItsTypedAnswerIsARowThatListsItsOptionsUnderOneReasonAndTakesHisWords` | `pi-ask --options --editor`: the row lists the three options under hera's reason, once; no option's button, no mark; Reply, Open, Mark read and the menu, none disabled; Reply opens the item with the field holding the focus, no option's button and no reason under each; what scrolls lists the options under the one reason; Send, which hera takes (202): `Replied \u00B7 dev-ask`, then `Recorded`, the row gone |
+  | `aBoxAtItsTypedAnswerIsARowThatListsItsOptionsUnderOneReasonAndTakesHisWords` | `pi-ask --options --editor`: the row lists the three options under hera's reason, once; no option's button, the mark `type an answer`; Reply, Open, Mark read and the menu, none disabled; Reply opens the item with the field holding the focus; the bar's three options, each whole and none to press, the reason once under them and over the field, no reason under each and no second list; Send, which hera takes (202): `Replied \u00B7 dev-ask`, then `Recorded`, the row gone |
   | `aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered` | `pi-ask --options --words`: the row lists the three options under hera's other reason; Open, Mark read and the menu, none disabled, no Reply; its screen has the three options, none to press, with the reason, no field, no Reply, no Chat, and the Terminal view live; nothing is written |
   | `aBoxThatGoesToItsTypedAnswerUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd` | `pi-ask --options`, a mouse at rest on the row's first option, then Up and Enter typed into the pane: under the mouse the same control with the same words at the same place in every frame, once become the row of what was's own, which takes no press; no other row moved; the row of what was says `Changed: see the end`; the new form is the list's last row, its options listed under the reason, Reply first; a press where the mouse rests answers nothing; nothing is written |
   | `aTapAtABoxThatHasJustGoneToItsTypedAnswerComesBackSayingSoAndHisWordsAnswerIt` | the same change, and a tap on the first option before hera's reader has looked: `Answered`, then her line on the strip, and the question back with that line and his answer named, its options listed, Reply first; Reply, his words, Send: `Replied`, then `Recorded`, the row gone; hera's answers to the tap and to the Reply 202 |

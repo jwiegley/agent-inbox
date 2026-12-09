@@ -341,6 +341,15 @@ export function takesField(bar: AnswerBar): boolean {
   return answers !== null && answers.type === "options" && answers.words === true;
 }
 
+// The one reason that `buttons` share for standing disabled: where there are some, every one is disabled, each has a
+// reason and all have the same; else null. A box at its editor of a typed answer gives every option hera's one line
+// for it (CC-168), which the bar then says once under the options and not under each.
+export function oneReason(buttons: readonly OptionButton[]): string | null {
+  const first = buttons[0];
+  if (first === undefined || first.disabledReason === null) return null;
+  return buttons.every((button) => !button.enabled && button.disabledReason === first.disabledReason) ? first.disabledReason : null;
+}
+
 // `bar` as the screen lays it over its own head, a part of no height, while
 // the bar John saw is kept in its place (`KeptBar.seen` of screenModel.ts):
 // an unreachable host's bar is its line alone there, with no room for

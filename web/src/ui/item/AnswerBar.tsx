@@ -53,7 +53,7 @@
 // offer there.
 import { h } from "preact";
 import type { ComponentChildren, JSX, VNode } from "preact";
-import { optionButtons } from "../../core/item/answerBar";
+import { oneReason, optionButtons } from "../../core/item/answerBar";
 import type { TypedState } from "../../core/item/replyText";
 import type { AnswerBar as Bar, EscapeButton, OptionButton, OptionsBar, PanelStyle, Undelivered } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
@@ -169,16 +169,18 @@ export function Option(props: { option: OptionButton; testid: string | undefined
 // The options in their box, each disabled one's reason directly under it. As
 // a room (`room`), the box and its parts are laid out the same and carry no
 // name a test or a key's press could find them by, nor an id.
+// Where the options share one reason that the bar says once under their box (`shared`, the id of that line), each
+// option is described by it and none has a line of its own.
 function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: Busy;
-  submit?: boolean; room?: boolean; onAnswer: (key: string) => void }): VNode {
-  const room = props.room === true;
+  submit?: boolean; room?: boolean; shared?: string | null; onAnswer: (key: string) => void }): VNode {
+  const room = props.room === true, once = props.shared !== undefined;
   return (
     <OptionsBox layout={props.layout} room={room}>
       {props.buttons.map((option) => [
         <Option key={option.key} option={option} testid={room ? undefined : "option"}
-          reason={room || option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
+          reason={once ? props.shared ?? undefined : room || option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
           armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy} submit={props.submit} onAnswer={props.onAnswer} />,
-        option.disabledReason !== null && (
+        !once && option.disabledReason !== null && (
           <p key={"reason-" + option.key} class="option-reason" id={room ? undefined : reasonId(props.itemId, option.key)} data-testid={room ? undefined : "option-reason"}>{option.disabledReason}</p>
         ),
       ])}
@@ -256,7 +258,7 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
   // The room of a question that only his words answer is the field's, as it stands, where the screen keeps one.
   if (answers.words === true && props.field !== undefined) {
     return [
-      <Typed key="typed" field={{ ...props.field, room: true }} busy={false} />,
+      ...Words({ bar: answers, itemId: props.itemId, field: { ...props.field, room: true }, busy: false }),
       <div key="escapes" class="item-escapes">
         {props.contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={props.contextFront} onClick={props.onContext}>{L.context}</Button>}
       </div>,
@@ -333,6 +335,28 @@ function Typed({ field, busy }: { field: TypedField; busy: Busy }): VNode {
   );
 }
 
+// The answers' place of a question that only his words answer, whole: the field, and over it, where the question
+// has options, none of which can be chosen (the box of a session's question at its editor of a typed answer;
+// CC-168, the lead's ruling of 2026-12-08), those options, readable and where an options bar has them, each
+// disabled; the one reason they share, hera's line, said once under them and not under each; and then the field
+// with its line and its Send, the one control that answers. The room of the offline line stands over the options
+// as on an options bar, so that they stand where that bar had them when the box went from its list to its editor
+// under him. Options that share no one reason keep each its own under it. As a room (the field's `room`) every
+// part is laid out the same and carries no name.
+function Words({ bar, itemId, field, busy }: { bar: OptionsBar; itemId: string; field: TypedField; busy: Busy }): VNode[] {
+  const room = field.room === true, reason = oneReason(bar.buttons), nothing = (): void => undefined;
+  const reasonAt = "options-reason-" + itemId;
+  return [
+    ...(bar.buttons.length === 0 ? [] : [
+      <OfflineRoom key="offline" line={null} room />,
+      <Options key="options" buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={bar.armed} armedKey={null} disabled busy={false} room={room}
+        {...(reason === null ? {} : { shared: room ? null : reasonAt })} onAnswer={nothing} />,
+    ]),
+    ...(reason === null ? [] : [<p key="reason" class="option-reason" id={room ? undefined : reasonAt} data-testid={room ? undefined : "bar-options-reason"}>{reason}</p>]),
+    <Typed key="typed" field={field} busy={busy} />,
+  ];
+}
+
 export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions, field }: AnswerBarProps): VNode {
   switch (bar.type) {
     case "options": {
@@ -340,7 +364,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
       if (bar.words === true && field !== undefined) {
         return (
           <div class="item-bar" data-testid="bar" data-words="true">
-            <Typed field={field} busy={busy} />
+            {Words({ bar, itemId, field, busy })}
             {contextOffered && (
               <div class="item-escapes">
                 <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>

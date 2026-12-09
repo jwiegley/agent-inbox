@@ -7,10 +7,11 @@
 // - At its editor of a typed answer, empty: hera's reader saw no list to
 //   choose from, so every option is disabled with her one reason, `The box
 //   is at its typed answer: reply in words`, and the Reply is on. The row
-//   lists the options, each label whole, under that reason said once, and
-//   offers Reply first, as the row of a question with no option does; its
-//   screen has the field of his answer where the options would stand, and
-//   lists the options under their one reason in what scrolls.
+//   lists the options, each label whole, under that reason said once, has
+//   the mark `type an answer`, and offers Reply first, as the row of a
+//   question with no option does; its screen shows the options, readable
+//   and none to press, their one reason once under them, and under that
+//   the field of his answer with its Send.
 // - Its editor holding words: every option and the Reply disabled with her
 //   other reason, `Something is typed in the question's box: answer at the
 //   terminal`. The row is the question, its options listed under that
@@ -68,11 +69,12 @@ test.afterEach(() => {
 
 // The box at its editor, empty. The row has no option's button and no mark
 // for its terminal: it lists the three options, each label whole, under
-// hera's reason, said once; Reply is its first act, then Open and Mark
-// read, none disabled. Reply opens the item with the field holding the
-// focus; the bar is the field alone, with no option's button and no reason
-// repeated under each; what scrolls lists the options under the reason,
-// once. His words go by the field's Send: hera types them into the box's
+// hera's reason, said once, and has the mark `type an answer`; Reply is its
+// first act, then Open and Mark read, none disabled. Reply opens the item
+// with the field holding the focus; the bar shows the three options, each
+// whole and none to press, the reason once under them and under none of
+// them, and then the field with its Send; what scrolls lists them no second
+// time. His words go by the field's Send: hera types them into the box's
 // editor, the session takes them, and the strip says `Recorded`.
 test("aBoxAtItsTypedAnswerIsARowThatListsItsOptionsUnderOneReasonAndTakesHisWords", async ({ fresh }, info) => {
   test.setTimeout(FACES_TEST_MS);
@@ -83,7 +85,8 @@ test("aBoxAtItsTypedAnswerIsARowThatListsItsOptionsUnderOneReasonAndTakesHisWord
   await expect(row.getByTestId("row-listed-reason")).toHaveText(OPEN, { timeout: FACE_MS });
   expect(await listedOf(row), "what the row lists").toEqual({ labels: OPTIONS, reasons: [OPEN] });
   await expect(row.locator('[data-testid="row-options"], [data-testid="row-action"][data-action^="answer:"]')).toHaveCount(0);
-  await expect(row.getByTestId("row-mark").filter({ hasText: /answer at the terminal|type an answer/ })).toHaveCount(0);
+  await expect(row.getByTestId("row-mark").filter({ hasText: /^type an answer$/ })).toHaveCount(1);
+  await expect(row.getByTestId("row-mark").filter({ hasText: "answer at the terminal" })).toHaveCount(0);
   await waitedOut(page, LIST_SETTLE_MS);
   expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "reply", false], ["row-action", "open", false], ["row-action", "read", false],
     ["row-more", null, false]]);
@@ -93,11 +96,13 @@ test("aBoxAtItsTypedAnswerIsARowThatListsItsOptionsUnderOneReasonAndTakesHisWord
   await expect(item).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(field).toBeFocused();
   await expect(item.getByTestId("bar")).toHaveAttribute("data-words", "true");
-  await expect(item.locator('[data-testid="option"], [data-testid="bar-options"], [data-testid="option-reason"], [data-testid="escape-reply"], [data-testid="escape-chat"]')).toHaveCount(0);
-  // What scrolls lists the options, each whole, under their one reason.
-  const listed = item.getByTestId("item-options");
-  await expect(listed.locator(".item-option-label")).toHaveText(OPTIONS);
-  await expect(item.getByTestId("item-options-reason")).toHaveText([OPEN]);
+  // The options, each whole and none to press; their one reason once, under them and over the field; no Reply, no Chat, and no second list of them.
+  await expect(item.getByTestId("bar").locator('[data-testid="option"] .item-option-label')).toHaveText(OPTIONS);
+  await expect(item.locator('[data-testid="option"]:not(:disabled)')).toHaveCount(0);
+  await expect(item.getByTestId("bar-options-reason")).toHaveText([OPEN]);
+  await expect(item.locator('[data-testid="option-reason"], [data-testid="item-options"], [data-testid="escape-reply"], [data-testid="escape-chat"]')).toHaveCount(0);
+  const [optionsBox, reasonBox, fieldBox] = [await item.getByTestId("bar-options").boundingBox(), await item.getByTestId("bar-options-reason").boundingBox(), await field.boundingBox()];
+  expect([(optionsBox?.y ?? 0) < (reasonBox?.y ?? 0), (reasonBox?.y ?? 0) < (fieldBox?.y ?? 0)], "the options over their reason, and the reason over the field").toEqual([true, true]);
 
   await page.keyboard.type(SAID);
   await waitedOut(page, SETTLE_MS);
