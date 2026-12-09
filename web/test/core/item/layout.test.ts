@@ -3,7 +3,7 @@
 // above a panel that scrolled in itself). This client's own cases: the
 // native screen keeps its panel pinned at every length.
 import { describe, expect, it } from "vitest";
-import { FLOW_SLACK_PX, STRIP_ROOM_REM, flowsAsOnePage } from "../../../src/core/item/layout";
+import { FLOW_SLACK_PX, STRIP_ROOM_REM, flowsAsOnePage, keepsScroll } from "../../../src/core/item/layout";
 import { readText } from "../../support/node";
 
 // A pane of 520 px under a bar of 48 and a freshness line of 44, with a strip's room of 66: 362 px for the item. The
@@ -63,5 +63,34 @@ describe("an item's screen as one page", () => {
     expect(flowsAsOnePage({ pane: Number.NaN, above: 92, stripRoom: 66, content: 300, panel: 300, question: 300 }, true)).toBe(false);
     expect(flowsAsOnePage({ pane: 520, above: 92, stripRoom: 66, content: Number.NaN, panel: 300, question: 300 }, false)).toBe(false);
     expect(flowsAsOnePage({ pane: 520, above: 92, stripRoom: 66, content: 300, panel: 300, question: Number.NaN }, false)).toBe(false);
+  });
+});
+
+// CC-176. What he reads stays where he scrolled it while the bar he saw is put in its place, kept: the panel's bar is taken out and the kept
+// one put in, and an engine that lays the screen out between the two brings back a context scrolled further than the taller scroller then
+// allows. The screen puts the scroller back where it last heard a scroll (ui/item/ItemScreen.tsx); this is when.
+describe("where a scroller stands once a kept bar is drawn", () => {
+  it("isWhereItWasHeardWhereItStandsElsewhereAndThatPlaceIsStillOfIt", () => {
+    // The review of eighteen pages beside a list in WebKit: heard at 150, brought back to 128, its range 264 again.
+    expect(keepsScroll({ at: 128, heard: 150, most: 264 })).toBe(true);
+    // It stands where it was heard, to half a pixel: nothing is written.
+    expect(keepsScroll({ at: 150, heard: 150, most: 264 })).toBe(false);
+    expect(keepsScroll({ at: 149.6, heard: 150, most: 264 })).toBe(false);
+    // Where it was heard is no place of it any more, the context being that much shorter: it stays where the engine put it.
+    expect(keepsScroll({ at: 128, heard: 150, most: 128 })).toBe(false);
+    expect(keepsScroll({ at: 128, heard: 150, most: 149.4 })).toBe(false);
+    expect(keepsScroll({ at: 128, heard: 150, most: 149.6 })).toBe(true);
+    // It was heard at its top and stands lower, or the other way: both are put back.
+    expect(keepsScroll({ at: 40, heard: 0, most: 264 })).toBe(true);
+  });
+
+  it("isNowhereByAMeasureThatCannotBeRead", () => {
+    for (const read of [{ at: Number.NaN, heard: 150, most: 264 }, { at: 128, heard: Number.NaN, most: 264 }, { at: 128, heard: 150, most: Number.NaN },
+      { at: 128, heard: -1, most: 264 }, { at: 128, heard: 150, most: Number.POSITIVE_INFINITY }])
+      expect(keepsScroll(read), JSON.stringify(read)).toBe(false);
+    // The screen writes the scroll only in the drawing that changed the kept bar, of the item it heard the scroll of.
+    const screen = readText("src/ui/item/ItemScreen.tsx");
+    expect(screen).toContain("if (keptBefore.current !== keptNow && box !== null && before.id === shownId && keepsScroll({ at: box.scrollTop, heard: before.top, most: box.scrollHeight - box.clientHeight }))");
+    expect(screen.match(/\.scrollTop = /g)).toHaveLength(1);
   });
 });
