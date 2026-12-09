@@ -25,6 +25,30 @@ line's spacing is inferred and a label long enough to wrap cannot be told from a
 code is the second witness against; there is no call id before the answer, so a dialog is known by its script and
 its place in it; and that a dialog is open at all is known from the screen. So this executor refuses what it
 cannot hold to both witnesses, and never types: a typed answer is not taken for such an item.
+
+**A question whose transcript line is late** (CC-178; `readers.menuscreen`): a Claude session with no script, whose
+dialog stood in the pane while the transcript held no line of its call, so that its item was made from the screen
+under the scanner's card. Its answer is `send_menu`, by the same arrows and Enter, and what it holds to is this:
+
+1. **The terminal is looked at**, and the dialog read as it is drawn: it must be the item's own, by the id that
+   was made of the card and of the dialog's words, its question, its header and each option's label and
+   description in order (`claudenative.menu_call`; `other_box` where the dialog gives another), with nothing
+   typed into it (`typed_into`).
+2. **The transcript is read afresh.** It must read `none`, the line not come yet, or show pending one call whose
+   one question is the dialog's (`claudebox.fits`), the line come since; anything else is `changed`, and a
+   transcript that cannot be read `no_record`. The calls that it already holds a result of are noted.
+3. **The pointer is walked to the option**, as above, and **the transcript is read again before Enter**: it must
+   hold no result that it did not hold, and the call that was pending must be pending still; a line that came
+   meanwhile, of a call that is the dialog's, is taken as that call's. Then Enter.
+4. **A result that the transcript did not hold before confirms it, and nothing else does**: of the call that was
+   pending where one was, else of a call whose one question is the dialog's; it must hold that question alone
+   with the option's label as the call has it, and no error. That is `recorded`. Any other, or none in time:
+   `uncertain`. A result of the same words that the transcript held before the keys is an earlier answer's, and
+   confirms nothing.
+
+There is no script here to be the second witness of the dialog's words, and no call's id before the line comes:
+the item's words are the screen's alone, looked at twice by the reader and once more here, and what is confirmed
+is the record's own line of the call.
 """
 from agent_inbox.context import Context
 from agent_inbox.executors import claudebox, native
@@ -80,6 +104,103 @@ def _said(lines: list, asked: tuple, wanted: int) -> bool | None:
 class _Witness:
     """What `native._confirmed` asks of a way: what the record says came of the call."""
     said = staticmethod(_said)
+
+
+async def _tied(ctx: Context, session: Session, destination: str | None, box: claudebox.Box) -> tuple:
+    """What the session's transcript says now of the dialog `box`, whose call had no line when its item was made
+    (the module's step 2 of such a question): the call that it shows pending, whose one question is the dialog's,
+    None where it reads `none`; and the calls that it holds a result of. Or the stop: `no_record` where it cannot
+    be read, and `changed` where it shows anything else, a script that asks, whose dialog is another reader's to
+    say (C8.20), or a pending call that is not this dialog's."""
+    reading, lines = await read_now(ctx, session, destination)
+    if reading.state == "unknown":
+        raise _Stop(_NOT_SENT, "no_record")
+    answered = frozenset(call_id for call_id, (_, came) in claudenative.asks_of(lines).items() if came is not None)
+    if reading.dispatch is not None:
+        raise _Stop(_NOT_SENT, "changed")
+    if reading.state == "none":
+        return None, answered
+    asked = reading.asked
+    if not isinstance(asked, claudenative.Asked) or len(asked.questions) != 1 \
+            or claudebox.fits(box, asked.questions[0]) is not None:
+        raise _Stop(_NOT_SENT, "changed")
+    return asked.call_id, answered
+
+
+def _menu_said(lines: list, asked: tuple, wanted: int) -> bool | None:
+    """Whether the transcript's `lines` hold the answer that this dialog's Enter made, and it is the option
+    `wanted` and nothing else (the module's step 4 of a question whose line is late): `asked` is the call that
+    was pending before Enter, None where the transcript held no line of it, the calls that it held a result of
+    then, and the dialog. None while they hold no result that is new, of that call or, with none, of a call whose
+    one question is the dialog's."""
+    known, before, box = asked
+    for call_id, (call, came) in claudenative.asks_of(lines).items():
+        if came is None or call_id in before or (known is not None and call_id != known):
+            continue
+        if len(call.questions) != 1 or claudebox.fits(box, call.questions[0]) is not None:
+            continue
+        only = call.questions[0]
+        return came["answers"] == {only.question: only.options[wanted - 1][0]} and not came["error"]
+    return None
+
+
+class _MenuWitness:
+    """`_Witness`, for a question whose transcript line is late."""
+    said = staticmethod(_menu_said)
+
+
+async def send_menu(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
+                    destination: str | None) -> dict:
+    """Carry `answer`, John's choice of an option of the item `item`, whose question was read from the screen of
+    `session` while its transcript held no line of the call (CC-178; the module's docstring), to its dialog, and
+    return the receipt that the answer then has."""
+    way, item_id = native._CLAUDE, item["id"]
+    called, stood, wanted = False, None, None
+    try:
+        async with ctx.locks.lock(session.id):
+            if not native._unsettled(ctx.db, item_id, answer):
+                log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+                return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+            box, why = box_on(await terminal.look(), claudebox.read_box)
+            if box is None:
+                raise _Stop(_NOT_SENT, why)
+            question = claudebox.asked_on(box)
+            if question is None or claudebox.fits(box, question) is not None:
+                raise _Stop(_NOT_SENT, "typed_into" if box.typed_text is not None else "other_box")
+            # The item's id was made of its card and of every word of the dialog that it shows: a dialog that
+            # gives another id is another dialog, whatever it has in common with the item's
+            card = claudenative.menu_card(item["native"]["tool_use_id"])
+            if native_id(session.id, claudenative.menu_call(card, question)) != item_id:
+                raise _Stop(_NOT_SENT, "other_box")
+            known, answered = await _tied(ctx, session, destination, box)
+            if not native._unsettled(ctx.db, item_id, answer):
+                log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+                return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+            if not native._calling(ctx, item_id, answer):
+                raise _Stop(_NOT_SENT, "unbegun")
+            called, stood, wanted = True, box.highlighted(), int(answer["choice"])
+            await native.walk(terminal, question, wanted, stood, claudebox.read_box)
+            # The screen cannot tell this dialog from the same question asked again: the transcript can, by a
+            # result that it has gained, and by the call that it showed pending.
+            try:
+                again, since = await _tied(ctx, session, destination, box)
+            except _Stop:
+                raise _Stop(_NOT_SENT, way.blind) from None
+            if since != answered or (known is not None and again != known):
+                raise _Stop(_NOT_SENT, way.blind)
+            await terminal.enter()
+            outcome = await native._confirmed(ctx, session, destination, (again, answered, box), wanted,
+                                              _MenuWitness)
+    except _Stop as stop:
+        why, pointer = stop.why, None
+        if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in way.unnamed(stood, wanted):
+            why, pointer = way.moved, terminal.pointer
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
+                  arrows=terminal.arrows)
+        return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
+                             digits=terminal.digits if called else None, arrows=terminal.arrows)
+    return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=terminal.digits,
+                         arrows=terminal.arrows)
 
 
 async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,

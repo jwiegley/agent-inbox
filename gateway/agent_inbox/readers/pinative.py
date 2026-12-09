@@ -1525,6 +1525,14 @@ class PiNative:
         # and the answers it had gained, by which the next look is held to the same.
         self._scripted: dict[str, Reading] = {}
         self._screens: dict[str, tuple] = {}
+        # A Claude session's question whose transcript line is late (CC-178; `readers.menuscreen`). By session
+        # id: the open card of a menu that the router holds for it, the row's id and when it was made, as the
+        # engine last told them (`menus`); the question that the last look showed; and the question read from
+        # the screen that is published for it, with the dialog it was read of and whether the transcript's own
+        # line of it has come since.
+        self._menu_cards: dict[str, tuple[str, float]] = {}
+        self._menu_seen: dict[str, object] = {}
+        self._menu_kept: dict[str, tuple] = {}
         # By Pi session id, while its pending goal draft is no question (C8.23): the call and why, which the log
         # says once (`_goal_screened`); and the call, when the run of looks that did not read its dialog began,
         # and the session's host, for Health (`unread_sessions`).
@@ -1568,6 +1576,15 @@ class PiNative:
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
+
+    def menus(self, cards: dict[str, tuple[str, float]]) -> None:
+        """Take the engine's word of which Claude sessions the router holds an open card of a menu for, by
+        session id, each with its row's id and when the router made it (`piasks.NativeAsks._tell_menus`): all
+        of them, at each tick that read the router's store. The pane of such a session is looked at while its
+        transcript reads `none` (`readers.menuscreen`; CC-178). A card proves no question: it says where a look
+        is worth its command."""
+        self._menu_cards = {session_id: (card, float(made)) for session_id, (card, made) in cards.items()
+                            if isinstance(session_id, str) and isinstance(card, str)}
 
     def _keep(self, session_id: str, reading: Reading) -> None:
         """Keep `reading` as what the session `session_id` was last read to say; and where it is a question that
@@ -1731,6 +1748,7 @@ class PiNative:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
+                     self._menu_seen, self._menu_kept,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
                      self._ask_looked,
                      self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
@@ -1777,7 +1795,9 @@ class PiNative:
                 if identity is not None and self._local.get(session.id) == identity and before is not None \
                         and before.state != "unknown":
                     self._at[session.id] = at
-                    if session.id in self._scripted:  # the file as it was: the screen is looked at again
+                    # The file as it was: the screen is looked at again, and where a menu's card stands for a
+                    # Claude session it is looked at though the file never said to (CC-178)
+                    if session.id in self._scripted or session.id in self._menu_cards:
                         self._keep(session.id, await self._screened(session, before))
                     continue
                 # A Pi record that no read has given a reading of yet, this file's, or that is more than a tail
@@ -2223,13 +2243,17 @@ class PiNative:
 
         `unknown` opens nothing and closes nothing.
 
+        And for a Claude session with no such script whose transcript reads `none` while the router holds an
+        open card of a menu for it: what `readers.menuscreen.screened` gives, the dialog that its pane shows,
+        whose line the transcript has not been given yet (CC-178).
+
         And for a Pi session whose record shows an `ask_user` call of one question pending whose box has the row
         of a typed answer: what `_ask_screened` gives, the same reading with where its box stands (CC-168).
 
         And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives;
         and for one whose record shows a call with no result yet, which pi-warden may hold in its dialog: what
         `readers.wardenscreen.screened` gives."""
-        from agent_inbox.readers import claudenative, wardenscreen  # which import this module
+        from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
             held = await wardenscreen.screened(self, session, reading)
             if held is not None:
@@ -2248,6 +2272,8 @@ class PiNative:
         if dispatch is None or reading.state == "pending":
             self._scripted.pop(session.id, None)
             self._screens.pop(session.id, None)
+            if session.tool == "claude":  # a question whose line the transcript does not hold yet (CC-178)
+                return await menuscreen.screened(self, session, reading)
             return reading
         self._scripted[session.id] = reading
         try:
@@ -2466,8 +2492,24 @@ class PiNative:
     async def _on_screen(self, session: Session, dispatch: object) -> tuple[object | None, Reading]:
         """The question that the session's pane shows now, read as Claude Code draws the dialog of one question
         and witnessed by the script's code; or None with the reading that says why there is none (`_screened`)."""
-        from agent_inbox.executors import claudebox, native  # which import this module
+        from agent_inbox.executors import claudebox  # which imports this module
         from agent_inbox.readers import claudenative
+        box, said = await self._claude_dialog(session)
+        if box is None:
+            return None, said
+        question = claudebox.asked_on(box)
+        if not claudenative.witnessed(dispatch.code, question):
+            return None, unknown("screen-unwitnessed")
+        return question, NONE
+
+    async def _claude_dialog(self, session: Session) -> tuple[object | None, Reading]:
+        """The dialog of one question that the Claude session's pane shows now, as Claude Code draws it
+        (`executors.claudebox.read_box`), one whose words can be read as a question (`claudebox.asked_on`) and
+        whose pointer is on one row; or None with the reading that says why there is none: `none` for a pane
+        with no dialog, `screen-unread` for a look that could not be had, and `screen-unfit` for a dialog that
+        is none of one question with a typed answer's row that holds nothing (`_screened`). One command that
+        sends no key."""
+        from agent_inbox.executors import claudebox, native  # which import this module
         if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
             return None, unknown("screen-unread")
         destination = None
@@ -2482,12 +2524,9 @@ class PiNative:
         if box is None:
             tabs = claudebox.read_tabs([line.rstrip() for line in screen[1:]])
             return None, NONE if tabs is None else unknown("screen-unfit")
-        question = claudebox.asked_on(box)
-        if question is None or box.highlighted() is None:
+        if claudebox.asked_on(box) is None or box.highlighted() is None:
             return None, unknown("screen-unfit")
-        if not claudenative.witnessed(dispatch.code, question):
-            return None, unknown("screen-unwitnessed")
-        return question, NONE
+        return box, NONE
 
     async def run(self, stop: asyncio.Event) -> None:
         """Read until `stop` is set, or this is cancelled: hera's sessions every LOCAL_PERIOD_S, the catalog's own
