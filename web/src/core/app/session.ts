@@ -885,14 +885,6 @@ export class InboxSession {
     return this.#mayHoldText();
   }
 
-  // Whether the page stands in an idle spell. Never, since J208 (John's
-  // choice of 2026-12-09, "Never drop it while visible"): no purge is made
-  // for idleness. Its one reader left is the lists of pinned questions
-  // (chat/questions.ts), with which it goes.
-  get idled(): boolean {
-    return false;
-  }
-
   // Tells `listener` of each item to which hera refused a write with 409
   // `item_changed`, by its id, once the flow has taken the refusal, and of
   // each item a change names as one whose latest word could not be read,

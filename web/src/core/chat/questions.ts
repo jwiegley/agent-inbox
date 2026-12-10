@@ -28,9 +28,9 @@
 // before the session last marked the item as superseded is let go
 // (`#heedMarks`), so that the marked snapshot shows, which takes no answer.
 // Each question is read whole while hera is heard, once for what it is asked
-// under, and none while the page stands in an idle spell (`#draw`); a
-// Positron question only while the page may hold Positron text, and its
-// text goes at a purge (`forgetPositronText`; C1.6). A list whose panels
+// under (`#draw`); a Positron question only while the page may hold Positron
+// text, and its text goes at a purge (`forgetPositronText`; C1.6). A list
+// whose panels
 // draw nothing a snapshot lacks (`snapshotServes`: a detail's, which draws no
 // context) asks for a personal question whole only where the snapshot
 // cannot be drawn and answered as it stands: one marked as superseded, and
@@ -111,9 +111,8 @@ export interface PinnedQuestion {
 // marks of them, the flow, the newest snapshot of an item and how often it
 // was marked as superseded, the read of an item whole, the copy with its
 // text that the session holds of a Positron item, whether the page may hold
-// Positron text, whether it stands in an idle spell, hera's word that an
-// item changed, and the passing line.
-export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "heldText" | "onItemChanged" | "marksOf" | "holdsText" | "idled" | "line"
+// Positron text, hera's word that an item changed, and the passing line.
+export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "heldText" | "onItemChanged" | "marksOf" | "holdsText" | "line"
   | "arriving" | "hostDown" | "refusedRead">;
 
 // What the list is given beside its session: the page's clock; the zone its
@@ -529,13 +528,10 @@ export class OpenQuestions {
 
   // Draws the questions the source last set lists, as the session holds
   // them now: which are listed; the copies of those alone are kept; each is
-  // read whole where it needs it, none of them while the page stands in an
-  // idle spell (the session's `idled`), as the item's own screen reads none
-  // (item/screenModel.ts): from the purge of ten idle minutes until John's
-  // next input a panel stands on its snapshot, and the drawing its screen
-  // makes when the page may show text again reads each; and each is shown
-  // on its version. A drawing that shows something else to answer is a move
-  // of the bottom, which the clock is told, and the list's watch of the
+  // read whole where it needs it, as the item's own screen reads its items
+  // (item/screenModel.ts; no time without input keeps either from it, J208);
+  // and each is shown on its version. A drawing that shows something else to
+  // answer is a move of the bottom, which the clock is told, and the list's watch of the
   // clock then sets the view, as it does when whatever else shares the
   // bottom moved it.
   #draw(): void {
@@ -552,7 +548,7 @@ export class OpenQuestions {
     this.#copies.keepOnly([...ids]);
     for (const id of [...this.#asked.keys()]) if (!ids.has(id)) this.#asked.delete(id);
     for (const id of [...this.#heeded.keys()]) if (!ids.has(id)) this.#heeded.delete(id);
-    if (live && !this.#session.idled) for (const stored of listed) this.#read(stored, holding);
+    if (live) for (const stored of listed) this.#read(stored, holding);
 
     const local = this.#session.local.get(), nowMs = this.#deps.now(), size = this.#deps.size();
     const drawn: Drawn[] = [], faces: Face[] = [];
