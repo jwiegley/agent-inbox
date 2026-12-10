@@ -1417,8 +1417,9 @@ export const topicsCut = "Topics cut at 8 KB";
 
 // The design's own, by the coordinator's ruling of 2026-11-19 on the fleet
 // plan's first open decision (E19): C11.10's line for a Mac that has idled,
-// said of the page, since the idle purge is every device's (section 8). In
-// the Fleet's list while the idle purge stands; it joins C11.10's amendment.
+// said of the page. It stands where a screen holds no text because its page
+// may show none; since J208 that is a hidden page alone, no idle purge being
+// made of a page on screen. It joins C11.10's amendment.
 export const hiddenWhileIdle = "Hidden while this page is idle";
 
 // C11.10; Lines.swift. In the Fleet's list, under its header, where there is no snapshot to draw and hera cannot be reached.

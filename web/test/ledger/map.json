@@ -293,7 +293,9 @@
       ]
     },
     "anIPhoneNeverIdles": {
-      "none": "The purge of Positron text after ten idle minutes is every device's here, a phone's as a desktop's (the web design, section 8; `src/core/positron/purge.ts`, which reads no platform): no page is exempt from it, so the iPhone's exemption has no counterpart."
+      "as": [
+        "test/core/app/session.test.ts#noTimeWithoutInputPurgesAVisiblePageAndAHiddenOneStillPurgesAtOnce"
+      ]
     },
     "*": {
       "none": "The Mac's idle rule as a Mac's, and a desktop app's front: a key press counted as a touch through the native platform, another app in front, the screen's lock and what a launch replays of it, a network change met out of the front, each with the iPhone's rule beside it. A page has no such platform (the web design, section 8's table of what the browser cannot do; 7.8): its front is the document's visibility alone, whatever hid it, and its input is its own key and pointer events."

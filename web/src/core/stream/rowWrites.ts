@@ -17,7 +17,7 @@
 // that changed (drawn.ts), so no version is kept from one press to the next:
 // each press has copies of its own, which nothing keeps once the flow has
 // the version. A screen that kept them would hold a Positron row's fetched
-// title, ask and options through the cover and the idle purge (C1.6; the
+// title, ask and options through the cover and its purge (C1.6; the
 // screens' review, U5 and U16). The items of the last drawing are held, as
 // the drawing itself is, until the next: the purge empties the session's
 // copies, the screen draws again, and the withheld forms take their place.

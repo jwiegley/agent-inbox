@@ -88,7 +88,7 @@ export interface FleetScreenModel {
 // `state` and `connection` are the engine's and the page's, `health` the
 // gateway's last, null before one; `sort`, `query` and `openGroups` are what
 // the screen keeps; `idle` says that the page may not show text now, as
-// after an idle purge.
+// while it is hidden.
 //
 // The header is ownSegments' line. The list's line is listLine's, judged
 // against the header's whole order, so that nothing the freshness line or
@@ -258,7 +258,7 @@ export type FleetPlaceStep = { type: "arrive"; target: FleetRowTarget; focus: bo
 // selected from before: the same return.
 //
 // A purge (W7's Task 26). Every purge of the page's text takes the snapshot
-// (C1.6), at each hiding of the page as after ten idle minutes: the list
+// (C1.6), at each hiding of the page: the list
 // then draws no row, and its scroller, emptied, falls to its top, whether
 // or not a row is selected. The scroller tells the place where it stands at
 // each scroll (`scrolled`), and the place keeps what it said last while the
