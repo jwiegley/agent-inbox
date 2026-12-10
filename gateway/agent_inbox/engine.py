@@ -89,7 +89,7 @@ from agent_inbox import copycaps, route, stewardlines
 from agent_inbox.executors import ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.currency import Currency
+from agent_inbox.currency import Currency, his_newest
 from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
                                              following, made_chat, match_replies, readings_of, sent_again,
@@ -1565,8 +1565,8 @@ def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages
     source_key, message = newest
     if not (source_key == f"prose:{key}" or source_key.startswith((f"prose:{key}:", REPLY_KEY))):
         return chat
-    johns = newest_message(db, chat["id"], "john")
-    if johns is not None and johns[1]["at"] > message["at"]:
+    johns = his_newest(db, chat["id"])  # one that he took back is no message of his (CC-181)
+    if johns is not None and johns["at"] > message["at"]:
         return chat
     if any(made["at"] > message["at"] for _, made in messages):
         return chat

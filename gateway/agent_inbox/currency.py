@@ -292,22 +292,34 @@ def _shown_for_his_hold(db: sqlite3.Connection, chat: dict, key: str, words: str
 
 def waits_on_held(db: sqlite3.Connection, chat: dict) -> bool:
     """Whether `chat` shows a message of John's that ended held and that the session has not answered: his newest
-    message in it is held (C2.2's `held_unsent`, `held_uncertain`, `held_no_reply`) and no message of the agent's
-    own stands after it, as the chat lists them (`at`, then `seq`). A message that the director showed after a
-    hold, a `shown:` row (C8.3), is none: it is the director's word about the hold, the recovery post among them,
-    and lands while the session may still be at work on his message, so it does not end the wait (the re-review
-    of the first fix). The chat came back to the stream for that hold's line (C1.8's rule 10), and while it stands
+    message in it that he did not take back (`his_newest`) is held (C2.2's `held_unsent`, `held_uncertain`,
+    `held_no_reply`) and no message of the agent's own stands after it, as the chat lists them (`at`, then `seq`).
+    A message that the director showed after a hold, a `shown:` row (C8.3), is none: it is the director's word
+    about the hold, the recovery post among them, and lands while the session may still be at work on his message,
+    so it does not end the wait (the re-review of the first fix). The chat came back to the stream for that hold's
+    line (C1.8's rule 10), and while it stands
     so a session that is at work under a request the chat knows is, as far as anyone can tell, still at work on
     his own message: rule 5's read does not take that for a session that went on (`Withdrawal._chat_read`). Read
     from the store, so a restart loses nothing of it."""
-    his = newest_message(db, chat["id"], "john")
-    if his is None or not str((his[1]["delivery"] or {}).get("state")).startswith("held_"):
+    his = his_newest(db, chat["id"])
+    if his is None or not str((his["delivery"] or {}).get("state")).startswith("held_"):
         return False
     after = db.execute(
         "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
         "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
-        (chat["id"], _SHOWN, his[1]["at"], his[1]["at"], his[1]["seq"])).fetchone()
+        (chat["id"], _SHOWN, his["at"], his["at"], his["seq"])).fetchone()
     return after is None
+
+
+def his_newest(db: sqlite3.Connection, chat_id: str) -> dict | None:
+    """The chat's newest message of John's that he did not take back, placed as a chat lists its messages (`at`,
+    then `seq`): one that his Undo `cancelled` (C2.2) was never sent and is no message of his for the rules that
+    read his newest one (`waits_on_held`, `stands_undelivered`, `engine._fold_kept`; CC-181), so that a line which
+    he typed and took back leaves a chat standing for what it stood for. None when the chat has none."""
+    row = db.execute("SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' AND "
+                     "COALESCE(json_extract(data, '$.delivery.state'), '') != 'cancelled' "
+                     "ORDER BY at DESC, seq DESC LIMIT 1", (chat_id,)).fetchone()
+    return None if row is None else json.loads(row["data"])
 
 
 def stands_undelivered(db: sqlite3.Connection, chat: dict) -> bool:
@@ -322,18 +334,18 @@ def stands_undelivered(db: sqlite3.Connection, chat: dict) -> bool:
     His own Done for now closes it by its own call, his next message is then his newest, and the session's answer
     stands after it: each ends this, and the chat is judged as any again. Read from the store, so a restart loses
     nothing of it."""
-    his = newest_message(db, chat["id"], "john")
-    if his is None or not undelivered(his[1]["delivery"]):
+    his = his_newest(db, chat["id"])
+    if his is None or not undelivered(his["delivery"]):
         return False
     row = db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park_back') END AS back "
                      "FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'message'",
-                     (writer_of(his[1]), his[1]["message_id"])).fetchone()
+                     (writer_of(his), his["message_id"])).fetchone()
     if row is None or row["back"] != 1:
         return False
     after = db.execute(
         "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
         "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
-        (chat["id"], _SHOWN, his[1]["at"], his[1]["at"], his[1]["seq"])).fetchone()
+        (chat["id"], _SHOWN, his["at"], his["at"], his["seq"])).fetchone()
     return after is None
 
 
