@@ -155,8 +155,10 @@ export function watchInput(target: { addEventListener: (type: string, listener: 
 // Every event of the document that says John is at the page (his ruling of
 // 2026-12-03; core/app/unseen.ts): those of INPUT_EVENTS, and a pointer that
 // only moves, a wheel and a touch that begins, none of which is input to
-// presence. From the first of them after a hidden page was shown the page
-// reloads for nothing by itself.
+// presence. The first of them after a hidden page was shown ends the moment
+// in which the page may still reload by itself, and each begins anew the
+// two minutes for which a shown page must be left alone before it may
+// (J209).
 const EVERY_INPUT: readonly string[] = [...INPUT_EVENTS, "pointermove", "wheel", "touchstart"];
 
 // Calls `noted` at each event of `target`, the document, that says John is

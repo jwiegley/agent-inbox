@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { HIDDEN_LOOK_MS, HIDE_LOOK_MS, REACH_MS } from "../../../src/core/app/inboxApp";
 import type { InboxApp } from "../../../src/core/app/inboxApp";
-import { SHOWN_GRACE_MS } from "../../../src/core/app/unseen";
+import { IDLE_RELOAD_MS, SHOWN_GRACE_MS } from "../../../src/core/app/unseen";
 import { reloadedFor } from "../../../src/core/store/marks";
 import { BUNDLE, makeApp, setUp } from "../../support/app";
 import type { AppBench } from "../../support/app";
@@ -343,11 +343,12 @@ describe("a page that is being unloaded (9.3; 2026-12-03)", () => {
     const app = leavingPage();
     await app.start(true); await settle();
     answer(BUNDLE); await settle();
-    const pending = b.clock.pending;
+    // The one timer a shown page keeps is for the time at which he will have left it alone (J209): the leaving takes it.
+    expect(b.clock.pending).toBe(1);
     app.leaving();
     app.setVisible(false); await b.clock.advance(HIDE_LOOK_MS);
     // No look, and no timer for a later one.
-    expect([looks, b.clock.pending]).toEqual([1, pending]);
+    expect([looks, b.clock.pending]).toEqual([1, 0]);
     await b.clock.advance(3 * HIDDEN_LOOK_MS);
     expect(looks).toBe(1);
   });
@@ -398,5 +399,144 @@ describe("a page that is being unloaded (9.3; 2026-12-03)", () => {
     const main = readText("src/main.tsx");
     expect(main).toContain('window.addEventListener("pagehide", () => app.leaving());');
     expect(main).toContain("served: (signal) => servedBundle((input, init) => window.fetch(input, init), location.origin, signal),");
+  });
+});
+
+// J209, John's choice of 2026-12-09: a tab that is shown reloads itself for
+// a new version once he has given it no input for two minutes and it has
+// nothing to lose. Until then a shown tab reloaded for nothing by itself
+// (his ruling of 2026-12-03), and a fix served that day never reached the
+// tab he had in front.
+describe("a shown page that he has left alone (J209; 2026-12-09)", () => {
+  // A page in front that has heard, past the moment after its load, that hera serves another bundle: it reads that an update is ready.
+  async function owedAReload(app: InboxApp = page()): Promise<InboxApp> {
+    await inFront(app);
+    serves = NEW;
+    await app.update.heard(NEW); await app.update.moment();
+    expect([reloads, app.update.state.get()]).toEqual([0, "ready"]);
+    return app;
+  }
+
+  it("leftAloneForLessThanTwoMinutesItReloadsForNothing", async () => {
+    const app = await owedAReload();
+    // inFront let the moment after the load pass: SHOWN_GRACE_MS of the two minutes are gone.
+    await b.clock.advance(IDLE_RELOAD_MS - SHOWN_GRACE_MS - 1);
+    expect([looks, reloads, app.update.state.get(), await reloadedFor(b.db)]).toEqual([0, 0, "ready", null]);
+  });
+
+  it("leftAloneForTwoMinutesWithNothingToLoseItLooksAtHerasBuildListAndReloadsOnce", async () => {
+    const app = await owedAReload();
+    await b.clock.advance(IDLE_RELOAD_MS - SHOWN_GRACE_MS - 1);
+    expect(reloads).toBe(0);
+    await b.clock.advance(1);
+    // The look first, hera's own word of the bundle just heard, and then the reload, with the browser's record written.
+    expect([looks, reloads, app.update.state.get(), await reloadedFor(b.db)]).toEqual([1, 1, "ready", NEW]);
+    // Once: the page was told to reload, and is told no more, however long it stands.
+    await b.clock.advance(10 * IDLE_RELOAD_MS);
+    expect(reloads).toBe(1);
+  });
+
+  it("anInputAtOneFiftyNineBeginsTheTwoMinutesAnew", async () => {
+    const app = await owedAReload();
+    await b.clock.advance(IDLE_RELOAD_MS - SHOWN_GRACE_MS - 1_000);
+    app.touched();
+    await b.clock.advance(IDLE_RELOAD_MS - 1);
+    expect([looks, reloads]).toEqual([0, 0]);
+    await b.clock.advance(1);
+    expect([looks, reloads]).toEqual([1, 1]);
+  });
+
+  it("eachInputOfAPageThatIsNeverLeftAloneKeepsItForAsLongAsTheyCome", async () => {
+    const app = await owedAReload();
+    for (let minutes = 0; minutes < 10; minutes += 1) {
+      await b.clock.advance(60_000);
+      app.touched();
+    }
+    expect([looks, reloads, app.update.state.get()]).toEqual([0, 0, "ready"]);
+  });
+
+  it("leftAloneForTwoMinutesWithSomethingToLoseItStaysAndReloadsAtTheLookAfterThatIsGone", async () => {
+    let sheetOpen = true;
+    const app = await owedAReload(makeApp(b, { served: () => { looks += 1; return Promise.resolve(serves); }, reload: () => { reloads += 1; },
+      screen: () => ({ route: "stream", overRoot: false, sheetOpen }) }));
+    await b.clock.advance(IDLE_RELOAD_MS);
+    expect([looks, reloads, app.update.state.get(), await reloadedFor(b.db)]).toEqual([1, 0, "ready", null]);
+    // Still left alone, it looks again every HIDDEN_LOOK_MS, as a hidden page does: his answer's hold ran out, the sheet went with it.
+    await b.clock.advance(HIDDEN_LOOK_MS);
+    expect([looks, reloads]).toEqual([2, 0]);
+    sheetOpen = false;
+    await b.clock.advance(HIDDEN_LOOK_MS);
+    expect([looks, reloads, await reloadedFor(b.db)]).toEqual([3, 1, NEW]);
+  });
+
+  it("aFieldThatHoldsTextKeepsAPageThatWasLeftAlone", async () => {
+    const app = await owedAReload(makeApp(b, { served: () => { looks += 1; return Promise.resolve(serves); }, reload: () => { reloads += 1; },
+      screen: () => ({ route: "item", overRoot: true, sheetOpen: false, typing: true }) }));
+    await b.clock.advance(IDLE_RELOAD_MS + 3 * HIDDEN_LOOK_MS);
+    expect([looks, reloads, app.update.state.get()]).toEqual([4, 0, "ready"]);
+  });
+
+  it("whereHeraDoesNotAnswerTheLookNothingReloadsUntilItDoes", async () => {
+    const app = await owedAReload();
+    serves = null;
+    await b.clock.advance(IDLE_RELOAD_MS);
+    expect([looks, reloads]).toEqual([1, 0]);
+    serves = NEW;
+    await b.clock.advance(HIDDEN_LOOK_MS);
+    expect([looks, reloads]).toEqual([2, 1]);
+    void app;
+  });
+
+  it("aPageThatRunsWhatHeraServesLooksAtNothingHoweverLongItIsLeftAlone", async () => {
+    const app = await inFront();
+    await b.clock.advance(10 * IDLE_RELOAD_MS);
+    expect([looks, reloads, app.update.state.get()]).toEqual([0, 0, "current"]);
+  });
+
+  it("aPageLeftAloneThatThenHearsOfTheBundleByItsStreamReloadsOnThatWord", async () => {
+    const app = await inFront();
+    await b.clock.advance(IDLE_RELOAD_MS);
+    // hera's own word, just heard by a frame of the stream: the tab's moment, with no look before it.
+    await app.update.heard(NEW); await app.update.moment();
+    expect([looks, reloads, await reloadedFor(b.db)]).toEqual([0, 1, NEW]);
+  });
+
+  it("aPageHeCameBackToHasTheMomentAfterItsShowingAndThenTheWholeTwoMinutesAgain", async () => {
+    const app = await owedAReload();
+    serves = BUNDLE;
+    app.setVisible(false); await b.clock.advance(HIDE_LOOK_MS);
+    expect([looks, reloads, app.update.state.get()]).toEqual([1, 0, "current"]);
+    await b.clock.advance(3_600_000);
+    looks = 0;
+    // Shown again under his pointer, and hera serves another bundle by then: the page reads that an update is ready, and stays.
+    serves = NEW; rests = true;
+    app.setVisible(true); await settle();
+    expect([looks, reloads, app.update.state.get()]).toEqual([1, 0, "ready"]);
+    await b.clock.advance(IDLE_RELOAD_MS - 1);
+    expect([looks, reloads]).toEqual([1, 0]);
+    await b.clock.advance(1);
+    expect([looks, reloads]).toEqual([2, 1]);
+  });
+
+  it("aHiddenPageIsAsBeforeAndSetsNoTimerOfThisRule", async () => {
+    const app = await owedAReload();
+    serves = null;
+    app.setVisible(false); await b.clock.advance(HIDE_LOOK_MS);
+    // One timer, a hidden page's next look, and no other: the rule of a shown page waits for nothing here.
+    expect([looks, reloads, b.clock.pending]).toEqual([1, 0, 1]);
+    serves = NEW;
+    await b.clock.advance(HIDDEN_LOOK_MS);
+    expect([looks, reloads]).toEqual([2, 1]);
+    void app;
+  });
+
+  it("aPageThatIsLeavingAndAPageHandedNoLookSetNoTimerOfThisRule", async () => {
+    const app = await owedAReload();
+    expect(b.clock.pending).toBe(1);
+    app.leaving();
+    expect(b.clock.pending).toBe(0);
+    const bare = makeApp(b, { reload: () => { reloads += 1; } });
+    await bare.start(true); await settle();
+    expect(b.clock.pending).toBe(0);
   });
 });

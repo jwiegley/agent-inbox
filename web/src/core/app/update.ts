@@ -35,10 +35,21 @@
 // itself only while John cannot have a pointer on it (`unseen`): while the
 // page is hidden, and for the moment after it was shown again or loaded,
 // until his first input or a second at the most (app/unseen.ts). A page
-// that he looks at reloads for nothing by itself, whatever its route, the
+// that he is at reloads for nothing by itself, whatever its route, the
 // stream's root included, which until this ruling reloaded once under his
 // eyes: it reads `Update ready`, and the reload is his one press, on that
 // segment of the freshness line, in Settings or in Health.
+//
+// Or while he has left the page alone (J209, his choice of 2026-12-09): a
+// page that is shown, and has had no input of his for two minutes, a
+// pointer's move among them, counts as one he is not at, and `unseen` says
+// so (app/unseen.ts, which says why and from when the time is counted).
+// Until then a shown page reloaded for nothing by itself however long it
+// stood, and a fix that was served never reached the tab he had in front.
+// He was told the cost and chose it: a page he reads without touching it
+// can be drawn anew under his eyes, once for a release. Everything else of
+// a tab's own reload is as it is for a hidden one: what it has to lose,
+// the browser's record, hera's own word just before, and the test's order.
 //
 // And only a tab that has nothing to lose reloads by itself, hidden or
 // shown, whatever its route: no sheet is open, no hold is running and no
@@ -59,8 +70,11 @@
 // sync, a frame or a look after the page was shown again or loaded, the
 // look that it makes at its start among them, by which a page that a
 // worker answered with its kept index of an earlier build is loaded anew
-// at once. A test made while John may have a pointer on the page ends at
-// once, with nothing asked of the worker or of the record.
+// at once; and to the look that a shown page makes once he has left it
+// alone for the two minutes, while it reads that an update is ready, and
+// every twenty seconds while he still leaves it. A test made while John is
+// at the page ends at once, with nothing asked of the worker or of the
+// record.
 //
 // At a moment of the page's own a tab reloads under the worker it has, and
 // asks no worker to take over first, whether one waits or none has come:
@@ -208,9 +222,10 @@ export type UpdateState = "current" | "ready";
 // - worker: the page's service worker; null where the page has none.
 // - loses: what the tab could lose now.
 // - drops: what is held in memory alone, which a reload would drop; null for nothing.
-// - unseen: whether John cannot have a pointer on the page now: it is
-//   hidden, or was shown a moment ago and has had no input of his since
-//   (app/unseen.ts). Only then does a tab reload by itself.
+// - unseen: whether the page may be drawn anew under John now: it is
+//   hidden, or was shown a moment ago and has had no input of his since, or
+//   is shown and has had none for two minutes (app/unseen.ts). Only then
+//   does a tab reload by itself.
 // - reached: resolves once hera has answered the page just now, or once its
 //   own wait for that is over, whichever is first: John's Reload awaits it,
 //   so that a load is not made into the second or two in which hera is
@@ -450,13 +465,14 @@ export class UpdateWatch {
   // the page's own: the page has not been told to reload, John's own Reload
   // is not on its way, `bundle` is still the one heard last, which it is
   // no more once the state is `current` again or the watch has stopped, and
-  // John cannot have a pointer on the page (`unseen`), which is so asked
-  // before every step of the test and, last, in the turn of the reload.
+  // the page may be drawn anew under John (`unseen`), which is so asked
+  // before every step of the test and, last, in the turn of the reload: an
+  // input of his while the test waits keeps the page he is at.
   #mayReloadFor(bundle: string): boolean {
     return !this.#left && !this.busy.get() && this.#named === bundle && this.#unseen();
   }
 
-  // Whether John cannot have a pointer on the page now. Where that could not be told he may: nothing reloads by itself.
+  // Whether the page may be drawn anew under John now. Where that could not be told it may not: nothing reloads by itself.
   #unseen(): boolean {
     try {
       return this.#deps.unseen();
