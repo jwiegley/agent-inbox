@@ -191,20 +191,43 @@ export function pointerRests(win: { matchMedia?: (query: string) => { matches: b
 // text, a search, a quick reply. A range, a checkbox and a choice hold none.
 const TEXT_FIELDS = 'textarea, input[type="text"], input[type="search"], input:not([type])';
 
-// Whether any field of the page holds text now (the design, 9.3; `typing` of
-// core/app/session.ts): a tab does not reload by itself over it, whichever
-// screen's it is and whether or not a store keeps it. A document that cannot
-// be asked is taken to hold some: nothing is then known to be safe to lose.
-export function fieldHoldsText(doc: { querySelectorAll: (selector: string) => Iterable<unknown> }): boolean {
-  try {
-    for (const field of doc.querySelectorAll(TEXT_FIELDS)) {
-      const value: unknown = typeof field === "object" && field !== null ? Reflect.get(field, "value") : undefined;
-      if (typeof value === "string" && value !== "") return true;
+// Whether any field of the page holds text that John typed (the design,
+// 9.3; `typing` of core/app/session.ts): a tab does not reload by itself
+// over it, whichever screen's it is and whether or not a store keeps it.
+// What is given back says so of a document at each asking.
+//
+// A field counts once John has put text into it since it was drawn, which
+// the browser says by `input` (a key, a paste, a dictation, never a value
+// that the page sets), heard on `target`, the document, as it is captured;
+// and for as long as that field then holds any text. A field that only
+// shows what the page put there is none: Settings draws the question of
+// its Why link in a field, the default's words or his own as they are
+// stored, and until this rule asked for his typing a page with Settings in
+// front held text always and so never reloaded by itself (seen 2026-12-09,
+// when e2e/update.spec.ts's case of a field was red on that field alone).
+// A field he typed into and emptied holds none; one that the page drew
+// anew, as on a return to its screen, is another field. A document that
+// cannot be asked is taken to hold some: nothing is then known to be safe
+// to lose.
+export function typedText(target: { addEventListener: (type: string, listener: (event: { target: unknown }) => void, options: { capture: boolean; passive: boolean }) => void }):
+  (doc: { querySelectorAll: (selector: string) => Iterable<unknown> }) => boolean {
+  const typed = new WeakSet<object>();
+  target.addEventListener("input", (event) => {
+    const field = event.target;
+    if (typeof field === "object" && field !== null) typed.add(field);
+  }, { capture: true, passive: true });
+  return (doc) => {
+    try {
+      for (const field of doc.querySelectorAll(TEXT_FIELDS)) {
+        if (typeof field !== "object" || field === null || !typed.has(field)) continue;
+        const value: unknown = Reflect.get(field, "value");
+        if (typeof value === "string" && value !== "") return true;
+      }
+      return false;
+    } catch {
+      return true;
     }
-    return false;
-  } catch {
-    return true;
-  }
+  };
 }
 
 // The list's scroller: the one child of the list's pane that scrolls (ui/Frame.tsx).

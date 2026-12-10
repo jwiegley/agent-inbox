@@ -36,7 +36,7 @@ import { browserFaces, facesInTime, markBundled } from "./fonts";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
 import {
-  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, fieldHoldsText, keepRegistration, listOffset, pointerRests, putListAt, registerWorker, watchEveryInput, watchInput,
+  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, listOffset, pointerRests, putListAt, registerWorker, typedText, watchEveryInput, watchInput,
 } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
@@ -133,6 +133,8 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // this holder, and the root fills it once it stands. Until then it answers
   // the stream's root with nothing over it and no sheet.
   const screen = new ScreenHolder();
+  // Whether a field of the page holds text that John typed into it, heard from here on (typedText of ports.ts): the app asks it with the holder.
+  const holdsTypedText = typedText(document);
   // The worker's registration, kept as a promise from before it is made
   // (keepRegistration of ports.ts): the watch of updates is handed the
   // page's worker now, and the page registers at the end of its start,
@@ -179,8 +181,8 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     served: (signal) => servedBundle((input, init) => window.fetch(input, init), location.origin, signal),
     // A pointer that rests on the page as it is shown is one John may press with (core/app/unseen.ts).
     pointerRests: () => pointerRests(window, document),
-    // What the root says the page shows, and whether any field of the page holds text, which the document itself says.
-    screen: () => ({ ...screen.now(), typing: fieldHoldsText(document) }),
+    // What the root says the page shows, and whether any field of the page holds text that he typed, which the document itself says.
+    screen: () => ({ ...screen.now(), typing: holdsTypedText(document) }),
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and
