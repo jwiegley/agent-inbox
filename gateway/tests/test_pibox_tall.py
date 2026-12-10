@@ -162,16 +162,18 @@ def test_a_window_that_does_not_show_the_typed_answers_row_is_counted_by_the_cal
     got = read_box(drawn())
     assert got.window == 4 and got.freeform is False and [row.number for row in got.rows] == [1, 2]
     assert fits(got, ASKED) is None
-    assert fits(got, asked(freeform=False)) == "options"             # the box has a row more than that call gives it
+    # One row more than a call with no typed row gives it: a comment's row, by the count, not yet seen (CC-184).
+    assert fits(got, asked(freeform=False)) == pibox.UNSEEN
     bare = read_box(drawn(freeform=False))
     assert bare.window == 3 and fits(bare, asked(freeform=False)) is None and fits(bare, ASKED) == "options"
-    assert fits(got, asked(OPTIONS[:2])) == "options" and fits(got, asked((*OPTIONS, ("Fourth", None)))) == "options"
+    assert fits(got, asked(OPTIONS[:1])) == "options" and fits(got, asked((*OPTIONS, ("Fourth", None)))) == "options"
+    assert fits(got, asked(OPTIONS[:2])) == pibox.UNSEEN             # two options, a comment's row and the typed one
 
 
-def test_a_window_that_hides_a_comments_row_is_not_the_calls_box():
+def test_a_window_that_hides_a_comments_row_is_the_calls_box_with_that_row_unseen():
     hidden = read_box(drawn(comment=False))
     assert hidden.window == 5 and hidden.comment is None             # the row is there and is not shown
-    assert fits(hidden, ASKED) == "options"
+    assert fits(hidden, ASKED) == pibox.UNSEEN                       # CC-184: no refusal; `test_pibox_comment.py`
     seen = read_box(drawn(comment=False, selected=2))
     assert seen.window == 5 and seen.comment is False and fits(seen, ASKED) is None
     assert fits(read_box(drawn(comment=True, selected=2)), ASKED) == "comment"

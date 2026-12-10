@@ -38,7 +38,7 @@ def roomed(pane, rows=24, foot=FOOT):
     whole = pane.shown
 
     def shown():
-        if not pane.open or getattr(pane, "editing", False):
+        if not pane.open or getattr(pane, "editing", False) or getattr(pane, "commenting", False):
             return whole()
         lines = box(pane.question, pane.titles(), selected=pane.selected, query=pane.query, width=pane.width,
                     **pane.drawn)
@@ -106,12 +106,8 @@ def test_a_box_cut_off_inside_its_list_gets_no_key(tmp_path, rows):
     assert records(ctx) == []
 
 
-def test_a_cut_box_whose_window_hides_a_comments_row_gets_no_key(tmp_path):
-    ctx, pane, item = tall(tmp_path, comment=False)
-    seen = pibox.read_box(pane.shown())
-    assert seen.window == 5 and seen.comment is None
-    answer(ctx, item, "2")
-    stopped(ctx, pane, "other_box")
+# A cut box whose window hides a comment's row was refused here (CC-183): it is answered now, once the row's
+# state is seen (CC-184; `tests/test_native_answer_comment.py`).
 
 
 def test_a_cut_box_of_another_question_gets_no_key(tmp_path):
@@ -155,13 +151,6 @@ def test_a_lone_row_of_another_option_whose_title_begins_the_same_gets_no_enter(
     assert [(one["status"], one["reason"]) for one in records(ctx)] == [("calling", None), ("not_sent", "moved")]
 
 
-def test_the_comment_rows_refusal_reads_as_another_question(tmp_path):
-    ctx, pane, item = tall(tmp_path, comment=False)
-    answer(ctx, item, "2")
-    assert pane.keys == [] and receipt(ctx)["code"] == "other_box"
-    assert "the screen shows another question" in receipt(ctx)["text"]
-
-
 def test_johns_words_go_through_the_typed_row_of_a_window_that_did_not_show_it(tmp_path):
     ctx, pane = made_pi(tmp_path, max_rows=5)
     roomed(pane, rows=15)                                            # the box of 12 lines has room for 10
@@ -176,14 +165,16 @@ def test_johns_words_go_through_the_typed_row_of_a_window_that_did_not_show_it(t
         ("calling", None, None), ("answered", len(TEXT), 0)]
 
 
-def test_a_window_that_shows_the_typed_row_and_no_option_is_not_known_for_the_calls(tmp_path):
+def test_a_window_that_shows_the_typed_row_and_no_option_is_the_calls_by_its_own_line(tmp_path):
+    # CC-183 left this refused; the window's line, `(4/4)`, now says that the row is the list's last (CC-184).
     ctx, pane = made_pi(tmp_path, max_rows=4)                        # room for the pointer's row alone
     roomed(pane, rows=14)
+    seen = []
+    pane.on_key = lambda key: seen.append(pibox.read_box(pane.shown())) if key == "Enter" and not seen else None
     assert reply(ctx, TEXT, PI_ID)[0] == 202
-    assert pane.keys == ["2", "1", "Up"]                             # the typed row came up alone: no Enter, no word
-    alone = pibox.read_box(pane.shown())
-    assert alone.window == 4 and [row.number for row in alone.rows] == [None] and pibox.on_freeform(alone)
-    assert receipt(ctx)["state"] != "recorded" and not any(isinstance(key, tuple) for key in pane.keys)
+    assert pane.keys == ["2", "1", "Up", "Enter", ("type", TEXT), "Enter"] and receipt(ctx)["state"] == "recorded"
+    alone = seen[0]                                                  # what stood when the first Enter was sent
+    assert (alone.window, alone.at, [row.number for row in alone.rows]) == (4, 4, [None]) and pibox.on_freeform(alone)
 
 
 def test_a_window_of_a_call_that_takes_no_typed_answer_is_counted_without_that_row(tmp_path):

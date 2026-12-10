@@ -1,7 +1,9 @@
 """Makes `pi_tall_box.json` (CC-183): what a real Pi with the real pi-ask-user draws when a question's box is
-taller than the room its pane has, and when its context is opened. Run by hand and never by the suite:
+taller than the room its pane has, and when its context is opened. And `pi_comment_box.json` (CC-184): the same
+with the row that turns a comment on, which pi-ask-user's own settings file gives every box (`ask-user.json` in
+the made-up agent directory, `allowComment` true; no call names it). Run by hand and never by the suite:
 
-    cd gateway && env -u TMUX .venv/bin/python -B tests/fixtures/record_pi_tall_box.py OUT.json
+    cd gateway && env -u TMUX .venv/bin/python -B tests/fixtures/record_pi_tall_box.py OUT.json [comment]
 
 The Pi is the one on PATH, pi-ask-user the build that the running system installs (`tests.livebuilds`), the model
 the scripted provider of `ask_user_faux.ts`: no model, no network. It runs in a tmux session on a server of this
@@ -38,6 +40,7 @@ TALL = {"question": "Which store shall the scratch index use, now that the sweep
         "options": [{"title": "SQLite", "description": "One file beside the log. " + WORDS},
                     {"title": "Postgres", "description": "The server that is there already. " + WORDS},
                     {"title": "Neither", "description": "Keep the flat file and say so."}]}
+TAIL_OF_TALL = TALL["question"].split(", ", 1)[1]
 # Three short options: the whole list fits, so no window; the context is long, so it folds and can be opened.
 SHORT = {"question": "And which shall hold the scratch log?", "context": CONTEXT,
          "options": [{"title": "A flat file"}, {"title": "The same store"}, {"title": "Nothing at all"}]}
@@ -113,9 +116,75 @@ STEPS = [
     ("size", 80, 24), ("key", "Escape"), ("gone",),
 ]
 
+# CC-184: the comment's row. Four options: the first and the last with descriptions of more lines than the list
+# has room for, so that each is shown alone and cut; the two between of five lines each, which fit together.
+LONGER = " ".join(f"Reason {n}: {WORDS}" for n in range(1, 5))
+FOUR = {"question": TALL["question"], "context": CONTEXT,
+        "options": [{"title": "SQLite", "description": "One file beside the log. " + LONGER},
+                    {"title": "Postgres", "description": "The server that is there already. " + WORDS},
+                    {"title": "Both", "description": "The file for the sweeper and the server for the rest. " + WORDS},
+                    {"title": "Neither", "description": "Keep the flat file and say so. " + LONGER}]}
+CLOSED = {**FOUR, "question": "And which shall hold the scratch log, " + TAIL_OF_TALL, "allowFreeform": False}
+PLAIN = {"question": "Shall the sweeper run at night?", "options": [{"title": "Yes"}, {"title": "No"}]}
+PAGES = {"questions": [{"question": FOUR["question"], "context": CONTEXT, "options": FOUR["options"]},
+                       {"question": PLAIN["question"], "options": PLAIN["options"]}]}
+
+COMMENT_STEPS = [
+    ("size", 80, 24), ("ask", FOUR),
+    ("shot", "opens", "80x24: four options and the two rows after them; option 1 alone and cut, `(1/6)`"),
+    ("key", "1"), ("shot", "digit-1", "after the digit 1: nothing moves"),
+    ("key", "Up"), ("shot", "up", "after Up from option 1: the typed row, the comment's row over it, unticked"),
+    ("key", "2"), ("shot", "digit-2", "after the digit 2: options 2 and 3"),
+    ("key", "4"), ("shot", "digit-4", "after the digit 4: option 4 alone and cut"),
+    ("key", "Down"), ("shot", "down", "after Down from option 4: the pointer on the comment's row"),
+    ("key", "Down"), ("shot", "down-down", "after Down again: the typed row"),
+    ("key", "Down"), ("shot", "down-wrap", "after Down again: option 1"),
+    ("key", "C-g"), ("shot", "ticked-hidden", "after ctrl+g: the comment is on, and the window does not show it"),
+    ("key", "Up"), ("shot", "ticked-up", "after Up: the typed row, the comment's row over it, ticked"),
+    ("key", "3"), ("shot", "ticked-digit-3", "after the digit 3: options 2 and 3, the tick out of the window"),
+    ("key", "C-g"), ("key", "1"), ("key", "Up"), ("shot", "unticked-up", "ctrl+g again, 1, Up: unticked"),
+    ("key", "Up"), ("shot", "on-comment", "Up again: the pointer on the comment's row"),
+    ("key", "Space"), ("shot", "space-ticked", "after Space on the row: ticked"),
+    ("key", "Space"), ("shot", "space-unticked", "after Space again: unticked"),
+    ("key", "Enter"), ("shot", "enter-ticked", "after Enter on the row: ticked, and nothing submitted"),
+    ("key", "Enter"), ("shot", "enter-unticked", "after Enter again: unticked"),
+    ("size", 80, 21), ("key", "1"), ("shot", "cut-21", "80x21: option 1"),
+    ("key", "Up"), ("shot", "cut-21-up", "80x21, after Up"),
+    ("key", "2"), ("shot", "cut-21-digit-2", "80x21, after the digit 2"),
+    ("size", 80, 24), ("key", "1"), ("key", "C-e"),
+    ("shot", "open", "80x24, the context opened: option 1, less room"),
+    ("key", "Up"), ("shot", "open-up", "the context open, after Up"),
+    ("key", "3"), ("shot", "open-digit-3", "the context open, after the digit 3"),
+    ("size", 80, 9), ("key", "1"), ("shot", "open-9", "80x9, the context open: one row of the list"),
+    ("key", "Up"), ("shot", "open-9-up", "80x9, after Up: the typed row alone"),
+    ("size", 160, 30), ("key", "C-e"), ("key", "1"), ("shot", "wide", "160x30, the context folded: every row"),
+    ("size", 80, 24), ("key", "2"), ("key", "Enter"), ("gone",),
+    ("ask", FOUR), ("key", "C-g"), ("key", "2"), ("key", "Enter"),
+    ("shot", "comment-editor", "80x24: Enter on option 2 with the comment on: the comment's editor, no result"),
+    ("key", "Escape"), ("shot", "comment-editor-escaped", "Escape there: back at the list"),
+    ("key", "Escape"), ("gone",),
+    ("ask", CLOSED), ("shot", "closed", "80x24: a call with allowFreeform false: five rows, `(1/5)`"),
+    ("key", "Up"), ("shot", "closed-up", "after Up from option 1: the comment's row is the last"),
+    ("key", "Escape"), ("gone",),
+    ("ask", PLAIN), ("shot", "plain", "80x24: two short options: every row shown"),
+    ("key", "Escape"), ("gone",),
+    ("ask", PAGES), ("shot", "page", "80x24: the first page of a batch of two"),
+    ("key", "Up"), ("shot", "page-up", "the page, after Up from option 1"),
+    ("key", "3"), ("shot", "page-digit-3", "the page, after the digit 3"),
+    ("key", "Escape"), ("gone",),
+]
+SCENARIOS = {
+    "tall": (None, None, None),
+    "comment": (COMMENT_STEPS, {"allowComment": True},
+                {"four": FOUR, "closed": CLOSED, "plain": PLAIN, "pages": PAGES}),
+}
+
 
 def main() -> None:
     out = Path(sys.argv[1]).resolve()
+    scenario = sys.argv[2] if len(sys.argv) > 2 else "tall"
+    steps, settings, asked = SCENARIOS[scenario]
+    steps = STEPS if steps is None else steps
     pi = shutil.which("pi")
     faux = glob.glob(str(Path(os.path.realpath(pi)).parents[1] / "lib/node_modules/@earendil-works/pi-coding-agent/"
                                                                  "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"))[0]
@@ -123,6 +192,8 @@ def main() -> None:
     base = Path(tempfile.mkdtemp(prefix="tall-", dir=out.parent))
     for made in ("home", "tmp", "agent", "proj", "sessions", "t"):
         (base / made).mkdir()
+    if settings is not None:  # pi-ask-user's own file, read afresh at every call
+        (base / "agent" / "ask-user.json").write_text(json.dumps(settings))
     env = {**os.environ, "TMUX_TMPDIR": str(base / "t"), "TMUX": ""}
     script = base / "script.json"
     keep = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "TMPDIR": str(base / "tmp"),
@@ -167,7 +238,7 @@ def main() -> None:
         script.write_text(json.dumps({"say": "Noted."}))
         tmux("new-session", "-d", "-s", NAME, "-x", "120", "-y", "40", "-c", str(base / "proj"), *argv)
         wait(lambda: any("faux-1" in line for line in screen()), "Pi's own foot")
-        for step in STEPS:
+        for step in steps:
             if step[0] == "size":
                 size = [step[1], step[2]]
                 tmux("resize-window", "-t", f"={NAME}:", "-x", str(step[1]), "-y", str(step[2]))
@@ -193,14 +264,17 @@ def main() -> None:
     finally:
         subprocess.run(["tmux", "-L", SOCKET, "kill-server"], env=env, capture_output=True, timeout=20)
         shutil.rmtree(base, ignore_errors=True)
+    what = ("a question's box in a pane that has less room than the box is tall, and with its context opened"
+            if scenario == "tall" else
+            "a question's box with the row that turns a comment on, which a window of the list may not show, and "
+            "the keys that move the pointer to it and that tick it (CC-184); ask-user.json says allowComment true")
     about = ["Real screens of a Pi with pi-ask-user under the scripted provider (CC-183), made by "
-             "tests/fixtures/record_pi_tall_box.py: a question's box in a pane that has less room than the box "
-             "is tall, and with its context opened. Each run is the pane's size, columns by rows, and its lines "
-             "as tmux captures them, their trailing spaces taken off.",
+             f"tests/fixtures/record_pi_tall_box.py: {what}. Each run is the pane's size, columns by rows, and its "
+             "lines as tmux captures them, their trailing spaces taken off.",
              f"pi {version_of(os.path.realpath(pi), 'pi') or 'unknown'}, pi-ask-user "
              f"{version_of(ext, 'pi-ask-user') or 'unknown'}; Pi's settings its defaults (tuiMode fullscreen), its "
              "foot two lines."]
-    asked = {"tall": TALL, "short": SHORT, "long": LONG, "batch": BATCH, "bare": BARE}
+    asked = asked or {"tall": TALL, "short": SHORT, "long": LONG, "batch": BATCH, "bare": BARE}
     out.write_text(json.dumps({"about": about, "asked": asked, "runs": runs}, indent=1, ensure_ascii=True) + "\n")
     print(len(runs), "runs")
 

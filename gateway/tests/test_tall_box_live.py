@@ -156,3 +156,128 @@ def test_a_real_box_taller_than_its_pane_is_answered_by_its_options_and_by_words
         out = os.environ.get("AGENT_INBOX_TALL_LIVE_OUT")
         if out:
             Path(out).write_text(json.dumps({"runs": told}, indent=1, ensure_ascii=True) + "\n")
+
+
+# CC-184: the same Pi with pi-ask-user's own settings file saying `allowComment`, as a host of his has it: every
+# box has the row that turns a comment on, no call's record names it, and a window of four long options shows
+# neither it nor `Type something.`.
+
+LONGER = " ".join(f"Reason {n}: {WORDS}" for n in range(1, 5))
+FOUR = [{"title": "SQLite", "description": "One file beside the log. " + LONGER},
+        {"title": "Postgres", "description": "The server that is there already. " + WORDS},
+        {"title": "Both", "description": "The file for the sweeper and the server for the rest. " + WORDS},
+        {"title": "Neither", "description": "Keep the flat file and say so. " + LONGER}]
+COMMENTED = [{"question": f"Which store shall the scratch {what} use, {TAIL}", "context": CONTEXT, "options": FOUR}
+             for what in ("index", "journal", "ledger", "register", "roster")]
+
+
+def test_a_real_box_whose_window_hides_its_comments_row_is_answered_once_the_row_is_seen(tmp_path):
+    found = parts()
+    tmux_dir = tempfile.mkdtemp(prefix="atl-")
+    pane = Pane(tmp_path / "pi", tmux_dir, found)
+    (tmp_path / "pi" / "agent" / "ask-user.json").write_text(json.dumps({"allowComment": True}))
+    told, seen = [], []
+
+    def sized(columns, rows):
+        pane.tmux("resize-window", "-t", f"={NAME}:", "-x", str(columns), "-y", str(rows))
+        pane.wait(lambda: len(pane.screen()) == rows, f"the pane at {rows} rows")
+
+    def boxed(question):
+        """The item of the question, once the pane shows its box: six rows, one of them on the screen."""
+        item = gateway.item(tuple(seen))
+        assert item["ask"] == question["question"]
+        pane.wait(lambda: pibox.read_box(pane.screen()) is not None
+                  and pibox.fits(pibox.read_box(pane.screen()), pinative_asked(gateway.ctx)) == pibox.UNSEEN,
+                  "this question's box, its comment's row out of the window")
+        time.sleep(1.0)                                              # the last frame of its drawing
+        box = pibox.read_box(pane.screen())
+        assert (box.window, box.at, [row.number for row in box.rows], box.comment, box.freeform) == (
+            6, 1, [1], None, False)
+        assert "allowComment" not in json.dumps(pane.results("ask_user"))
+        return item, box
+
+    def note(name, steps, came):
+        stored = receipt(gateway.ctx)
+        told.append({"run": name, "rows": len(pane.screen()),
+                     "keys": [len(step) if len(step) > 5 else step for step in did(steps)],
+                     "looks": sum(step["does"] == "look" for step in steps),
+                     "receipt": [stored["state"], stored.get("code")], "came": came})
+
+    def last(steps, before):
+        """What the look showed that the gateway got just before its key number `before`, from 0."""
+        keys = [at for at, step in enumerate(steps) if step["does"] != "look"]
+        looks = [step for step in steps[:keys[before]] if step["does"] == "look" and step["screen"]]
+        return pibox.read_box([line.rstrip() for line in looks[-1]["screen"][1:]])
+
+    try:
+        gateway = Hand(tmp_path / "gateway", pane, tmux_dir)
+        ctx = gateway.ctx
+        sized(80, 24)
+        pane.arm(*(("ask_user", ask) for ask in COMMENTED))
+        pane.say("Ask me the scripted questions.")
+
+        # 80x24. Option 1: the digit 1, Up, which shows the comment's row unticked over the typed row, 1, Enter.
+        first, _ = boxed(COMMENTED[0])
+        steps = gateway.tap(first, "1")
+        assert did(steps) == ["1", "Up", "1", "Enter"], did(steps)
+        assert receipt(ctx)["state"] == "recorded", receipt(ctx)
+        shown = last(steps, 2)                                       # before the option's own digit
+        assert (shown.at, shown.window, shown.comment) == (6, 6, False) and pibox.on_freeform(shown)
+        assert pane.results("ask_user")[-1] == "User answered: SQLite"
+        note("option 1", steps, pane.results("ask_user")[-1])
+        seen.append(first["id"])
+
+        # A later option, which the window did not show.
+        second, _ = boxed(COMMENTED[1])
+        steps = gateway.tap(second, "3")
+        assert did(steps) == ["1", "Up", "3", "Enter"], did(steps)
+        assert receipt(ctx)["state"] == "recorded", receipt(ctx)
+        assert pane.results("ask_user")[-1] == "User answered: Both"
+        note("option 3", steps, pane.results("ask_user")[-1])
+        seen.append(second["id"])
+
+        # 80x21: the last option, alone and cut in its window.
+        sized(80, 21)
+        third, _ = boxed(COMMENTED[2])
+        steps = gateway.tap(third, "4")
+        assert did(steps) == ["1", "Up", "4", "Enter"], did(steps)
+        assert receipt(ctx)["state"] == "recorded", receipt(ctx)
+        assert pane.results("ask_user")[-1] == "User answered: Neither"
+        note("option 4 at 21 rows", steps, pane.results("ask_user")[-1])
+        seen.append(third["id"])
+
+        # 80x24 again: his own words, by the keys of every typed answer; the Up is the look at the comment's row.
+        sized(80, 24)
+        fourth, _ = boxed(COMMENTED[3])
+        assert fourth["escapes"]["reply"]["enabled"] is True
+        steps = gateway.reply(fourth, WRITTEN)
+        assert did(steps) == ["2", "1", "Up", "Enter", WRITTEN, "Enter"], did(steps)
+        shown = last(steps, 3)                                       # before the Enter that opens the editor
+        assert (shown.at, shown.window, shown.comment) == (6, 6, False) and pibox.on_freeform(shown)
+        assert receipt(ctx)["state"] == "recorded" and pane.results("ask_user")[-1] == f"User answered: {WRITTEN}"
+        note("words", steps, "User answered: (his words, whole)")
+        seen.append(fourth["id"])
+
+        # The comment turned on at the terminal beforehand, by the test's own hand (ctrl+g): nothing on the first
+        # screen says so; the look after Up does; no digit of the option and no Enter follow.
+        fifth, _ = boxed(COMMENTED[4])
+        pane.tmux("send-keys", "-t", f"={NAME}:", "C-g")
+        time.sleep(1.0)
+        hidden = pibox.read_box(pane.screen())
+        assert (hidden.at, hidden.window, hidden.comment) == (1, 6, None)
+        steps = gateway.tap(fifth, "2")
+        assert did(steps) == ["1", "Up"] and receipt(ctx)["code"] == "typed_into", (did(steps), receipt(ctx))
+        ticked = pibox.read_box(pane.screen())
+        assert (ticked.at, ticked.window, ticked.comment) == (6, 6, True) and len(pane.results("ask_user")) == 4
+        note("ticked beforehand", steps, None)
+        pane.tmux("send-keys", "-t", f"={NAME}:", "Escape")           # the test's own hand: the question cancelled
+        pane.wait(lambda: len(pane.results("ask_user")) == 5, "the last call's result")
+        assert pane.results("ask_user")[-1] == "User cancelled the question"
+    finally:
+        subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},
+                       capture_output=True)
+        shutil.rmtree(tmux_dir, ignore_errors=True)
+        out = os.environ.get("AGENT_INBOX_TALL_LIVE_OUT")
+        if out:
+            Path(out).with_suffix(".comment.json").write_text(json.dumps({"runs": told}, indent=1,
+                                                                         ensure_ascii=True) + "\n")

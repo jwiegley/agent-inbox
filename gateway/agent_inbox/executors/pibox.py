@@ -25,8 +25,12 @@ and held to real captures (`tests/fixtures/pi_tall_box.json` among them):
   pointer an arrow on the highlighted row and a space on the others, a title's later lines and, where the list
   shows them, its description's under it, indented; then, where the call allows them, the row that turns a comment
   on, `[ ]` or the same with a tick, and the row `Type something.`; and, where the rows do not all fit, the
-  highlighted one's neighbours alone and a last line `(<row>/<rows>)`. A wide box shows the list at the left of a
-  line down the middle (`SPLIT`) and the highlighted option's description at its right, which is not read.
+  highlighted one's neighbours alone and a last line `(<row>/<rows>)`: the row that the pointer is on, from 1,
+  and how many rows the list has. The window is the pointer's row, then the rows after it that fit, then those
+  before it: so it may show no option at all, the pointer standing on one of the two rows after them, and it
+  mostly shows neither of those rows while the pointer stands on an option (CC-184; `fits`, `UNSEEN`). A wide box
+  shows the list at the left of a line down the middle (`SPLIT`) and the highlighted option's description at its
+  right, which is not read.
 - **The two layouts** (`renderInlineLayout`, `renderOverlayLayout`): the first is prompt, a blank line, the list,
   a blank line, the keys, and is as tall as they are. The second is the one of a box whose context was OPENED
   (ctrl+e, or the setting that opens it), held to 85 lines in a hundred of the pane's rows: the prompt cut to the
@@ -94,13 +98,15 @@ class Box:
     question's; `query`, what its filter holds, empty while nothing was typed; `rows`, in the screen's order;
     `comment`, None where it has no comment row, and else whether the comment is turned on; `freeform`, whether it
     has the typed answer's row; and `window`, None while every row is shown, and else the number of rows that the
-    box says it has, of which the screen shows some."""
+    box says it has, of which the screen shows some, with `at`, the row that its line says the pointer is on,
+    from 1 (`(<at>/<window>)`; CC-184)."""
     prompt: str
     query: str
     rows: tuple[Row, ...]
     comment: bool | None
     freeform: bool
     window: int | None
+    at: int | None = None
 
     def highlighted(self) -> int | None:
         """The number of the option that the pointer is on; None where it is on no option, or on more than one
@@ -153,9 +159,9 @@ def _box(body: list[str], whole: bool) -> Box | None:
     if rows is None:
         return None
     query = (body[at] if column is None else body[at][:column]).rstrip()[len(FILTER):]
-    found, comment, freeform, window = rows
+    found, comment, freeform, window, pointed = rows
     return Box(squeezed("".join(body[:at])), "" if query == NO_FILTER else query, tuple(found), comment, freeform,
-               window)
+               window, pointed)
 
 
 def _column(line: str) -> int | None:
@@ -177,16 +183,17 @@ def _keys(left: str) -> bool:
 
 
 def _rows(lines: list[str], column: int | None,
-          whole: bool) -> tuple[list[Row], bool | None, bool, int | None] | None:
+          whole: bool) -> tuple[list[Row], bool | None, bool, int | None, int | None] | None:
     """The rows of the list in `lines`, the body after the filter's line, read up to the list's END: a blank line;
     the first line of the list's keys, which stands right under the list in the height-limited layout (`_keys`);
     or in a wide box the first line that the line down the middle does not cross. With them: the comment row's
-    state, whether the typed answer's row is there, and the window. None for a line in no form of the list's:
+    state, whether the typed answer's row is there, the window and the row that its line names. None for a line
+    in no form of the list's:
     under the window's line too, which is the list's last, nothing stands but what ends the list. And None for a
     frame cut off below (`whole` false) whose lines stop before the list was seen to end: at its window's line,
     or at one of the ends above. A whole frame's list may run to the frame's bottom."""
     found: list[list] = []  # each [number, squeezed text, selected, kind]
-    comment, freeform, window = None, False, None
+    comment, freeform, window, pointed = None, False, None, None
     ended = whole
     for line in lines:
         if column is None:
@@ -219,14 +226,14 @@ def _rows(lines: list[str], column: int | None,
             else:
                 return None
         elif (shown := _WINDOW.fullmatch(left)) is not None:
-            window = int(shown[2])
+            pointed, window = int(shown[1]), int(shown[2])
         elif left.startswith("     ") and found and found[-1][3] == "option":
             found[-1][1] += squeezed(left)  # a title's later line, or its description's
         else:
             return None
     if not ended and window is None:
         return None  # a cut frame, and nothing that ends its list above the cut
-    return [Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window
+    return [Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window, pointed
 
 
 def on_freeform(box: Box) -> bool:
@@ -234,6 +241,22 @@ def on_freeform(box: Box) -> bool:
     after the options and the comment's row, where the box has one (C8.19)."""
     marked = [index for index, row in enumerate(box.rows) if row.selected]
     return box.freeform and marked == [len(box.rows) - 1] and box.rows[-1].number is None
+
+
+def on_comment(box: Box) -> bool:
+    """Whether the pointer of `box` is on the row that turns a comment on, and on that row alone: the row after the
+    options, before the typed answer's where the box has one (CC-184). Enter and Space there tick and untick it,
+    and choose nothing."""
+    marked = [index for index, row in enumerate(box.rows) if row.selected]
+    place = len(box.rows) - 1 - box.freeform
+    return place >= 0 and marked == [place] and box.rows[place].number is None
+
+
+def on_last(box: Box, asked: Asked) -> bool:
+    """Whether the pointer of `box`, the box of the call `asked`, is on the list's LAST row, where one Up from
+    option 1 brings it (`handleInput`: the list goes round): the typed answer's row, or, for a call that takes no
+    typed answer, the comment's (CC-184)."""
+    return on_freeform(box) if asked.freeform else not box.freeform and on_comment(box)
 
 
 def typed_row(box: Box, asked: Asked) -> bool:
@@ -506,6 +529,9 @@ def idle_prompt(screen: list[str]) -> bool:
     return len(below) <= IDLE_BELOW_MOST and not any(line[0] in (TOP[0], LEFT[0], BOTTOM) for line in below)
 
 
+UNSEEN = "unseen"  # `fits`: the call's box, with a comment's row that its window does not show
+
+
 def fits(box: Box, asked: Asked) -> str | None:
     """Why `box` is not the box of the call `asked`, as it must be before a key is sent; None where it is. In
     order: `filter`, something was typed into its filter, so its numbers are not the call's; `question`, it does
@@ -513,7 +539,9 @@ def fits(box: Box, asked: Asked) -> str | None:
     are not the call's options, each under its own number with its own title, in order and all of them, or, where
     the box shows a window of them, those it shows, with as many rows in all as the call gives it (below); `comment`,
     a comment is turned on, so that Enter would open its editor and choose nothing; `pointer`, the pointer is on no
-    row, or on more than one. An option that a window shows ALONE may be cut off at the list's room
+    row, or on more than one. And one answer that is no refusal: UNSEEN, the call's box by all of that, whose
+    window does not show a comment's row that its count says it has, so that the row's state is owed before an
+    Enter (CC-184; `executors.native._peek`). An option that a window shows ALONE may be cut off at the list's room
     (`renderSingleSelectRows`: the highlighted one's own lines, as many as fit): it is the call's by its number,
     its whole title, and a beginning of its description."""
     if box.query:
@@ -523,9 +551,11 @@ def fits(box: Box, asked: Asked) -> str | None:
         return "question"
     options = [row for row in box.rows if row.number is not None]
     numbers = [row.number for row in options]
-    if not options or numbers != list(range(numbers[0], numbers[0] + len(numbers))) \
-            or numbers[-1] > len(asked.options):
-        return "options"
+    if options:
+        if numbers != list(range(numbers[0], numbers[0] + len(numbers))) or numbers[-1] > len(asked.options):
+            return "options"
+    elif not box.rows:
+        return "options"  # no row at all; and no option: the call's only as a window of the list's last rows (below)
     alone = box.window is not None and len(box.rows) == 1
     for row in options:
         title, description = asked.options[row.number - 1]
@@ -533,16 +563,30 @@ def fits(box: Box, asked: Asked) -> str | None:
         if row.text not in (squeezed(title), full) \
                 and not (alone and row.text.startswith(squeezed(title)) and full.startswith(row.text)):
             return "options"
-    # A window shows the pointer's row and those about it that fit, so the rows after the options may be out of
-    # it. The typed answer's row is the call's to say (`Asked.freeform`). The comment's is not the record's, and
-    # its state decides what Enter does: a window whose count says that it is there and that does not show it is
-    # not the call's box.
+    # A window shows the pointer's row, the rows after it that fit and then those before it, so the rows after
+    # the options may be out of it, or be all that it shows. The typed answer's row is the call's to say
+    # (`Asked.freeform`). The comment's is not the record's: it is counted where the window shows it, and where
+    # the count says that it is there and the window does not show it, the box is the call's with that row's
+    # state UNSEEN. And the window's own line names the row that the pointer is on, which must be the row that
+    # shows the pointer: an option under its number, the comment's row after the options, the typed row last.
     rows = len(asked.options) + (box.comment is not None) + asked.freeform
-    if (box.window is None and numbers != list(range(1, len(asked.options) + 1))) \
-            or (box.window is not None and box.window != rows):
-        return "options"
+    marked = [index for index, row in enumerate(box.rows) if row.selected]
+    owed = False
+    if box.window is None:
+        if numbers != list(range(1, len(asked.options) + 1)):
+            return "options"
+    else:
+        owed = box.comment is None and box.window == rows + 1 and box.freeform <= asked.freeform
+        if box.window != rows and not owed:
+            return "options"
+        if len(marked) == 1:
+            row = box.rows[marked[0]]
+            place = row.number or (box.window if box.freeform and marked[0] == len(box.rows) - 1
+                                   else len(asked.options) + 1)
+            if box.at != place:
+                return "options"
     if box.comment:
         return "comment"
-    if sum(row.selected for row in box.rows) != 1:
+    if len(marked) != 1:
         return "pointer"
-    return None
+    return UNSEEN if owed else None

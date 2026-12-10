@@ -157,25 +157,33 @@ async def _pi_reach(ctx: Context, session: Session, destination: str | None, ter
     box, why = box_on(screen, pibox.read_box)
     if box is None:
         raise _Stop(_NOT_SENT, why)
-    unfit = native._pi_unfit(box, asked)
+    unfit = native._pi_unfit(box, asked, terminal)
     if unfit is not None:
         raise _Stop(_NOT_SENT, unfit)
     if not pibox.typed_row(box, asked):
         raise _Stop(_NOT_SENT, "at_terminal")
     stood = box.highlighted()
-    await native._choose(terminal, asked, 1, stood)
+    # A comment's row that the window hides (CC-184) is seen by the Up that follows: with the pointer on the
+    # typed row it stands right over it, so no key is added for it (`native._peek` is the same two keys).
+    await native._choose(terminal, asked, 1, stood, peek=False)
     screen = await terminal.arrow("Up")
-    fits = False
+    fits, unfit = False, None
     for look in range(LOOKS_MOST):
         if look:
             await asyncio.sleep(native.SETTLE_S)
             screen = await terminal.look()
         box, _ = box_on(screen, pibox.read_box)
-        fits = box is not None and native._pi_unfit(box, asked) is None
+        unfit = None if box is None else native._pi_unfit(box, asked, terminal)
+        fits = box is not None and unfit is None
         if fits and pibox.on_freeform(box):
             break
     else:
-        raise _Stop(_NOT_SENT, "arrow_stuck" if fits else "arrow_sent")
+        # A comment's row that this look showed ticked, over the typed row, is the box's own refusal (CC-184)
+        raise _Stop(_NOT_SENT, "arrow_stuck" if fits else unfit if unfit == "typed_into" else "arrow_sent")
+    if terminal.comment == native.OWED:
+        # The pointer is on the typed row and the comment's row, which the count says is there, is not over it:
+        # the list has one row of room. Its state cannot be seen, and no Enter follows a state that is owed.
+        raise _Stop(_NOT_SENT, "at_terminal")
     await terminal.enter()  # on the typed answer's row, seen: it opens the editor and submits nothing
     for _ in range(LOOKS_MOST):
         await asyncio.sleep(native.SETTLE_S)
@@ -411,7 +419,8 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                 held = _pi_editor(screen, asked)
                 box, why = (None, None) if held is not None else box_on(screen, pibox.read_box)
                 unready = ("typed_into" if held else None) if held is not None else why if box is None \
-                    else native._pi_unfit(box, asked) or (None if pibox.typed_row(box, asked) else "at_terminal")
+                    else native._pi_unfit(box, asked, terminal) \
+                    or (None if pibox.typed_row(box, asked) else "at_terminal")
             if unready is not None:
                 raise _Stop(_NOT_SENT, unready)
             if not native._unsettled(ctx.db, item_id, answer):

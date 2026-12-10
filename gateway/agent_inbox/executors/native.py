@@ -45,6 +45,23 @@ another host each step is one ssh command to the destination that agent-deck nam
 input, as the reader's is (`REMOTE_SCRIPT`), which holds the name to the same form again. No word of a question or
 of an option is ever given to tmux or to a shell: they are compared with what a screen shows, in this process.
 
+**A comment's row that the window hides** (CC-184). pi-ask-user gives a box the row `[ ] Add extra context after
+selection`, after the options and before `Type something.`, where the call, a variable of the Pi process or the
+host's `ask-user.json` says `allowComment`; only the first is in the record. While the row is ticked, Enter on an
+option opens the comment's editor and records nothing, so the row's state must be SEEN before Enter. A box that
+shows every row shows it. A box that shows a window of its rows mostly does not: four options with long
+descriptions at 80 by 24 show one option of six rows. Such a box is the call's by everything it shows and by its
+count, the call's options, one row more, and the call's typed row (`pibox.fits`, `UNSEEN`), and the answer then
+looks before it chooses (`_peek`): the digit 1, seen; ONE Up, which goes round to the list's last row, where the
+window shows the comment's row right over `Type something.`, or as the last row itself; the look must show it
+unticked. Neither key changes anything: the row is ticked only by its own key (ctrl+g by default), and by Space
+or Enter while the pointer is ON it, none of which is ever sent. Then the option's digit, the look that proves
+the row, and Enter, as above; the pointer was seen to move twice, so no other option's digit is sent first. A
+ticked row is `typed_into`, as any comment turned on; a row that the look still cannot show, the list having one
+row of room, is `at_terminal`. His own words reach the typed row by the digit 1 and Up already, so that Up is
+their look (`nativetext._pi_reach`), and a batch's page is a box like any (`nativeform`). What no look can tell: a
+tick made at the terminal after that look, while the option's own window hides the row again.
+
 **Which tmux server** (CC-182). A session that agent-deck lists with `tmux_socket_name` is on a tmux server of that
 socket, not the default one, and the default server holds no session of its name. So every tmux command for a
 session's pane names the session's server: here by `tmux_argv`, the one maker of a tmux command, which puts `-L
@@ -479,6 +496,10 @@ class Terminal:
         self.typed = 0  # the characters of John's own words that were typed (C8.19)
         self.erased = 0  # and the Backspaces sent to take them out again
         self.pointer: int | None = None  # the option that the pointer was last seen on, in this question's box
+        # A Pi box's comment row (CC-184): None while no look has said anything of one; OWED once a look showed
+        # the call's box with a comment's row that its window hides (`pibox.UNSEEN`), whose state must be seen
+        # before an Enter; SEEN_OFF once a look showed the row unticked.
+        self.comment: str | None = None
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
         """`screen`, a look's lines, where its flags name a pane: the pane, for the first of them, and the same
@@ -790,7 +811,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
                 why = why if held is None else "typed_into" if held else "at_editor"
             if box is None:
                 raise _Stop(_NOT_SENT, why)
-            unfit = way.unfit(box, asked)
+            unfit = way.unfit(box, asked, terminal)
             if unfit is not None:
                 raise _Stop(_NOT_SENT, unfit)
             # Settled while this waited, as the tick settles an answer held past its bound: nothing is typed for it.
@@ -879,10 +900,28 @@ def _pi_shown(item: dict, session: Session, asked: object, number: int) -> bool:
             and all(served(title) == label for (title, _), label in zip(asked.options, shown)))
 
 
-def _pi_unfit(box: pibox.Box, asked: Asked) -> str | None:
-    """Why `box` is not the box of `asked` to send a key to, as the answer's line says it; None where it is."""
-    unfit = pibox.fits(box, asked)
+OWED, SEEN_OFF = "owed", "off"  # `Terminal.comment`
+
+
+def _pi_unfit(box: pibox.Box, asked: Asked, terminal: Terminal) -> str | None:
+    """Why `box` is not the box of `asked` to send a key to, as the answer's line says it; None where it is. A
+    box of the call's whose window hides a comment's row (`pibox.UNSEEN`; CC-184) is the call's: `terminal`, the
+    answer's own, is told that the row's state is owed a look before its Enter (`_noted`, `_peek`)."""
+    unfit = _noted(terminal, box, pibox.fits(box, asked))
     return None if unfit is None else "typed_into" if unfit in ("filter", "comment") else "other_box"
+
+
+def _noted(terminal: Terminal, box: pibox.Box, unfit: str | None) -> str | None:
+    """`unfit`, what `pibox.fits` says of `box`, a look's, with what the look says of a comment's row kept on
+    `terminal`: seen unticked, for a box that fits and shows the row so; owed, for a box whose window hides it,
+    unless a look of this answer saw it unticked already. A box whose row is owed or was seen so is the call's:
+    None is returned for it."""
+    if unfit is None and box.comment is False:
+        terminal.comment = SEEN_OFF
+    elif unfit == pibox.UNSEEN:
+        terminal.comment = terminal.comment or OWED
+        return None
+    return unfit
 
 
 def _pi_said(lines: list, asked: Asked, wanted: int) -> bool | None:
@@ -892,16 +931,57 @@ def _pi_said(lines: list, asked: Asked, wanted: int) -> bool | None:
     return None if result is None else names(result, asked.options[wanted - 1][0])
 
 
-async def _choose(terminal: Terminal, asked: Asked, wanted: int, stood: int | None, read=pibox.read_box) -> None:
+async def _choose(terminal: Terminal, asked: Asked, wanted: int, stood: int | None, read=pibox.read_box, *,
+                  peek: bool = True) -> None:
     """Bring the pointer to the option `wanted` and see it MOVE there, so that the box is known to be live before
     Enter may follow (the module's step 3). `stood` is the option that the pointer was on at the first look, None
     for none: where it is `wanted` already, another option's digit is sent first, the next one's, or the one
     before for the last that a digit reaches, and the pointer seen on it. Or stop `not_sent` (`_point`). `read`
-    reads the question's box of a screen's lines: a box of one question, or the page of a batch (C8.18)."""
-    if stood == wanted:
+    reads the question's box of a screen's lines: a box of one question, or the page of a batch (C8.18).
+
+    Where the first look showed a comment's row hidden by the window (`Terminal.comment` owed; CC-184), the row
+    is looked at first (`_peek`), which moves the pointer to the list's last row and so proves the box live too:
+    no other option's digit is then sent. With `peek` false the caller's own next key is that look's, as the
+    typed answer's Up is, and nothing is added here. `_peek` returns only with the row seen unticked, so no
+    Enter of an option follows a state that is owed still."""
+    if peek and terminal.comment == OWED:
+        await _peek(terminal, asked, read)
+    elif stood == wanted:
         await _point(terminal, asked, wanted + 1 if wanted < min(len(asked.options), len(DIGITS)) else wanted - 1,
                      read)
     await _point(terminal, asked, wanted, read)
+
+
+async def _peek(terminal: Terminal, asked: Asked, read=pibox.read_box) -> None:
+    """See the state of a comment's row that the window does not show, by two keys that change nothing
+    (pi-ask-user's `handleInput`; CC-184): the digit 1, which puts the pointer on option 1, seen there (`_point`);
+    then ONE Up, which goes round to the list's LAST row. A window shows the pointer's row, the rows after it and
+    then those before it, so the comment's row is then on the screen: right over `Type something.`, or, for a
+    call that takes no typed answer, the last row itself. The look after Up, within LOOKS_MOST looks, must show
+    this call's box with the pointer on that last row and the comment's row unticked. Or stop `not_sent`, with
+    no further key and the pointer where it is, which chooses nothing: `typed_into` for a row that is ticked,
+    as for any comment turned on; `at_terminal` where the row is not shown even so, the list having one row of
+    room; `arrow_stuck` where the box is the call's and the pointer is not on its last row; `arrow_sent` for
+    anything else. Space and Enter, which tick the row, and Escape are never sent."""
+    await _point(terminal, asked, 1, read)
+    screen = await terminal.arrow("Up")
+    stands = False
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(SETTLE_S)
+            screen = await terminal.look()
+        box, _ = box_on(screen, read)
+        unfit = None if box is None else pibox.fits(box, asked)
+        stands = box is not None and unfit in (None, pibox.UNSEEN, "comment")
+        if stands and pibox.on_last(box, asked):
+            terminal.pointer = box.highlighted()
+            if unfit == "comment":
+                raise _Stop(_NOT_SENT, "typed_into")
+            if unfit == pibox.UNSEEN or box.comment is not False:
+                raise _Stop(_NOT_SENT, "at_terminal")
+            terminal.comment = SEEN_OFF
+            return
+    raise _Stop(_NOT_SENT, "arrow_stuck" if stands else "arrow_sent")
 
 
 async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_box) -> None:
@@ -917,7 +997,7 @@ async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_
             await asyncio.sleep(SETTLE_S)
             screen = await terminal.look()
         box, _ = box_on(screen, read)
-        if box is not None and pibox.fits(box, asked) is None:
+        if box is not None and _pi_fits(terminal, box, asked):
             terminal.pointer = box.highlighted()
             if terminal.pointer == number:
                 return
@@ -925,7 +1005,15 @@ async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_
             break  # the digit went into a filter: no later look shows the pointer on the option
     if box is not None and box.query == digit:
         await terminal.erase()
-    raise _Stop(_NOT_SENT, "wrong_row" if box is not None and pibox.fits(box, asked) is None else "digit_typed")
+    raise _Stop(_NOT_SENT, "wrong_row" if box is not None and _pi_fits(terminal, box, asked) else "digit_typed")
+
+
+def _pi_fits(terminal: Terminal, box: pibox.Box, asked: Asked) -> bool:
+    """Whether `box`, a later look's, is the call's still: as `pibox.fits` says, or, with a comment's row that
+    its window hides, for an answer that knows of that row: one that owes its state a look yet, or saw it
+    unticked (`_noted`). A box that shows the row ticked is the call's no more, whenever it is seen."""
+    unfit = pibox.fits(box, asked)
+    return unfit is None or (unfit == pibox.UNSEEN and terminal.comment is not None)
 
 
 async def _confirmed(ctx: Context, session: Session, destination: str | None, asked: object, wanted: int,
@@ -961,7 +1049,7 @@ def _claude_shown(item: dict, session: Session, asked: object, number: int) -> b
             and all(served(label) == text for (label, _), text in zip(only.options, shown)))
 
 
-def _claude_unfit(box: claudebox.Box, asked: claudenative.Asked) -> str | None:
+def _claude_unfit(box: claudebox.Box, asked: claudenative.Asked, terminal: Terminal) -> str | None:
     """Why `box` is not the dialog of `asked` to send a key to, as the answer's line says it; None where it is."""
     unfit = claudebox.fits(box, asked.questions[0])
     return None if unfit is None else "typed_into" if unfit == "typed" else "other_box"
@@ -1043,7 +1131,7 @@ class _Way:
 
 
 _PI = _Way(pibox.read_box, _pi_shown, _pi_unfit, _choose, _pi_said, "digit_typed", "moved",
-           lambda stood, wanted: (None, stood, wanted), lambda terminal: None)
+           lambda stood, wanted: (None, stood, wanted), lambda terminal: terminal.arrows or None)
 _CLAUDE = _Way(claudebox.read_box, _claude_shown, _claude_unfit, _walk, _claude_said, "arrow_sent", "arrow_moved",
                lambda stood, wanted: (None, stood), lambda terminal: terminal.arrows)
 

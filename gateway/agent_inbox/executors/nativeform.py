@@ -281,8 +281,9 @@ def _pi_seen(lines: list[str], asked: pinative.Asked, texts: tuple = ()) -> Seen
             return Seen(batch.answered, batch.page, None, "typed_into" if batch.editor.text else "other_box",
                         editor=batch.editor.text)
     unfit = "other_box" if batch.box is None else pibox.fits(batch.box, _page(asked, batch.page))
-    return Seen(batch.answered, batch.page, batch.box,
-                None if unfit is None else "typed_into" if unfit in ("filter", "comment") else "other_box")
+    # A page whose window hides a comment's row is the call's, its row's state owed before an Enter (CC-184)
+    return Seen(batch.answered, batch.page, batch.box, None if unfit in (None, pibox.UNSEEN)
+                else "typed_into" if unfit in ("filter", "comment") else "other_box")
 
 
 def _pi_tab(lines: list[str], asked: pinative.Asked, index: int) -> pibox.Box | None:
@@ -336,19 +337,22 @@ async def _pi_reach(ctx: Context, session: Session, destination: str | None, ter
 
     def read(lines: list[str]) -> pibox.Box | None:
         return _pi_tab(lines, asked, index)
-    await native._choose(terminal, page, 1, stood, read)
+    await native._choose(terminal, page, 1, stood, read, peek=False)   # the Up that follows is the look (CC-184)
     screen = await terminal.arrow("Up")
-    fits = False
+    fits, unfit = False, None
     for look in range(LOOKS_MOST):
         if look:
             await asyncio.sleep(native.SETTLE_S)
             screen = await terminal.look()
         box, _ = box_on(screen, read)
-        fits = box is not None and native._pi_unfit(box, page) is None
+        unfit = None if box is None else native._pi_unfit(box, page, terminal)
+        fits = box is not None and unfit is None
         if fits and pibox.on_freeform(box):
             break
     else:
-        raise _Stop(_NOT_SENT, "arrow_stuck" if fits else "arrow_sent")
+        raise _Stop(_NOT_SENT, "arrow_stuck" if fits else unfit if unfit == "typed_into" else "arrow_sent")
+    if terminal.comment == native.OWED:  # the comment's row is not over the typed one: one row of room
+        raise _Stop(_NOT_SENT, "at_terminal")
     await terminal.enter()  # on the typed answer's row, seen: it opens the page's editor and records nothing
     for _ in range(LOOKS_MOST):
         await asyncio.sleep(native.SETTLE_S)
@@ -388,10 +392,11 @@ class _Form:
 _CLAUDE = _Form(claudenative.Asked, claudeask.as_form,
                 lambda asked: [[label for label, _ in question.options] for question in asked.questions],
                 _claude_seen, _claude_point, _claude_prove, _claude_said, native._CLAUDE,
-                lambda box: box.typed is not None, _claude_reach, _claude_holds)
+                lambda box, asked, index: box.typed is not None, _claude_reach, _claude_holds)
 _PI = _Form(pinative.Asked, piask.as_form,
             lambda asked: [[title for title, _ in options] for _, _, options in asked.batch],
-            _pi_seen, _pi_point, _pi_prove, _pi_said, native._PI, lambda box: box.freeform, _pi_reach, _pi_holds)
+            _pi_seen, _pi_point, _pi_prove, _pi_said, native._PI,
+            lambda box, asked, index: pibox.typed_row(box, _page(asked, index)), _pi_reach, _pi_holds)
 
 
 # The step.
@@ -515,9 +520,14 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
             # and every other unfit, gets no key.
             if not review and seen.unfit is not None and not (text is not None and seen.editor == ""):
                 raise _Stop(_NOT_SENT, seen.unfit)
-            # And a box that shows no row of a typed answer, whatever the call says of it, takes none.
-            if text is not None and not review and seen.editor is None and not form.takes(seen.box):
+            # And a box that shows no row of a typed answer, whatever the call says of it, takes none; but a
+            # Pi page that shows a window of its rows has the row where the call gives it one (CC-184).
+            if text is not None and not review and seen.editor is None \
+                    and not form.takes(seen.box, asked, progress.step - 1):
                 raise _Stop(_NOT_SENT, "at_terminal")
+            if form is _PI and not review and isinstance(seen.box, pibox.Box):
+                # What this first look says of a comment's row: seen unticked, or hidden by the window and owed
+                native._noted(terminal, seen.box, pibox.fits(seen.box, _page(asked, progress.step - 1)))
             if boxes is not None and not review:
                 # A step of boxes whose tab is not drawn with boxes is no dialog that these keys are for
                 if not isinstance(seen.box, claudebox.Checks):
