@@ -981,43 +981,38 @@ describe("the questions pinned over a chat's composer: a Positron question", () 
   });
 });
 
-describe("the questions pinned over a chat's composer: an idle page", () => {
-  // W7's Task 53 (the ruling of 2026-11-27 04:19; the whole-branch review,
-  // seat C2's answer 4): an idle page asks nothing, of a pinned question no
-  // more than of an item on its own screen (the session's `idled`; the
-  // Swift's OpenQuestionsView loads none while the app has idled). The purge
-  // of ten idle minutes takes the whole copy of every question, and from it
-  // until John's next input the list reads none of them whole, a personal
-  // one no more than a Positron one: the panel stands on the snapshot, which
-  // it can be answered from. His next input reads each again, at the
-  // drawing the screen makes when the page may show text again (`shows`).
-  // The list is told of the purge and of that sign as the chat's screen
-  // tells it (PinnedQuestions.tsx).
-  it("anIdlePageReadsNoPinnedQuestionWholeUntilJohnsNextInput", async () => {
+describe("the questions pinned over a chat's composer: ten minutes without input", () => {
+  // W7's Task 53 (the ruling of 2026-11-27 04:19) had an idle page ask
+  // nothing, of a pinned question no more than of an item on its own
+  // screen, from the purge of ten idle minutes until John's next input.
+  // There is no such purge since J208 (John's choice of 2026-12-09, "Never
+  // drop it while visible"): the whole copy of every question stands
+  // through any time without input, nothing is read again for it, and his
+  // input is like any other. A purge, as a hidden page makes, takes the
+  // copies, and the list reads each question again when it is told so, as
+  // the chat's screen tells it (PinnedQuestions.tsx).
+  it("tenIdleMinutesTakeNoPinnedQuestionsCopyAndAPurgeReadsItAgain", async () => {
     const chat = chatItem();
     session.setVisible(true);
     const ends = [session.purges.subscribe(() => questions.forgetPositronText()), session.shows.subscribe((shows) => {
       if (shows) questions.refresh(chat, false);
     })];
     await drawn(chat);
-    expect([session.idled, readsOf(POLL), only().screen.bar.type, only().shown!.item.ask]).toEqual([false, 1, "options", POLL_ASK]);
-    // Ten idle minutes: the purge, as the session's tick finds it due. The copies go, and nothing is asked for.
+    expect([readsOf(POLL), only().screen.bar.type, only().shown!.item.ask]).toEqual([1, "options", POLL_ASK]);
+    // Ten minutes without input: no purge, and nothing is asked for, at the tick or at a later drawing.
+    const purges = session.purges.get();
     await clock.advance(10 * 60_000);
     session.tick(clock.now());
     await settle();
-    expect([session.idled, session.holdsText, readsOf(POLL), only().screen.bar.type, only().shown!.item.ask]).toEqual([true, false, 1, "options", POLL_ASK]);
-    // Nor at a later drawing of the idle page, the minute's or a change's.
+    expect([session.purges.get(), session.holdsText, readsOf(POLL), only().screen.bar.type, only().shown!.item.ask]).toEqual([purges, true, 1, "options", POLL_ASK]);
     questions.refresh(chat, false);
-    await settle();
-    expect(readsOf(POLL)).toBe(1);
-    // John's next input: the page may show text again, the screen draws the list anew, and the question is read whole once.
     session.inputNoted();
     await settle();
-    expect([session.idled, readsOf(POLL), only().screen.bar.type]).toEqual([false, 2, "options"]);
-    // A purge that is no idle spell's reads the question again at once, as before.
+    expect([readsOf(POLL), only().screen.bar.type]).toEqual([1, "options"]);
+    // A purge reads the question again at once, as before.
     session.purge();
     await settle();
-    expect([session.idled, readsOf(POLL)]).toEqual([false, 3]);
+    expect(readsOf(POLL)).toBe(2);
     for (const end of ends) end();
   });
 });

@@ -13,10 +13,12 @@
 // dashboard, a Positron session's detail and its pane, whose text the fleet's
 // model and the pane's hold in memory and nowhere else (C1.6, S13.13): the
 // last test of this file. And, before it, the parity pass's Task 34, the
-// cases 34 and 37 of the reviews' list: what John typed into the Reply's
-// sheet of a Positron item is gone with the sheet once the page was hidden,
-// and once it stood idle for ten minutes; and after those ten minutes a key
-// alone brings the item's text back. A Positron chat has a spec of its own
+// cases 34 and 37 of the reviews' list, as J208 turned them (John's choice
+// of 2026-12-09, "Never drop it while visible"): what John typed into the
+// Reply's sheet of a Positron item is gone with the sheet once the page was
+// hidden, and stands with it through ten idle minutes of a page on screen;
+// and after those ten minutes the item's screen reads as it read, and a key
+// brings no read of the item. A Positron chat has a spec of its own
 // (chat-positron.spec.ts).
 //
 // What the page keeps is read from the page itself (`dump`): every record of
@@ -34,12 +36,10 @@
 // declares nothing and types nothing: it reads the session's detail and its
 // pane, and leaves the pane by its own way back.
 //
-// The ten idle minutes are the page's clock's, which the test holds
-// (tenIdleMinutes): what the page signs under a clock ten minutes on hera
-// refuses, so nothing of the page's may reach hera while its clock is there
-// (the parity plan's decision 12).
-import type { Locator, Page, Route } from "@playwright/test";
-import { IDLE_PURGE_MS } from "../src/core/positron/purge";
+// The ten idle minutes are the page's clock's, which the test moves on and
+// sets back to the time it is: hera takes a signature made within 60 s of
+// her own clock, and a page that is not idle goes on asking her.
+import type { Locator, Page } from "@playwright/test";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
@@ -49,11 +49,11 @@ import { readEnv } from "./support/env";
 import { declare, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, TOO_MANY_LINE } from "./support/fleetPage";
 import {
-  alter, answersOf, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, stopClock, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
+  alter, answersOf, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
-import { answerFrom, refuse } from "./support/parity";
+import { refuse } from "./support/parity";
 
 // The question that each test declares for dev-positron, with its two options.
 const ASK = "Retry the fixture shard on lane seven?";
@@ -100,14 +100,14 @@ const ASK_READS = "**/v1/items/ask:*";
 const NEVER_SENT = "a word about the ninth lane, never sent";
 // The Reply that a router's free-text row gives an item (C1.2), by which the page opens its one-line text sheet.
 const A_REPLY = { enabled: true, via: "router-text", reason: null };
-// The session's tick, which finds the idle purge due (src/main.tsx), a second apart.
-const TICK_MS = 1_000;
+// Ten minutes, the time after which a page on screen once let go of its Positron text for want of input (until J208), and how long a case
+// then looks at such a page before it reads it: some of the session's ticks, a second apart.
+const TEN_MINUTES_MS = 600_000;
+const IDLE_LOOK_MS = 3_000;
 // How long a test looks for a request that must not have gone.
 const NOTHING_ASKED_MS = 2_000;
-// The methods the client asks hera by.
-const METHODS: readonly string[] = ["GET", "POST", "PUT", "DELETE"];
-// The path of a read of one item whole: the item's id follows, and nothing after it.
-const WHOLE_READ = /^\/v1\/items\/[^/]+$/;
+// The pace at which a page in front reports John's touches to hera: one in 10 s at the most (CC-16).
+const TOUCH_PACE_MS = 10_000;
 // The path of a read of the rows' text (`GET /v1/items?ids=`), which the read of the open items shares and no read of an item whole ends with.
 const ROW_READS = "/v1/items";
 
@@ -259,52 +259,6 @@ function noteTurns(name: string): void {
   note();
 }
 
-// Ten idle minutes of a page whose clock stands (stopClock), with an item's
-// screen in front (`item`): the clock is put IDLE_PURGE_MS on, which runs no
-// timer, and is then let pass a tenth of a second at a time until the
-// session's tick, a second apart, has found the purge due and the item's
-// screen holds no text; a tick's time and one step more at the most. So the
-// tick that purged fell in the last step, and none follows for the best part
-// of a second.
-//
-// The clock is put on and not run through the ten minutes. Under a clock
-// that stands, no byte of the stream arrives in the page's time, and run
-// through, the stream's own 45 s without one would end it (STREAM_IDLE_MS of
-// src/core/net/stream.ts), and the page would sign its next sync out of
-// hera's 60 s: ten idle minutes with hera heard do neither.
-async function tenIdleMinutes(page: Page, item: Locator): Promise<void> {
-  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + IDLE_PURGE_MS);
-  for (let passed = 0; passed <= TICK_MS; passed += FRAMES_MS) {
-    await letPass(page, FRAMES_MS);
-    if ((await item.getAttribute("data-bar")) === "loading") return;
-  }
-  throw new Error("the page's tick found no idle purge due within a second of the ten minutes");
-}
-
-// The page's clock is the machine's again, and runs: for a page whose clock
-// stood ten minutes on, before anything of its is to reach hera, which takes
-// a signature made within 60 s of its own clock.
-async function clockAsTheMachines(page: Page): Promise<void> {
-  await page.clock.setSystemTime(Date.now());
-  await page.clock.resume();
-}
-
-// Every request the context's pages have made so far, each as its method and its path, sorted.
-function asked(seen: Watched): string[] {
-  return METHODS.flatMap((method) => seen.paths(method).map((path) => method + " " + path)).sort();
-}
-
-// The requests among `now` that `before` does not hold, each counted as often as it was made more.
-function askedSince(before: readonly string[], now: readonly string[]): string[] {
-  const left = [...before];
-  return now.filter((one) => {
-    const at = left.indexOf(one);
-    if (at === -1) return true;
-    left.splice(at, 1);
-    return false;
-  });
-}
-
 // In the page: whether a field holds `sought`.
 function fieldHolds(sought: string): boolean {
   return Array.from(document.querySelectorAll("textarea, input"))
@@ -315,82 +269,6 @@ function fieldHolds(sought: string): boolean {
 function aFieldHolds(page: Page, text: string): Promise<boolean> {
   return page.evaluate(fieldHolds, text);
 }
-
-// From now on each read of an item whole that hera has answered so far is
-// answered by the test, with what hera answered that read last, as `seen`
-// noted it, and does not reach hera (answerFrom): for a page whose clock is
-// about to stand ten minutes on. An item's screen that stands idle reads
-// no item whole; at John's next input it reads the item shown and the one
-// next in its pass (nextInPass). The function that is given back ends the
-// routes.
-async function wholeReadsAsHeraServed(page: Page, seen: Watched): Promise<() => Promise<void>> {
-  const paths = [...new Set(seen.paths("GET").filter((path) => WHOLE_READ.test(path)))];
-  const ends: (() => Promise<void>)[] = [];
-  for (const path of paths) {
-    const last = seen.responses("GET", path).at(-1);
-    if (last?.status !== 200) throw new Error("hera's last answer to GET " + path + " was no item: " + String(last?.status));
-    ends.push(await answerFrom(page, "GET", path, last.json));
-  }
-  return async () => {
-    for (const end of ends) await end();
-  };
-}
-
-// From now on each read of the rows' text (`GET /v1/items?ids=`, rowReads)
-// is answered by the test, with what hera answered such a read last, and
-// does not reach hera: for a page whose clock is about to stand ten minutes
-// on. Since 2026-11-30 the page asks for its rows' text as soon as it may
-// hold text again, and no longer only at its next tick, which a stopped
-// clock never reaches: so John's first input after an idle purge is one such
-// read too, beside the item's own. hera's answer to one is told from its
-// answer to the read of the open items, which has the same path, by that
-// one's `head`. The function that is given back ends the route.
-async function rowReadsAsHeraServed(page: Page, seen: Watched): Promise<() => Promise<void>> {
-  const served = (): unknown[] => seen.responses("GET", ROW_READS)
-    .filter((answer) => answer.status === 200 && Array.isArray(member(answer.json, "items")) && member(answer.json, "head") === undefined)
-    .map((answer) => answer.json);
-  await expect.poll(() => served().length, "hera's answers to the reads of the rows' text").toBeGreaterThan(0);
-  const body = JSON.stringify(served().at(-1));
-  const taken = (route: Route): Promise<void> => route.fulfill({ status: 200, contentType: "application/json", body });
-  await page.route(rowReads, taken);
-  return () => page.unroute(rowReads, taken);
-}
-
-// The whole read of the item next in the pass of an item's screen that shows
-// the item whose whole read is `shown`; undefined where the pass has none.
-// An item's screen draws two items, the one shown and the one its pass comes
-// to next (`slots` of src/core/item/pager.ts), and reads each whole: so the
-// item next in the pass is the last item read whole that is not the one
-// shown.
-//
-// A purge takes the whole copy of each (`leftFront` of
-// src/core/item/copies.ts). From the purge of ten idle minutes until John's
-// next input the screen asks hera for neither again, a personal item no
-// more than a Positron one (`refresh` of src/core/item/screenModel.ts, the
-// session's `idled`; the unit test
-// `anIdlePageReadsNoItemWholeUntilJohnsNextInput`): an idle page asks
-// nothing. His next input reads both, once each: the session hears it, and
-// the item's model hears the session (its `shows`; the fix wave's Task 53).
-// Cases 34 and 37 each pin that their pass has such an item.
-function nextInPass(seen: Watched, shown: string): string | undefined {
-  return seen.paths("GET").filter((path) => WHOLE_READ.test(path) && path !== shown).at(-1);
-}
-
-// From now on each touch the page reports (`POST /v1/presence`, CC-16) is
-// answered by the test as hera answers one, with an empty 204, and does not
-// reach hera: for a page whose clock stands ten minutes on, whose first key
-// is a touch that hera would refuse for its signature's time. The function
-// that is given back ends the route.
-async function touchesTaken(page: Page): Promise<() => Promise<void>> {
-  const named = (url: URL): boolean => url.pathname === "/v1/presence";
-  const taken = (route: Route): Promise<void> => route.fulfill({ status: 204 });
-  await page.route(named, taken);
-  return () => page.unroute(named, taken);
-}
-
-test.beforeEach(() => {
-  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
-});
 
 test("noTextOfAPositronItemOutlivesItsScreen", async ({ page, profile }) => {
   test.setTimeout(POSITRON_TEST_MS);
@@ -716,13 +594,15 @@ test("afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText", async ({ page, p
 // from it, and the question is answered by its option at the end, as hera holds it.
 //
 // The page hidden: no sheet stands under the cover or after it, no field holds the words and nothing the page
-// keeps does, and the Reply opened again once the item's text is back holds nothing. Then ten idle minutes by the
-// page's clock, the words typed again and the sheet open: the sheet is gone and no field holds the words, and the
-// page asked hera for nothing meanwhile, of the item or of any other; and with the clock the machine's again,
-// John's next press brings the item's text back, and the Reply opened again holds nothing. While the clock stands
-// ten minutes on, each read of an item whole would be answered by the test, and nothing of the page's reaches hera
-// (wholeReadsAsHeraServed). On a device of the test's own, whose clock is the test's.
-test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ fresh }) => {
+// keeps does, and the Reply opened again once the item's text is back holds nothing. Then, the words typed again
+// and the sheet open, ten idle minutes by the page's clock: nothing goes (J208, John's choice of 2026-12-09, "Never
+// drop it while visible": "while the page is on screen, work-session rows keep their full text and buttons however
+// long you are away. ... The text is still dropped when the page is hidden or the tab is put away"). The sheet
+// stands with the words in its field, the item behind it reads as it read, and the item is not read whole again.
+// Until that day those ten minutes were a purge as the hiding is. The clock is moved on and set back to the time
+// it is (as e2e/stable.spec.ts has it), so that hera goes on taking the page's signatures. On a device of the
+// test's own, whose clock is the test's.
+test("aPositronReplysTextIsGoneAfterAHiddenPageAndStandsThroughTenIdleMinutes", async ({ fresh }) => {
   test.setTimeout(POSITRON_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
@@ -741,7 +621,7 @@ test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ f
     const served = member(answer, "item");
     return member(served, "id") === id ? withItem(answer, { escapes: { ...objectOf(member(served, "escapes")), reply: A_REPLY } }) : answer;
   });
-  let end = await withAReply();
+  const end = await withAReply();
   try {
     await onScreen(row);
     await textHasCome(page, row);
@@ -769,33 +649,25 @@ test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ f
     expect(await aFieldHolds(page, NEVER_SENT), "a field of the page shown again holds the words typed into the Reply").toBe(false);
     await opensOnNothing("after the page was hidden");
 
-    // The words typed again, and ten idle minutes by the page's clock: the sheet is gone, no field holds the words, and the page asked for nothing.
+    // The words typed again, and ten idle minutes by the page's clock, set back to the time it is: the sheet stands with the words, the
+    // item behind it reads as it read, and the item is read whole no second time.
     await field.fill(NEVER_SENT);
     await expect(field).toHaveValue(NEVER_SENT);
-    // The pass has an item next, read whole too, as case 37's has: so the purge takes two whole copies, and the idle page has what it could ask for.
-    await expect.poll(() => nextInPass(seen, "/v1/items/" + id), "the item next in the pass, read whole").toBeDefined();
-    const wholeReads = (): string[] => seen.paths("GET").filter((path) => WHOLE_READ.test(path));
-    await expect.poll(() => wholeReads().every((path) => seen.responses("GET", path).length > 0), "hera's answers to the reads of an item whole").toBe(true);
-    await stopClock(page);
-    await end();
-    const before = asked(seen), endServed = await wholeReadsAsHeraServed(page, seen);
-    try {
-      await tenIdleMinutes(page, item);
-      await expect(sheet, "no sheet stands on an idle page").toHaveCount(0);
-      await expect(loading).toHaveText(POSITRON_ITEM);
-      expect(await aFieldHolds(page, NEVER_SENT), "a field of the idle page holds the words typed into the Reply").toBe(false);
-      await page.waitForTimeout(NOTHING_ASKED_MS);
-      expect(askedSince(before, asked(seen)), "what an idle page asked").toEqual([]);
-    } finally {
-      await endServed();
-    }
+    const wholeReads = (): number => seen.paths("GET").filter((path) => path === "/v1/items/" + id).length;
+    const read = wholeReads();
+    await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
+    await page.clock.setSystemTime(new Date());
+    await page.waitForTimeout(IDLE_LOOK_MS);
+    await live(page);
+    await expect(cover).toBeHidden();
+    await expect(sheet, "the Reply's sheet stands after ten idle minutes").toHaveAttribute("data-sheet", "reply");
+    await expect(field, "and its field holds the words").toHaveValue(NEVER_SENT);
+    await expect(item).toHaveAttribute("data-bar", "options");
+    await expect(page.getByTestId("panel-question")).toHaveText(ASK);
+    await expect(loading, "no bar waits for the item's text").toHaveCount(0);
+    expect(wholeReads() - read, "the reads of the item whole since before the ten minutes").toBe(0);
 
-    // The clock the machine's again, John's next press brings the item's text back, and the Reply opened by hand holds nothing.
-    await clockAsTheMachines(page);
-    end = await withAReply();
-    await loading.click();
-    await expect(item).toHaveAttribute("data-bar", "options", { timeout: TEXT_WAIT_MS });
-    await opensOnNothing("after the idle purge");
+    // His Cancel: the sheet goes, nothing was written to any item, and nothing the page keeps holds the words.
     await page.getByTestId("sheet-cancel").click();
     await expect(sheet).toHaveCount(0);
     expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
@@ -806,26 +678,16 @@ test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ f
   await answeredOnScreen(page, seen, id);
 });
 
-// Case 37 of the reviews' list (the screens' review, N16, ruling Q23; the design, section 8: `itemKey` of
-// src/ui/keys.ts, to which every key is John's input first, and `touched` of src/core/item/screenModel.ts). After
-// ten idle minutes the Positron text goes, and the page may hold it again from John's next key or press. The
-// session hears every key by itself, and reads nothing of an item for it: the item's model hears the session's
-// sign that the page may show text again and looks again at once (the fix wave's Task 53), and the item's screen
-// tells its model of the key besides, which then finds nothing more to ask. So a key alone, with no press and no
-// tick between, brings the text back, by one read of the item.
-//
-// The ten minutes are the page's clock's (tenIdleMinutes), and what the page signs under that clock hera refuses
-// (the parity plan's decision 12): so each read of an item whole is answered by the test, with the body that hera
-// served for that read before the clock was moved (wholeReadsAsHeraServed), and the touch that the page reports
-// of the key is answered by the test as hera answers one. The purge, and that the page asks, are the page's own.
-// The key is R: the item's Reply, which a declared question has none of, so that the key does nothing but be a
-// key. The idle page draws no word of the item, in a text or in an attribute, and asks nothing: not the item
-// whole, not the rows' text, and not the item next in its pass, whose whole copy the purge took with the item's
-// own. And the one key is one read of the item, and its question and its options on screen; the same key reads
-// the item next in the pass once (nextInPass) and the rows' text once, and the page reports its touch. The clock
-// is then the machine's again, and the question is answered by its option, as hera holds it. In the desktop
+// Case 37 of the reviews' list, as J208 turned it (John's choice of 2026-12-09, "Never drop it while visible").
+// Until that day ten idle minutes took a Positron item's text from its screen, and a key alone brought it back by
+// one read of the item (the screens' review, N16, ruling Q23). Now the screen keeps the text through any time
+// without input: after ten idle minutes by the page's clock, set back to the time it is, the question and its two
+// options stand, every word of the item that was drawn is drawn, and the item was read whole no second time. A
+// key is then a key like any other: R, the item's Reply, which a declared question has none of, opens no sheet
+// and brings no read of the item; and it is a touch, which the page reports to hera once (`POST /v1/presence`,
+// CC-16; the pace is the unit test's). The question is answered by its option, as hera holds it. In the desktop
 // projects, on a device of the test's own, whose clock is the test's.
-test("afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack", async ({ fresh }, info) => {
+test("afterTenIdleMinutesAPositronItemsScreenKeepsItsTextAndAKeyBringsNoReadOfIt", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(POSITRON_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -839,53 +701,36 @@ test("afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack", async ({ fresh },
   await open(page, row);
   await expect(question).toHaveText(ASK);
   await expect(options).toHaveCount(2);
-  // The pass has an item next, read whole too: so the purge takes two whole copies, and an idle page has what it could ask for.
-  await expect.poll(() => nextInPass(seen, whole), "the item next in the pass, read whole").toBeDefined();
-  // Every read of an item whole has its answer by now: the item's own, and those of the items its pass draws beside it.
-  const wholeReads = (): string[] => seen.paths("GET").filter((path) => WHOLE_READ.test(path));
-  await expect.poll(() => wholeReads().every((path) => seen.responses("GET", path).length > 0), "hera's answers to the reads of an item whole").toBe(true);
-  expect(wholeReads(), "the item was read whole").toContain(whole);
+  const wholeReads = (): number => seen.paths("GET").filter((path) => path === whole).length;
+  await expect.poll(() => seen.responses("GET", whole).length, "hera's answer to the read of the item whole").toBeGreaterThan(0);
+  const read = wholeReads(), words = await drawn(page);
+  for (const text of WORDS) expect(words.includes(text), "what the page draws holds: " + text).toBe(true);
 
-  // The page's clock stands from here on, and nothing of the page's reaches hera until it is the machine's again.
-  await stopClock(page);
-  const endServed = await wholeReadsAsHeraServed(page, seen), endTouches = await touchesTaken(page), beside = nextInPass(seen, whole);
-  const endRows = await rowReadsAsHeraServed(page, seen);
-  try {
-    // Ten idle minutes by the page's clock: the screen reads `Positron item`, the page draws no word of the item, and asks nothing.
-    const before = asked(seen);
-    await tenIdleMinutes(page, item);
-    await expect(page.getByTestId("bar-loading")).toHaveText(POSITRON_ITEM);
-    await expect(question).toHaveCount(0);
-    await expect(options).toHaveCount(0);
-    await expect(page).toHaveTitle(POSITRON_ITEM);
-    const purged = await drawn(page);
-    for (const text of WORDS) expect(purged.includes(text), "what the idle page draws holds: " + text).toBe(false);
-    await page.waitForTimeout(NOTHING_ASKED_MS);
-    const idle = asked(seen);
-    expect(askedSince(before, idle), "what an idle page asked").toEqual([]);
+  // Ten idle minutes by the page's clock, set back to the time it is, and the time of some ticks: the screen reads as it read.
+  await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
+  await page.clock.setSystemTime(new Date());
+  await page.waitForTimeout(IDLE_LOOK_MS);
+  await live(page);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  await expect(question).toHaveText(ASK);
+  await expect(options).toHaveCount(2);
+  await expect(page.getByTestId("bar-loading")).toHaveCount(0);
+  const after = await drawn(page);
+  for (const text of WORDS) expect(after.includes(text), "what the page draws after ten idle minutes holds: " + text).toBe(true);
+  expect(wholeReads() - read, "the reads of the item whole since before the ten minutes").toBe(0);
 
-    // One key, and nothing else: one read of the item, which the test answers as hera did, and the item's text on screen.
-    await page.keyboard.press("r");
-    await letPass(page, FRAMES_MS);
-    await expect(item).toHaveAttribute("data-bar", "options", { timeout: TEXT_WAIT_MS });
-    await expect(question).toHaveText(ASK);
-    await expect(options).toHaveCount(2);
-    await expect(page.getByTestId("sheet"), "R opens no sheet on an item that has no Reply").toHaveCount(0);
-    await page.waitForTimeout(NOTHING_ASKED_MS);
-    const forTheKey = askedSince(idle, asked(seen));
-    expect(forTheKey.filter((one) => one === "GET " + whole), "the requests for the item that the one key brought").toEqual(["GET " + whole]);
-    // And with them the rows' text, once: the page may hold text again, and asks for what its rows lost at the purge
-    // without waiting for a tick (2026-11-30), which the test answers as hera did.
-    expect(forTheKey, "all that the page asked for the one key: the item, the item next in its pass, its rows' text, and the touch it reports")
-      .toEqual(["GET " + ROW_READS, "GET " + whole, "GET " + String(beside), "POST /v1/presence"].sort());
-  } finally {
-    await endServed();
-    await endTouches();
-    await endRows();
-  }
+  // One key, once the pace of the touches has passed since his press that opened the item (10 s; the clock is the time it is again): no
+  // sheet on an item that has no Reply, no read of the item for it, and one touch reported.
+  await page.waitForTimeout(TOUCH_PACE_MS + 1_000);
+  const touches = (): number => seen.paths("POST").filter((path) => path === "/v1/presence").length;
+  const touched = touches();
+  await page.keyboard.press("r");
+  await page.waitForTimeout(NOTHING_ASKED_MS);
+  await expect(page.getByTestId("sheet"), "R opens no sheet on an item that has no Reply").toHaveCount(0);
+  await expect(question).toHaveText(ASK);
+  expect(wholeReads() - read, "the reads of the item whole that the key brought").toBe(0);
+  expect(touches() - touched, "the touches the page reported for the one key").toBe(1);
 
-  // The clock the machine's again, the question is answered as it reads, and hera takes the answer.
-  await clockAsTheMachines(page);
   await answeredOnScreen(page, seen, id);
 });
 

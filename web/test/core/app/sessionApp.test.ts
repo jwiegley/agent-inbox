@@ -946,7 +946,10 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     expect([days(b), b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").length]).toEqual([[], L.nothingToShowWhileUnreachable, 1]);
   });
 
-  it("afterAnIdlePurgeTheHistoryIsNotReadUntilJohnReturns", async () => {
+  // Until J208 (John's choice of 2026-12-09, "Never drop it while visible") ten idle minutes emptied a History that was in front, and it
+  // was read again at his next input. Now a History on screen stands through any time without input, and follows the minute as before;
+  // a page that is hidden empties it, and the read is made when the page is shown again.
+  it("tenIdleMinutesLeaveTheHistoryStandingAndAHiddenPageEmptiesItUntilItIsShown", async () => {
     const b = await following({ timeZone: LA });
     b.f.on("GET", "/v1/history", historyPage([answered()]));
     await b.session.history.show();
@@ -957,17 +960,23 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
       }
       await settle();
     };
-    // Ten minutes with no key and no pointer: the idle purge empties the History, which is still in front.
+    // Ten minutes with no key and no pointer, and two more: the History stands as it was shown, and the page may show text.
+    const stood = days(b);
+    expect(stood.flatMap(([, ids]) => ids)).toContain(POLL);
     await ticks(601);
-    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length]).toEqual([false, [], 1]);
-    // Two more minutes of nobody there: nothing is read back onto the unattended screen.
+    expect([b.session.shows.get(), days(b)]).toEqual([true, stood]);
     await ticks(120);
-    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length]).toEqual([false, [], 1]);
-    // John's first key or pointer: the owed read is made then, with no minute waited for, and hera's page is back.
-    const at = b.clock.now();
-    b.session.inputNoted();
+    expect([b.session.shows.get(), days(b)]).toEqual([true, stood]);
+    // Hidden: emptied, and nothing is read onto a page that is put away.
+    const read = sentTo(b.f, "GET", "/v1/history").length;
+    b.session.setVisible(false);
     await settle();
-    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length, b.clock.now() - at]).toEqual([true, [["Today", [POLL]]], 2, 0]);
+    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length]).toEqual([false, [], read]);
+    // Shown again: the owed read is made then, with no minute waited for, and hera's page is back.
+    const at = b.clock.now();
+    b.session.setVisible(true);
+    await settle();
+    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length, b.clock.now() - at]).toEqual([true, [["Today", [POLL]]], read + 1, 0]);
   });
 
   // W7's Task 27, in place of `theOwedReadWaitsForTheStreamsHealthAfterLive`,

@@ -135,9 +135,9 @@ Every row of the native runbooks, the tables of `app/README.md` and of `gateway/
 | `L.1` | no | - | no roster key and no guard on a web device: nothing for another device to approve by (5.5) |
 | `L.2` | no | - | no guard: the factor is hera's own, at the terminal (5.5) |
 | `L.3` | yes | `e2e/harness.spec.ts#aHiddenPageStopsItsStream`; `e2e/tabs.spec.ts#theDeviceIsInFrontWhileAnyTabIsVisible`; `e2e/parity.spec.ts#losingTheFocusAloneCoversNothing` | visibility is the one phase a page has: hidden is out of the front, and a window that lost the focus alone is still in it |
-| `L.4` | yes | `e2e/positron.spec.ts#hidingThePageCoversItAndDropsTheText`; `e2e/positron.spec.ts#aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge` | a lock hides the page: the cover, the text gone, and the Reply's field empty when opened again |
+| `L.4` | yes | `e2e/positron.spec.ts#hidingThePageCoversItAndDropsTheText`; `e2e/positron.spec.ts#aPositronReplysTextIsGoneAfterAHiddenPageAndStandsThroughTenIdleMinutes` | a lock hides the page: the cover, the text gone, and the Reply's field empty when opened again |
 | `L.5` | yes | `e2e/parity.spec.ts#aPageOpenedHiddenAsksForNoTextAndIsNotInFront` | |
-| `L.6` | yes | `e2e/tabs.spec.ts#theDeviceIsInFrontWhileAnyTabIsVisible`; `e2e/positron.spec.ts#afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack`; `test/core/app/session.test.ts#touchesReportPresenceAtMostEveryTenSecondsWhileInFront` | a key is a touch, reported at most once in 10 s; the pace is the unit test's |
+| `L.6` | yes | `e2e/tabs.spec.ts#theDeviceIsInFrontWhileAnyTabIsVisible`; `e2e/positron.spec.ts#afterTenIdleMinutesAPositronItemsScreenKeepsItsTextAndAKeyBringsNoReadOfIt`; `test/core/app/session.test.ts#touchesReportPresenceAtMostEveryTenSecondsWhileInFront` | a key is a touch, reported at most once in 10 s; the pace is the unit test's |
 | `L.7` | yes | `e2e/stream.spec.ts#aHeldDigitAnswersOnce`; `e2e/keys.spec.ts#commandKWorksInsideAFieldAndABareKeyDoesNot`; `e2e/keys.spec.ts#slashReachesTheSearchOfTheListInFront`; `e2e/keys.spec.ts#zUndoesOnEveryScreen` | slash stands for Cmd-F and Z for Cmd-Z, which are the browser's (section 8) |
 | `L.8` | no | - | no menu bar (section 8) |
 | `L.9` | no | - | Catalyst's window overrides: none in a browser |
@@ -152,7 +152,7 @@ Every row of the native runbooks, the tables of `app/README.md` and of `gateway/
 | `L.18` | no | - | no signing and no profile (section 8, "Not carried over") |
 | `L.19` | no | - | no build to rebuild and no keychain (5.1; section 8) |
 | `L.20` | no | - | no file protection of the app's own (5.5); a locked screen is a hidden page, which is `L.4` |
-| `L.21` | yes | `e2e/positron.spec.ts#aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge`; `e2e/positron.spec.ts#afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack`; `test/core/app/session.test.ts#tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput` | a hidden page drops its text at once and needs no timer (`L.4`). In front and untouched, the ten minutes are the page's own clock moved, and the read after them is answered by the test, since a page that far from hera's clock signs outside her 60 s (decision 12) |
+| `L.21` | yes | `e2e/positron.spec.ts#aPositronReplysTextIsGoneAfterAHiddenPageAndStandsThroughTenIdleMinutes`; `e2e/positron.spec.ts#afterTenIdleMinutesAPositronItemsScreenKeepsItsTextAndAKeyBringsNoReadOfIt`; `test/core/app/session.test.ts#noTimeWithoutInputPurgesAVisiblePageAndAHiddenOneStillPurgesAtOnce` | a hidden page drops its text at once and needs no timer (`L.4`). In front and untouched the web client drops nothing, by J208 (John's choice of 2026-12-09, "Never drop it while visible"): the cases hold that ten idle minutes of a page on screen take no text, the ten minutes being the page's own clock moved on and set back, so that hera goes on taking its signatures |
 | `L.22` | no | - | no Touch ID and no guard (5.5) |
 | `L.23` | no | - | no roster key to rekey (5.5) |
 | `L.24` | no | - | no guard and no roster act (5.5) |

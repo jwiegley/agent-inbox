@@ -288,10 +288,11 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
   // is read while no screen holds it, and the screen that takes the model
   // when the side screen goes reads the chat anew, under the words John
   // left in its composer. No store holds the words at any time. Ten idle
-  // minutes still end it, as J66's own record has it: the chat's screen
-  // counts as closed there, the model goes with everything it holds, and
-  // the chat opens anew.
-  it("aCoveredPositronChatKeepsItsWordsThroughAHideAndLosesThemAtTheIdlePurge", async () => {
+  // minutes ended it, as J66's own record had it, until J208 (John's choice
+  // of 2026-12-09, "Never drop it while visible"): no time without input
+  // purges a page on screen now, so the covered chat keeps its model, what
+  // hera served of it and his words through ten idle minutes too.
+  it("aCoveredPositronChatKeepsItsWordsThroughAHideAndThroughTenIdleMinutes", async () => {
     const { b, model } = await withAHalfTypedPositronChat();
     const clean = { route: "stream", overRoot: false, sheetOpen: false } as const;
     b.session.coverChat(ARCHIVE, true);
@@ -327,19 +328,21 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
     await settle();
     expect(await recordsOf(away.b.db, "drafts")).toEqual([]);
 
-    // Ten idle minutes end it: the model goes with everything it holds, and the chat's screen is given a model anew, with no word of John's.
+    // Ten idle minutes of a page on screen end nothing (J208): the model stands with his words and with what hera served, nothing is purged,
+    // and the chat's screen takes that same model, its composer holding the words.
     const idle = await withAHalfTypedPositronChat();
     idle.b.session.coverChat(ARCHIVE, true);
     idle.b.session.closeChat(ARCHIVE);
+    const purges = idle.b.session.purges.get();
     await idle.b.clock.advance(600_000);
     idle.b.session.tick(idle.b.clock.now());
-    expect([idle.b.session.shows.get(), idle.b.session.chatModel(ARCHIVE), view(idle.model).draft, view(idle.model).listed]).toEqual([false, null, "", false]);
+    expect([idle.b.session.purges.get(), idle.b.session.shows.get(), idle.b.session.chatModel(ARCHIVE) === idle.model, view(idle.model).draft, view(idle.model).listed])
+      .toEqual([purges, true, true, HALF, true]);
     idle.b.session.inputNoted();
-    const anew = idle.b.session.openChat(held(idle.b, ARCHIVE));
-    await anew.load();
-    expect([anew === idle.model, view(anew).draft, view(anew).line, view(anew).listed, readsOf(idle.b, ARCHIVE)]).toEqual([false, "", null, true, 2]);
-    // Ten minutes spent hidden are no idle purge, for a covered chat as for one on screen: a hidden page purges once, at its hide, and its idle
-    // time begins anew at its return.
+    const same = idle.b.session.openChat(held(idle.b, ARCHIVE));
+    expect([same === idle.model, view(same).draft, view(same).line]).toEqual([true, HALF, null]);
+    // Ten minutes spent hidden are one purge, for a covered chat as for one on screen: a hidden page purges once, at its hide, and no time
+    // without input after its return purges again.
     const both = await withAHalfTypedPositronChat();
     both.b.session.coverChat(ARCHIVE, true);
     both.b.session.closeChat(ARCHIVE);

@@ -912,8 +912,12 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect([sentTo(b.f, "GET", ITEMS).length, b.session.rowCopies.get().has(POSITRON)]).toEqual([2, true]);
   });
 
-  // Section 8: after ten minutes with no key and no pointer the Positron text goes, once, and comes back only after John's next input.
-  it("tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput", async () => {
+  // Section 8 as J208 turned it (John's choice of 2026-12-09, "Never drop it while visible": "while the page is on screen, work-session rows
+  // keep their full text and buttons however long you are away. ... The text is still dropped when the page is hidden or the tab is put
+  // away."). Until that day ten minutes with no key and no pointer purged the Positron text of a page on screen, once, until his next
+  // input. Now no time without input purges anything: the rows keep their text, the page may hold text, and an item is read whole with no
+  // input of his. A page that is hidden purges at once, as ever, and reads again when it is shown.
+  it("noTimeWithoutInputPurgesAVisiblePageAndAHiddenOneStillPurgesAtOnce", async () => {
     const b = await following();
     b.f.on("GET", ITEMS, { status: 200, json: { items: [fetchedPositron()] } });
     b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: fetchedPositron("SHARD CONTEXT WORDS") } });
@@ -922,22 +926,22 @@ describe("one session for a pairing: the plan's own cases", () => {
     await settle();
     expect(b.session.rowCopies.get().size).toBe(1);
     const purges = b.session.purges.get();
-    await b.clock.advance(599_000);
-    b.session.tick(b.clock.now());
-    expect(b.session.purges.get()).toBe(purges);
-    await b.clock.advance(1_000);
-    b.session.tick(b.clock.now());
-    expect([b.session.purges.get(), b.session.rowCopies.get().size]).toEqual([purges + 1, 0]);
-    // Idle still: no fetch, no second purge, and a read of the item keeps nothing.
-    await b.clock.advance(5_000);
-    b.session.tick(b.clock.now());
-    await settle();
-    expect([b.session.purges.get(), sentTo(b.f, "GET", ITEMS).length]).toEqual([purges + 1, 1]);
+    // Just under ten minutes, ten minutes, a little more, and an hour: nothing goes, at any tick.
+    for (const ms of [599_000, 1_000, 5_000, 3_600_000]) {
+      await b.clock.advance(ms);
+      b.session.tick(b.clock.now());
+      await settle();
+      expect([b.session.purges.get(), b.session.rowCopies.get().size, b.session.holdsText, b.session.shows.get()], String(ms)).toEqual([purges, 1, true, true]);
+    }
+    // With no input of his, an item is read whole and kept.
+    expect((await b.session.whole(POSITRON)).item?.context).toBe("SHARD CONTEXT WORDS");
+    // Hidden: the purge, at once, and a read of the item keeps nothing.
+    b.session.setVisible(false);
+    expect([b.session.purges.get(), b.session.rowCopies.get().size, b.session.holdsText]).toEqual([purges + 1, 0, false]);
     expect((await b.session.whole(POSITRON)).item).toBeNull();
-    b.session.inputNoted();
-    b.session.tick(b.clock.now());
-    await settle();
-    expect([sentTo(b.f, "GET", ITEMS).length, b.session.rowCopies.get().size]).toEqual([2, 1]);
+    // Shown again: the text may be held, and the item is read whole again.
+    b.session.setVisible(true);
+    expect([b.session.holdsText, b.session.shows.get()]).toEqual([true, true]);
     expect((await b.session.whole(POSITRON)).item?.context).toBe("SHARD CONTEXT WORDS");
   });
 
@@ -988,8 +992,9 @@ describe("one session for a pairing: the plan's own cases", () => {
   // The fleet plan's row N1, whose `showsText` is the cell `shows` here, with
   // `holdsText` as its value: no read of the fleet, of a detail or of a pane
   // begins while the page may show no text. It is true while the page is
-  // visible, no idle purge stands and the session is not closed.
-  it("showsTextFollowsVisibilityTheIdlePurgeAndInput", async () => {
+  // visible and the session is not closed, however long he makes no input
+  // (J208).
+  it("showsTextFollowsVisibilityAndTheCloseAndNoTimeWithoutInput", async () => {
     const b = await bench();
     const may = (): boolean[] => [b.session.shows.get(), b.session.holdsText];
     expect(may()).toEqual([false, false]);
@@ -999,18 +1004,18 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(may()).toEqual([false, false]);
     b.session.setVisible(true);
     expect(may()).toEqual([true, true]);
-    // Ten minutes with no input: the idle purge, once, and the page stands idle.
-    const purges = b.session.purges.get();
-    await b.clock.advance(600_000);
-    b.session.tick(b.clock.now());
-    expect([b.session.purges.get(), ...may()]).toEqual([purges + 1, false, false]);
-    await b.clock.advance(1_000);
-    b.session.tick(b.clock.now());
-    expect([b.session.purges.get(), ...may()]).toEqual([purges + 1, false, false]);
+    // Ten minutes with no input, and more: no purge, and the page may show text as before. An input changes nothing of it.
+    const purges = b.session.purges.get(), told: boolean[] = [];
+    const untold = b.session.shows.subscribe((shows) => told.push(shows));
+    for (const ms of [600_000, 1_000, 3_600_000]) {
+      await b.clock.advance(ms);
+      b.session.tick(b.clock.now());
+      expect([b.session.purges.get(), ...may()], String(ms)).toEqual([purges, true, true]);
+    }
     b.session.inputNoted();
-    expect(may()).toEqual([true, true]);
+    expect([b.session.purges.get(), ...may(), told]).toEqual([purges, true, true, []]);
+    untold();
     // The close: the cell tells it once, and nothing John does afterwards brings it back.
-    const told: boolean[] = [];
     b.session.shows.subscribe((shows) => told.push(shows));
     await b.session.close();
     expect([...may(), told]).toEqual([false, false, [false]]);
@@ -1859,8 +1864,9 @@ describe("the chats of a pairing: this client's own", () => {
     expect(order).toEqual(["move at 0", "flush", "move at 1000", "flush"]);
   });
 
-  // The design, section 8: ten idle minutes are a purge, and John's next input ends it.
-  it("anIdlePurgeDropsAPositronChatsTextUntilJohnsNextInput", async () => {
+  // The design, section 8, as J208 turned it: ten idle minutes of a page on screen are no purge. A Positron chat that a screen shows keeps
+  // what hera served of it, is read no second time for his input, and `shows` tells nothing. Hidden, its text goes; shown again, it is read.
+  it("tenIdleMinutesLeaveAPositronChatItsTextAndAHiddenPageDropsIt", async () => {
     const b = await bench();
     await live(b);
     const archive = item("chat-handover", { positron: true, seq: 1013 });
@@ -1873,17 +1879,19 @@ describe("the chats of a pairing: this client's own", () => {
     b.session.shows.subscribe((shows) => shown.push(shows));
     await b.clock.advance(600_000);
     b.session.tick(b.clock.now());
+    await settle();
+    expect([b.session.shows.get(), view(model).listed, view(model).title, readsOf(b, ARCHIVE)]).toEqual([true, true, "archive-migrate", 1]);
+    b.session.inputNoted();
+    await settle();
+    expect([readsOf(b, ARCHIVE), view(model).listed, view(model).title, shown]).toEqual([1, true, "archive-migrate", []]);
+    // Hidden: the text goes. Shown again: the chat is read again, and the cell told each turn once.
+    b.session.setVisible(false);
     expect([b.session.shows.get(), view(model).listed, view(model).title]).toEqual([false, false, "Positron item"]);
     await settle();
     expect(readsOf(b, ARCHIVE)).toBe(1);
-    b.session.inputNoted();
-    expect(b.session.shows.get()).toBe(true);
+    b.session.setVisible(true);
     await settle();
-    expect([readsOf(b, ARCHIVE), view(model).listed, view(model).title]).toEqual([2, true, "archive-migrate"]);
-    // A later input changes nothing, and the cell told each turn once.
-    b.session.inputNoted();
-    await settle();
-    expect([readsOf(b, ARCHIVE), shown]).toEqual([2, [false, true]]);
+    expect([readsOf(b, ARCHIVE), view(model).listed, view(model).title, shown]).toEqual([2, true, "archive-migrate", [false, true]]);
   });
 
   // Only a chat a screen shows is read again once Positron text may be shown: a model kept for its hold alone reads nothing.
@@ -2261,9 +2269,11 @@ describe("the chats of a pairing: this client's own", () => {
   });
 
   // The plan's decision 8, in J47's own words: what the page keeps of an
-  // undone message's words is lost at a hidden page, at ten idle minutes,
-  // and when the pairing ends, as it is at a reload. Nothing is given back
-  // after any of them, and no store ever held the words.
+  // undone message's words is lost at a hidden page and when the pairing
+  // ends, as it is at a reload. Nothing is given back after either, and no
+  // store ever held the words. Until J208 (John's choice of 2026-12-09,
+  // "Never drop it while visible") ten idle minutes of a page on screen
+  // took them too: now they stand through any time without input.
   it("theKeptWordsGoAtThePurgeAndAtARevocation", async () => {
     // Words kept for the chat's next composer: the message sent, the screen closed, the Undo, and the hold's end in a change.
     const kept = async (): Promise<Bench> => {
@@ -2288,14 +2298,13 @@ describe("the chats of a pairing: this client's own", () => {
     expect([view(afterHide).draft, view(afterHide).line, hidden.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["", null, []]);
     await nothingStored(hidden);
 
-    // Ten idle minutes, and John's next input.
+    // Ten idle minutes of a page on screen, and John's next input: the words are there still, and no store holds them.
     const idle = await kept();
     await idle.clock.advance(600_000);
     idle.session.tick(idle.clock.now());
-    expect(idle.session.shows.get()).toBe(false);
+    expect(idle.session.shows.get()).toBe(true);
     idle.session.inputNoted();
-    const afterIdle = await opened(idle, idle.session.stored(ARCHIVE)!);
-    expect([view(afterIdle).draft, view(afterIdle).line, idle.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["", null, []]);
+    expect(view(await opened(idle, idle.session.stored(ARCHIVE)!)).draft).toBe("Skip them.");
     await nothingStored(idle);
 
     // The pairing ends: the flow keeps nothing, and the model a screen is given afterwards takes nothing.
@@ -2307,7 +2316,7 @@ describe("the chats of a pairing: this client's own", () => {
     expect(view(afterClose).draft).toBe("");
     await nothingStored(revoked);
 
-    // Without any of them the words are there: the three above are what took them.
+    // Without either of them the words are there: the hidden page and the close are what took them.
     const stays = await kept();
     expect(view(await opened(stays, stays.session.stored(ARCHIVE)!)).draft).toBe("Skip them.");
   });
@@ -3671,31 +3680,32 @@ describe("DialogAppContractTests.swift", () => {
   });
 });
 
-// The purge of Positron text after ten idle minutes is every device's here
-// (section 8), and a page's front is its visibility. Of the Swift file's
-// tests of that purge the one below is here under its name; the port ledger
-// says which test of the client's holds each of the others.
+// The Mac's purge of Positron text after ten idle minutes was every device's
+// here (section 8) until J208 (John's choice of 2026-12-09, "Never drop it
+// while visible"): a page on screen now keeps its text however long he makes
+// no input, and a page's front is its visibility. The Swift file's tests of
+// that purge are entered in the ledger's map with that reason; what is left
+// of the front, a page that is hidden and shown again, is held below.
 describe("MacFrontTests.swift", () => {
-  // Coming to the front is John's doing, as an input is: the text may show
-  // again, and the idle clock starts afresh.
-  it("comingToTheFrontEndsTheIdlePurge", async () => {
+  // Coming to the front is John's doing: the text may show again. And no
+  // idle clock runs from it: ten minutes after the page was shown again,
+  // and long after, nothing is purged.
+  it("comingToTheFrontLetsTheTextBackAndNoIdleClockRunsFromIt", async () => {
     const b = await bench();
     b.session.setVisible(true);
     await b.clock.advance(600_000);
     b.session.tick(b.clock.now());
-    expect(b.session.holdsText).toBe(false);
+    expect(b.session.holdsText).toBe(true);
     b.session.setVisible(false);
     expect(b.session.holdsText).toBe(false);
     b.session.setVisible(true);
     expect([b.session.holdsText, b.session.shows.get()]).toEqual([true, true]);
-    // Afresh: the next purge comes ten minutes after the page was shown again, and not before.
     const purges = b.session.purges.get();
-    await b.clock.advance(599_000);
-    b.session.tick(b.clock.now());
-    expect([b.session.holdsText, b.session.purges.get()]).toEqual([true, purges]);
-    await b.clock.advance(1_000);
-    b.session.tick(b.clock.now());
-    expect([b.session.holdsText, b.session.purges.get()]).toEqual([false, purges + 1]);
+    for (const ms of [599_000, 1_000, 3_600_000]) {
+      await b.clock.advance(ms);
+      b.session.tick(b.clock.now());
+      expect([b.session.holdsText, b.session.purges.get()], String(ms)).toEqual([true, purges]);
+    }
   });
 });
 

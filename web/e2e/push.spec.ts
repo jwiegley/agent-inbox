@@ -57,15 +57,14 @@
 import { createHash } from "node:crypto";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { hiddenWhileIdle } from "../src/core/lines";
-import { IDLE_PURGE_MS } from "../src/core/positron/purge";
 import { checkPush } from "../src/core/pushPayload";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, withEnginesPushManager } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAUTHORIZED_LINE, withEnginesPushManager } from "./fixtures";
 import { answered, keepRecorded, openHealth, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { declare, scan, typedIn } from "./support/fleet";
 import { TOO_MANY_LINE } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { ACT_WAIT_MS, FRAMES_MS, HOLD_S, letPass, live, member, option, RECORDED_WAIT_MS, setVisibility, stopClock, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, HOLD_S, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import type { FakeSubscription, PushCall, ShownCard } from "./support/push";
@@ -146,8 +145,10 @@ const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 const PUSH_TEST_MS = 180_000;
 const CARD_TEST_MS = 360_000;
 
-// The session's tick, which finds the idle purge due (src/main.tsx), a second apart.
-const TICK_MS = 1_000;
+// Ten minutes, the time after which a page on screen once let go of its Positron text for want of input (until J208), and how long a case
+// then looks at such a page before it reads it: some of the session's ticks, a second apart.
+const TEN_MINUTES_MS = 600_000;
+const IDLE_LOOK_MS = 3_000;
 // How long a test looks for a call that must not be made.
 const NOTHING_MORE_MS = 2_000;
 // How long an item opened by a card has to read itself whole and draw its context.
@@ -331,34 +332,6 @@ async function declaredAndPushed(page: Page, ask: string): Promise<{ id: string;
   // The first card of a session since push was turned on: it rings (C7.8's first place), and its tap opens its own item.
   expect(payload).toMatchObject({ v: 1, kind: "item", title: POLL_TITLE, level: "active", path: ITEM_PREFIX + tag });
   return { id, payload, tag };
-}
-
-// Ten idle minutes of a page whose clock stands (stopClock) with the Fleet in
-// front, as `tenIdleMinutes` of positron.spec.ts stages them for an item's
-// screen: the clock is put IDLE_PURGE_MS on, which runs no timer, and is
-// then let pass a tenth of a second at a time until the session's tick, a
-// second apart, has found the purge due and the Fleet says so, by the line
-// of a list that the purge emptied on a page that may show no text
-// (`hiddenWhileIdle`). The Fleet is where the page stands because its tick
-// reads nothing once the purge is due, and because that line is the idle
-// spell's own sign on a screen that is no item's.
-async function tenIdleMinutesOnTheFleet(page: Page): Promise<void> {
-  const line = page.getByTestId("fleet-line");
-  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + IDLE_PURGE_MS);
-  for (let passed = 0; passed <= TICK_MS + FRAMES_MS; passed += FRAMES_MS) {
-    await letPass(page, FRAMES_MS);
-    if ((await line.count()) === 1 && (await line.textContent()) === hiddenWhileIdle) return;
-  }
-  throw new Error("the page's tick found no idle purge due within a second of the ten minutes");
-}
-
-// The page's clock is the machine's again, and runs: for a page whose clock
-// stood ten minutes on, before anything of its is to reach hera, which takes
-// a signature made within 60 s of its own clock. The idle spell stands
-// through it: only John's return ends one.
-async function clockAsTheMachines(page: Page): Promise<void> {
-  await page.clock.setSystemTime(Date.now());
-  await page.clock.resume();
 }
 
 // A browser whose push manager rejects the question of its subscription is one where web push cannot be had (the
@@ -685,21 +658,19 @@ test.describe("a push handed to the page's own worker", () => {
     }
   });
 
-  // The fix wave's Task 53 (the whole-branch review's C21). On the Mac the inbox's window stays visible and untouched
-  // for ten minutes: the session's tick purges, and the page stands in an idle spell, in which it reads no item whole
-  // (web/README.md, "An idle page reads no item whole"). A session then asks, and John clicks its card. The worker
-  // tells the open page the card's path and brings the window to the front, but a window that was visible all along
-  // hears no change of its visibility, and its document no key and no press. The click is his return all the same:
-  // the page tells its session of it before it takes the route, the spell is over, and the item he asked to see is
-  // read whole, once, and shown with its context, the pane's words that hold the ask. Before the mend the item stood
-  // on its bare snapshot, the question and its options with no context, until a key or a press of his, which could be
-  // the answer's own.
+  // The fix wave's Task 53 (the whole-branch review's C21), as J208 turned it (John's choice of 2026-12-09, "Never drop
+  // it while visible"). On the Mac the inbox's window stays visible and untouched for ten minutes. Until that day the
+  // session's tick purged then, the page stood in an idle spell in which it read no item whole, and the click on a
+  // card, which is no input of the page's document, had to end the spell before the item it opened was drawn. Now ten
+  // idle minutes take nothing from a page on screen: the Fleet goes on drawing its sessions, with no line that says
+  // it is hidden; a session then asks, and John clicks its card. The worker tells the open page the card's path, and
+  // the item he asked to see is read whole, once, and shown with its context, the pane's words that hold the ask,
+  // with no key and no press.
   //
-  // The ten minutes are the page's clock's (tenIdleMinutesOnTheFleet), and the clock is the machine's again before
-  // the card is clicked, so that the read the click brings is hera's to answer; the Fleet's line says that the spell
-  // stands until then. The test presses nothing between the purge and the context: the card's click is the worker's
-  // event, and no input of the page's document.
-  test("aCardClickedOnAVisibleIdlePageShowsItsItemsContextWithNoKey", async ({ fresh }, info) => {
+  // The ten minutes are the page's clock's, moved on and set back to the time it is, so that the reads of a page that
+  // is not idle are hera's to answer again at once. The test presses nothing between the ten minutes and the context: the card's
+  // click is the worker's event, and no input of the page's document.
+  test("aCardClickedOnAPageThatStoodTenIdleMinutesShowsItsItemsContextWithNoKey", async ({ fresh, guard }, info) => {
     test.setTimeout(CARD_TEST_MS);
     // The clock is the test's own from before the first page of the profile.
     await fresh.clock.install();
@@ -718,17 +689,21 @@ test.describe("a push handed to the page's own worker", () => {
       await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
       await expect(page.getByTestId("fleet-line").and(page.getByText(hiddenWhileIdle))).toHaveCount(0);
 
-      // Ten idle minutes by the page's clock: the purge, and the idle spell, which stands with the clock the machine's again.
-      await stopClock(page);
-      await tenIdleMinutesOnTheFleet(page);
-      await clockAsTheMachines(page);
-      await expect(page.getByTestId("fleet-line")).toHaveText(hiddenWhileIdle);
+      // Ten idle minutes by the page's clock, set back to the time it is, and the time of some ticks: the Fleet draws its sessions still.
+      await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
+      await page.clock.setSystemTime(new Date());
+      await page.waitForTimeout(IDLE_LOOK_MS);
+      await live(page);
+      await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions, after ten idle minutes").toContainText("hera ");
+      await expect(page.getByTestId("fleet-line").and(page.getByText(hiddenWhileIdle)), "no line says the page is hidden").toHaveCount(0);
+      // A Fleet that is not idle goes on reading, and a read it signed while its clock was ten minutes on is one hera refused: this case's own doing.
+      takeLines(guard, UNAUTHORIZED_LINE);
       const before = wholeReads();
 
       // hera's card for the poll, handed to the worker, and its click. Nothing is pressed on the page.
       await deliver(page, payload);
       await showsCards(page, [cardOf(payload, false)]);
-      await expect(page.getByTestId("fleet-line"), "the idle spell stands until the card is clicked").toHaveText(hiddenWhileIdle);
+      await expect(page.getByTestId("fleet-line").and(page.getByText(hiddenWhileIdle))).toHaveCount(0);
       await tapCard(fresh, tag);
       await expect(page).toHaveURL(env.origin + ITEM_PREFIX + tag, { timeout: WRITE_WAIT_MS });
       const item = page.getByTestId("item"), context = page.getByTestId("item-context");

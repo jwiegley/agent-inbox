@@ -32,7 +32,7 @@ import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, live, middleOf, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
-  rowButton, rowOf, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
+  rowButton, rowOf, setVisibility, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // How long the notice's `Copied` has to go by itself: a success lapses after four seconds (core/notice.ts).
@@ -105,10 +105,38 @@ function moved(before: Record<string, Box>, now: Record<string, Box>): string[] 
   return off;
 }
 
-// Of `all`, the boxes of the list's rows themselves, and none of a control inside one: a row that stands without its text, or whose text
-// has come, has other controls and is the same row at the same place.
+// Ten minutes, the time after which a page on screen once let go of its Positron text for want of input (until J208), and how long a case
+// then looks at an idle page before it reads it: some of the session's ticks, a second apart.
+const TEN_MINUTES_MS = 600_000;
+const IDLE_LOOK_MS = 3_000;
+
+// Of `all`, the boxes of the list's rows themselves, and none of a control inside one: a row that stood without its text for a while has
+// other controls meanwhile and is the same row at the same place.
 function rowBoxes(all: Record<string, Box>): Record<string, Box> {
   return Object.fromEntries(Object.entries(all).filter(([name]) => /^row \S+ #\d+$/.test(name)));
+}
+
+// The name, on a page's `window`, of what the watch for rows without their text keeps.
+const WITHHELD_SEEN = "__stableWithheld";
+
+// In the page: from the first call on, the id of every item whose row is ever drawn without its text (`data-withheld`), in the order first
+// seen; each call gives back those seen so far.
+function everWithheld(page: Page): Promise<string[]> {
+  return page.evaluate((name) => {
+    const kept: unknown = Reflect.get(window, name);
+    if (Array.isArray(kept)) return kept.map(String);
+    const seen: string[] = [];
+    Reflect.set(window, name, seen);
+    const look = (): void => {
+      for (const row of document.querySelectorAll('[data-testid="row"][data-withheld="true"]')) {
+        const id = row.getAttribute("data-item") ?? row.getAttribute("data-was") ?? "";
+        if (!seen.includes(id)) seen.push(id);
+      }
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-withheld"] });
+    look();
+    return [...seen];
+  }, WITHHELD_SEEN);
 }
 
 // The numbers the list says of itself, beside its rows: the heading's after `Inbox`, the sum of those its sections' heads read, and the rows
@@ -536,93 +564,89 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
   }
 });
 
-// Ten idle minutes lay no cover over the list (J207, John's word of 2026-12-09: "The Inbox currently has a badge with "5" on it, but the
-// Inbox list in the middle is empty! Why isn't it being populated if there are known unread items? It should *always* show me anything
-// actionable, always."). Until that day the purge of ten idle minutes put one control in the list's place and no row was drawn until he
-// pressed it. Now that purge takes the rows' Positron text and nothing else. The page's own clock is moved on ten idle minutes and set back to
-// the time it is, so that hera goes on taking its signatures, and the case makes no input of its own until it says so: every row stands where
-// it stood, dev-positron's without its text; the heading's number and the sections' agree with the rows; a question that comes during the
-// spell, of a session that has no other row in the list (the fleet's own-call session, dev-approve, which is there only while its call
-// waits), is a row at the list's end, whole, with its answers, and nothing above it moves; his next input, a key at a keyboard and a touch
-// of the heading on a phone, brings dev-positron's text into its row where that stands; and the list takes his press as any list does.
-test("afterTenIdleMinutesEveryRowStandsAndAQuestionThatComesIsListedWithNoPress", async ({ fresh }, info) => {
+// Ten idle minutes change nothing of a list that is on screen (J207 and J208, John's words of 2026-12-09: "The Inbox currently has a badge
+// with "5" on it, but the Inbox list in the middle is empty! ... It should *always* show me anything actionable, always."; and, of the
+// Positron text that the page still dropped after ten minutes without input, his choice "Never drop it while visible": "while the page is on
+// screen, work-session rows keep their full text and buttons however long you are away"). The page's own clock is moved on ten idle minutes
+// and set back to the time it is, so that hera goes on taking its signatures, and the case makes no input of its own until it says so: every
+// row stands where it stood with each of its controls, dev-positron's with its text and its answers; the heading's number and the sections'
+// agree with the rows; a question that comes meanwhile, of a session that has no other row in the list (the fleet's own-call session,
+// dev-approve, which is there only while its call waits), is a row at the list's end, whole, with its answers, and nothing above it moves;
+// and his first press, on an answer of dev-positron's row, is taken as at any time, and its pane holds it.
+test("afterTenIdleMinutesEveryRowStandsWholeAndAQuestionThatComesIsListedWithNoPress", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
-  const phone = info.project.name.endsWith("-phone");
   await fresh.clock.install();
   await answerMenuInThePane();
   openForm("dev-menu");
-  const positron = "ask:" + declare("dev-positron", ["--ask", "Does this row stand through ten idle minutes?", ...RETRY_OR_SKIP]);
+  const positron = "ask:" + declare("dev-positron", ["--ask", "Does this row keep its text through ten idle minutes?", ...RETRY_OR_SKIP]);
   scan();
   try {
     await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
     const { page, seen } = await ownDevice(fresh, 0);
-    const menu = question(page, "dev-menu"), withheld = rowOf(page, positron);
+    const menu = question(page, "dev-menu"), works = rowOf(page, positron);
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = (await menu.getAttribute("data-item")) ?? "";
-    await expect(withheld.getByTestId("row-title")).toHaveText("dev-positron", { timeout: ROW_WAIT_MS });
-    await expect(withheld).not.toHaveAttribute("data-withheld", "true");
+    await expect(works.getByTestId("row-title")).toHaveText("dev-positron", { timeout: ROW_WAIT_MS });
+    await expect(works).not.toHaveAttribute("data-withheld", "true");
+    await expect(works.locator('[data-testid="row-action"][data-action^="answer:"]')).toHaveCount(2);
     await waitedOut(page, LIST_SETTLE_MS);
-    const before = await drawn(page), stood = rowBoxes(await boxes(page)), counted = await numbers(page);
+    const before = await drawn(page), stood = await boxes(page), counted = await numbers(page);
     expect([counted.title, counted.heads], "the heading's number and the sections', beside the rows drawn").toEqual([counted.rows, counted.rows]);
+    await everWithheld(page);
 
-    // Ten idle minutes by the page's clock, and the clock set back to the time it is. No cover: the rows, each where it stood.
-    await page.clock.fastForward(10 * 60_000 + 5_000);
+    // Ten idle minutes by the page's clock, and the clock set back to the time it is; then the time of some ticks. Nothing is other.
+    await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
     await page.clock.setSystemTime(new Date());
-    await expect(withheld.getByTestId("row-title"), "the Positron row, its text let go of").toHaveText(L.positronItem, { timeout: ACT_WAIT_MS });
-    await expect(withheld).toHaveAttribute("data-withheld", "true");
-    expect(await drawn(page), "the rows after the purge, in their order and their sections").toEqual(before);
-    expect(moved(stood, rowBoxes(await boxes(page))), "every row's box after the purge").toEqual([]);
-    expect(await numbers(page), "the numbers after the purge").toEqual(counted);
+    await page.waitForTimeout(IDLE_LOOK_MS);
     await live(page);
+    await expect(works.getByTestId("row-title"), "the Positron row keeps its text").toHaveText("dev-positron");
+    await expect(works).not.toHaveAttribute("data-withheld", "true");
+    await expect(works.locator('[data-testid="row-action"][data-action^="answer:"]'), "and its answers").toHaveCount(2);
+    expect(await drawn(page), "the rows after ten idle minutes, in their order and their sections").toEqual(before);
+    expect(moved(stood, await boxes(page)), "every box of the list after ten idle minutes, each row's controls among them").toEqual([]);
+    expect(await numbers(page), "the numbers after ten idle minutes").toEqual(counted);
 
-    // A question comes during the spell: listed at the list's end, whole, with its answers, by no press of his.
+    // A question comes meanwhile: listed at the list's end, whole, with its answers, by no press of his.
     ownCall();
     const arrival = page.locator('[data-testid="row"][data-item]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-approve", { exact: true })) });
     await expect(arrival).toBeVisible({ timeout: ROW_WAIT_MS });
     const came = (await arrival.getAttribute("data-item")) ?? "";
     await expect(arrival).not.toHaveAttribute("data-withheld", "true");
     expect(await arrival.locator('[data-testid="row-action"][data-action^="answer:"]').count(), "the answers the arrival offers").toBeGreaterThan(0);
-    const with1 = await drawn(page);
-    expect(with1, "the list with what came: the rows that stood, then the arrival under NEW").toEqual([...before, { id: came, section: "new" }]);
-    expect(moved(stood, rowBoxes(await boxes(page))), "every row's box once the question came").toEqual([]);
+    expect(await drawn(page), "the list with what came: the rows that stood, then the arrival under NEW").toEqual([...before, { id: came, section: "new" }]);
+    expect(moved(stood, await boxes(page)), "every box that stood, once the question came").toEqual([]);
     const now = await numbers(page);
     expect([now.title, now.heads, now.rows], "the numbers with what came").toEqual([counted.rows + 1, counted.rows + 1, counted.rows + 1]);
-    await expect(withheld, "the spell lasts: no input was made").toHaveAttribute("data-withheld", "true");
+    expect(await everWithheld(page), "the rows that were ever drawn without their text").toEqual([]);
     expect(itemWrites(seen), "the page wrote nothing to an item meanwhile").toEqual([]);
 
-    // His next input, which is no press on a row: dev-positron's text comes into its row where that stands.
-    const all = rowBoxes(await boxes(page));
-    if (phone) await page.getByTestId("stream-title").tap();
-    else await page.keyboard.press("Shift");
-    await expect(withheld.getByTestId("row-title"), "the Positron row, its text back").toHaveText("dev-positron", { timeout: ACT_WAIT_MS });
-    await expect(withheld).not.toHaveAttribute("data-withheld", "true");
-    expect(await drawn(page), "the rows once the text is back").toEqual(with1);
-    expect(moved(all, rowBoxes(await boxes(page))), "every row's box once the text is back").toEqual([]);
-
-    // The list takes his press as any list does: dev-menu's option, and then dev-positron's, which leaves no question of its own open.
+    // His first press since before the ten minutes, on an answer of the Positron row: taken, and its pane holds it.
+    const pane = paneText("dev-positron");
+    await works.hover();
+    await rowButton(works, "answer:A").click();
+    await expect.poll(() => seen.responses("POST", "/v1/items/" + positron + "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => {
+      const text = paneText("dev-positron");
+      return text === pane ? null : lastTyped(text);
+    }, { message: "dev-positron's pane holds its answer", timeout: RECORDED_WAIT_MS }).toBe(RETRIED);
+    await gone(page, positron, ACT_WAIT_MS);
+    // And the list takes his next press as any list does: dev-menu's option.
     await waitedOut(page, LIST_SETTLE_MS);
     await rowOf(page, id).hover();
     await rowButton(rowOf(page, id), "answer:1").click();
     await paneHolds("dev-menu", STRICT_TAKEN);
-    await gone(page, id, ACT_WAIT_MS);
-    await waitedOut(page, LIST_SETTLE_MS);
-    await withheld.hover();
-    await rowButton(withheld, "answer:A").click();
-    await expect.poll(() => seen.responses("POST", "/v1/items/" + positron + "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-    await gone(page, positron, ACT_WAIT_MS);
   } finally {
     endOwnCall();
     settleMenu();
   }
 });
 
-// A Positron question that comes during an idle spell (J207): the page may hold no Positron text until his next input, so its row is drawn
-// without it, `Positron item`, at the list's end, once the wait for a row's text has had its time (READY_WAIT_MS of src/core/stream/stable.ts),
-// and it stays so for as long as the spell lasts; the page reads the item whole for nothing. Nothing above it moves, and the heading's number
-// counts it. His next input brings its text into it where it stands, and his press on its answer is taken by its pane.
-test("aPositronQuestionThatComesAfterTenIdleMinutesIsARowWithoutItsTextUntilHisNextInput", async ({ fresh }, info) => {
+// A Positron question that comes after ten idle minutes of a page on screen (J208): the page holds Positron text however long he is away, so
+// the question's row comes as it does at any time, whole, with its session's title and its two answers, at the list's end, and at no moment
+// without its text. Nothing above it moves, and the heading's number counts it. With no other input of his, his press on its answer is
+// taken, and its pane holds it.
+test("aPositronQuestionThatComesAfterTenIdleMinutesIsARowWithItsTextAndItsAnswers", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
-  const phone = info.project.name.endsWith("-phone");
   await fresh.clock.install();
   await answerMenuInThePane();
   openForm("dev-menu");
@@ -632,47 +656,36 @@ test("aPositronQuestionThatComesAfterTenIdleMinutesIsARowWithoutItsTextUntilHisN
     await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(question(page, "dev-positron"), "no question of dev-positron's stands from before").toHaveCount(0);
     await waitedOut(page, LIST_SETTLE_MS);
-    const before = await drawn(page), stood = rowBoxes(await boxes(page)), counted = await numbers(page);
+    const before = await drawn(page), stood = await boxes(page), counted = await numbers(page);
+    await everWithheld(page);
 
     // Ten idle minutes by the page's clock, and the clock set back to the time it is: the rows stand.
-    await page.clock.fastForward(10 * 60_000 + 5_000);
+    await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
     await page.clock.setSystemTime(new Date());
-    await page.waitForTimeout(2_000);
+    await page.waitForTimeout(IDLE_LOOK_MS);
     await live(page);
-    expect(await drawn(page), "the rows after the purge").toEqual(before);
-    expect(moved(stood, rowBoxes(await boxes(page))), "every row's box after the purge").toEqual([]);
+    expect(await drawn(page), "the rows after ten idle minutes").toEqual(before);
+    expect(moved(stood, await boxes(page)), "every box of the list after ten idle minutes").toEqual([]);
 
-    // dev-positron asks during the spell: a row without its text, at the list's end, and it stays one.
+    // dev-positron asks: its row comes whole, at the list's end.
     const id = "ask:" + declare("dev-positron", ["--ask", "Retry the fixture shard on lane eleven?", ...RETRY_OR_SKIP]);
     scan();
     const row = rowOf(page, id);
     await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(row.getByTestId("row-title")).toHaveText(L.positronItem);
-    await expect(row).toHaveAttribute("data-withheld", "true");
-    await expect(row.locator('[data-action^="answer:"]'), "a row without its text offers no answer").toHaveCount(0);
+    await expect(row.getByTestId("row-title")).toHaveText("dev-positron");
+    await expect(row).not.toHaveAttribute("data-withheld", "true");
+    await expect(row.locator('[data-testid="row-action"][data-action^="answer:"]')).toHaveCount(2);
     expect(await drawn(page), "the list with what came").toEqual([...before, { id, section: "new" }]);
-    expect(moved(stood, rowBoxes(await boxes(page))), "every row's box once the Positron row came").toEqual([]);
+    expect(moved(stood, await boxes(page)), "every box that stood, once the Positron row came").toEqual([]);
     const now = await numbers(page);
     expect([now.title, now.heads, now.rows], "the numbers with what came").toEqual([counted.rows + 1, counted.rows + 1, counted.rows + 1]);
     await page.waitForTimeout(2 * READY_WAIT_MS);
-    await expect(row.getByTestId("row-title"), "the spell lasts: no input was made").toHaveText(L.positronItem);
-    expect(seen.paths("GET").filter((path) => path.endsWith("/v1/items/" + id)), "the item read whole by an idle page").toEqual([]);
-    const top = rowBoxes(await boxes(page))["row " + id + " #1"]?.y;
+    await expect(row.getByTestId("row-title"), "and it keeps its text").toHaveText("dev-positron");
+    expect(await everWithheld(page), "the rows that were ever drawn without their text").toEqual([]);
+    expect(itemWrites(seen), "the page wrote nothing to an item meanwhile").toEqual([]);
 
-    // His next input, which is no press on a row: the text comes into the row where it stands.
-    if (phone) await page.getByTestId("stream-title").tap();
-    else await page.keyboard.press("Shift");
-    await expect(row.getByTestId("row-title"), "the Positron row, its text come").toHaveText("dev-positron", { timeout: ACT_WAIT_MS });
-    await expect(row).not.toHaveAttribute("data-withheld", "true");
-    await expect(row.locator('[data-action^="answer:"]')).toHaveCount(2);
-    expect(await drawn(page), "the rows once the text has come").toEqual([...before, { id, section: "new" }]);
-    const after = rowBoxes(await boxes(page));
-    expect(moved(stood, after), "every row's box above it once the text has come").toEqual([]);
-    expect(Math.abs((after["row " + id + " #1"]?.y ?? NaN) - (top ?? NaN)), "how far the row's top moved").toBeLessThanOrEqual(SAME_PX);
-
-    // His press on its answer is taken, and its pane holds it.
+    // His first press since before the ten minutes, on its answer: taken, and its pane holds it.
     const pane = paneText("dev-positron");
-    await waitedOut(page, LIST_SETTLE_MS);
     await row.hover();
     await rowButton(row, "answer:A").click();
     await expect.poll(() => seen.responses("POST", "/v1/items/" + id + "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
@@ -681,6 +694,72 @@ test("aPositronQuestionThatComesAfterTenIdleMinutesIsARowWithoutItsTextUntilHisN
       return text === pane ? null : lastTyped(text);
     }, { message: "dev-positron's pane holds its answer", timeout: RECORDED_WAIT_MS }).toBe(RETRIED);
     await gone(page, id, ACT_WAIT_MS);
+  } finally {
+    settleMenu();
+  }
+});
+
+// What still drops the Positron text (J208, the rest of John's choice: "The text is still dropped when the page is hidden or the tab is put
+// away"): a page that is hidden lets go of it at once, as before, and a page put away for ten minutes and shown again is as a page shown
+// again was before. The page is told that it is hidden: under its cover dev-positron's row stands without its text, and no word of the
+// question is drawn. The page's clock is moved on ten minutes while it is hidden and set back to the time it is. Shown again, the cover
+// goes, the rows stand in their order, each row's box where it was, and dev-positron's text comes back into its row by itself; and his
+// press on its answer is taken, and its pane holds it.
+test("aPagePutAwayForTenMinutesDropsItsPositronTextAtOnceAndReadsItAgainWhenShown", async ({ fresh }) => {
+  test.setTimeout(STABLE_TEST_MS);
+  await fresh.clock.install();
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  const words = "Is the text of a page put away dropped at once";
+  const positron = "ask:" + declare("dev-positron", ["--ask", words + "?", ...RETRY_OR_SKIP]);
+  scan();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+    const { page, seen } = await ownDevice(fresh, 0);
+    const works = rowOf(page, positron), cover = page.getByTestId("cover");
+    await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(works.getByTestId("row-title")).toHaveText("dev-positron", { timeout: ROW_WAIT_MS });
+    await expect(works).not.toHaveAttribute("data-withheld", "true");
+    await waitedOut(page, LIST_SETTLE_MS);
+    const before = await drawn(page), stood = rowBoxes(await boxes(page));
+    const holds = (): Promise<boolean> => page.evaluate((text) => document.documentElement.outerHTML.includes(text), words);
+    expect(await holds(), "the page draws the question's words").toBe(true);
+
+    // Hidden: covered, and the text gone at once, with no time passed.
+    await setVisibility(page, "hidden");
+    await expect(cover).toBeVisible();
+    await expect(works.getByTestId("row-title"), "the Positron row under the cover").toHaveText(L.positronItem);
+    await expect(works).toHaveAttribute("data-withheld", "true");
+    expect(await holds(), "a hidden page draws the question's words").toBe(false);
+    // Ten minutes by its clock, hidden, and the clock set back to the time it is: as it was.
+    await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
+    await page.clock.setSystemTime(new Date());
+    await page.waitForTimeout(IDLE_LOOK_MS);
+    await expect(cover).toBeVisible();
+    await expect(works).toHaveAttribute("data-withheld", "true");
+    expect(await holds(), "a page put away for ten minutes draws the question's words").toBe(false);
+
+    // Shown again: the cover goes, the rows stand, and the text comes back into its row by itself.
+    await setVisibility(page, "visible");
+    await expect(cover).toBeHidden();
+    await live(page);
+    await expect(works.getByTestId("row-title"), "the Positron row, its text back").toHaveText("dev-positron", { timeout: ACT_WAIT_MS });
+    await expect(works).not.toHaveAttribute("data-withheld", "true");
+    await expect(works.locator('[data-testid="row-action"][data-action^="answer:"]')).toHaveCount(2);
+    expect(await drawn(page), "the rows of the page shown again, in their order and their sections").toEqual(before);
+    expect(moved(stood, rowBoxes(await boxes(page))), "every row's box on the page shown again").toEqual([]);
+
+    // His press on its answer is taken, and its pane holds it.
+    const pane = paneText("dev-positron");
+    await waitedOut(page, LIST_SETTLE_MS);
+    await works.hover();
+    await rowButton(works, "answer:A").click();
+    await expect.poll(() => seen.responses("POST", "/v1/items/" + positron + "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => {
+      const text = paneText("dev-positron");
+      return text === pane ? null : lastTyped(text);
+    }, { message: "dev-positron's pane holds its answer", timeout: RECORDED_WAIT_MS }).toBe(RETRIED);
+    await gone(page, positron, ACT_WAIT_MS);
   } finally {
     settleMenu();
   }
