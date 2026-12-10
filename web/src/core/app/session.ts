@@ -33,7 +33,9 @@
 //
 // Positron text is held in memory only, in the text cache and the rows'
 // copies, and goes at every purge (C1.6): when the page is hidden, put away
-// or frozen, after ten idle minutes, and at the session's end. A snapshot is
+// or frozen, and at the session's end. No time without input purges a page
+// on screen (J208, John's choice of 2026-12-09, "Never drop it while
+// visible": until that day ten idle minutes did). A snapshot is
 // kept in its withheld form whatever hera sent. No store written here holds
 // any text of a Positron item: as the session takes a snapshot that turns an
 // item Positron, it deletes the draft and the letter sheet's condition the
@@ -95,7 +97,8 @@
 // composer, and while a pane, a detail or a topic stands in the chat's place
 // (`coverChat`), so that the half-typed words of a Positron chat, which no
 // store may keep, stand when that side screen goes: through a hide of the
-// page too, and until ten idle minutes or a reload (John's J59 and J66).
+// page too, and until a reload (John's J59 and J66; until J208 ten idle
+// minutes ended it too).
 // The session is what a model stands on: its snapshots, its read
 // of an item whole, its flow, stores and timers, and whether Positron text
 // may be shown. After each change every model hears that hera was heard,
@@ -201,7 +204,6 @@ import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
-import { IdlePurge } from "../positron/purge";
 import { PositronRowFetch, ROW_FETCH_PACE_MS } from "../positron/rowFetch";
 import { PositronTextCache } from "../positron/textCache";
 import { judged, sameSettings, settingsChanged } from "../settings/rules";
@@ -421,15 +423,13 @@ export class InboxSession {
   // read off a cache that was just replaced or emptied.
   readonly synced = new Cell<boolean>(false);
   // Whether the page may show Positron text now (C1.6), `holdsText` as a
-  // cell: while the page is visible, not from an idle purge until John's
-  // next input, and never once the session is closed. A screen pushes a chat
-  // only while it is true, so that a call that comes back once the page is
+  // cell: while the page is visible, and never once the session is closed,
+  // however long John makes no input (J208). A screen pushes a chat only
+  // while it is true, so that a call that comes back once the page is
   // hidden opens no chat that would read Positron text after the purge; and
-  // each time it turns true the Positron chats that a screen shows are read
-  // again. It is the sign of an idle spell's end too, by John's input
-  // anywhere on the page or the page's coming to the front: the model of
-  // an item's screen and the lists of pinned questions look again at it,
-  // and read whole what the spell kept them from (`idled`).
+  // each time it turns true, as the page comes to the front, the Positron
+  // chats that a screen shows are read again, and the model of an item's
+  // screen and the lists of pinned questions look again at it.
   readonly shows = new Cell<boolean>(false);
   // How many changes the session has taken from the engine (`changed`), told
   // once each is taken whole. A screen that draws an item out of the stream,
@@ -486,7 +486,6 @@ export class InboxSession {
   // The whole reads of items: one read for every asker of an item, and the copy that landed until something says the item changed (itemReads.ts).
   readonly #reads: ItemReads;
   readonly #rows = new PositronRowFetch();
-  readonly #idle: IdlePurge;
   readonly #voice: PresenceVoice;
   // The snapshot of every item of the unread stream, by id.
   #inStream = new Map<string, Item>();
@@ -521,8 +520,6 @@ export class InboxSession {
   readonly #arrival: Arrival;
   #connection: Connection = NO_CONNECTION;
   #visible = false;
-  // True from an idle purge until John's next input or the page's next coming to the front: no Positron text is fetched or kept meanwhile.
-  #idled = false;
   // When `line` ends; null while it shows none.
   #lineUntilMs: number | null = null;
   // The swipe answers on their way, by answer id, and those of them John undid before they came back.
@@ -635,7 +632,7 @@ export class InboxSession {
       health: () => this.#health,
       // Offline is every state of the engine but `live`.
       offline: () => this.#state !== "live",
-      // While the page may show text: not hidden, nor idle past its purge, so that nothing is read onto a screen nobody is at.
+      // While the page may show text: not hidden, so that nothing is read onto a page that is put away.
       mayRead: () => this.#mayHoldText(),
       offlineLine: () => this.offlineLine(),
       now: this.#now, sleep: this.sleep, timeZone: deps.timeZone,
@@ -646,7 +643,6 @@ export class InboxSession {
     this.history.view.subscribe(() => this.#rowsChanged());
     this.review = new ReviewModel({ call: (endpoint) => this.flow.call(endpoint), offlineLine: () => this.offlineLine(), onFault: this.#fault });
     this.paneLease = new PaneLease({ locks: deps.locks, channel: deps.channel, now: this.#now, onFault: this.#fault });
-    this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({
       locks: deps.locks, channel: deps.channel, now: this.#now,
       send: async (body) => {
@@ -882,21 +878,19 @@ export class InboxSession {
     return this.#refusedReads.get(id) ?? null;
   }
 
-  // Whether the page may hold Positron text now (C1.6): while it is visible,
-  // not from an idle purge until John's next input, and never once the
-  // session is closed. A screen asks for no Positron item whole meanwhile,
-  // since what came would not be kept.
+  // Whether the page may hold Positron text now (C1.6): while it is
+  // visible, and never once the session is closed. A screen asks for no
+  // Positron item whole while it may not, since what came would not be kept.
   get holdsText(): boolean {
     return this.#mayHoldText();
   }
 
-  // Whether the page stands in an idle spell: from the purge of ten idle
-  // minutes until John's next input or the page's next coming to the front.
-  // The session reads nothing by itself meanwhile (`tick`), and neither an
-  // item's screen nor a list of pinned questions reads an item whole, a
-  // personal one no more than a Positron one.
+  // Whether the page stands in an idle spell. Never, since J208 (John's
+  // choice of 2026-12-09, "Never drop it while visible"): no purge is made
+  // for idleness. Its one reader left is the lists of pinned questions
+  // (chat/questions.ts), with which it goes.
   get idled(): boolean {
-    return this.#idled;
+    return false;
   }
 
   // Tells `listener` of each item to which hera refused a write with 409
@@ -1062,9 +1056,10 @@ export class InboxSession {
   // and the messages it lists stand when the side screen goes (John's J59
   // of 2026-11-24). Through a hide of the page such a chat keeps its model
   // and John's words, by the rule of a Positron chat on screen, and what
-  // hera served of it goes (his J66 of 2026-11-25); the purge of ten idle
-  // minutes still takes the model of one that no screen holds, words and
-  // all (`purge`). A model that nothing else holds goes as the cover ends.
+  // hera served of it goes (his J66 of 2026-11-25). Until J208 the purge
+  // of ten idle minutes took the model of one that no screen holds, words
+  // and all; no time without input does now. A model that nothing else
+  // holds goes as the cover ends.
   // A closed session keeps nothing covered.
   //
   // The item's screen says the cover for as long as it has the chat in
@@ -1423,17 +1418,15 @@ export class InboxSession {
     this.#channel.post({ t: "settings" });
   }
 
-  // The page became visible, or hidden. Visible: the time log runs again, the
-  // idle purge's ten minutes begin anew, Positron text may be shown again,
-  // and the tab holds its part of the device's presence. Hidden: the log
+  // The page became visible, or hidden. Visible: the time log runs again,
+  // Positron text may be shown again, and the tab holds its part of the
+  // device's presence. Hidden: the log
   // stops, the Positron text goes, and hera hears that John left when no
   // other tab is in front (CC-16).
   setVisible(visible: boolean): void {
     if (this.#closed || visible === this.#visible) return;
     this.#visible = visible;
     if (visible) {
-      this.#idle.noteInput(this.#now());
-      this.#idled = false;
       this.timing.resumed();
       this.#autoSubmit();
       this.#tellShows();
@@ -1446,32 +1439,28 @@ export class InboxSession {
   }
 
   // A key or a pointer went down: presence's touch, reported at most every
-  // 10 s while in front; the filter's idle clock; and the idle purge's, whose
-  // spell it ends. The page's root says the same of two acts of John's that
-  // its document hears no input of, each before it takes the route: a click
-  // on a push card that the worker routes into this window, and the
-  // browser's Back and Forward (ui/App.tsx). They are his return as a key
-  // is, so an item he opens by either is read whole at once. The end of a
-  // spell is told by `shows`, which the item's screen's model hears as the
-  // chats' lists do.
+  // 10 s while in front, and the filter's idle clock. The page's root says
+  // the same of two acts of John's that its document hears no input of,
+  // each before it takes the route: a click on a push card that the worker
+  // routes into this window, and the browser's Back and Forward
+  // (ui/App.tsx): they are his touches as a key is. Nothing of the page's
+  // text hangs on an input since J208: until that day it ended the spell
+  // that the purge of ten idle minutes began.
   inputNoted(): void {
     if (this.#closed) return;
     const at = this.#now();
-    this.#idle.noteInput(at);
-    this.#idled = false;
     this.stream.touched(at);
     this.#voice.touched();
-    this.#tellShows();
   }
 
   // Once a second while the page is visible: the strip's time and the
   // filter's idle time, what a live stream's silence says of an answer whose
   // call got no reply, what another tab wrote to the outbox, the passing
   // line's 2 s, the reads that waited out a 429, the fleet's clock, the
-  // history's days and lines once for each minute of the clock, the purge
-  // after ten idle minutes, and, while the page may hold Positron text and
-  // the tick did not purge it, the fetch the rows on screen are due while
-  // hera is heard, and what the fleet is due (`#readFleet`).
+  // history's days and lines once for each minute of the clock, and, while
+  // the page may hold Positron text, the fetch the rows on screen are due
+  // while hera is heard, and what the fleet is due (`#readFleet`). No tick
+  // purges: no time without input takes the text of a page on screen (J208).
   tick(nowMs: number): void {
     if (this.#closed) return;
     this.flow.tick(nowMs);
@@ -1523,12 +1512,10 @@ export class InboxSession {
   // the page is hidden or put away: its model stays, with John's half-typed
   // words, and the screen that takes it when the side screen goes reads the
   // chat anew (John's J66 of 2026-11-25, which turned what was built for his
-  // J59: such a chat counted as closed at every purge). The purge of ten
-  // idle minutes (`tick`) still ends it, as J66's record has it: there its
-  // screen counts as closed, and its model is closed and let go with
-  // everything it holds, the half-typed words among them, so that the chat
-  // opens anew when the side screen goes. A covered chat that a screen
-  // holds is a chat on screen, and keeps John's own words through either.
+  // J59: such a chat counted as closed at every purge). Until J208 the
+  // purge of ten idle minutes ended it, as J66's record had it: no such
+  // purge is made any more. A covered chat that a screen holds is a chat
+  // on screen, and keeps John's own words likewise.
   // The history and the router review are emptied with it, of everything
   // hera served for them and of the words John typed into the history's
   // search (the design, 7.3): a History that is still shown is read again at
@@ -1536,12 +1523,6 @@ export class InboxSession {
   // not before. A listener of the fleet's, of a pane's, of the
   // history's or of the review's that throws stops nothing of it.
   purge(): void {
-    this.#purge(false);
-  }
-
-  // The purge, `idle` where ten idle minutes brought it (`tick`), which
-  // alone lets go of the covered Positron chats that no screen holds.
-  #purge(idle: boolean): void {
     this.#guarded(() => this.fleet.forget());
     for (const open of [...this.#panes.values()]) this.#guarded(() => open.screen.purged());
     this.#guarded(() => this.history.forget());
@@ -1554,14 +1535,7 @@ export class InboxSession {
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
-    for (const [id, open] of [...this.#chats]) {
-      if (idle && open.screens === 0 && this.#covered.has(id) && (open.model.chat.positron || this.stored(id)?.positron === true)) {
-        this.#chats.delete(id);
-        this.#guarded(() => open.model.close());
-      } else {
-        this.#guarded(() => open.model.forgetPositronText());
-      }
-    }
+    for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
     this.#reads.forget();
     this.purges.set(this.purges.get() + 1);
@@ -1677,16 +1651,16 @@ export class InboxSession {
     this.#fault(error);
   }
 
-  // Whether the page may hold Positron text now: while it is visible, not from an idle purge until John's next input, and never once the session is closed.
+  // Whether the page may hold Positron text now: while it is visible, and never once the session is closed.
   #mayHoldText(): boolean {
-    return !this.#closed && this.#visible && !this.#idled;
+    return !this.#closed && this.#visible;
   }
 
   // Brings `shows` into step with whether the page may hold Positron text,
-  // wherever the page's visibility or its idle spell changed, and at the
-  // close. Each time it turns true, the fleet reads its snapshot again while
-  // a fleet view is shown (C2.4: the page came to the front, or John touched
-  // an idle one), the history makes the read its showing owed, as it does
+  // wherever the page's visibility changed, and at the close. Each time it
+  // turns true, the fleet reads its snapshot again while a fleet view is
+  // shown (C2.4: the page came to the front), the history makes the read
+  // its showing owed, as it does
   // after the purge that emptied it while John was away (while hera is
   // heard: `refresh`), and the Positron chats that a screen shows are read
   // again: a model kept for its hold alone reads nothing until a screen

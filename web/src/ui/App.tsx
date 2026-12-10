@@ -192,9 +192,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   useEffect(() => {
     // Back and Forward: the path and the state are the browser's, and the
     // route follows them. They are John's return to the page, of which its
-    // document hears no input: the session is told first (inputNoted), so
-    // that an idle spell is over before the screen at that route is made, and
-    // an item he went back to is read whole and drawn with its context.
+    // document hears no input: the session is told first (inputNoted), a
+    // touch of his as a key is.
     const moved = (): void => {
       app.session.get()?.inputNoted();
       stand(routeOf(location.pathname), false);
@@ -345,8 +344,9 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // to the front where it can; but a window that was visible all along hears
   // no change of its visibility, and its document no input. So the session
   // is told of a message the page takes, before the route is (inputNoted):
-  // an idle spell ends there, and the item of the card is read whole and
-  // drawn with its context, with no key and no press of his.
+  // a touch of his as a key is. The item of the card is read whole and drawn
+  // with its context, with no key and no press of his, as on any page on
+  // screen: no time without input keeps a page from reading (J208).
   useEffect(() => hearWorker((data) => {
     const told = routeToldByWorker(data);
     if (told === null) return;

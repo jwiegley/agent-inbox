@@ -623,7 +623,7 @@ export function undoTaker(item: KeyTaker | null, front: KeyTaker | null): KeyTak
 // What an item's screen does for its keys, each hand one thing the screen
 // already does for a press on a control of its own.
 export interface ItemHands {
-  // A key is John's input, as a press on the screen is: after an idle purge the screen then looks again for a Positron item's text.
+  // A key is John's input, as a press on the screen is: the screen then looks again for a Positron item's text that is not there.
   input: () => void;
   // A digit, Y or N, and Return on an armed answer: the model's key, which answers a routine item and arms or confirms on a risky or protected one (S6.7).
   answer: (action: KeyAction) => void;

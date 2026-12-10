@@ -1578,8 +1578,8 @@ export class AnswerFlow {
   // call was out is given back as before (`sendMessage`). But what the flow
   // itself keeps of a Positron chat for the composer the chat opens next
   // (`takeTextsBack`) goes: it is memory of the page alone, lost at a hidden
-  // page and at ten idle minutes as at a reload, as `AnswerFlow.swift` lets
-  // it go. A personal chat's text, kept only because the store refused its
+  // page as at a reload, as `AnswerFlow.swift` lets it go (and, until J208,
+  // at ten idle minutes). A personal chat's text, kept only because the store refused its
   // write, stays. `turned` is what the cache's writes took out of the outbox
   // for chats that turned Positron and no change has handed the flow yet,
   // which the session hands in with its purge: each is taken as at any

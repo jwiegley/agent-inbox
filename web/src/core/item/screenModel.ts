@@ -106,19 +106,14 @@
 // purge the copies go, and each Positron version kept becomes its withheld
 // form (C1.6).
 //
-// An idle page reads no item whole. From the purge of ten idle minutes until
-// John's next input or the page's next coming to the front (the session's
-// `idled`) the model asks hera for none of the items it draws, a personal
-// one no more than a Positron one, as the native pager loads nothing while
-// the app has idled (`mayLoad` of ItemPagerView.swift): the item shown
-// stands on its snapshot, without its context, and a Positron one without
-// its text. The spell's end reads each again, at once: the model hears the
-// session's own sign of it (`shows` turning true), wherever on the page his
-// input fell, and waits for no drawing of its screen. A click on a push
-// card and the browser's Back and Forward are his return too, though the
-// document hears no input of them: the root tells the session of each
-// before it takes the route (ui/App.tsx), so the model made for the item he
-// asked to see finds no spell standing.
+// No time without input keeps the model from reading (J208, John's choice of
+// 2026-12-09, "Never drop it while visible"). Until that day the purge of
+// ten idle minutes began an idle spell, in which the model asked hera for
+// none of the items it drew, as the native pager loads nothing while the app
+// has idled (`mayLoad` of ItemPagerView.swift), and his next input ended it.
+// What is left of that is the page's coming to the front: the model hears
+// the session's own sign of it (`shows` turning true), looks again at once,
+// and waits for no drawing of its screen.
 //
 // A read hera refused for its rate. The session waits a short wait of hera's
 // out and asks once more (app/itemReads.ts); where that is refused too, or
@@ -377,8 +372,6 @@ export class ItemScreenModel {
   #heardAnew = 0;
   #wasLive = false;
   #wasHolding = false;
-  // Whether the last drawing found the page in an idle spell, and so read nothing: John's next input then looks again (`touched`).
-  #wasIdle = false;
   // Whether a screen pushed over this one covers it: the item shown keeps its clock stopped.
   #covered = false;
   // The item on screen whose record is closed as answered while it stays there, a chat held on it: it is not opened again while it shows.
@@ -447,7 +440,7 @@ export class ItemScreenModel {
         this.#asked.delete(itemId);
         this.refresh();
       }),
-      // The page may show Positron text again: an idle spell ended, by John's input anywhere on the page, or the page came to the front. The model looks again at once.
+      // The page may show Positron text again: it came to the front. The model looks again at once.
       session.shows.subscribe((shows) => {
         if (shows) this.refresh();
       }),
@@ -461,8 +454,7 @@ export class ItemScreenModel {
   // the page may show Positron text again (the model's own hearing of the
   // session's `shows`), and once a minute for the ages. A purge takes the
   // copies first; a move the pager says is due is taken; the items drawn
-  // are read whole where they need it, none of them while the page stands
-  // in an idle spell (the session's `idled`); and the view is made anew. An
+  // are read whole where they need it; and the view is made anew. An
   // arming whose screen no longer offers its option is let go for good, so
   // that the option coming back never finds it armed.
   refresh(): void {
@@ -475,11 +467,10 @@ export class ItemScreenModel {
       // The bar kept of a Positron item holds its options' words, which a purge takes (C1.6): it is kept no longer, whatever the screen then lays out anew.
       if (this.#live !== null && this.#session.stored(this.#live.id)?.positron !== false) this.#live = null;
     }
-    const live = this.#deps.live(), holding = this.#session.holdsText, idle = this.#session.idled;
+    const live = this.#deps.live(), holding = this.#session.holdsText;
     if ((live && !this.#wasLive) || (holding && !this.#wasHolding)) this.#heardAnew += 1;
     this.#wasLive = live;
     this.#wasHolding = holding;
-    this.#wasIdle = idle;
 
     this.#endStep();
     this.#letGo();
@@ -510,7 +501,7 @@ export class ItemScreenModel {
     this.#copies.keepOnly([...slots, ...this.#writing, ...(this.#written === null ? [] : [this.#written])]);
     for (const id of [...this.#asked.keys()]) if (!slots.includes(id)) this.#asked.delete(id);
     this.#owes(slots);
-    if (live && !idle) for (const id of slots) this.#read(id, holding);
+    if (live) for (const id of slots) this.#read(id, holding);
 
     const id = this.#pager.current;
     const held = id === null ? null : this.#itemOf(id);
@@ -537,7 +528,7 @@ export class ItemScreenModel {
         this.#stepped = { id: item.id, at: this.#deps.now() };
       }
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
-        local: this.#session.local.get(), offline: !live && !this.#session.arriving, about: this.#aboutOf(item, live && !idle),
+        local: this.#session.local.get(), offline: !live && !this.#session.arriving, about: this.#aboutOf(item, live),
         hostDown: this.#session.hostDown(item.asker.host), refusedRead: this.#session.refusedRead(item.id) });
       shown = version.item.withheld ? null : version;
       // The words of a question that was not delivered come after their notice, and move its acts: the controls wait anew then.
@@ -639,8 +630,8 @@ export class ItemScreenModel {
   // The copy the device holds of the question that `notice` is about, where
   // it is the notice of an answer that was not delivered (C8.21; J90): the
   // session's own snapshot where it has the text, else the question read
-  // whole, once for a showing of the notice and only while hera is heard and
-  // the page is not idle (`mayRead`). Null for any other item, until the read
+  // whole, once for a showing of the notice and only while hera is heard
+  // (`mayRead`). Null for any other item, until the read
   // comes, and where it brought nothing: the notice's own line is then all
   // the bar has, and it names the answer by its key.
   #aboutOf(notice: Item, mayRead: boolean): Item | null {
@@ -1207,16 +1198,12 @@ export class ItemScreenModel {
     this.refresh();
   }
 
-  // John's input on the screen, a press or a key. After an idle purge the
-  // page may hold Positron text again from his next input (section 8), which
-  // the session hears by itself, first, and the model hears the session
-  // (`shows`): an input that ended an idle spell has brought the look
-  // already. The screen's own word looks again where that sign did not:
-  // where the screen shows a Positron item whose text is not there, or the
-  // last drawing still found the page idle. What the items drawn need is
-  // then asked for. On any other screen nothing is drawn anew.
+  // John's input on the screen, a press or a key: the model looks again
+  // where the screen shows a Positron item whose text is not there, and what
+  // the items drawn need is then asked for. On any other screen nothing is
+  // drawn anew.
   touched(): void {
-    if (this.#wasIdle || this.view.get().screen?.bar.type === "loading") this.refresh();
+    if (this.view.get().screen?.bar.type === "loading") this.refresh();
   }
 
   // John scrolled the context of the item shown to `percent` of its length (S6.12).

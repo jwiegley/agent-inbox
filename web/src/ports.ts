@@ -144,8 +144,8 @@ export async function registerWorker(container: WorkerContainer, url: string, re
 const INPUT_EVENTS: readonly string[] = ["keydown", "pointerdown", "input"];
 
 // Calls `noted` at each event of `target`, the document, that is John's
-// input: presence's touch, and the start of the ten idle minutes after which
-// Positron text goes. Each is heard as it is captured, so that no screen
+// input: presence's touch, and the filter's idle clock (until J208 the start
+// of the ten idle minutes after which Positron text went, too). Each is heard as it is captured, so that no screen
 // stops it first, and passively: the listener prevents nothing. main.tsx
 // starts it, here so that a test can run it without a browser.
 export function watchInput(target: { addEventListener: (type: string, listener: () => void, options: { capture: boolean; passive: boolean }) => void }, noted: () => void): void {

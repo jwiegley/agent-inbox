@@ -23,7 +23,7 @@
 //   closePane): the screen makes no model and names no client;
 // - whether it is shown: on top, and the page may show text (the session's
 //   `shows`), told again at each change of either and at each purge. A hidden
-//   page, an idle purge and a screen that has gone each end the reads, let
+//   page and a screen that has gone each end the reads, let
 //   the device's one lock go and drop the text, and the return begins them
 //   again;
 // - where the box stands against its foot (PaneFoot, below), by core's rule

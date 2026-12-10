@@ -25,9 +25,8 @@
 // words, results, row and scroll place, with nothing asked of hera for the
 // search, whose results followed the stream meanwhile (`departed`). The
 // place is kept with no search on too. All of it is this memory and goes
-// where the History's other text goes: at a hidden page, at the idle purge
-// and at the session's close (`forget()`), and at a reload with the page's
-// memory. A screen that goes with nothing pushed, by the navigation, a key
+// where the History's other text goes: at a hidden page and at the session's
+// close (`forget()`), and at a reload with the page's memory. A screen that goes with nothing pushed, by the navigation, a key
 // or a link, drops its search as it always did.
 //
 // The pages. A showing reads the first page of 100 when nothing has been
@@ -168,8 +167,7 @@ export interface HistoryView {
 // - health: the health as last served, null before any.
 // - offline: whether hera cannot be heard now.
 // - mayRead: whether the page may show text now, and so ask hera for rows
-//   by itself: not while it is hidden, nor from an idle purge until John's
-//   next input.
+//   by itself: not while it is hidden.
 // - offlineLine: the connection's line (C11.7), for a call that got no
 //   answer that could be read.
 // - now: the device's clock, in milliseconds.

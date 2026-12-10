@@ -20,7 +20,6 @@ import { digestDocument, digestOfItem } from "../../../src/core/digest";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import { IDS_LIMIT, readItem, readItems } from "../../../src/core/net/endpoints";
 import { mergeDisplay } from "../../../src/core/positron/merge";
-import { IDLE_PURGE_MS, IdlePurge } from "../../../src/core/positron/purge";
 import { PositronRowFetch, ROW_FETCH_LIMIT, ROW_FETCH_PACE_MS, VisibleFetch } from "../../../src/core/positron/rowFetch";
 import type { FetchRequest } from "../../../src/core/positron/rowFetch";
 import { PositronTextCache } from "../../../src/core/positron/textCache";
@@ -115,13 +114,6 @@ describe("Positron text in memory: the plan's own cases", () => {
     expect([cache.count, cache.item(fetched.id)!.ask]).toEqual([1, "Retry the shard on gpu-7?"]);   // a personal item and a withheld snapshot are passed over
     cache.purge();
     expect(cache.count).toBe(0);
-  });
-
-  it("tenIdleMinutesPurgeOnce", () => {
-    const idle = new IdlePurge(T0);
-    expect([idle.due(T0 + IDLE_PURGE_MS - 1), idle.due(T0 + IDLE_PURGE_MS), idle.due(T0 + IDLE_PURGE_MS + 5_000)]).toEqual([false, true, false]);
-    idle.noteInput(T0 + IDLE_PURGE_MS + 6_000);
-    expect([idle.due(T0 + 2 * IDLE_PURGE_MS + 5_999), idle.due(T0 + 2 * IDLE_PURGE_MS + 6_000)]).toEqual([false, true]);
   });
 });
 
@@ -572,18 +564,5 @@ describe("Positron text in memory: this client's own", () => {
     f.failed(stale, refused(429, 7), T0 + 500);
     expect(f.due([withheld(1)], none, T0 + 7_499)).toBeNull();
     expect(idsOf(f.due([withheld(1)], none, T0 + 7_500))).toEqual(["qna:000000000001"]);
-  });
-
-  // The ten minutes are measured either way, as the rows' pace is: a clock
-  // set back holds the purge for less than twice the ten minutes, never for
-  // as long as it went back, and one set back ten minutes or more purges at
-  // once.
-  it("aClockSetBackNeverKeepsTheTextLonger", () => {
-    const near = new IdlePurge(T0);
-    expect([near.due(T0 - IDLE_PURGE_MS + 1), near.due(T0 + IDLE_PURGE_MS - 1), near.due(T0 + IDLE_PURGE_MS)]).toEqual([false, false, true]);
-    const far = new IdlePurge(T0);
-    expect([far.due(T0 - 3_600_000), far.due(T0 - 3_600_000 + 1)]).toEqual([true, false]);
-    far.noteInput(T0 - 3_600_000 + 2);
-    expect([far.due(T0 - 3_000_000 + 1), far.due(T0 - 3_000_000 + 2)]).toEqual([false, true]);
   });
 });

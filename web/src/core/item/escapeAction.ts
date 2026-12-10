@@ -105,7 +105,7 @@ export type ChatPush = { state: { v: 1; item_id: string; from: "item" }; pushed:
 // shows that item (`shownId`, null once its pass has ended or the screen has
 // gone), no screen pushed over the item covers it (`covered`), and the page
 // may show Positron text (`shows`): a chat is never opened over what John
-// has turned to meanwhile, nor on a hidden or an idle page, where it would
+// has turned to meanwhile, nor on a hidden page, where it would
 // read Positron text after the purge (C1.6). Null where nothing is pushed.
 //
 // Only a held Chat is kept as the chat's opener, so that its Undo, and no

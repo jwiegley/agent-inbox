@@ -932,8 +932,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     if (box.scrollHeight > 0) current?.scrolled(((box.scrollTop + box.clientHeight) / box.scrollHeight) * 100);
   };
   // A press on the screen is John's input, as a key is (itemKey's `input`):
-  // after an idle purge the page may hold a Positron item's text again, and
-  // the model looks once more where that text is not there.
+  // the model looks once more where a Positron item's text is not there.
   const touched = (): void => current?.touched();
 
   // The sheet that stands over the item in this drawing, drawn.

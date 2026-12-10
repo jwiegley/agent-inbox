@@ -239,9 +239,9 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // visibility, which the app tells it (the design, section 8). A key or a
   // pointer going down, and a field's change of text, which comes without a
   // key where it is dictated or pasted, are John's input (watchInput of
-  // ports.ts): presence's touch, and the start of the ten idle minutes after
-  // which Positron text goes. A page that is put away or frozen drops that
-  // text at once, as a hidden one does. And once a second, while the page is
+  // ports.ts): presence's touch, and the filter's idle clock. No time without
+  // input takes the Positron text of a page on screen (J208); a page that is
+  // put away or frozen drops that text at once, as a hidden one does. And once a second, while the page is
   // visible, the session's tick.
   watchInput(document, () => app.session.get()?.inputNoted());
   // Every input of his, a pointer that only moves among them, ends the

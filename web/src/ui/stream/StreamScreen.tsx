@@ -285,7 +285,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // the list's place, `Idle for 10 minutes \u00B7 Show the list`, and no row was drawn until he pressed it: five items,
   // three of them blocking questions, came behind it in the half hour he was away from the page, and he read the list
   // as empty under a badge of 5. Given up with it, by his word: that his first press after an idle purge lands on no
-  // row. The list's stillness holds a row that has just come to its place, as ever (stream/stillness.ts).
+  // row. The list's stillness holds a row that has just come to its place, as ever (stream/stillness.ts). And the
+  // same day (J208, "Never drop it while visible") that purge itself went: no time without input takes anything from
+  // a list on screen.
   const view = signalOf(stream.view).value;
   const purges = signalOf(session.purges).value;
   const under = openedUnder.current;
@@ -293,9 +295,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   else if (under.filter !== view.filter || under.purges !== purges) {
     // A fresh open is made only where nothing of the list is painted (John's word of 2026-12-03; stable.ts): at a
     // filter that changed. A page that is put away and shown again asks nothing of the list: its rows stand in their
-    // order, and what came meanwhile is at its end. A purge, of a page that is put away or of ten idle minutes, takes
-    // the rows' text: each row stands at its place, a Positron row without its text until the page may hold it again,
-    // at his next input after an idle spell, and what comes meanwhile is drawn at the list's end, as an arrival is.
+    // order, and what came meanwhile is at its end. A purge, as of a page that is put away, takes the rows' text: each
+    // row stands at its place, a Positron row without its text until the page may hold it again, when it is shown, and
+    // what comes meanwhile is drawn at the list's end, as an arrival is.
     if (under.filter !== view.filter) stable.reopen();
     else stable.purged();
     openedUnder.current = { stable, filter: view.filter, purges };
