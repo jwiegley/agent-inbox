@@ -358,9 +358,10 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   live.current = model;
 
   // The page may show Positron text again, as when it comes back to the
-  // front or John's input ends an idle spell: a personal chat is read again,
-  // and resumes where John's reading stopped. A Positron chat on a screen is
-  // read again by the session, which dropped its text.
+  // front (no time without input takes that from a page on screen since
+  // J208): a personal chat is read again, and resumes where John's reading
+  // stopped. A Positron chat on a screen is read again by the session, which
+  // dropped its text.
   useEffect(() => {
     if (model === null) return undefined;
     return session.shows.subscribe((shows) => {
