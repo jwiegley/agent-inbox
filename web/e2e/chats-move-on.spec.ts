@@ -39,6 +39,8 @@ const TYPED = "Go on with the buffered path", REPLY = "Agreed, go on.", AT_THE_M
   REFUSED = "A reply that hera refuses", UNDONE = "Taken back before it went";
 // hera's lines (C11.4, the gateway's vocabulary): under a message that agent-deck refused at a menu, and her refusal as a case stands it in.
 const NOT_SENT_AT_A_MENU = "Not sent: a menu or a draft is open in the session";
+// The hold of his own setting, in seconds: the build's default, and what he keeps (src/core/store/settings.ts, `hold_seconds`).
+const HIS_HOLD_S = 3;
 // How soon after the press the pane must have left the chat, and how long a case looks at a pane that must stay.
 const ON_WITHIN_MS = 1_000, STAYS_MS = 2_000;
 // How long a control of the chat's bottom is left to settle before a press on it (src/core/chat/still.ts), with room.
@@ -204,12 +206,13 @@ test("aTypedSendFromAChatsRowParksItAndThePaneGoesOnAndTheReplyBringsTheChatBack
   expect(posted(seen), "one press sent one message").toHaveLength(1);
 });
 
-// A quick reply of his does the same, here under a hold: the strip of the screen that follows says the message and
-// offers its Undo while the hold runs, the row is out of the list meanwhile, the word is typed once the hold is
-// over, and the session's reply brings the chat back.
+// A quick reply of his does the same, under the hold of his own setting, 3 s (the lead's word of 2026-12-09: the
+// quick replies and the chips are what he presses most): the pane has left the chat within a second of the press,
+// the hold still running; the strip of the screen that follows says the message and offers its Undo; the row is out
+// of the list meanwhile; the word is typed once the hold is over; and the session's reply brings the chat back.
 test("aQuickReplyFromAChatsRowParksItAndGoesOnWithItsUndoOnTheStripThatFollows", async ({ fresh }) => {
   test.setTimeout(MOVES_TEST_MS);
-  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  const { page, seen } = await ownDevice(fresh, HIS_HOLD_S);
   await giveReplies(page, [REPLY]);
   const id = await openFromItsRow(page, PROSE);
   const typed = typedIn(PROSE);
@@ -220,7 +223,7 @@ test("aQuickReplyFromAChatsRowParksItAndGoesOnWithItsUndoOnTheStripThatFollows",
   await reply.click();
   await wentOn(page, read, id);
   await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-  expect(posted(seen)).toEqual([expect.objectContaining({ text: REPLY, park: true, hold_ms: HOLD_S * 1_000 })]);
+  expect(posted(seen)).toEqual([expect.objectContaining({ text: REPLY, park: true, hold_ms: HIS_HOLD_S * 1_000 })]);
   // What is on its way keeps its Undo on the strip of the screen that follows.
   await expect(page.getByTestId("strip-line")).toHaveText("Message to " + PROSE);
   await expect(page.getByTestId("strip-undo")).toBeVisible();

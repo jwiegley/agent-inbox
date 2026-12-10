@@ -8162,8 +8162,8 @@ go on too, he chose "Everything moves on, Send too" (J210).
   at 41 places of ten unit test files; it was left.
 
 Held by `e2e/chats-move-on.spec.ts`, seven cases on the fixture fleet: a
-typed Send and a quick reply from dev-prose's row, each with the reply
-that brings the chat back; his Undo of a typed message from the strip of
+typed Send and a quick reply from dev-prose's row, the quick reply under
+his own hold of 3 s, each with the reply that brings the chat back; his Undo of a typed message from the strip of
 the screen that follows; a message to dev-menu at its menu, by the Send
 key in the desktop projects, which comes back as a row with `Not sent: a
 menu or a draft is open in the session`; a send that hera refuses; a
