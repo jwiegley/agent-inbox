@@ -34,7 +34,6 @@ import type { Route } from "../../../src/core/app/routes";
 import { KeyStore } from "../../../src/core/crypto/key";
 import { decodeFrame } from "../../../src/core/net/sse";
 import { LOCK_PANE } from "../../../src/core/ports";
-import { IDLE_PURGE_MS } from "../../../src/core/positron/purge";
 import { clockOld } from "../../../src/core/side/clock";
 import { positronTitled } from "../../../src/core/side/detailScreens";
 import type { ChatTarget } from "../../../src/core/side/detailScreens";
@@ -56,6 +55,9 @@ import { withoutWriteId } from "../../support/scriptedFetch";
 import { CONNECTION, COUNTS, DEVICE, H, ITEMS, POLL, POSITRON, STREAM, accepted, bench, cancelled, change, displayed, fetchedPositron, following, gate, holdOf, item, live,
   page, sample, sentTo, until } from "../../support/session";
 import type { Bench } from "../../support/session";
+
+// Ten minutes: the time without input after which a page on screen once purged its Positron text (until J208).
+const TEN_MINUTES_MS = 600_000;
 
 const FLEET = "/v1/fleet", CHATS = "/v1/chats";
 const ZONE = "America/Los_Angeles";
@@ -227,9 +229,12 @@ describe("FleetAppContractTests.swift", () => {
     expect(gets()).toBe(3);
   });
 
-  // The plan's four purges, each with nothing awaited between the purge and
-  // the look. The idle purge's part carries what theMacsLockAndItsIdlePurgeEmptyTheFleet
-  // holds of an idle page: nothing is read again until John's next input.
+  // The plan's purges, each with nothing awaited between the purge and the
+  // look: the session's own, a hidden page's, and the close. Ten idle minutes
+  // were the fourth until J208 (John's choice of 2026-12-09, "Never drop it
+  // while visible"): a page on screen now keeps the fleet through any time
+  // without input, and goes on reading it. What theMacsLockAndItsIdlePurgeEmptyTheFleet
+  // holds of a lock is the hidden page's part.
   it("aPurgeEmptiesTheFleetBeforeItWaitsForAnything", async () => {
     const purged = await filled();
     // The fleet goes before the purge tells any screen: when it is emptied, `purges` has not moved yet.
@@ -243,18 +248,14 @@ describe("FleetAppContractTests.swift", () => {
     hidden.session.setVisible(false);
     expect(hidden.session.fleet.isEmpty).toBe(true);
 
-    const idle = await filled(), gets = fleetReads(idle), read = gets();
-    idle.session.tick(T0 + IDLE_PURGE_MS);
-    expect([idle.session.fleet.isEmpty, idle.session.holdsText]).toEqual([true, false]);
-    // Idle in front, nothing is read, by a tick or by a view's own asking.
-    idle.session.tick(T0 + IDLE_PURGE_MS + 1_000);
+    // Ten idle minutes in front: nothing is emptied, and a view's own asking is answered.
+    const idle = await filled(), gets = fleetReads(idle), read = gets(), kept = idle.session.purges.get();
+    idle.session.tick(T0 + TEN_MINUTES_MS);
+    idle.session.tick(T0 + TEN_MINUTES_MS + 1_000);
+    expect([idle.session.fleet.isEmpty, idle.session.holdsText, idle.session.purges.get()]).toEqual([false, true, kept]);
     await idle.session.fleet.refresh();
     await settle();
-    expect([gets(), idle.session.fleet.isEmpty]).toEqual([read, true]);
-    // John's next input: the fleet is read again.
-    idle.session.inputNoted();
-    await settle();
-    expect([gets(), idle.session.fleet.isEmpty, idle.session.holdsText]).toEqual([read + 1, false, true]);
+    expect([gets() > read, idle.session.fleet.isEmpty]).toEqual([true, false]);
 
     const closed = await filled();
     void closed.session.close();
@@ -703,12 +704,9 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     session.setVisible(true);
     await settle();
     expect([pane.attach(), gets()]).toEqual([command, 2]);
-    // And after an idle purge, at John's next input.
-    session.tick(T0 + IDLE_PURGE_MS);
-    expect([pane.attach(), fleet.isEmpty]).toEqual([null, true]);
-    session.inputNoted();
-    await settle();
-    expect([pane.attach(), gets()]).toEqual([command, 3]);
+    // Ten idle minutes in front purge nothing (J208): Copy keeps its command.
+    session.tick(T0 + TEN_MINUTES_MS);
+    expect([pane.attach(), fleet.isEmpty]).toEqual([command, false]);
   });
 
   // m1 of the review: a first read that did not land is asked again, by the
@@ -767,8 +765,10 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
   // X6 of the fix wave (m2): the session hands each pane's screen model
   // whether the page may show text, so that core no longer rests on the
   // component's own `onTop && shows`. A view told that it is shown while the
-  // page is hidden, or idle, asks hera for nothing and holds no lock.
-  it("aPaneOfAHiddenOrIdlePageReadsNothingWhateverItsScreenSays", async () => {
+  // page is hidden asks hera for nothing and holds no lock. A page on screen
+  // that stood ten minutes without input is no such page (J208): its pane
+  // keeps its text and its lock, and goes on reading.
+  it("aPaneOfAHiddenPageReadsNothingWhateverItsScreenSaysAndTenIdleMinutesTakeNothingFromIt", async () => {
     const b = await shown(), { session, clock, locks } = b;
     servesPane(b, IDS.ares, "$ make check");
     const pane = session.openPane(IDS.ares, null);
@@ -781,12 +781,13 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     pane.setShown(true);
     await clock.advance(PANE_HANDOVER_MS);
     expect([pane.view.get().drawn?.text, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["$ make check", 1, ONE_HOLDER]);
-    // Idle: the purge takes the text and the lock, and a screen that says `shown` all the same gets nothing.
-    session.tick(clock.now() + IDLE_PURGE_MS);
-    expect(session.holdsText).toBe(false);
-    pane.setShown(true);
+    // Ten minutes without input, in front: the text and the lock stand, and the pane reads on.
+    await clock.advance(TEN_MINUTES_MS);
+    session.tick(clock.now());
+    expect([session.holdsText, pane.view.get().drawn?.text, locks.held(LOCK_PANE)]).toEqual([true, "$ make check", ONE_HOLDER]);
+    const read = paneReads(b, IDS.ares);
     await clock.advance(PANE_HANDOVER_MS + PANE_EVERY_MS);
-    expect([pane.view.get().turn, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["away", 1, NO_LOCK]);
+    expect([pane.view.get().drawn?.text, paneReads(b, IDS.ares) > read, locks.held(LOCK_PANE)]).toEqual(["$ make check", true, ONE_HOLDER]);
   });
 
   // W7's Task 26 (W4's parked two-window case of the pane): the session tells

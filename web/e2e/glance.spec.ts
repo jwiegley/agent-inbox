@@ -13,14 +13,13 @@
 // conductor's session has no line (J160): the fixture has four, the director's and two stewards' among them.
 // The list of a case's own and the summary's locator are support/glancePage.ts's, which e2e/glance-links.spec.ts shares.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
-import { IDLE_PURGE_MS } from "../src/core/positron/purge";
+import { expect, LIVE_WAIT_MS, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { declaredPoll, KEEP, PROSE } from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { restoreFleet, setFleet } from "./support/fleetPage";
 import { boxes, glanceOf, lineOf as lineTitled, linkOf, ownList, saidOf, standIn, takeMessages } from "./support/glancePage";
 import { uniqueName } from "./support/gateway";
-import { alter, FRAMES_MS, HAND_MS, letPass, openStream, option, rowButton, rowOf, ROW_WAIT_MS, stopClock } from "./support/page";
+import { alter, HAND_MS, openStream, option, rowButton, rowOf, ROW_WAIT_MS } from "./support/page";
 
 const GLANCE_TEST_MS = 240_000;
 // How long hera may take to list a session that `dev-fleet set` changed, and the page to read that: some 15 s for a
@@ -33,6 +32,8 @@ const IDLE = "dev-idle", REMOTE = "dev-remote";
 const ALONE_MS = 1_000;
 // A second of the page's tick.
 const TICK_MS = 1_000;
+// Ten minutes, the time after which a page on screen once let go of its Positron text for want of input (until J208).
+const TEN_MINUTES_MS = 600_000;
 // How long the page may take to clear the pane of an item that an empty Inbox no longer lists (INBOX_ZERO_CLEAR_MS, and a write's own time).
 const CLEARED_WAIT_MS = 30_000;
 
@@ -433,49 +434,61 @@ test("aLineOfAHostOutOfReachIsYellowAndDimmedAsOfItsLastListing", async ({ fresh
   }
 });
 
-// Ten idle minutes: the page lets go of Positron text, the fleet's snapshot with it (C1.6), so the summary, which
-// names every session, is drawn nowhere, in the list or beside it, and no line of an old listing stands. The list
-// itself stands as it was, clear, under no cover (J207, John's word of 2026-12-09: the list always shows what is
-// his to act on). The summary stays away for as long as the spell lasts, the page's clock the machine's again and
-// hera in reach. His next input, a key at a keyboard and a touch of the heading on a phone, ends the spell: the
-// snapshot is read anew and the summary is back where it stood, each line as hera serves it then. The clock is the
-// test's own, put ten minutes on while it stands (as e2e/positron.spec.ts has it).
-test("tenIdleMinutesTakeTheSummaryAwayFromBesideAClearListAndHisNextInputBringsItBack", async ({ fresh }, info) => {
+// Ten idle minutes of a page on screen take nothing away (J208, John's choice of 2026-12-09, "Never drop it while
+// visible": "while the page is on screen, work-session rows keep their full text and buttons however long you are
+// away"): the summary, which names every session, stands beside the clear list where it stood, every line of it,
+// and the list's own line reads as it read. No input is made. The summary is a view of the fleet still: dev-idle
+// is set to run a turn after the ten minutes, and its line turns green with nothing pressed. The clock is the
+// test's own, moved on ten idle minutes and set back to the time it is (as e2e/stable.spec.ts has it); whether
+// the summary was ever away meanwhile is noted in the page, at each change of its document. A page that is not
+// idle goes on reading the fleet, and a read it signs while its clock is ten minutes on is one hera refuses: that
+// line of the console is this case's own doing. The fleet is put back as it began.
+test("tenIdleMinutesLeaveTheSummaryStandingBesideAClearListAndItGoesOnFollowingTheFleet", async ({ fresh, guard }, info) => {
   test.setTimeout(GLANCE_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
   await fresh.clock.install();
   const page = await atTheSummary(fresh, "Keep the fixture glance of " + info.project.name + " idle at " + String(Date.now()));
-  await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
+  restoreFleet();
+  await expect.poll(async () => (await lineOf(page, IDLE))?.[0], { message: IDLE + " at its prompt", timeout: LISTED_WAIT_MS }).toBe("grey");
+  // Every line as hera serves it, the lines and her last snapshot read at one look: the fleet was put back a moment ago, and settles.
+  const asServed = (when: string): Promise<void> => expect.poll(async () => JSON.stringify(await drawn(page)) === JSON.stringify(expected((await lastFleet(page)).sessions)),
+    { message: "each line as hera serves it, " + when, timeout: LISTED_WAIT_MS }).toBe(true);
+  await asServed("before the ten minutes");
   const clear = page.getByTestId("stream-clear");
-  const line = await clear.innerText();
-  await stopClock(page);
-  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + IDLE_PURGE_MS);
-  let away = false;
-  for (let passed = 0; passed <= TICK_MS + FRAMES_MS && !away; passed += FRAMES_MS) {
-    await letPass(page, FRAMES_MS);
-    away = (await glanceOf(page).count()) === 0;
+  // The list's line, without the time of its last sync, which a sync moves on.
+  const line = (await clear.innerText()).split(" \u00B7 ")[0] ?? "", titles = (await drawn(page)).map(([, title]) => title).sort(), at = await glanceOf(page).boundingBox();
+  try {
+    // In the page: whether the summary is ever away from now on, looked for at each change of the document.
+    await page.evaluate(() => {
+      const look = (): void => {
+        if (document.querySelector('[data-testid="fleet-glance"]') === null) Reflect.set(window, "__glanceAway", true);
+      };
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true });
+      look();
+    });
+    // Ten idle minutes by the page's clock, and the clock set back to the time it is; then the time of some ticks of the session's.
+    await page.clock.fastForward(TEN_MINUTES_MS + 5_000);
+    await page.clock.setSystemTime(new Date());
+    await page.waitForTimeout(3 * TICK_MS);
+    expect(await page.evaluate(() => Reflect.get(window, "__glanceAway") === true), "whether the summary was ever away").toBe(false);
+    await expect(glanceOf(page)).toBeVisible();
+    expect((await drawn(page)).map(([, title]) => title).sort(), "the sessions the summary names after ten idle minutes").toEqual(titles);
+    expect(await glanceOf(page).boundingBox(), "where the summary stands").toEqual(at);
+    await asServed("after the ten minutes");
+    expect(await stands(page)).toEqual(phone ? [1, 0] : [0, 1]);
+    await expect(clear).toContainText(line);
+    await expect(page.getByTestId("row"), "a clear list has no row").toHaveCount(0);
+    // No input: the summary follows the fleet as before.
+    setFleet([IDLE, "status=running", "substate=running"]);
+    await expect.poll(async () => (await lineOf(page, IDLE))?.[0], { message: IDLE + "'s line, once it runs a turn", timeout: LISTED_WAIT_MS }).toBe("green");
+    await asServed("once dev-idle runs a turn");
+    expect(await stands(page)).toEqual(phone ? [1, 0] : [0, 1]);
+    await expect(clear).toContainText(line);
+    expect(await page.evaluate(() => Reflect.get(window, "__glanceAway") === true), "whether the summary was ever away, to the end").toBe(false);
+    takeLines(guard, UNAUTHORIZED_LINE);
+  } finally {
+    restoreFleet();
   }
-  expect(away, "the summary is gone within a tick of the ten minutes").toBe(true);
-  await letPass(page, FRAMES_MS);
-  await expect(glanceOf(page), "no summary on an idle page, in the list or beside it").toHaveCount(0);
-  await expect(page.locator('[data-testid="fleet-glance-line"]')).toHaveCount(0);
-  // The list is under no cover: its own line stands, as it read.
-  await expect(clear).toBeVisible();
-  await expect(clear).toHaveText(line);
-  await expect(page.getByTestId("row"), "a clear list has no row").toHaveCount(0);
-  // The clock the machine's again: the spell lasts until his input, and an idle page reads no fleet.
-  await page.clock.setSystemTime(Date.now());
-  await page.clock.resume();
-  await page.waitForTimeout(3 * TICK_MS);
-  await expect(glanceOf(page), "no summary while the spell lasts").toHaveCount(0);
-  await expect(clear).toHaveText(line);
-  // His next input, which presses nothing: the summary, read anew, where it stood.
-  if (phone) await page.getByTestId("stream-title").tap();
-  else await page.keyboard.press("Shift");
-  await expect(glanceOf(page), "the summary, after his input").toBeVisible({ timeout: LIVE_WAIT_MS });
-  await expect.poll(async () => drawn(page)).toEqual(expected((await lastFleet(page)).sessions));
-  expect(await stands(page)).toEqual(phone ? [1, 0] : [0, 1]);
-  await expect(clear).toHaveText(line);
 });
 
 // A session's goal decides its line where it says so (John, 2026-12-04: "I can see very clearly that tron-dsv41f is

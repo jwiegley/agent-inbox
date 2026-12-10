@@ -1496,12 +1496,6 @@ export class InboxSession {
       this.history.refresh();
     }
     if (!this.#mayHoldText()) return;
-    if (this.#idle.due(nowMs)) {
-      this.#idled = true;
-      this.#tellShows();
-      this.#purge(true);
-      return;
-    }
     if (this.#state === "live") this.#fetchRows(nowMs);
     this.#readFleet(nowMs);
   }

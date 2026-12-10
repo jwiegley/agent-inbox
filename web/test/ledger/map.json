@@ -272,32 +272,23 @@
       ]
     },
     "idlePurgeComesAtTenMinutesAndNotBefore": {
-      "as": [
-        "test/core/positron/positron.test.ts#tenIdleMinutesPurgeOnce",
-        "test/core/app/session.test.ts#tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput"
-      ]
+      "none": "J208 (John's choice of 2026-12-09, \"Never drop it while visible\"): the web client makes no purge for want of input while its page is on screen, so no purge comes at ten minutes. What it holds instead, that no time without input purges a visible page and that a hidden one purges at once, is `noTimeWithoutInputPurgesAVisiblePageAndAHiddenOneStillPurgesAtOnce` of test/core/app/session.test.ts."
     },
     "aKeyAfterTheIdlePurgeLetsTheTextBack": {
-      "as": [
-        "test/core/app/session.test.ts#showsTextFollowsVisibilityTheIdlePurgeAndInput",
-        "test/core/positron/positron.test.ts#tenIdleMinutesPurgeOnce"
-      ]
+      "none": "J208 (John's choice of 2026-12-09, \"Never drop it while visible\"): the web client makes no purge for want of input while its page is on screen, so there is no idle purge for a key to end. The text comes back to a page that was hidden when it is shown again: `showsTextFollowsVisibilityAndTheCloseAndNoTimeWithoutInput` of test/core/app/session.test.ts."
     },
     "aClickAfterTheIdlePurgeLetsTheTextBack": {
-      "as": [
-        "test/core/app/session.test.ts#showsTextFollowsVisibilityTheIdlePurgeAndInput",
-        "test/core/positron/positron.test.ts#tenIdleMinutesPurgeOnce"
-      ]
+      "none": "J208 (John's choice of 2026-12-09, \"Never drop it while visible\"): the web client makes no purge for want of input while its page is on screen, so there is no idle purge for a click to end. The text comes back to a page that was hidden when it is shown again: `showsTextFollowsVisibilityAndTheCloseAndNoTimeWithoutInput` of test/core/app/session.test.ts."
     },
     "aWholeFetchedWhileIdledKeepsNoPositronText": {
       "as": [
-        "test/core/app/session.test.ts#tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput",
+        "test/core/app/session.test.ts#noTimeWithoutInputPurgesAVisiblePageAndAHiddenOneStillPurgesAtOnce",
         "test/core/app/session.test.ts#aPositronItemReadAcrossAPurgeIsNotKept"
       ]
     },
     "aPositronChatOpenedWhileIdledHoldsNoText": {
       "as": [
-        "test/core/app/session.test.ts#anIdlePurgeDropsAPositronChatsTextUntilJohnsNextInput",
+        "test/core/app/session.test.ts#tenIdleMinutesLeaveAPositronChatItsTextAndAHiddenPageDropsIt",
         "test/core/chat/modelRead.test.ts#aPositronChatReadsNothingWhileThePageMayShowNoPositronText"
       ]
     },
@@ -306,6 +297,11 @@
     },
     "*": {
       "none": "The Mac's idle rule as a Mac's, and a desktop app's front: a key press counted as a touch through the native platform, another app in front, the screen's lock and what a launch replays of it, a network change met out of the front, each with the iPhone's rule beside it. A page has no such platform (the web design, section 8's table of what the browser cannot do; 7.8): its front is the document's visibility alone, whatever hid it, and its input is its own key and pointer events."
+    },
+    "comingToTheFrontEndsTheIdlePurge": {
+      "as": [
+        "test/core/app/session.test.ts#comingToTheFrontLetsTheTextBackAndNoIdleClockRunsFromIt"
+      ]
     }
   },
   "MacPairingTests.swift": {
