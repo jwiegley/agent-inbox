@@ -565,23 +565,9 @@ def test_a_positron_sessions_chat_is_parked_and_brought_back_with_no_word_of_it_
     assert "made-up" not in told.lower() and "kernel" not in told.lower()
 
 
-# What a parked message leaves when it comes to nothing by his own Undo, or was sent and got no reply: as a chat
-# that he put down by Done for now (UX-9). Silence is no failure, and the summary's links send with no hold.
-def test_an_undone_parked_message_leaves_the_chat_done_for_now_and_parked_no_longer(tmp_path):
-    ctx, d = opened(tmp_path)
-    in_the_stream(ctx)
-    ((_, accepted),) = calls(ctx, d, (PATH, parking(hold_ms=3000)))
-    async def undo():
-        async with client_for(build_app(ctx)) as c:
-            r = await signed(c, "DELETE", f"/v1/holds/{accepted['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
-            assert r.status == 200
-            await ctx.holds.tick(NOW + 4)
-    run(undo())
-    assert lifecycle(ctx) == ("done_for_now", None, "done_for_now", False) and agent_deck_sends(ctx) == []
-    (message,) = get_messages(ctx.db, CHAT, None, 100)[0]
-    assert message["delivery"]["state"] == "cancelled"
-
-
+# What a parked message leaves when it was sent and got no reply: as a chat that he put down by Done for now
+# (UX-9). Silence is no failure. His own Undo of one brings the chat back as it stood (CC-181), which
+# tests/test_chat_park_undo.py holds; until then it left the chat done for now, and a case here pinned that.
 def test_a_parked_message_that_gets_no_reply_in_its_hour_leaves_the_chat_out_and_parked_no_longer(tmp_path):
     ctx, d = opened(tmp_path)
     calls(ctx, d, (PATH, parking()), tick=NOW)

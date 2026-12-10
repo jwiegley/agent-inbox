@@ -40,18 +40,25 @@ request's signature and the hold's id, which no record of the hold's own names (
 device's journal is never told a message id as an answer's). The chat itself stays where it is: replying does not take
 it out of the stream (§7.3).
 
-A message that parks its chat (C3.4, CC-180; John's J198 and J199 of 2026-12-08). The body's `park`, true, is for a
-message that only sets a session going or asks it one thing, sent from outside the chat's own screen: the accepting
-transaction closes the chat as Done for now does (`_park`, `close_done`), so that no row of it stands in the stream
-while the session works, on any device, and nothing notifies of his own message; the reply to it brings the chat
-back once, as it brings back a chat that he put down himself (`executors.conductor.match_replies`, withdrawal's rule
-5). False, null and no key at all are a message as ever (C0.2), anything else is `malformed`. It is no part of the
+A message that parks its chat (C3.4, CC-180, CC-181; John's J198 and J199 of 2026-12-08, and J210 of 2026-12-09).
+The body's `park`, true, is for a message after which he goes on to something else: one that only sets a session
+going or asks it one thing, sent from the fleet's summary, and since J210 any reply sent from the screen of a
+chat that the Inbox brought him to, a typed one with his hold among them; which of its messages say so is the
+page's to decide. The accepting transaction closes the chat as Done for now does (`_park`, `close_done`), so that
+no row of it stands in the stream while the session works, on any device, and nothing notifies of his own message;
+the reply to it brings the chat back once, as it brings back a chat that he put down himself
+(`executors.conductor.match_replies`, withdrawal's rule 5). False, null and no key at all are a message as ever
+(C0.2), anything else is `malformed`. It is no part of the
 binding tuple, so a replay answers as the first call did and parks nothing anew; a message that is refused parks
 nothing; and the `message` record and the row of `answers` keep its value. A chat that `POST /v1/chats` has just
 made needs no flag of that call: it is empty and out of the stream already. A parked message that did not reach
 its session brings the chat back into its run, once, whichever route carried it and wherever its delivery was
 settled (`executors.discussion.back_undelivered`, with the states that say so); one that was sent and got no
-reply, and one that he undid, leave the chat put down.
+reply leaves the chat put down. His Undo of a parked message brings the chat back as it stood before the message
+parked it (`_unpark`; CC-181, John's J206): a row again where it was one, with the state and the reason that it
+had, and out of the stream still where it was no row; the row of `answers` keeps what it was
+(`park_from`). A hold that is dropped is no Undo: its message is `refused`, not sent, and brings the chat back as
+any undelivered one does.
 
 What the chat showed (C3.4, CC-74). A message's body and a Send again's may carry `shown_message_id`, the newest agent
 message that the chat listed at the tap: `m-` and a seq, or null for none, anything else `malformed`, checked with the
@@ -145,6 +152,7 @@ answer and no message, each name a `write_id` in their body, which their records
 A message's and a Send again's id is bound by the first record that names it (C3.1; the fix wave's Task 50): the
 record of a refusal keeps the hash of the binding tuple that was refused, and a request under an id that `answers`
 holds no row for goes on only as what that first record refused (`writes.held_to_its_first_record`)."""
+import copy
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable
@@ -174,7 +182,7 @@ from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, SHOWN
                                               routed_direct, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
-from agent_inbox.lifecycle import close, reopen
+from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.receipts import new_receipt, writer_of
@@ -523,10 +531,10 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
         message.update(via="app", device_id=device_id, text=text, delivery=held,
                        binding=chat["chat"]["binding"] if route == "discussion" else None)
         put_message(db, message, now, turn_key(app_event(device_id, message_id)), chat["positron"])
-        if given["park"]:
-            _park(ctx, chat["id"], now)
+        was = _park(ctx, chat["id"], now) if given["park"] else None
         payload = {"route": route, "as_command": given["as_command"], "confirm": given["confirm"],
-                   "hold_ms": given["hold_ms"], "park": given["park"], **(captured or {})}
+                   "hold_ms": given["hold_ms"], "park": given["park"], **({} if was is None else {"park_from": was}),
+                   **(captured or {})}
         bind_write(db, device_id, message_id, "message", chat["id"], binding, hold["hold_id"],
                    new_receipt(held["state"], None, None, now), payload, sig, now)
         append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
@@ -536,7 +544,7 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
     return _accepted(hold["hold_id"], hold["due_at"], "message", chat["id"], message_id, replayed=False)
 
 
-def _park(ctx: Context, chat_id: str, now: float) -> None:
+def _park(ctx: Context, chat_id: str, now: float) -> dict | None:
     """In the transaction that accepts a message which says `park` (C3.4, CC-180), the message stored already: the
     chat `chat_id` put down as Done for now puts one down, and parked on that message, his turn unfinished
     (`discussion.unfinished`). A chat in its run of the stream, and one that a call made empty, which the message's
@@ -545,14 +553,44 @@ def _park(ctx: Context, chat_id: str, now: float) -> None:
     parked. One that left the stream for another reason stays as it left: it is no row, and what brings it back is
     that reason's own. The turn's end unparks it as it unparks any (`discussion.repark`), the reply to the
     message brings it back once, and so does the message's own end where it did not reach the session
-    (`discussion.back_undelivered`)."""
+    (`discussion.back_undelivered`).
+
+    Returned, for the message's row of `answers` to keep as `park_from` (CC-181): what the chat was where the park
+    closed it, its state and its reason, which with `chat.parked` are all that the close of a chat changes (a chat
+    keeps its own escapes, `escapes.closed_escapes`), and the reason that the close gave it, `left`, by which his
+    Undo knows the chat for one that is still as this message parked it (`_unpark`). None where the park closed
+    nothing."""
     chat = get_item(ctx.db, chat_id)
     if chat is None or chat["chat"] is None:
-        return
+        return None
     if chat["stream"] is not None or (chat["state"] == "done_for_now" and chat["reason"] is None):
-        close_done(ctx, chat, now)
-    elif chat["state"] == "done_for_now" and not chat["chat"]["parked"]:
+        closed = close_done(ctx, chat, now)
+        return {"state": chat["state"], "reason": chat["reason"], "left": closed["reason"]}
+    if chat["state"] == "done_for_now" and not chat["chat"]["parked"]:
         put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": unfinished(ctx.db, chat_id)}}, now, ctx.tag_key)
+    return None
+
+
+def _unpark(ctx: Context, chat_id: str, payload: object, now: float) -> None:
+    """In the transaction of his Undo of a message that parked its chat (C3.4, CC-181; John's J206), the message
+    `cancelled` already: the chat `chat_id` as it stood before that message parked it, from what the message's row
+    keeps of it (`park_from`, `_park`): the state and the reason that it had, in its run of the stream again where
+    it was in one, and parked no longer, with everything else as it is. So a chat that was a row is a
+    row again, where his words go back to its composer; one that a call had made empty is empty again, as an undone
+    message that parked nothing leaves it; and one that the park closed nothing of is left alone. Only a chat that is
+    still as the message parked it is put back: done for now with the reason that this park gave it. One that
+    something brought into the stream meanwhile, or that left again for another reason, stays where it then is."""
+    was = payload.get("park_from") if isinstance(payload, dict) else None
+    chat = get_item(ctx.db, chat_id)
+    if not isinstance(was, dict) or chat is None or chat["chat"] is None:
+        return
+    if chat["reason"] != was.get("left"):  # no longer done for now by this park's own close
+        return
+    out = copy.deepcopy(chat)
+    out.update(state=was["state"], reason=was["reason"])
+    out["chat"]["parked"] = False
+    out["stream"] = stream_of(out)
+    put_item(ctx.db, out, now, ctx.tag_key)
 
 
 def _accepted(hold_id: str, due_at: str | None, op: str, target: str, message_id: str, *, replayed: bool) -> dict:
@@ -619,7 +657,9 @@ def _message_dropped(ctx: Context, hold: dict) -> None:
     """The `on_drop` of a message, in the transaction that ends its hold: the message, while still `in_hold`,
     `cancelled` for an undo, which has no line, the app putting the text back in the composer; and for a drop, `refused`
     with the drop's line and code, `Not sent: gateway restarted` after a restart (C2.2, C3.1). A hold that no message
-    call placed settles nothing."""
+    call placed settles nothing. His Undo of a message that parked its chat puts the chat back as it stood before
+    (`_unpark`; CC-181); a drop is no Undo, and its message, not sent, brings the chat back as any that did not
+    reach its session does (`settle`, `discussion.back_undelivered`)."""
     db, now = ctx.db, ctx.clock.now()
     bound = _bound(db, hold["hold_id"])
     if bound is None:
@@ -634,6 +674,12 @@ def _message_dropped(ctx: Context, hold: dict) -> None:
         reason = hold["reason"] or {}
         given, code = delivery("refused", reason.get("text") or NOT_SENT_LINE), reason.get("code")
     settle(ctx, key, message, get_item(db, hold["target"]), given, code, now)
+    if hold["state"] == "cancelled":  # his own taking back: the chat as it stood before the message parked it
+        try:
+            kept = json.loads(bound["payload"])
+        except (TypeError, ValueError):
+            kept = None
+        _unpark(ctx, hold["target"], kept, now)
 
 
 def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict, code: str | None,
@@ -643,8 +689,9 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
     of `answers`, keyed by the message's writer (`receipts.writer_of`) and its id, given it too, with `code` its
     receipt's; the chat that the message parked brought back where `given` says that it was not sent
     (`discussion.back_undelivered`; CC-180), which an Undo's `cancelled` does not say; and the chat's `parked` as
-    the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one settle of a message that never reached its route: a drop of its hold here, and the
-    start's settle of one still `in_hold` (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
+    the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one settle of
+    a message that never reached its route: a drop of its hold here, and the start's settle of one still `in_hold`
+    (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
     put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
     record_delivery(ctx.db, writer_of(message), message["message_id"], given, code, now)
     if chat is not None:
@@ -863,14 +910,14 @@ async def _apply_done(ctx: Context, hold: dict) -> None:
         close_done(ctx, chat, now)
 
 
-def close_done(ctx: Context, chat: dict, now: float) -> None:
+def close_done(ctx: Context, chat: dict, now: float) -> dict:
     """In the caller's transaction: `chat`, still `held` or in its run of the stream, closed `done_for_now` at `now`,
     `Done for now {time}` (C1.5), parked while a turn of John's is unfinished (`discussion.unfinished`). The close of
     Done for now, the app's once its hold falls due (`_apply_done`) and a notification's at its tap (`api.ha`,
     C7.3)."""
     out = close(chat, "done_for_now", "done_for_now", now, ctx.cfg.tz)
     out["chat"]["parked"] = unfinished(ctx.db, chat["id"])
-    put_item(ctx.db, out, now, ctx.tag_key)
+    return put_item(ctx.db, out, now, ctx.tag_key)
 
 
 # Digest and D-n undo (C3.4, C8.6).
