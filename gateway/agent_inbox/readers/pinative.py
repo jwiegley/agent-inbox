@@ -79,7 +79,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.ids import SESSION_ID, TMUX_NAME
+from agent_inbox.ids import SESSION_ID, TMUX_NAME, TMUX_SOCKET
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import goalstate, goaltasks, wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
@@ -1132,10 +1132,10 @@ forward() {
 }
 h='[0-9a-f]'; h4="$h$h$h$h"; h8="$h4$h4"; h12="$h8$h4"
 tab=$(printf '\t')
-looked=''
+looked=''; lsock=''
 look() {
-  if [ -n "$looked" ]; then return; fi
-  looked=0
+  if [ -n "$looked" ] && [ "$lsock" = "$1" ]; then return; fi
+  looked=0; lsock=$1
   t=$(command -v tmux 2>/dev/null) || t=''
   if [ -z "$t" ]; then
     for c in /run/current-system/sw/bin/tmux "$HOME/.nix-profile/bin/tmux" /opt/homebrew/bin/tmux \
@@ -1144,8 +1144,13 @@ look() {
     done
   fi
   if [ -z "$t" ]; then return; fi
-  panes=$("$t" -u list-panes -a -F "#{session_name}$tab#{window_active}#{pane_active}$tab#{pane_pid}" \
-    2>/dev/null) || return
+  if [ -z "$1" ]; then
+    panes=$("$t" -u list-panes -a -F "#{session_name}$tab#{window_active}#{pane_active}$tab#{pane_pid}" \
+      2>/dev/null) || return
+  else
+    panes=$("$t" -L "$1" -u list-panes -a -F "#{session_name}$tab#{window_active}#{pane_active}$tab#{pane_pid}" \
+      2>/dev/null) || return
+  fi
   procs=$(ps -A -o pid=,ppid=,comm= 2>/dev/null) || return
   looked=1
 }
@@ -1199,10 +1204,15 @@ for arg in "$@"; do
   sid=${arg%%:*}
   printf '%s"%s":' "$sep" "$sid"
   sep=','
-  name=''
+  name=''; sock=''
   case "$arg" in *:*:=*)
     name=${arg##*:=}
     arg=${arg%:=*}
+    case "$name" in */*)
+      sock=${name#*/}; name=${name%%/*}
+      case "$sock" in ''|-*|.*|*[!A-Za-z0-9_.-]*) name='' ;; esac
+      if [ "${#sock}" -gt 64 ]; then name=''; fi ;;
+    esac
     case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) name='' ;; esac
     if [ "${#name}" -gt 128 ]; then name=''; fi ;;
   esac
@@ -1285,7 +1295,7 @@ for arg in "$@"; do
   if [ "$bad" = 1 ]; then printf '{"state":"missing"}'; continue; fi
   more=''; lk=''; shown=${newest##*/}
   if [ -n "$name" ]; then
-    look
+    look "$sock"
     lk=none; pi=''
     if [ "$looked" = 1 ]; then
       pane_of "$name"
@@ -1351,6 +1361,21 @@ printf '}\n'
 """
 
 
+# A session's tmux name as the far side is given it: the name, and after a `/`, which neither holds, the name of
+# its server's socket where that is not the default one (`tmux_word`; CC-182).
+_TMUX_WORD = re.compile(f"{TMUX_NAME.pattern}(?:/{TMUX_SOCKET.pattern})?")
+
+
+def tmux_word(session: Session) -> str | None:
+    """What names `session`'s pane to the far side's look (REMOTE_SCRIPT; `remote_argv`'s `names`): its tmux
+    session's name, with `/` and the name of its tmux server's socket where the catalog gives one (CC-182); None
+    for a session with no name."""
+    name = session.tmux_session
+    if not isinstance(name, str):
+        return None
+    return name if session.tmux_socket is None else f"{name}/{session.tmux_socket}"
+
+
 def remote_argv(destination: str, wanted: dict[str, int | None],
                 claude: dict[str, tuple[int | None, str]] | None = None,
                 names: dict[str, object] | None = None, *, tails: dict[str, object] | None = None,
@@ -1360,8 +1385,9 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
     `claude`, each with that size and what names its transcript, its path or `@` and its Claude session's id. None
     for a destination, a session id or a locator out of its form (`readers.claudenative.remote_locator_ok`), which
     no command line is made of. `names` gives the tmux session's name of each Pi session that the far side is
-    to look at besides (CC-141; REMOTE_SCRIPT, `readers.piheld`): a session with none, or with one out of the
-    form that tmux may be given (`ids.TMUX_NAME`), is asked about without the look. `tails` gives, for a Pi
+    to look at besides (CC-141; REMOTE_SCRIPT, `readers.piheld`), as `tmux_word` writes it, with the socket of
+    its tmux server after a `/` where that is not the default one (CC-182): a session with none, or with one out
+    of the form that tmux may be given (`ids.TMUX_NAME`, `ids.TMUX_SOCKET`), is asked about without the look. `tails` gives, for a Pi
     session whose last tail was short (`Reading.short`; CC-157), how long a tail the far side is to send in its
     place, a whole number of bytes above TAIL_BYTES and no more than STEP_MOST, written after the size as
     `~<bytes>`; anything else there asks for the tail as ever. `froms` asks, for a session of either tool, for
@@ -1376,7 +1402,7 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
     if not all(remote_locator_ok(locator) for _, locator in claude.values()):
         return None
     names = {session_id: name for session_id, name in (names or {}).items()
-             if isinstance(name, str) and TMUX_NAME.fullmatch(name)}
+             if isinstance(name, str) and _TMUX_WORD.fullmatch(name)}
     froms = froms or {}
     if not all(place is None or (type(place) is int and place >= 0) for place in froms.values()):
         return None
@@ -1577,7 +1603,7 @@ class PiNative:
         # Rule 9's second proof (`_prove_ended`). By session id: the tmux session's name and the host of each
         # session read; when a session among them was first missed from a got listing; and the sessions whose
         # pane was proved gone, with when.
-        self._panes: dict[str, tuple[str, str]] = {}
+        self._panes: dict[str, tuple[str, str, str | None]] = {}  # its tmux name, its host, its server's socket
         self._missed: dict[str, float] = {}
         self._ended: dict[str, float] = {}
         self._goal_unread: dict[str, tuple[str, float, str]] = {}
@@ -1741,7 +1767,7 @@ class PiNative:
         there, which is asked for the look where the reader has one, and judged as a round judges it, a
         contradicted copy never read (`HeldRecords.far`). What `seen` remembers of it is the Pi process's pid
         and the file's whole name there (`HeldRecords.far_source`)."""
-        looked = () if self._held is None else ({session.id: session.tmux_session},)
+        looked = () if self._held is None else ({session.id: tmux_word(session)},)
         argv = remote_argv(destination, {session.id: None}, None, *looked)
         if argv is None:
             return unknown("no-destination"), []
@@ -1989,12 +2015,12 @@ class PiNative:
             self._ended.pop(session.id, None)
             self._missed.pop(session.id, None)
             if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session):
-                self._panes[session.id] = (session.tmux_session, host)
+                self._panes[session.id] = (session.tmux_session, host, session.tmux_socket)
         catalog = self._ctx.catalog
         state = None if catalog is None else catalog.hosts().get(host)
         if state is None or not state.reachable:
             return  # its listing was not got: that says nothing of any session
-        missing = [session_id for session_id, (_, where) in self._panes.items()
+        missing = [session_id for session_id, (_, where, _) in self._panes.items()
                    if where == host and session_id not in named]
         for session_id in missing:
             if at - self._missed.setdefault(session_id, at) >= PANE_ASKED_FOR_S:
@@ -2007,15 +2033,20 @@ class PiNative:
             destination = catalog.destination(host)
             if destination is None:
                 return
-        own = self._panes[missing[0]][0]
-        try:
-            names = await native.session_names(self._ctx, own, destination)
-        except Exception as error:
-            log_event("pinative.names_failed", host=host, error=type(error).__name__.lower())
-            names = None
-        if names is None:
-            return
+        # Each tmux server that a missing session was on is asked for its own sessions' names (CC-182): a session
+        # is looked for on the server that held it, and one that does not answer proves nothing of its sessions
+        listed: dict[str | None, list[str] | None] = {}
+        for socket in dict.fromkeys(self._panes[session_id][2] for session_id in missing):
+            own = next(self._panes[one][0] for one in missing if self._panes[one][2] == socket)
+            try:
+                listed[socket] = await native.session_names(self._ctx, own, destination, socket)
+            except Exception as error:
+                log_event("pinative.names_failed", host=host, error=type(error).__name__.lower())
+                listed[socket] = None
         for session_id in missing:
+            names = listed[self._panes[session_id][2]]
+            if names is None:
+                continue
             own, suffix = self._panes[session_id][0], "_" + session_id.split("-")[0]
             if own in names or any(name.endswith(suffix) for name in names):
                 continue
@@ -2046,7 +2077,7 @@ class PiNative:
         for gone in self._failing.keys() - set(hosts):
             del self._failing[gone]  # nothing of it is owed a read now
         # A remote whose last session a listing lacks is among `listed` no more: its panes are asked about too
-        asked = {where for _, where in self._panes.values() if where != HERA} | set(hosts)
+        asked = {where for _, where, _ in self._panes.values() if where != HERA} | set(hosts)
         await asyncio.gather(*(self._prove_ended(host, listed.get(host, [])) for host in sorted(asked)))
         await asyncio.gather(*(self._refresh_remote(host, listed[host]) for host in hosts))
         for host in hosts:
@@ -2184,7 +2215,7 @@ class PiNative:
                   if session.tool == "claude"}
         destination = self._ctx.catalog.destination(host)
         # Which record each Pi session's own process holds open there (CC-141): asked of the same one command
-        looked = () if self._held is None else ({session.id: session.tmux_session for session in chosen},)
+        looked = () if self._held is None else ({session.id: tmux_word(session) for session in chosen},)
         # A Pi session whose last tail was short is asked for a longer one, and read in full (CC-157)
         tails = {session_id: self._far_tail[session_id] for session_id in wanted if session_id in self._far_tail}
         argv = None if destination is None else remote_argv(destination, wanted, claude, *looked, tails=tails)

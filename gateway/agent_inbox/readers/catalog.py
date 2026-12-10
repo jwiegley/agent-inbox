@@ -5,6 +5,13 @@ logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanit
 field beyond KEEP is read and not kept: the `path` of a row of hera's that bears the title of a conductor which
 agent-deck names no row for, compared with that conductor's own directory (`by_directory`; C3.7, CC-135).
 
+The last of KEEP's keys is not kept as it comes: `tmux_socket_name`, the name of the socket of the tmux server that
+the row's session is on (CC-182), which agent-deck gives for a session that is not on the default server. The
+session keeps it as `tmux_socket` only in the form that tmux may be given after `-L` (`ids.TMUX_SOCKET`); a row with
+any other value there gives a session with no tmux session's name, so that nothing of the gateway's ever names a
+server by a word it did not hold to that form, and the catalog logs the session's id and a code once
+(`socket_of`, `Catalog._note_sockets`).
+
 Of a row's `background_work` only the sub-keys of BACKGROUND_KEYS are read (`parse_background`): its kind, its count,
 its step of its steps, its elapsed time and its source, each kept only in its own form and within its bound, and its
 task for a workflow or an agent alone, sanitized here, made one line and cut at TASK_MOST. The task of a shell, a
@@ -19,7 +26,7 @@ from pathlib import Path
 
 from agent_inbox.clock import Clock, zoned_seconds
 from agent_inbox.config import Config
-from agent_inbox.ids import SESSION_ID, TMUX_NAME
+from agent_inbox.ids import SESSION_ID, TMUX_NAME, TMUX_SOCKET
 from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.run import RunResult, run_json
@@ -37,10 +44,11 @@ PRESENT_WITHIN_S = 60  # §9.2: a viewer whose activity is under this old means 
 
 KEEP: tuple[str, ...] = ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                          "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                         "viewers", "parent_session_id", "background_work", "archived", "exit_code")
+                         "viewers", "parent_session_id", "background_work", "archived", "exit_code",
+                         "tmux_socket_name")
 # The fields kept as text or None: the others each have a form of their own.
 _TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers", "background_work", "archived",
-                                                    "exit_code"))
+                                                    "exit_code", "tmux_socket_name"))
 # The most characters kept of a row's `substate_detail`, cut as agent-deck gave it, before anything else is done to
 # it: a doing line is made of it at each serve, on the event loop, and the sanitizer's cost grows with its length (R2
 # of the dashboard's residual round). What is served of one is far shorter (`shape.fleet.DETAIL_MOST`).
@@ -106,6 +114,10 @@ class Session:
     # Whether `conductor_name` is the catalog's reading of the row's title and directory (`by_directory`), agent-deck
     # naming no row for that conductor; False where the name is agent-deck's own word, and where there is none.
     by_directory: bool = False
+    # The name of the socket of the tmux server that holds `tmux_session`, the row's `tmux_socket_name` in the form
+    # that tmux may be given (`ids.TMUX_SOCKET`; CC-182); None for the default server. A row whose socket name is
+    # out of that form gives a session with no `tmux_session` at all: it has no terminal for the gateway.
+    tmux_socket: str | None = None
 
 
 @dataclass(frozen=True)
@@ -194,17 +206,50 @@ def parse_session(row: dict, host: str, remote: str | None) -> Session:
     or whose id is not C0.5's session id, is a ValueError: it could not name an item."""
     if not isinstance(row, dict):
         raise ValueError("a session row is a JSON object")
-    kept = {name: row.get(name) for name in KEEP}  # the only reads of a row
+    kept = {name: row.get(name) for name in KEEP}  # the only reads of a row, with its socket's name (`socket_of`)
     session_id = kept["id"]
     if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id)):
         raise ValueError("a session row's id has the shape of C0.5's session id")
     exit_code = kept["exit_code"]
     kept["substate_detail"] = _detail(kept["substate_detail"])
+    socket, wrong = socket_of(row)
+    if wrong is not None:
+        kept["tmux_session"] = None  # on a server that the gateway will not name: no terminal (CC-182)
     return Session(id=session_id, host=host, remote=remote, last_activity_at=parse_time(kept["last_activity_at"]),
+                   tmux_socket=socket,
                    viewer_activity=_viewer_activity(kept["viewers"]),
                    background=parse_background(kept["background_work"]), archived=kept["archived"] is True,
                    exit_code=exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,
                    **{name: _text(kept[name]) for name in _TEXT})
+
+
+SOCKET_KEY = KEEP[-1]  # `tmux_socket_name`: the row's key that names its tmux server's socket
+
+
+def socket_of(row: dict) -> tuple[str | None, str | None]:
+    """The tmux server of a listing's `row` (CC-182): the name of its socket, the row's `tmux_socket_name`, and None
+    for no fault; `(None, None)` for a row that names none, the key absent, null or empty, which is the default
+    server; and `(None, <code>)` for a value that is no name of a socket which the gateway will give to tmux
+    (`ids.TMUX_SOCKET`): `not_text` for what is no text, `malformed` for text out of that form. The code is for
+    the log, which never takes the value."""
+    value = row.get(SOCKET_KEY)
+    if value is None or value == "":
+        return None, None
+    if not isinstance(value, str):
+        return None, "not_text"
+    return (value, None) if TMUX_SOCKET.fullmatch(value) else (None, "malformed")
+
+
+def bad_sockets(rows: object) -> dict[str, str]:
+    """By session id, the code of each row of a listing whose socket's name is out of its form (`socket_of`): the
+    sessions that have no terminal for it. Rows that are no objects, or have no id of a session's form, are none."""
+    found: dict[str, str] = {}
+    for row in rows if isinstance(rows, list) else ():
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and SESSION_ID.fullmatch(row["id"]):
+            code = socket_of(row)[1]
+            if code is not None:
+                found[row["id"]] = code
+    return found
 
 
 def parse_envelope(data: dict) -> tuple[list[dict], str | None]:
@@ -346,36 +391,45 @@ def _remote_listing(result: RunResult, name: str) -> dict[str, Session] | None:
     return _listing([] if rows is None else rows, name, name)
 
 
-def _own_names(result: RunResult) -> dict[str, str] | None:
+def _own_names(result: RunResult) -> dict[str, tuple[str, str | None]] | None:
     """The tmux session's name of each session that a remote's own listing names (`remote <name> list --json`, the
-    remote's `list --json` as it prints it: a list of rows), by the session's id; None for a call that failed: it did
-    not exit 0, or printed no list. Of a row only `id` and `tmux_session` are read, never its `command` (SEC-11), and
+    remote's `list --json` as it prints it: a list of rows), with the name of its tmux server's socket, None for
+    the default server, by the session's id; None for a call that failed: it did not exit 0, or printed no list.
+    Of a row only `id`, `tmux_session` and `tmux_socket_name` are read, never its `command` (SEC-11; CC-182), and
     a name is kept only in the form that tmux may be given (`ids.TMUX_NAME`); a row that is no object, or has no
-    such id or name, gives none."""
+    such id or name, gives none, and so does one whose socket's name is out of its form (`socket_of`): its session
+    is on a server that the gateway will not name."""
     if result.code != 0 or not isinstance(result.data, list):
         return None
-    names: dict[str, str] = {}
+    names: dict[str, tuple[str, str | None]] = {}
     for row in result.data:
         if not isinstance(row, dict):
             continue
         session_id, name = row.get("id"), row.get("tmux_session")
-        if isinstance(session_id, str) and isinstance(name, str) and TMUX_NAME.fullmatch(name):
-            names[session_id] = name
+        socket, wrong = socket_of(row)
+        if isinstance(session_id, str) and isinstance(name, str) and TMUX_NAME.fullmatch(name) and wrong is None:
+            names[session_id] = (name, socket)
     return names
 
 
-def _named(sessions: dict[str, Session], names: dict[str, str] | None,
+def _named(sessions: dict[str, Session], names: dict[str, tuple[str, str | None]] | None,
            before: dict[str, Session]) -> dict[str, Session]:
     """`sessions`, a remote's envelope's, each one that the envelope gave no tmux session's name given the one that
-    the remote's own listing has for it (`names`); where that listing failed (None), the name the session had in
-    the remote's last rows (`before`), so that one failed call takes no terminal away. A name that the envelope
-    gave stands, and a listing that was read and does not name a session leaves it without one."""
-    def name_of(session: Session) -> str | None:
+    the remote's own listing has for it, and its server's socket with it (`names`); where that listing failed
+    (None), the name and the socket that the session had in the remote's last rows (`before`), so that one failed
+    call takes no terminal away. A name that the envelope gave stands, with the socket that the envelope's own row
+    named, and a listing that was read and does not name a session leaves it without one."""
+    def name_of(session: Session) -> tuple[str | None, str | None]:
         if names is not None:
-            return names.get(session.id)
-        return before[session.id].tmux_session if session.id in before else None
-    return {session_id: session if session.tmux_session is not None
-            else replace(session, tmux_session=name_of(session)) for session_id, session in sessions.items()}
+            return names.get(session.id, (None, None))
+        return (before[session.id].tmux_session, before[session.id].tmux_socket) if session.id in before \
+            else (None, None)
+
+    def given(session: Session) -> Session:
+        name, socket = name_of(session)
+        return replace(session, tmux_session=name, tmux_socket=socket if name is not None else None)
+    return {session_id: session if session.tmux_session is not None else given(session)
+            for session_id, session in sessions.items()}
 
 
 def _conductors_of(result: RunResult) -> tuple[bool, list[str]] | None:
@@ -441,6 +495,8 @@ class Catalog:
         # By conductor: what hera's last good listing gave for one that agent-deck named no row for (`by_directory`),
         # so that each reading is logged when it comes and when it changes, not at every listing
         self._by_directory: dict[str, str] = {}
+        # by host, then session id: the code of a row whose socket's name is out of its form, as last logged
+        self._bad_sockets: dict[str, dict[str, str]] = {}
 
     async def _call(self, args: list[str], timeout: float) -> RunResult:
         """agent-deck with `args`; in development with `launch.development_env`, so that it lists the fixture fleet."""
@@ -488,6 +544,7 @@ class Catalog:
                 if self._by_directory.get(name) != code:
                     log_event("conductor.by_directory", conductor=name, code=code)
             self._by_directory = verdicts
+            self._note_sockets(HERA, result.data)
             self._note_back(HERA, sessions, self._local, self._clock.now())
             self._local = sessions
         self._note(HERA, sessions is not None, self._clock.now())
@@ -496,7 +553,7 @@ class Catalog:
         """Read each remote's sessions, one `remote sessions <name> --json --with-errors` call a remote, since the rows
         of its envelope do not name it; and, since those rows have no `tmux_session` (agent-deck 1.16.40), the
         remote's own listing beside it, `remote <name> list --json`, of which each session's tmux name alone is
-        taken (`_own_names`, `_named`). The envelope alone says whether the remote was listed and which sessions
+        taken, with the name of its tmux server's socket (`_own_names`, `_named`; CC-182). The envelope alone says whether the remote was listed and which sessions
         it has; an own listing that fails changes neither. The calls run together, so that a remote that is slow
         or dead holds up no other. A remote that is no longer named is forgotten. Where `remote list` itself fails
         nothing is learned,
@@ -523,12 +580,24 @@ class Catalog:
             if sessions is not None:
                 self._note_back(name, sessions, before, now)
             rows[name] = before if sessions is None else _named(sessions, _own_names(own.result()), before)
+            if own.result().code == 0:
+                self._note_sockets(name, own.result().data)
             self._note(name, sessions is not None, now)
         self._remote = rows
         for gone in self._hosts.keys() - {HERA, *names}:
             del self._hosts[gone]
         for key in [key for key in self._missed if key[0] not in (HERA, *names)]:
             del self._missed[key]
+
+    def _note_sockets(self, host: str, rows: object) -> None:
+        """Log each session of `host`'s listing `rows` whose tmux socket's name is out of its form (`bad_sockets`;
+        CC-182), by its id and the fault's code and never the value: once, and again only where the code changes
+        or the session was well in between. Such a session has no terminal for the gateway."""
+        found, before = bad_sockets(rows), self._bad_sockets.get(host, {})
+        for session_id, code in found.items():
+            if before.get(session_id) != code:
+                log_event("catalog.tmux_socket", host=host, session=session_id, code=code)
+        self._bad_sockets[host] = found
 
     async def refresh_conductors(self) -> None:
         """Read `agent-deck conductor status --json`: whether conductors are enabled, and their names

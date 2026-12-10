@@ -158,7 +158,7 @@ async def _far(ctx: "Context", reader: object, session: Session, at: int | None)
             return None
         argv = pinative.remote_argv(destination, {}, {session.id: (None, locator)}, froms={session.id: at})
     else:
-        looked = {session.id: session.tmux_session} if getattr(reader, "held", None) is not None else None
+        looked = {session.id: pinative.tmux_word(session)} if getattr(reader, "held", None) is not None else None
         argv = pinative.remote_argv(destination, {session.id: None}, None, looked, froms={session.id: at})
     if argv is None:
         return None

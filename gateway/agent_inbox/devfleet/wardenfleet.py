@@ -23,7 +23,7 @@ import uuid
 from pathlib import Path
 
 from agent_inbox.config import Config
-from agent_inbox.devfleet import fleet, panes, talkback, wardenpanes
+from agent_inbox.devfleet import fake_cli, fleet, panes, talkback, wardenpanes
 from agent_inbox.devfleet.fleet import Fixture, FleetError
 
 PANES = Path(wardenpanes.__file__).resolve()
@@ -42,29 +42,47 @@ def record(cfg: Config) -> Path:
     return directory(cfg) / f"2026-12-04T00-00-00-000Z_{fleet._uuid(WARDEN, 'thread')}.jsonl"
 
 
+def server(cfg: Config) -> tuple[str, ...]:
+    """tmux's words for the server that the session is on, by its row: none for the fleet's own, `-L` and the
+    name of the fleet's second server for a session started on that one (`hold`'s `socket`; CC-182). None too
+    while the fleet lists no such session."""
+    try:
+        rows = fleet._fleet_doc(cfg)["sessions"]
+    except FleetError:
+        return ()
+    row = next((row for row in rows if row.get("id") == WARDEN.id), {})
+    return ("-L", fake_cli.WINDOW_SOCKET) if row.get(fake_cli.SOCKET_KEY) == fake_cli.WINDOW_SOCKET else ()
+
+
 def runs(cfg: Config) -> bool:
-    """Whether the session's tmux session runs on the fleet's server."""
+    """Whether the session's tmux session runs on the server that its row names, the fleet's own or its second."""
     if not cfg.tmux_tmpdir.is_dir():
         return False
-    return fleet._tmux(cfg, "has-session", "-t", f"={fleet._target(WARDEN)}").returncode == 0
+    return fleet._tmux(cfg, *server(cfg), "has-session", "-t", f"={fleet._target(WARDEN)}").returncode == 0
 
 
 def capture(cfg: Config) -> str:
     """The session's pane as tmux shows it; a FleetError when it cannot be read."""
     fleet._development(cfg)
-    done = fleet._tmux(cfg, "capture-pane", "-p", "-t", fleet._target(WARDEN))
+    done = fleet._tmux(cfg, *server(cfg), "capture-pane", "-p", "-t", fleet._target(WARDEN))
     if done.returncode:
         raise FleetError(f"the pane of {WARDEN.title} cannot be read: is it open?")
     return done.stdout
 
 
-def hold(cfg: Config, *, steer: bool = False, two: bool = False) -> None:
+def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = False) -> None:
     """A fresh held call of dev-warden's (the module's docstring): in its dialog, or with `steer` held with no
     dialog and asked about by the agent; with `two`, two held calls of one message, each in its own dialog. The
     session is made where the fleet lists none: its record begun with Pi's header, its row, a Pi session's, at
     work in its dialog and waiting at a hold, and its pane started on the fleet's tmux server; else a new turn of
     its record and its pane started again. A fleet that is not up, `steer` with `two`, and a call that still
-    waits are each a FleetError, and nothing is written."""
+    waits are each a FleetError, and nothing is written.
+
+    With `socket` the session is made on the fleet's second tmux server, of the fleet's own tmux directory
+    (`fake_cli.WINDOW_SOCKET`), and its row says so by `tmux_socket_name`, as agent-deck lists a session that its
+    window started (CC-182): the default server holds no session of that name, so that whoever looks for the
+    pane there finds none. A session that is listed stays on the server it was made on: asked for on the other,
+    it is a FleetError, and `end` takes it away first."""
     fleet._development(cfg)
     if steer and two:
         raise FleetError("dev-warden holds one call at a time without a dialog: --steer takes no --two")
@@ -73,6 +91,9 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False) -> None:
     fixture, file = WARDEN, record(cfg)
     doc = fleet._fleet_doc(cfg)
     listed = any(row.get("id") == fixture.id for row in doc["sessions"])
+    if listed and bool(server(cfg)) != socket:
+        raise FleetError(f"{fixture.title} is on the fleet's other tmux server: end it first with "
+                         "dev-fleet warden --end")
     if listed and file.exists() and (wardenpanes.waiting(file) or wardenpanes.held(file) is not None):
         raise FleetError(f"{fixture.title} has a call still held: answer it first, or end it with "
                          "dev-fleet warden --end")
@@ -104,19 +125,21 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False) -> None:
         doc["sessions"].append({"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),
                                 "group": fixture.group, "tool": "pi", "status": status,
                                 "tmux_session": fleet._target(fixture), "last_activity_at": at, "viewers": [],
-                                "profile": "default"})
+                                "profile": "default",
+                                **({fake_cli.SOCKET_KEY: fake_cli.WINDOW_SOCKET} if socket else {})})
         doc["outputs"][fixture.id] = {"content": fixture.response, "timestamp": at}
         fleet._write_doc(cfg, doc)
     talkback.write_live(cfg.state_dir, fixture.id, status=status)
     program = [sys.executable, "-u", str(PANES), "hold" if steer else "dialog", str(cfg.state_dir), fixture.title]
+    on = server(cfg)
     if runs(cfg):
-        began = fleet._tmux(cfg, "respawn-pane", "-k", "-t", fleet._target(fixture), *program)
+        began = fleet._tmux(cfg, *on, "respawn-pane", "-k", "-t", fleet._target(fixture), *program)
     else:
-        began = fleet._tmux(cfg, "new-session", "-d", "-s", fleet._target(fixture), *fleet.PANE_SIZE, *program)
+        began = fleet._tmux(cfg, *on, "new-session", "-d", "-s", fleet._target(fixture), *fleet.PANE_SIZE, *program)
     if began.returncode:
         raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
     deadline = time.monotonic() + fleet.DRAWN_WITHIN_S
-    while DRAWN[steer] not in fleet._pane_text(cfg, fixture):
+    while DRAWN[steer] not in fleet._pane_text(cfg, fixture, on):
         if time.monotonic() >= deadline:
             raise FleetError(f"the pane of {fixture.title} did not draw within {fleet.DRAWN_WITHIN_S:g} s")
         time.sleep(fleet.DRAWN_POLL_S)
@@ -127,7 +150,7 @@ def end(cfg: Config) -> None:
     out of fleet.json, its live state and its record removed. With none there, nothing is done."""
     fleet._development(cfg)
     if runs(cfg):
-        fleet._tmux(cfg, "kill-session", "-t", fleet._target(WARDEN))
+        fleet._tmux(cfg, *server(cfg), "kill-session", "-t", fleet._target(WARDEN))
     try:
         doc = fleet._fleet_doc(cfg)
     except FleetError:

@@ -503,15 +503,21 @@ def up(cfg: Config) -> dict:
 
 
 def down(cfg: Config) -> None:
-    """The fleet's tmux server killed, and each fixture session with it; nothing else: the fleet's files and stores
+    """The fleet's tmux server killed, and its second one where a fixture session was started on it
+    (`fake_cli.WINDOW_SOCKET`), and each fixture session with them; nothing else: the fleet's files and stores
     stay as they are. A server that is not running is as good as killed, tmux saying so (`_NO_SERVER`); any other
     failure of tmux's is a FleetError with tmux's own line (the coordinator's ruling on Task 39, in 40d)."""
     _development(cfg)
     if not cfg.tmux_tmpdir.is_dir():
         return
-    done = _tmux(cfg, "kill-server")
-    if done.returncode and not any(said in done.stderr for said in _NO_SERVER):
-        raise FleetError(f"tmux could not kill the fleet's server: {done.stderr.strip() or f'exit {done.returncode}'}")
+    failed = None
+    for server in ((), ("-L", fake_cli.WINDOW_SOCKET)):  # the fleet's own, and its second one where one runs (CC-182)
+        done = _tmux(cfg, *server, "kill-server")  # each is asked, whatever the other said: none is left for that
+        if done.returncode and not any(said in done.stderr for said in _NO_SERVER):
+            failed = failed or done
+    if failed is not None:
+        raise FleetError("tmux could not kill the fleet's server: "
+                         f"{failed.stderr.strip() or f'exit {failed.returncode}'}")
 
 
 def questions(cfg: Config) -> list[dict]:
@@ -1680,8 +1686,8 @@ def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...]) -> None:
         time.sleep(DRAWN_POLL_S)
 
 
-def _pane_text(cfg: Config, fixture: Fixture) -> str:
-    done = _tmux(cfg, "capture-pane", "-p", "-t", _target(fixture))
+def _pane_text(cfg: Config, fixture: Fixture, server: tuple[str, ...] = ()) -> str:
+    done = _tmux(cfg, *server, "capture-pane", "-p", "-t", _target(fixture))
     return done.stdout if done.returncode == 0 else ""
 
 

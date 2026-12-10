@@ -142,6 +142,25 @@ def tmux_env(state: Path) -> dict[str, str]:
     return {**os.environ, "TMUX_TMPDIR": str(state / TMUX_DIR), "TMUX": ""}
 
 
+SOCKET_KEY = "tmux_socket_name"  # a row's key for the tmux server it is on, as agent-deck lists it (CC-182)
+# The name of the fleet's second tmux server, in the fleet's own tmux directory: the one that a fixture session is
+# started on as agent-deck's window starts one (`dev-fleet warden --socket`). The stand-in types and reads there
+# for a row that names it, as agent-deck finds its own socket, and for no other name.
+WINDOW_SOCKET = "dev-fleet-gui"
+
+
+def _server(row: dict) -> tuple[str, ...]:
+    """tmux's words for the server that `row` is on: none for the fleet's own, `-L` and the fleet's second
+    server's name for a row that names it. Any other name is refused: the stand-in reaches no server but the
+    fleet's two."""
+    name = row.get(SOCKET_KEY)
+    if not name:
+        return ()
+    if name != WINDOW_SOCKET:
+        raise Refused(f"{row.get('id')} is on a tmux server that is not the fleet's")
+    return ("-L", WINDOW_SOCKET)
+
+
 def _tmux(state: Path, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(["tmux", *args], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
@@ -242,7 +261,7 @@ def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = Non
         raise Failed(UNREACHABLE.format(name=remote["name"]))
     row = _row(state, fleet["sessions"] if remote is None else remote["sessions"], session_id)
     if "--pane" in flags and row.get("tmux_session"):
-        done = _tmux(state, "capture-pane", "-p", "-e", "-t", row["tmux_session"])
+        done = _tmux(state, *_server(row), "capture-pane", "-p", "-e", "-t", row["tmux_session"])
         if done.returncode:
             raise Failed(f"the pane of {session_id} could not be captured")
         return {"success": True, "session_id": session_id, "role": "pane", "content": done.stdout}
@@ -270,13 +289,13 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
     text = sys.stdin.buffer.read().decode("utf-8")
     if not text:
         raise Refused("the message is empty")
-    target = row["tmux_session"]
-    if _tmux(state, "has-session", "-t", target).returncode:
+    target, server = row["tmux_session"], _server(row)
+    if _tmux(state, *server, "has-session", "-t", target).returncode:
         raise Refused(f"the pane of {session_id} is gone")
     if _fails_once(state, session_id):
         raise Failed(f"the send to {session_id} was failed by the fleet's one-use switch; nothing was typed")
-    if (_tmux(state, "send-keys", "-t", target, "-l", "--", text).returncode
-            or _tmux(state, "send-keys", "-t", target, "Enter").returncode):
+    if (_tmux(state, *server, "send-keys", "-t", target, "-l", "--", text).returncode
+            or _tmux(state, *server, "send-keys", "-t", target, "Enter").returncode):
         raise Failed(f"typing into the pane of {session_id} failed")
     sent = {"success": True, "session_id": session_id, "session_title": row["title"], "message": text, "tagged": False}
     if row.get("tool") == "pi":  # as agent-deck 1.16.40 answers a send to a Pi session, whose composer it cannot read;

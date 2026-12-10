@@ -606,11 +606,12 @@ def test_a_row_is_read_by_the_names_in_keep_and_a_viewer_by_its_activity_alone()
 def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
     assert KEEP == ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                     "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                    "viewers", "parent_session_id", "background_work", "archived", "exit_code")
+                    "viewers", "parent_session_id", "background_work", "archived", "exit_code",
+                    "tmux_socket_name")  # the last since CC-182
     assert [f.name for f in dataclasses.fields(Session)] == [
         "id", "title", "host", "remote", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
         "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-        "viewer_activity", "parent_session_id", "background", "archived", "exit_code", "by_directory"]
+        "viewer_activity", "parent_session_id", "background", "archived", "exit_code", "by_directory", "tmux_socket"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_session(ROWS[0], "hera", None).status = "stopped"
 
@@ -953,7 +954,8 @@ def test_a_remotes_tmux_names_are_taken_from_its_own_listing(tmp_path):
     assert (agentx.status, agentx.title) == (pi["status"], pi["title"]) and cat.session("ffffffff-1794000000") is None
     assert cat.hosts()["andoria-08"] == HostState(True, T0, T0)
     assert cat.session(ROWS[2]["id"]).tmux_session is None  # clio's own listing failed: its row has none
-    assert set(own.reads) == {"id", "tmux_session"}  # of the remote's own row, these two alone are read (SEC-11)
+    # Of the remote's own row these three alone are read (SEC-11; the socket's name since CC-182)
+    assert set(own.reads) == {"id", "tmux_session", "tmux_socket_name"}
 
 
 def test_a_name_that_the_envelope_gives_stands_and_one_out_of_its_form_is_not_taken(tmp_path):

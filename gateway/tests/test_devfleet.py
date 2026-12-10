@@ -821,7 +821,8 @@ def test_down_fails_on_a_tmux_error_other_than_no_server_running(tmp_path, monke
             fleet.down(cfg)
     else:
         fleet.down(cfg)  # a server that is not running is as good as killed
-    assert calls == [("kill-server",)]
+    # the fleet's own server, and its second one (CC-182), each asked whatever the other said
+    assert calls == [("kill-server",), ("-L", "dev-fleet-gui", "kill-server")]
 
 
 def test_a_launch_that_fails_says_why_from_what_the_launcher_said(tmp_path):

@@ -12,9 +12,12 @@ the file that the session's Pi holds open, and Pi's directory is right only whil
 **The look** (`look`) is three commands of this host, each a fixed argv with no shell, that send no key and read
 no pane's text:
 
-1. tmux, once for every session: the name of each tmux session and the pid of the active pane of its current
-   window (`panes_argv`), the pane that the gateway's own answer is aimed at (`executors.native.target_of`). A
-   session whose name gives not exactly one such pane has no reading by this way.
+1. tmux, once for every session of one tmux server, so once for the default server and once for each other
+   server that a session's row names by its socket (`Session.tmux_socket`; CC-182): the name of each tmux session
+   and the pid of the active pane of its current window (`panes_argv`), the pane that the gateway's own answer is
+   aimed at (`executors.native.target_of`). A session is looked for on its own server alone; one whose name gives
+   not exactly one such pane there has no reading by this way, and a server that does not answer takes no other
+   server's readings.
 2. `ps`, once: each process's pid, its parent's and its program's name (`ps_argv`): never an argument list, and
    nothing of an environment. The session's Pi is the process named exactly PI_PROGRAM in the tree of the pane's
    process, that process itself among them, with no process of that name above it there: a Pi that a tool of
@@ -91,7 +94,6 @@ if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
 
 PI_PROGRAM = "pi"  # the name of Pi's process, as it titles itself
-TMUX = "tmux"  # found on the gateway's PATH, as the native executor's is
 # The system's own on macOS, where the gateway's PATH under launchd need not hold them; found by name elsewhere.
 PS = "/bin/ps" if sys.platform == "darwin" else "ps"
 LSOF = "/usr/sbin/lsof" if sys.platform == "darwin" else "lsof"
@@ -105,9 +107,12 @@ HELD = pinative.HELD  # what every cause of this module's begins with (`readers.
 ELSEWHERE, STANDARD = "elsewhere", "standard"  # the log's codes of a record that is read
 
 
-def panes_argv() -> list[str]:
-    """The one tmux command of the look. It names no session and sends no key."""
-    return [TMUX, "-u", "list-panes", "-a", "-F", PANES]
+def panes_argv(socket: str | None = None) -> list[str]:
+    """The one tmux command of the look, of the default server or of the one whose socket is named `socket`
+    (CC-182), made by the gateway's one maker of tmux commands (`executors.native.tmux_argv`). It names no
+    session and sends no key."""
+    from agent_inbox.executors import native  # which imports this module's reader
+    return native.tmux_argv(socket, "list-panes", "-a", "-F", PANES)
 
 
 def ps_argv() -> list[str]:
@@ -197,35 +202,41 @@ async def look(ctx: "Context", sessions: Sequence[Session], program: str = PI_PR
     nothing of the commands either. It raises nothing, and logs nothing: its commands are quiet ones
     (`readers.run.run_text`), and `HeldRecords.look` says what failed. With `program`, the sessions are another
     program's and the process looked for is the one of that name (`pi_under`)."""
-    wanted = {session.id: session.tmux_session for session in sessions
+    wanted = {session.id: (session.tmux_socket, session.tmux_session) for session in sessions
               if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session)}
     cfg = ctx.cfg
     if not wanted or (cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir()):
         return None  # nothing to look at; or development with no fleet, where tmux would dial the live server
     try:
-        panes = await _said(ctx, panes_argv(), development_env(cfg))
-        if panes is None:
-            return {}, "tmux"
-        by_name = pane_pids(panes)
-        if not any(name in by_name for name in wanted.values()):
-            return {}, None
+        # One list of panes for each tmux server that a session is on (CC-182), the default one first: a session
+        # is looked for on its own server alone, by that server's socket and its name there
+        by_name: dict[tuple[str | None, str], str] = {}
+        failed = None
+        for socket in sorted({socket for socket, _ in wanted.values()}, key=lambda one: (one is not None, one or "")):
+            panes = await _said(ctx, panes_argv(socket), development_env(cfg))
+            if panes is None:
+                failed = "tmux"  # that server's sessions have no reading; the others' are read all the same
+                continue
+            by_name.update({(socket, name): pid for name, pid in pane_pids(panes).items()})
+        if not any(where in by_name for where in wanted.values()):
+            return {}, failed
         listed = await _said(ctx, ps_argv(), None)
         if listed is None:
             return {}, "ps"
         procs = processes(listed)
         pids = {}
-        for session_id, name in wanted.items():
-            pid = pi_under(procs, by_name[name], program) if name in by_name else None
+        for session_id, where in wanted.items():
+            pid = pi_under(procs, by_name[where], program) if where in by_name else None
             if pid is not None and len(pids) < PIDS_MOST:
                 pids[session_id] = pid
         if not pids:
-            return {}, None
+            return {}, failed
         # lsof exits 1 where one process of several has ended since, and tells of the others all the same
         opened = await _said(ctx, lsof_argv(list(pids.values())), None, codes=(0, 1))
         if opened is None:
             return {}, "lsof"
         held = held_by(opened)
-        return {session_id: (pid, held[pid]) for session_id, pid in pids.items() if pid in held}, None
+        return {session_id: (pid, held[pid]) for session_id, pid in pids.items() if pid in held}, failed
     except Exception as error:  # a runner that refuses the program, a reply out of its form: no reading
         return {}, type(error).__name__.lower()
 

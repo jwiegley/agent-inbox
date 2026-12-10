@@ -45,6 +45,14 @@ another host each step is one ssh command to the destination that agent-deck nam
 input, as the reader's is (`REMOTE_SCRIPT`), which holds the name to the same form again. No word of a question or
 of an option is ever given to tmux or to a shell: they are compared with what a screen shows, in this process.
 
+**Which tmux server** (CC-182). A session that agent-deck lists with `tmux_socket_name` is on a tmux server of that
+socket, not the default one, and the default server holds no session of its name. So every tmux command for a
+session's pane names the session's server: here by `tmux_argv`, the one maker of a tmux command, which puts `-L
+<socket>` before the rest for a session that has one (`Session.tmux_socket`, held to `ids.TMUX_SOCKET` by the
+catalog and here again), and on another host by the scripts' own function `tm`, the socket's name passed before
+the step as `-L <socket>` and held to its form there too. A session of the default server gets the same words as
+before.
+
 **A Claude session's dialog** (C8.16) is answered by the same steps, with what the dialog forces. Its record is
 the session's transcript (`readers.claudenative.read_record`), and its screen is read as Claude Code draws the
 dialog of one question (`claudebox`). In that dialog a digit chooses its option AND submits at once, so no digit is
@@ -109,7 +117,7 @@ from dataclasses import dataclass
 from agent_inbox.audit import CALLING, append_audit, audit_body, last_call
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.ids import TMUX_NAME
+from agent_inbox.ids import TMUX_NAME, TMUX_SOCKET
 from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
@@ -150,8 +158,11 @@ ARROWS = ("Down", "Up")  # the keys that move the pointer of Claude Code's dialo
 ARROWS_MOST = 12  # the arrows of one answer at the most: its nine options, the two rows after them, and the proof
 TYPED_MOST = NATIVE_TEXT_MOST  # the characters of a typed answer at the most, and of the Backspaces that erase one
 
-# The script of one step on another host, given to `sh -s` on its standard input: `<step> <tmux session> <pane>
-# [<digit>]`, the step one of `look`, `digit`, `enter`, `erase`, `down`, `up` and `wipe`, which takes a count of
+# The script of one step on another host, given to `sh -s` on its standard input: `[-L <socket>] <step> <tmux
+# session> <pane> [<digit>]`, the two words before the step there only for a session whose tmux server is not the
+# default one (CC-182): the socket's name, held to its form (`ids.TMUX_SOCKET`) as the session's name is to its own,
+# and given to every tmux command of the step after `-L`, by the script's one function that runs tmux (`tm`). The
+# step is one of `look`, `digit`, `enter`, `erase`, `down`, `up` and `wipe`, which takes a count of
 # Backspaces from 1 to 500 where a digit would stand; `<pane>` the pane's id that a first look gave,
 # or `-` for that first look, which alone is aimed at the session by its name. It holds the name, the pane and the
 # digit to their forms whatever it is given, sends at most one key, and prints one JSON object: `{"state":
@@ -164,6 +175,13 @@ TYPED_MOST = NATIVE_TEXT_MOST  # the characters of a typed answer at the most, a
 REMOTE_STEP = r"""LC_ALL=C; export LC_ALL
 quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
 say() { printf '{"state":"%s"}\n' "$1"; exit 0; }
+sock=-
+if [ "$1" = -L ]; then
+  if [ "$#" -lt 2 ]; then say refused; fi
+  sock=$2; shift 2
+  case "$sock" in ''|-*|.*|*[!A-Za-z0-9_.-]*) say refused ;; esac
+  if [ "${#sock}" -gt 64 ]; then say refused; fi
+fi
 step=$1; name=$2; pane=$3; key=$4
 case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) say refused ;; esac
 if [ "${#name}" -gt 128 ]; then say refused; fi
@@ -188,8 +206,9 @@ if [ -z "$t" ]; then
   done
 fi
 if [ -z "$t" ]; then say no-tmux; fi
+tm() { if [ "$sock" = - ]; then "$t" -u "$@"; else "$t" -L "$sock" -u "$@"; fi; }
 if [ "$step" = names ]; then
-  listed=$("$t" -u list-sessions -F '#{session_name}' 2>/dev/null) || say failed
+  listed=$(tm list-sessions -F '#{session_name}' 2>/dev/null) || say failed
   printf '{"state":"names","names":['
   printf '%s\n' "$listed" | quote
   printf '""]}\n'
@@ -197,27 +216,27 @@ if [ "$step" = names ]; then
 fi
 case "$step" in
   digit)
-    "$t" -u send-keys -l -t "$target" -- "$key" >/dev/null 2>&1 || say failed
+    tm send-keys -l -t "$target" -- "$key" >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   erase)
-    "$t" -u send-keys -t "$target" BSpace >/dev/null 2>&1 || say failed
+    tm send-keys -t "$target" BSpace >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   wipe)
     i=0; set --
     while [ "$i" -lt "$key" ]; do set -- "$@" BSpace; i=$((i + 1)); done
-    "$t" -u send-keys -t "$target" "$@" >/dev/null 2>&1 || say failed
+    tm send-keys -t "$target" "$@" >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   down)
-    "$t" -u send-keys -t "$target" Down >/dev/null 2>&1 || say failed
+    tm send-keys -t "$target" Down >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   up)
-    "$t" -u send-keys -t "$target" Up >/dev/null 2>&1 || say failed
+    tm send-keys -t "$target" Up >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   enter)
-    "$t" -u send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
+    tm send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
     say sent ;;
 esac
-shown=$("$t" -u display-message -p -t "$target" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
+shown=$(tm display-message -p -t "$target" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
   capture-pane -p -t "$target" 2>/dev/null) || say failed
 printf '{"state":"seen","screen":['
 printf '%s\n' "$shown" | quote
@@ -225,7 +244,8 @@ printf '""]}\n'
 """
 
 # The script of the one step that types John's own words on another host (C8.19), given to `sh -s` on its standard
-# input with the words in it: `type <tmux session> <pane>`. The words are no argument of ssh's and no word of the
+# input with the words in it: `[-L <socket>] type <tmux session> <pane>`, the socket as REMOTE_STEP takes it. The
+# words are no argument of ssh's and no word of the
 # script's: they stand in a here-document whose delimiter is quoted, which no shell expands, are read from it by
 # `read -r` as they are, and are given to tmux as one quoted argument after `--`. A last `;` is kept from tmux,
 # which would end its command there (`type_argv`). It prints what REMOTE_STEP prints, the pane's lines after the
@@ -235,6 +255,13 @@ REMOTE_TYPE = r"""LC_ALL=C; export LC_ALL
 quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
 say() { printf '{"state":"%s"}\n' "$1"; exit 0; }
 main() {
+sock=-
+if [ "$1" = -L ]; then
+  if [ "$#" -lt 2 ]; then say refused; fi
+  sock=$2; shift 2
+  case "$sock" in ''|-*|.*|*[!A-Za-z0-9_.-]*) say refused ;; esac
+  if [ "${#sock}" -gt 64 ]; then say refused; fi
+fi
 step=$1; name=$2; pane=$3
 if [ "$#" -ne 3 ] || [ "$step" != type ]; then say refused; fi
 case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) say refused ;; esac
@@ -251,10 +278,11 @@ if [ -z "$t" ]; then
   done
 fi
 if [ -z "$t" ]; then say no-tmux; fi
+tm() { if [ "$sock" = - ]; then "$t" -u "$@"; else "$t" -L "$sock" -u "$@"; fi; }
 case "$text" in *\;) text="${text%;}\\;" ;; esac
-"$t" -u send-keys -l -t "$pane" -- "$text" >/dev/null 2>&1 || say failed
+tm send-keys -l -t "$pane" -- "$text" >/dev/null 2>&1 || say failed
 sleep 0.3
-shown=$("$t" -u display-message -p -t "$pane" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
+shown=$(tm display-message -p -t "$pane" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
   capture-pane -p -t "$pane" 2>/dev/null) || say failed
 printf '{"state":"seen","screen":['
 printf '%s\n' "$shown" | quote
@@ -317,40 +345,57 @@ def _aimed(target: str) -> str:
     return target
 
 
-def look_argv(target: str) -> list[str]:
+def tmux_argv(socket: str | None, *rest: str) -> list[str]:
+    """The one maker of a tmux command of this host for a session's pane (CC-182): tmux, then `-L <socket>` where
+    the session's server is not the default one, then `-u` and `rest`. Every command that this module, the
+    reader's look (`readers.piheld`) and whoever else runs tmux for a session's pane gives to tmux is made here,
+    so that none goes to the default server for a session that is on another. `socket` is the catalog's
+    (`Session.tmux_socket`), held again to its form: a name out of it is a ValueError, and no command."""
+    if socket is None:
+        return [TMUX, "-u", *rest]
+    if not isinstance(socket, str) or TMUX_SOCKET.fullmatch(socket) is None:
+        raise ValueError("no socket that the gateway names to tmux")
+    return [TMUX, "-L", socket, "-u", *rest]
+
+
+def look_argv(target: str, socket: str | None = None) -> list[str]:
     """The one command that looks at a pane: its flags (FLAGS) on a first line, then its screen."""
     target = _aimed(target)
-    return [TMUX, "-u", "display-message", "-p", "-t", target, FLAGS, ";", "capture-pane", "-p", "-t", target]
+    return tmux_argv(socket, "display-message", "-p", "-t", target, FLAGS, ";", "capture-pane", "-p", "-t", target)
 
 
-def key_argv(target: str, key: str) -> list[str]:
+def key_argv(target: str, key: str, socket: str | None = None) -> list[str]:
     """The command that sends one key: a digit as the character it is, `-l` and after `--`; `Enter`, `BSpace`,
     `Down` and `Up` by tmux's names of them. Any other key is a ValueError: this module sends no other."""
     if key in DIGITS and len(key) == 1:
-        return [TMUX, "-u", "send-keys", "-l", "-t", _aimed(target), "--", key]
+        return tmux_argv(socket, "send-keys", "-l", "-t", _aimed(target), "--", key)
     if key in ("Enter", "BSpace", *ARROWS):
-        return [TMUX, "-u", "send-keys", "-t", _aimed(target), key]
+        return tmux_argv(socket, "send-keys", "-t", _aimed(target), key)
     raise ValueError("no key that the native executor sends")
 
 
-def names_argv() -> list[str]:
+def names_argv(socket: str | None = None) -> list[str]:
     """The one command that asks a tmux server for the names of its sessions. It names no session and sends no
     key."""
-    return [TMUX, "-u", "list-sessions", "-F", "#{session_name}"]
+    return tmux_argv(socket, "list-sessions", "-F", "#{session_name}")
 
 
-async def session_names(ctx: Context, name: object, destination: str | None) -> list[str] | None:
+async def session_names(ctx: Context, name: object, destination: str | None,
+                        socket: str | None = None) -> list[str] | None:
     """The names of the sessions of the tmux server that holds the session `name`: this host's, or, with
-    `destination`, the one that ssh reaches there, by the remote step `names`. None where nothing is known: a
-    name or a destination out of its form, which asks nothing; a command that failed or timed out; and a server
-    that did not answer, which tmux says as a failure too, so that no silence is ever taken for a server with no
-    such session. For the reader, which asks it of a session that a listing lacks (`readers.pinative`, rule 9)."""
+    `destination`, the one that ssh reaches there, by the remote step `names`; the default server, or with
+    `socket` the one of that socket's name (CC-182). None where nothing is known: a name, a socket or a
+    destination out of its form, which asks nothing; a command that failed or timed out; and a server that did
+    not answer, which tmux says as a failure too, so that no silence is ever taken for a server with no such
+    session. For the reader, which asks it of a session that a listing lacks (`readers.pinative`, rule 9)."""
     if not isinstance(name, str) or TMUX_NAME.fullmatch(name) is None:
+        return None
+    if socket is not None and (not isinstance(socket, str) or TMUX_SOCKET.fullmatch(socket) is None):
         return None
     if destination is not None:
         if pinative.DESTINATION.fullmatch(destination) is None:
             return None
-        result = await ctx.run(remote_step_argv(destination, "names", name, "-"), stdin=REMOTE_STEP,
+        result = await ctx.run(remote_step_argv(destination, "names", name, "-", socket=socket), stdin=REMOTE_STEP,
                                timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
         data = result.data if result.code == 0 and not result.timed_out else None
         names = data.get("names") if isinstance(data, dict) and data.get("state") == "names" else None
@@ -361,7 +406,7 @@ async def session_names(ctx: Context, name: object, destination: str | None) -> 
     cfg = ctx.cfg
     if cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir():
         return None  # development with no fleet: tmux would dial the live server
-    result = await ctx.run_text(names_argv(), timeout=TMUX_TIMEOUT_S, env=development_env(cfg))
+    result = await ctx.run_text(names_argv(socket), timeout=TMUX_TIMEOUT_S, env=development_env(cfg))
     if result.code != 0 or result.timed_out or result.text is None:
         return None
     return [one for one in result.text.split("\n") if one]
@@ -376,7 +421,7 @@ def _typeable(text: str) -> str:
     return text
 
 
-def type_argv(target: str, text: str) -> list[str]:
+def type_argv(target: str, text: str, socket: str | None = None) -> list[str]:
     """The command that types `text`, John's own words (C8.19), into the pane `target`: one literal argument
     after `--`, of a command aimed at the pane's own id and never at a session's name. tmux ends a command at an
     argument's last `;` and takes that `;` out, unless a backslash stands before it, which it takes out instead:
@@ -384,15 +429,16 @@ def type_argv(target: str, text: str) -> list[str]:
     if PANE_ID.fullmatch(target) is None:
         raise ValueError("no pane that the native executor types into")
     text = _typeable(text)
-    return [TMUX, "-u", "send-keys", "-l", "-t", target, "--", text[:-1] + "\\;" if text.endswith(";") else text]
+    return tmux_argv(socket, "send-keys", "-l", "-t", target, "--",
+                     text[:-1] + "\\;" if text.endswith(";") else text)
 
 
-def wipe_argv(target: str, count: int) -> list[str]:
+def wipe_argv(target: str, count: int, socket: str | None = None) -> list[str]:
     """The command that sends `count` Backspaces to the pane `target`, 1 to TYPED_MOST of them, each by tmux's
     name of the key."""
     if PANE_ID.fullmatch(target) is None or not 1 <= count <= TYPED_MOST:
         raise ValueError("no Backspaces that the native executor sends")
-    return [TMUX, "-u", "send-keys", "-t", target, *(["BSpace"] * count)]
+    return tmux_argv(socket, "send-keys", "-t", target, *(["BSpace"] * count))
 
 
 def remote_type_stdin(text: str) -> str:
@@ -401,10 +447,17 @@ def remote_type_stdin(text: str) -> str:
     return REMOTE_TYPE + _typeable(text) + REMOTE_TYPE_END
 
 
-def remote_step_argv(destination: str, step: str, name: str, pane: str, key: str | None = None) -> list[str]:
+def remote_step_argv(destination: str, step: str, name: str, pane: str, key: str | None = None, *,
+                     socket: str | None = None) -> list[str]:
     """The ssh command of one step on another host: the reader's own ssh and options, and REMOTE_STEP's
-    arguments; `pane` is the pane's id, or `-` for the first look."""
+    arguments; `pane` is the pane's id, or `-` for the first look. With `socket`, the name of the socket of the
+    session's tmux server (CC-182), `-L` and that name stand before the step, as tmux itself takes them; a name
+    out of its form is a ValueError, and no command."""
     words = [step, name, pane] if key is None else [step, name, pane, key]
+    if socket is not None:
+        if not isinstance(socket, str) or TMUX_SOCKET.fullmatch(socket) is None:
+            raise ValueError("no socket that the gateway names to tmux")
+        words = ["-L", socket, *words]
     return [pinative.SSH, *pinative.SSH_OPTIONS, destination, "sh", "-s", "--", *words]
 
 
@@ -417,6 +470,7 @@ class Terminal:
 
     def __init__(self, ctx: Context, session: Session, destination: str | None, *, quiet: bool = False) -> None:
         self._ctx, self._name, self._destination = ctx, session.tmux_session, destination
+        self._socket = session.tmux_socket  # its tmux server's, None for the default one: every command names it
         self._quiet = quiet  # for a look that stands, made every round: this host's command is then not logged
         self._session = session
         self._pane: str | None = None
@@ -441,7 +495,7 @@ class Terminal:
         None for a look that failed."""
         if self._destination is not None:
             return self._seen(await self._step("look"))
-        got = await self._local(look_argv(self._pane or target_of(self._name)))
+        got = await self._local(look_argv(self._pane or target_of(self._name), self._socket))
         if got is None:
             return self._seen(None)
         lines = got.split("\n")
@@ -454,7 +508,7 @@ class Terminal:
         self.digits += 1
         if self._destination is not None:
             return self._seen(await self._step("digit", digit))
-        if await self._local(key_argv(self._pane, digit)) is None:
+        if await self._local(key_argv(self._pane, digit, self._socket)) is None:
             return None
         await asyncio.sleep(SETTLE_S)
         return await self.look()
@@ -467,7 +521,7 @@ class Terminal:
         self.arrows += 1
         if self._destination is not None:
             return self._seen(await self._step(key.lower()))
-        if await self._local(key_argv(self._pane, key)) is None:
+        if await self._local(key_argv(self._pane, key, self._socket)) is None:
             return None
         await asyncio.sleep(SETTLE_S)
         return await self.look()
@@ -479,11 +533,11 @@ class Terminal:
             return None
         self.typed += len(text)
         if self._destination is not None:
-            argv = remote_step_argv(self._destination, "type", self._name, self._pane)
+            argv = remote_step_argv(self._destination, "type", self._name, self._pane, socket=self._socket)
             result = await self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S,
                                          max_stdout=SCREEN_MOST)
             return self._seen(self._screen_of(result.data if result.code == 0 and not result.timed_out else None))
-        if await self._local(type_argv(self._pane, text)) is None:
+        if await self._local(type_argv(self._pane, text, self._socket)) is None:
             return None
         await asyncio.sleep(SETTLE_S)
         return await self.look()
@@ -495,7 +549,7 @@ class Terminal:
         self.erased += count
         if self._destination is not None:
             return self._seen(await self._step("wipe", str(count)))
-        if await self._local(wipe_argv(self._pane, count)) is None:
+        if await self._local(wipe_argv(self._pane, count, self._socket)) is None:
             return None
         await asyncio.sleep(SETTLE_S)
         return await self.look()
@@ -507,7 +561,7 @@ class Terminal:
         if self._destination is not None:
             await self._step("erase")
         else:
-            await self._local(key_argv(self._pane, "BSpace"))
+            await self._local(key_argv(self._pane, "BSpace", self._socket))
 
     async def enter(self) -> bool:
         """Send Enter; whether the command that sent it succeeded."""
@@ -517,7 +571,7 @@ class Terminal:
             result = await self._remote("enter")
             self._expect()
             return isinstance(result, dict) and result.get("state") == "sent"
-        return await self._local(key_argv(self._pane, "Enter")) is not None
+        return await self._local(key_argv(self._pane, "Enter", self._socket)) is not None
 
     def _expect(self) -> None:
         """Tell the sessions' reader that an Enter was sent into this pane, another host's, whether or not its
@@ -539,7 +593,7 @@ class Terminal:
         return result.text if result.code == 0 and not result.timed_out and result.text is not None else None
 
     async def _remote(self, step: str, key: str | None = None) -> object:
-        argv = remote_step_argv(self._destination, step, self._name, self._pane or "-", key)
+        argv = remote_step_argv(self._destination, step, self._name, self._pane or "-", key, socket=self._socket)
         result = await self._ctx.run(argv, stdin=REMOTE_STEP, timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
         return result.data if result.code == 0 and not result.timed_out else None
 

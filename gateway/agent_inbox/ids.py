@@ -43,6 +43,11 @@ OPTION_KEY = re.compile(r"[1-9][0-9]?|[A-Z]")  # a router card's number, or a st
 # A tmux session's name as the gateway names one to tmux (C8.15): what agent-deck makes, `agentdeck_<title>_<id>`,
 # and nothing that tmux, ssh or a shell could read as anything but a name. It never begins with a dash or a dot.
 TMUX_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,127}")
+# The name of a tmux server's socket as the gateway names one to tmux, after `-L` (C8.15, CC-182): what agent-deck
+# lists as a row's `tmux_socket_name` for a session that is not on the default server, `agent-deck-gui` for one
+# started from its window. A file's name in tmux's own directory and nothing else: letters, digits, `_`, `-` and
+# `.`, no slash, and never a dash or a dot first.
+TMUX_SOCKET = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, CHANNEL, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT,
             OPTION_KEY)
 
