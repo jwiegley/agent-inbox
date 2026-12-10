@@ -260,6 +260,70 @@ def test_a_call_with_no_typed_row_has_the_comments_row_last_and_up_lands_on_it(t
     assert pibox.on_comment(looked[2]) and (looked[2].at, looked[2].window, looked[2].comment) == (5, 5, False)
 
 
+@pytest.mark.parametrize("fault,keys,why", [
+    (None, ["1", "Up", "3", "Enter"], None),                         # the next key is the option's digit; then Enter
+    ("ticked", ["1", "Up"], "typed_into"),                           # the row found ticked: nothing follows
+    ("digit lost", ["1", "Up", "3"], "wrong_row"),                   # the digit sent and dropped: the pointer stays
+    ("digit fails", ["1", "Up"], "wrong_row"),                       # its command fails; the looks show the row still
+    ("look fails", ["1", "Up"], "arrow_sent"),                       # the look after Up fails
+    ("record gone", ["1", "Up", "3"], "digit_typed"),                # the call answered elsewhere before Enter
+])
+def test_from_the_comments_row_only_the_options_digit_follows_and_a_stop_sends_nothing(tmp_path, fault, keys, why):
+    """The coordinator's condition on CC-184: a call with no typed row leaves the pointer ON the comment's row
+    after Up, where Enter and Space would tick it. The pane itself fails the case on any key but a digit while
+    the pointer stands there, whatever the path."""
+    ctx, pane, item = made(tmp_path, typed_row=False)
+    count, real, there = len(OPTIONS), None, []
+    if fault == "ticked":
+        pane.tick()
+    real = pane.press
+
+    def watched(key):
+        if pane.open and pane.selected == count:                     # the pointer is on the comment's row
+            there.append(key)
+            assert key in "123456789", f"a key that is no digit, from the comment's row: {key}"
+        if fault == "digit lost" and key == "3":
+            pane.keys.append(key)
+            return
+        real(key)
+        if key == "Up" and fault in ("digit fails", "look fails"):
+            pane.fail = {"digit"} if fault == "digit fails" else {"look"}
+        if key == "3" and fault == "record gone":
+            pane.entries.append(pane.chosen("SQLite"))
+            pane.save()
+    pane.press = watched
+    ticked = pane.ticked
+    answer(ctx, item, "3")
+    assert pane.keys == keys and pane.ticked is ticked               # and the row is as it was found
+    assert there == [key for key in keys[2:3]]                       # at the most one key from there: the digit
+    if why is None:
+        assert receipt(ctx)["state"] == "recorded"
+    else:
+        assert receipt(ctx)["state"] != "recorded" and receipt(ctx)["code"] in (why, "moved"), receipt(ctx)
+        assert pane.selected == (count if len(keys) == 2 or fault == "digit lost" else 2)    # where it was left
+    for key in ("Space", " ", "C-g", "Escape", "Tab"):
+        with pytest.raises(ValueError):
+            native.key_argv(PANE, key)                               # nor is there a command for such a key at all
+
+
+def test_a_row_on_the_screen_at_the_first_look_gets_the_commands_of_any_answer_and_no_other(tmp_path):
+    # The coordinator's condition: with the comment's row already seen, the path is the one that stood before.
+    from agent_inbox.executors.native import key_argv, look_argv, target_of
+    for name, selected, wanted, digits in (("last", 5, "2", ["2"]), ("on", 4, "3", ["3"])):
+        ctx, pane, item = made(tmp_path / name)
+        pane.selected = selected                                     # the pointer on the typed row, or on the comment's
+        assert seen(pane)[3] is False
+        answer(ctx, item, wanted)
+        assert pane.keys == [*digits, "Enter"] and receipt(ctx)["state"] == "recorded"
+        assert [argv for argv, _ in pane.calls] == [
+            look_argv(target_of(PI.tmux_session)), key_argv(PANE, wanted), look_argv(PANE), key_argv(PANE, "Enter")]
+    ctx, pane, item = made(tmp_path / "whole", rows=70, max_rows=60) # every row on the screen: the proving digit too
+    answer(ctx, item, "1")
+    assert [argv for argv, _ in pane.calls] == [
+        look_argv(target_of(PI.tmux_session)), key_argv(PANE, "2"), look_argv(PANE), key_argv(PANE, "1"),
+        look_argv(PANE), key_argv(PANE, "Enter")]
+
+
 def test_a_box_with_its_context_open_is_answered_the_same(tmp_path):
     ctx, pane, item = made(tmp_path, opened=24, keys=HELP_OPENED)
     shown = pane.shown()
