@@ -80,7 +80,7 @@ def test_a_list_that_shows_a_window_of_its_rows_is_read_by_those_it_shows():
 @pytest.mark.parametrize("lines", [
     [], ["> hello"], box(QUESTION, list(OPTIONS), indent="  "),               # an overlay's box stands in
     box(QUESTION, list(OPTIONS), title="ask_user 1/3"),                        # a batch's page
-    box(QUESTION, list(OPTIONS))[:-1],                                         # it runs off the screen
+    box(QUESTION, list(OPTIONS))[:-4],                                         # cut off before its list's end
     ["> " + box(QUESTION, list(OPTIONS))[0], *box(QUESTION, list(OPTIONS))[1:]],   # a frame not at the line's beginning
     [line for line in box(QUESTION, list(OPTIONS)) if "Filter:" not in line],  # no single-select list
     box(QUESTION, [], query="zz"),                                             # no matching options
@@ -91,9 +91,12 @@ def test_what_is_no_whole_single_select_box_at_the_lines_beginning_is_not_read(l
     assert read_box(screen(lines)) is None
 
 
-def test_a_box_with_no_bottom_line_is_not_read_whatever_follows_it():
+def test_a_box_with_no_bottom_line_is_read_only_where_its_list_was_seen_to_end():
+    # CC-183: Pi's full screen paints the first lines of a box taller than its room (`tests/test_pibox_tall.py`).
     lines = box(QUESTION, list(OPTIONS))
-    assert read_box(lines[:-1]) is None and read_box(lines[:-3]) is None and read_box(lines) is not None
+    assert "Type something." in lines[-5] and "type filter" in lines[-3]   # the list's last row, a blank, the keys
+    assert read_box(lines) is not None and read_box(lines[:-1]) == read_box(lines[:-3]) == read_box(lines)
+    assert read_box(lines[:-4]) is None and read_box(lines[:-5]) is None
 
 
 def test_the_last_box_on_the_screen_is_the_one_read_and_what_pi_draws_about_it_is_nothing():
@@ -275,7 +278,7 @@ def test_the_editor_of_a_typed_answer_is_read_with_its_question_and_its_text(nam
     (" Custom response", " Additional context"),                     # a comment's editor
     ("enter submit \u2022 shift+enter", "enter submit/skip \u2022 shift+enter"),
     ("\u256d\u2500 ask_user \u2500", "\u256d\u2500 ask_user [1] 2 \u00b7 review \u2500"),   # a batch's page
-    ("\u2570", "\u2502"),                                           # no bottom line
+    ("\u2500" * 20 + " \u2502", "\u2500" * 20 + "  "),               # a frame cut off before the editor's second rule
 ])
 def test_an_editor_out_of_its_form_is_not_read(old, new):
     lines = typed_screen("editor-short")

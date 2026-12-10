@@ -48,7 +48,8 @@ the native executor's, with the count of characters typed and of Backspaces sent
 
 **A Pi question with no options** (CC-166; John's J189) has no box of pi-ask-user's: it is asked in Pi's own
 input form (`pibox.read_input`), whose one line is the answer, open from the first. The steps are the same, with
-these differences. Step 2: the form must be whole on the screen and the words over its line the call's question
+these differences. Step 2: the form must be on the screen from its first rule to its line of keys (its second
+rule may be cut off, as Pi's full screen cuts one; CC-183) and the words over its line the call's question
 and context, all of them and nothing else (`other_box` where they are another's), and its line must show
 nothing. Step 3 falls away: no key is sent before the text. Step 4: the line never wraps and shows a long text's
 end alone, so a text that it does not show whole is typed in parts, each no longer than half of what the line
@@ -159,7 +160,7 @@ async def _pi_reach(ctx: Context, session: Session, destination: str | None, ter
     unfit = native._pi_unfit(box, asked)
     if unfit is not None:
         raise _Stop(_NOT_SENT, unfit)
-    if not box.freeform:
+    if not pibox.typed_row(box, asked):
         raise _Stop(_NOT_SENT, "at_terminal")
     stood = box.highlighted()
     await native._choose(terminal, asked, 1, stood)
@@ -410,7 +411,7 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                 held = _pi_editor(screen, asked)
                 box, why = (None, None) if held is not None else box_on(screen, pibox.read_box)
                 unready = ("typed_into" if held else None) if held is not None else why if box is None \
-                    else native._pi_unfit(box, asked) or (None if box.freeform else "at_terminal")
+                    else native._pi_unfit(box, asked) or (None if pibox.typed_row(box, asked) else "at_terminal")
             if unready is not None:
                 raise _Stop(_NOT_SENT, unready)
             if not native._unsettled(ctx.db, item_id, answer):

@@ -163,9 +163,16 @@ def test_two_lines_alike_that_are_no_rules_bound_no_form():
     assert lines.count("= the same words =") == 2 and read_input(lines) is None
 
 
-def test_a_form_with_no_rule_under_it_is_not_read():
+def test_a_form_with_no_rule_under_it_is_read_by_the_rule_over_it_and_its_keys():
+    # CC-183: Pi's full screen does not paint the last rows of a form taller than its room (`test_pibox_tall`).
     lines = drawn(QUESTION, CONTEXT, "Teal")
-    assert read_input(lines[:-3] + FOOT) is None and read_input(lines[:-2]) is not None
+    whole = read_input(lines)
+    assert lines[-3] == RULE * 80 and lines[-5] == " " + INPUT_KEYS
+    assert read_input(lines[:-3] + FOOT) == whole and read_input(lines[:-4] + FOOT) == whole
+    assert read_input(lines[:-2]) == whole
+    assert read_input(lines[:-5] + FOOT) is None                     # its line of keys cut off too
+    first = lines.index(RULE * 80)
+    assert read_input(lines[:first] + lines[first + 1:-3] + FOOT) is None    # and one with no rule over it
 
 
 def test_the_last_form_on_the_screen_is_the_one_read():

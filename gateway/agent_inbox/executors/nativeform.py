@@ -258,9 +258,12 @@ def _claude_said(lines: list, asked: claudenative.Asked, progress: Progress) -> 
 # pi-ask-user's batch.
 
 def _page(asked: pinative.Asked, index: int) -> pinative.Asked:
-    """The question `index` of a batch as a call of one question, for the box of its page."""
+    """The question `index` of a batch as a call of one question, for the box of its page: with whether the
+    page has the typed answer's row, where the call says it of each question (`Asked.batch_freeform`), by which
+    a window of the page's rows is counted (`pibox.fits`; CC-183)."""
     question, context, options = asked.batch[index]
-    return pinative.Asked(asked.call_id, asked.asked_at, question, context, options)
+    freeform = asked.batch_freeform[index] if len(asked.batch_freeform) == len(asked.batch) else True
+    return pinative.Asked(asked.call_id, asked.asked_at, question, context, options, freeform=freeform)
 
 
 def _pi_seen(lines: list[str], asked: pinative.Asked, texts: tuple = ()) -> Seen | None:

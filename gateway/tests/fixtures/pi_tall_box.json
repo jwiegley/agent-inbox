@@ -1,0 +1,1708 @@
+{
+ "about": [
+  "Real screens of a Pi with pi-ask-user under the scripted provider (CC-183), made by tests/fixtures/record_pi_tall_box.py: a question's box in a pane that has less room than the box is tall, and with its context opened. Each run is the pane's size, columns by rows, and its lines as tmux captures them, their trailing spaces taken off.",
+  "pi 1.8.0, pi-ask-user 0.17.2; Pi's settings its defaults (tuiMode fullscreen), its foot two lines."
+ ],
+ "asked": {
+  "tall": {
+   "question": "Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through a link that is slower than the disk it stands on?",
+   "context": "Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 2. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 3. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 4. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 5. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 6. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 7. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 8. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.",
+   "options": [
+    {
+     "title": "SQLite",
+     "description": "One file beside the log. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind."
+    },
+    {
+     "title": "Postgres",
+     "description": "The server that is there already. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind."
+    },
+    {
+     "title": "Neither",
+     "description": "Keep the flat file and say so."
+    }
+   ]
+  },
+  "short": {
+   "question": "And which shall hold the scratch log?",
+   "context": "Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 2. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 3. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 4. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 5. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 6. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 7. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 8. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.",
+   "options": [
+    {
+     "title": "A flat file"
+    },
+    {
+     "title": "The same store"
+    },
+    {
+     "title": "Nothing at all"
+    }
+   ]
+  },
+  "long": {
+   "question": "Shall the sweeper keep its own journal?",
+   "context": "Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 2. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 3. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 4. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 5. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 6. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 7. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 8. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.",
+   "options": [
+    {
+     "title": "Yes",
+     "description": "Reason 1: The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind. Reason 2: The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind. Reason 3: The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind. Reason 4: The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind."
+    },
+    {
+     "title": "No"
+    }
+   ]
+  },
+  "batch": {
+   "questions": [
+    {
+     "question": "Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through a link that is slower than the disk it stands on?",
+     "context": "Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 2. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 3. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 4. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 5. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 6. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 7. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 8. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.",
+     "options": [
+      {
+       "title": "SQLite",
+       "description": "One file beside the log. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind."
+      },
+      {
+       "title": "Postgres",
+       "description": "The server that is there already. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind."
+      },
+      {
+       "title": "Neither",
+       "description": "Keep the flat file and say so."
+      }
+     ]
+    },
+    {
+     "question": "And which shall hold the scratch log?",
+     "options": [
+      {
+       "title": "A flat file"
+      },
+      {
+       "title": "The same store"
+      },
+      {
+       "title": "Nothing at all"
+      }
+     ]
+    }
+   ]
+  },
+  "bare": {
+   "question": "Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through a link that is slower than the disk it stands on?",
+   "context": "Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 2. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 3. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 4. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 5. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 6. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 7. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind.\n\nPoint 8. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves behind."
+  }
+ },
+ "runs": {
+  "fills": {
+   "about": "80x25: the box of 22 lines just fills the room over Pi's foot; the frame is whole",
+   "size": [
+    80,
+    25
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "cut-1": {
+   "about": "80x24: one line too tall; the frame's bottom line is not drawn",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "cut-1-digit-2": {
+   "about": "after the digit 2: the window follows the pointer",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (2/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "cut-1-digit-3": {
+   "about": "after the digit 3",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502 \u2192 3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (3/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "cut-1-digit-1": {
+   "about": "after the digit 1",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "cut-23": {
+   "about": "80x23",
+   "size": [
+    80,
+    23
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-22": {
+   "about": "80x22",
+   "size": [
+    80,
+    22
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-21": {
+   "about": "80x21",
+   "size": [
+    80,
+    21
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-20": {
+   "about": "80x20",
+   "size": [
+    80,
+    20
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-19": {
+   "about": "80x19",
+   "size": [
+    80,
+    19
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-18": {
+   "about": "80x18",
+   "size": [
+    80,
+    18
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-16": {
+   "about": "80x16",
+   "size": [
+    80,
+    16
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "cut-12": {
+   "about": "80x12",
+   "size": [
+    80,
+    12
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "open": {
+   "about": "80x24, the context opened (ctrl+e): the height-limited layout, no blank under the list",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502 \u2193  the sweeper and what a crash in the middle of a sweep leaves behind.      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2502  backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc          \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "open-digit-3": {
+   "about": "after the digit 3",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502  the sweeper and what a crash in the middle of a sweep leaves behind.        \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2193  Point 2. The scratch index is read by every tick and written by the       \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (3/4)                                                                      \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2502  backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc          \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "open-16": {
+   "about": "80x16, the context open",
+   "size": [
+    80,
+    16
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 \u2193                                                                            \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (3/4)                                                                      \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "open-12": {
+   "about": "80x12, the context open",
+   "size": [
+    80,
+    12
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502 \u2193  every tick and the readers of three hosts open it at once, each of them   \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502   (3/4)                                                                      \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "open-9": {
+   "about": "80x9, the context open",
+   "size": [
+    80,
+    9
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 \u2193  Which store shall the scratch index use, now that the sweeper writes it o \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 3. Neither                                                                 \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "open-tall": {
+   "about": "108x60, the context open",
+   "size": [
+    108,
+    60
+   ],
+   "screen": [
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which store shall the scratch index use, now that the sweeper writes it on every tick and the",
+    " readers of three hosts open it at once, each of them through a link that is slower than the disk it stands",
+    " on?",
+    "   3 option(s): SQLite, Postgres, Neither",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers   \u2502",
+    "\u2502  of three hosts open it at once, each of them through a link that is slower than the disk it stands on?  \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Context:                                                                                                \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 2. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 3. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 4. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 5. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 6. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 7. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  Point 8. The scratch index is read by every tick and written by the sweeper alone, so the store that    \u2502",
+    "\u2502  holds it decides how long a tick waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502  behind.                                                                                                 \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502 Filter: type to filter                     \u2502 Neither                                                     \u2502",
+    "\u2502   1. SQLite                                \u2502                                                             \u2502",
+    "\u2502   2. Postgres                              \u2502 Keep the flat file and say so.                              \u2502",
+    "\u2502 \u2192 3. Neither                               \u2502                                                             \u2502",
+    "\u2502     Type something. \u2014 Enter a custom       \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502     response                               \u2502                                                             \u2502",
+    "\u2502                                            \u2502 Press Enter to select this option.                          \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193         \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                                              \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                                                    faux-1"
+   ]
+  },
+  "open-wide": {
+   "about": "160x50, the context open: the list at the left of a line",
+   "size": [
+    160,
+    50
+   ],
+   "screen": [
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "   3 option(s): SQLite, Postgres, Neither",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through  \u2502",
+    "\u2502  a link that is slower than the disk it stands on?                                                                                                           \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Context:                                                                                                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 2. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 3. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 4. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 5. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 6. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 7. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  Point 8. The scratch index is read by every tick and written by the sweeper alone, so the store that holds it decides how long a tick waits on the sweeper  \u2502",
+    "\u2502  and what a crash in the middle of a sweep leaves behind.                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502 Filter: type to filter                                           \u2502 Neither                                                                                   \u2502",
+    "\u2502   1. SQLite                                                      \u2502                                                                                           \u2502",
+    "\u2502   2. Postgres                                                    \u2502 Keep the flat file and say so.                                                            \u2502",
+    "\u2502 \u2192 3. Neither                                                     \u2502                                                                                           \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                    \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500          \u2502",
+    "\u2502                                                                  \u2502                                                                                           \u2502",
+    "\u2502                                                                  \u2502 Press Enter to select this option.                                                        \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                                                                                                        faux-1"
+   ]
+  },
+  "wide": {
+   "about": "160x50, the context folded again",
+   "size": [
+    160,
+    50
+   ],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.8.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  ask_user_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "   3 option(s): SQLite, Postgres, Neither",
+    " Waiting for user input...",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through  \u2502",
+    "\u2502  a link that is slower than the disk it stands on?                                                                                                           \u2502",
+    "\u2502 Context (24 lines) \u2014 ctrl+e expand                                                                                                                           \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502 Filter: type to filter                                           \u2502 Neither                                                                                   \u2502",
+    "\u2502   1. SQLite                                                      \u2502                                                                                           \u2502",
+    "\u2502   2. Postgres                                                    \u2502 Keep the flat file and say so.                                                            \u2502",
+    "\u2502 \u2192 3. Neither                                                     \u2502                                                                                           \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                    \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500          \u2502",
+    "\u2502                                                                  \u2502                                                                                           \u2502",
+    "\u2502                                                                  \u2502 Press Enter to select this option.                                                        \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                       \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                                                                                                        faux-1"
+   ]
+  },
+  "wide-cut-20": {
+   "about": "160x20, folded",
+   "size": [
+    160,
+    20
+   ],
+   "screen": [
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through  \u2502",
+    "\u2502  a link that is slower than the disk it stands on?                                                                                                           \u2502",
+    "\u2502 Context (24 lines) \u2014 ctrl+e expand                                                                                                                           \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502 Filter: type to filter                                           \u2502 Neither                                                                                   \u2502",
+    "\u2502   1. SQLite                                                      \u2502                                                                                           \u2502",
+    "\u2502   2. Postgres                                                    \u2502 Keep the flat file and say so.                                                            \u2502",
+    "\u2502 \u2192 3. Neither                                                     \u2502                                                                                           \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                    \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500          \u2502",
+    "\u2502                                                                  \u2502                                                                                           \u2502",
+    "\u2502                                                                  \u2502 Press Enter to select this option.                                                        \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                       \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                                                                                                        faux-1"
+   ]
+  },
+  "wide-cut-16": {
+   "about": "160x16, folded",
+   "size": [
+    160,
+    16
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on every tick and the readers of three hosts open it at once, each of them through  \u2502",
+    "\u2502  a link that is slower than the disk it stands on?                                                                                                           \u2502",
+    "\u2502 Context (24 lines) \u2014 ctrl+e expand                                                                                                                           \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502 Filter: type to filter                                           \u2502 Neither                                                                                   \u2502",
+    "\u2502   1. SQLite                                                      \u2502                                                                                           \u2502",
+    "\u2502   2. Postgres                                                    \u2502 Keep the flat file and say so.                                                            \u2502",
+    "\u2502 \u2192 3. Neither                                                     \u2502                                                                                           \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                    \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500          \u2502",
+    "\u2502                                                                  \u2502                                                                                           \u2502",
+    "\u2502                                                                  \u2502 Press Enter to select this option.                                                        \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                       \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "typed-row": {
+   "about": "80x24: the pointer on the typed answer's row (Up from option 1 wraps to it)",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502 \u2192   Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (4/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "typed-row-14": {
+   "about": "80x14: the same",
+   "size": [
+    80,
+    14
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "editor": {
+   "about": "80x24: the editor of a typed answer, empty",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    " ask_user Which store shall the scratch index use, now that the sweeper writes",
+    " it on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "   3 option(s): SQLite, Postgres, Neither",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel        \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "editor-words": {
+   "about": "words typed",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    " ask_user Which store shall the scratch index use, now that the sweeper writes",
+    " it on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "   3 option(s): SQLite, Postgres, Neither",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Use the flat file until the release, then SQLite beside the log.             \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel        \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "editor-14": {
+   "about": "80x14: the editor",
+   "size": [
+    80,
+    14
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Use the flat file until the release, then SQLite beside the log.             \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502                                                                              \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "editor-11": {
+   "about": "80x11: the editor",
+   "size": [
+    80,
+    11
+   ],
+   "screen": [
+    "",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Use the flat file until the release, then SQLite beside the log.             \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "editor-9": {
+   "about": "80x9: the editor",
+   "size": [
+    80,
+    9
+   ],
+   "screen": [
+    "",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Use the flat file until the release, then SQLite beside the log.             \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "open-typed-row": {
+   "about": "80x24, the context opened: the pointer on the typed answer's row",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502  the sweeper and what a crash in the middle of a sweep leaves behind.        \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2193  Point 2. The scratch index is read by every tick and written by the       \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502   3. Neither                                                                 \u2502",
+    "\u2502       Keep the flat file and say so.                                         \u2502",
+    "\u2502 \u2192   Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (4/4)                                                                      \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2502  backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc          \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "editor-open": {
+   "about": "80x24: the editor, the context open, the words kept",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502  the sweeper and what a crash in the middle of a sweep leaves behind.        \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Point 2. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502 \u2193  sweeper alone, so the store that holds it decides how long a tick waits o \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Use the flat file until the release, then SQLite beside the log.             \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel        \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "editor-open-14": {
+   "about": "80x14: the editor, the context open",
+   "size": [
+    80,
+    14
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502 \u2193  through a link that is slower than the disk it stands on?                 \u2502",
+    "\u2502  Custom response                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502 Use the flat file until the release, then SQLite beside the log.             \u2502",
+    "\u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502  enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel        \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u2193644 W2.3k CH0.0% 1.5%/200k (auto)                                        faux-1"
+   ]
+  },
+  "short": {
+   "about": "80x24: three short options, the context folded; the frame is whole",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user And which shall hold the scratch log?",
+    "   3 option(s): A flat file, The same store, Nothing at all",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  And which shall hold the scratch log?                                       \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. A flat file                                                             \u2502",
+    "\u2502   2. The same store                                                          \u2502",
+    "\u2502   3. Nothing at all                                                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21931.1k R5.3k W3.0k CH99.7% 1.7%/200k (auto)                                faux-1"
+   ]
+  },
+  "short-open": {
+   "about": "the context opened: the keys stand right under the list's last row",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  And which shall hold the scratch log?                                       \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502  the sweeper and what a crash in the middle of a sweep leaves behind.        \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Point 2. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502 \u2193  the sweeper and what a crash in the middle of a sweep leaves behind.      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. A flat file                                                             \u2502",
+    "\u2502   2. The same store                                                          \u2502",
+    "\u2502   3. Nothing at all                                                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2502  backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc          \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21931.1k R5.3k W3.0k CH99.7% 1.7%/200k (auto)                                faux-1"
+   ]
+  },
+  "short-open-14": {
+   "about": "80x14, the context open",
+   "size": [
+    80,
+    14
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  And which shall hold the scratch log?                                       \u2502",
+    "\u2502 \u2193                                                                            \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. A flat file                                                             \u2502",
+    "\u2502   2. The same store                                                          \u2502",
+    "\u2502   3. Nothing at all                                                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21931.1k R5.3k W3.0k CH99.7% 1.7%/200k (auto)                                faux-1"
+   ]
+  },
+  "long": {
+   "about": "80x24: option 1's own lines are more than the list's room; shown alone, cut",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Shall the sweeper keep its own journal?                                     \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. Yes                                                                     \u2502",
+    "\u2502       Reason 1: The scratch index is read by every tick and written by the   \u2502",
+    "\u2502       sweeper alone, so the store that holds it decides how long a tick      \u2502",
+    "\u2502       waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502       behind. Reason 2: The scratch index is read by every tick and written  \u2502",
+    "\u2502       by the sweeper alone, so the store that holds it decides how long a    \u2502",
+    "\u2502       tick waits on the sweeper and what a crash in the middle of a sweep    \u2502",
+    "\u2502       leaves behind. Reason 3: The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502   (1/3)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21931.8k R12k W3.5k CH99.8% 2.1%/200k (auto)                                 faux-1"
+   ]
+  },
+  "long-digit-2": {
+   "about": "after the digit 2",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Shall the sweeper keep its own journal?",
+    "   2 option(s): Yes, No",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Shall the sweeper keep its own journal?                                     \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 2. No                                                                      \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502   (2/3)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 ctrl+e expand context \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193  \u2502",
+    "\u2502  navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21931.8k R12k W3.5k CH99.8% 2.1%/200k (auto)                                 faux-1"
+   ]
+  },
+  "long-open": {
+   "about": "option 1 again, the context opened",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Shall the sweeper keep its own journal?                                     \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502  the sweeper and what a crash in the middle of a sweep leaves behind.        \u2502",
+    "\u2502 \u2193                                                                            \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. Yes                                                                     \u2502",
+    "\u2502       Reason 1: The scratch index is read by every tick and written by the   \u2502",
+    "\u2502       sweeper alone, so the store that holds it decides how long a tick      \u2502",
+    "\u2502       waits on the sweeper and what a crash in the middle of a sweep leaves  \u2502",
+    "\u2502       behind. Reason 2: The scratch index is read by every tick and written  \u2502",
+    "\u2502       by the sweeper alone, so the store that holds it decides how long a    \u2502",
+    "\u2502   (1/3)                                                                      \u2502",
+    "\u2502  type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022                  \u2502",
+    "\u2502  backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc          \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21931.8k R12k W3.5k CH99.8% 2.1%/200k (auto)                                 faux-1"
+   ]
+  },
+  "batch": {
+   "about": "80x24: the first page of a batch of two",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user [1] 2 \u00b7 review \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  tab/shift+tab questions \u2022 type filter \u2022 ctrl+e expand context \u2022             \u2502",
+    "\u2502  backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc          \u2502",
+    "\u2502  clear/cancel \u2022 ctrl+c cancel                                                \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "batch-22": {
+   "about": "80x22: the page",
+   "size": [
+    80,
+    22
+   ],
+   "screen": [
+    "",
+    "\u256d\u2500 ask_user [1] 2 \u00b7 review \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502 Context (32 lines) \u2014 ctrl+e expand                                           \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   2. Postgres                                                                \u2502",
+    "\u2502       The server that is there already. The scratch index is read by every   \u2502",
+    "\u2502       tick and written by the sweeper alone, so the store that holds it      \u2502",
+    "\u2502       decides how long a tick waits on the sweeper and what a crash in the   \u2502",
+    "\u2502       middle of a sweep leaves behind.                                       \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  tab/shift+tab questions \u2022 type filter \u2022 ctrl+e expand context \u2022             \u2502",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "batch-open": {
+   "about": "80x24: the page, its context opened",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user [1] 2 \u00b7 review \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which store shall the scratch index use, now that the sweeper writes it on  \u2502",
+    "\u2502  every tick and the readers of three hosts open it at once, each of them     \u2502",
+    "\u2502  through a link that is slower than the disk it stands on?                   \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  Context:                                                                    \u2502",
+    "\u2502  Point 1. The scratch index is read by every tick and written by the         \u2502",
+    "\u2502  sweeper alone, so the store that holds it decides how long a tick waits on  \u2502",
+    "\u2502 \u2193  the sweeper and what a crash in the middle of a sweep leaves behind.      \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. SQLite                                                                  \u2502",
+    "\u2502       One file beside the log. The scratch index is read by every tick and   \u2502",
+    "\u2502       written by the sweeper alone, so the store that holds it decides how   \u2502",
+    "\u2502       long a tick waits on the sweeper and what a crash in the middle of a   \u2502",
+    "\u2502       sweep leaves behind.                                                   \u2502",
+    "\u2502   (1/4)                                                                      \u2502",
+    "\u2502  tab/shift+tab questions \u2022 type filter \u2022 ctrl+e collapse context \u2022           \u2502",
+    "\u2502  PgUp/PgDn prompt \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter    \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21932.5k R19k W4.2k CH99.8% 2.4%/200k (auto)                                 faux-1"
+   ]
+  },
+  "batch-page-2": {
+   "about": "the second page, the first answered",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    " ask_user 2 questions",
+    "   1. Which store shall the scratch index use, now that the sweeper writes it",
+    " on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on? (3 option(s))",
+    "   2. And which shall hold the scratch log? (3 option(s))",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user 1\u2713 [2] \u00b7 review \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  And which shall hold the scratch log?                                       \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502 \u2192 1. A flat file                                                             \u2502",
+    "\u2502   2. The same store                                                          \u2502",
+    "\u2502   3. Nothing at all                                                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  tab/shift+tab questions \u2022 type filter \u2022 backspace/shift+backspace erase \u2022   \u2502",
+    "\u2502  \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel               \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21932.5k R19k W4.2k CH99.8% 2.4%/200k (auto)                                 faux-1"
+   ]
+  },
+  "batch-review": {
+   "about": "80x24: the review",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    " ask_user 2 questions",
+    "   1. Which store shall the scratch index use, now that the sweeper writes it",
+    " on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on? (3 option(s))",
+    "   2. And which shall hold the scratch log? (3 option(s))",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user 1\u2713 2\u2713 \u00b7 [review] \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 Review answers                                                               \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 \u2713 1. Which store shall the scratch index use, now that the sweeper writes    \u2502",
+    "\u2502 it on every tick and the readers of three hosts open it at once, each of     \u2502",
+    "\u2502 them through a link that is slower than the disk it stands on?               \u2502",
+    "\u2502    \u2192 Postgres                                                                \u2502",
+    "\u2502 \u2713 2. And which shall hold the scratch log?                                   \u2502",
+    "\u2502    \u2192 A flat file                                                             \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 enter submit \u2022 1-2 edit \u2022 tab/shift+tab questions \u2022 escape/ctrl+c cancel     \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21932.5k R19k W4.2k CH99.8% 2.4%/200k (auto)                                 faux-1"
+   ]
+  },
+  "batch-review-8": {
+   "about": "80x8: the review",
+   "size": [
+    80,
+    8
+   ],
+   "screen": [
+    "",
+    "",
+    "\u256d\u2500 ask_user 1\u2713 2\u2713 \u00b7 [review] \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 \u2193 Review answers                                                             \u2502",
+    "\u2502 enter submit \u2022 1-2 edit \u2022 tab/shift+tab questions \u2022 escape/ctrl+c cancel     \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u21932.5k R19k W4.2k CH99.8% 2.4%/200k (auto)                                 faux-1"
+   ]
+  },
+  "form": {
+   "about": "80x24: a question with no options and a long context, in Pi's input form",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "",
+    "",
+    " Point 4. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 5. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 6. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 7. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 8. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    ">",
+    "/Users/dev/scratch/proj"
+   ]
+  },
+  "form-60": {
+   "about": "80x60: the form",
+   "size": [
+    80,
+    60
+   ],
+   "screen": [
+    "",
+    "",
+    " Noted.",
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which store shall the scratch index use, now that the sweeper writes",
+    " it on every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " Which store shall the scratch index use, now that the sweeper writes it on",
+    " every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "",
+    " Context:",
+    " Point 1. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 2. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 3. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 4. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 5. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 6. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 7. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 8. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u21933.0k R28k W4.9k CH99.8% 2.7%/200k (auto)                                 faux-1"
+   ]
+  },
+  "form-47": {
+   "about": "80x47: the form",
+   "size": [
+    80,
+    47
+   ],
+   "screen": [
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " Which store shall the scratch index use, now that the sweeper writes it on",
+    " every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "",
+    " Context:",
+    " Point 1. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 2. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 3. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 4. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 5. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 6. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 7. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 8. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "/Users/dev/scratch/proj",
+    "\u21933.0k R28k W4.9k CH99.8% 2.7%/200k (auto)                                 faux-1"
+   ]
+  },
+  "form-45": {
+   "about": "80x45: the form",
+   "size": [
+    80,
+    45
+   ],
+   "screen": [
+    "",
+    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "",
+    " Which store shall the scratch index use, now that the sweeper writes it on",
+    " every tick and the readers of three hosts open it at once, each of them",
+    " through a link that is slower than the disk it stands on?",
+    "",
+    " Context:",
+    " Point 1. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 2. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 3. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 4. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 5. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 6. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 7. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    " Point 8. The scratch index is read by every tick and written by the sweeper",
+    " alone, so the store that holds it decides how long a tick waits on the sweeper",
+    " and what a crash in the middle of a sweep leaves behind.",
+    "",
+    ">",
+    "",
+    " enter submit  escape/ctrl+c cancel",
+    "",
+    "/Users/dev/scratch/proj"
+   ]
+  }
+ }
+}

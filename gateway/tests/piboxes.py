@@ -9,6 +9,9 @@ ARROW, RULE, BAR = "\u2192", "\u2500", "\u2502"
 VERSION = "0.17.2"
 HELP = ("type filter \u2022 ctrl+h erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 "
         "esc clear/cancel \u2022 ctrl+c cancel")
+# The same with a context opened (`updateHelpText`: the context's own hint and the prompt's scrolling).
+HELP_OPENED = ("type filter \u2022 ctrl+e collapse context \u2022 PgUp/PgDn prompt \u2022 ctrl+h erase \u2022 "
+               "\u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel")
 
 
 def wrapped(text, width):
@@ -56,17 +59,40 @@ def rows_of(options, selected, width, *, freeform=True, comment=None, max_rows=N
 
 
 def box(question, options, *, selected=0, width=80, split=None, query="", comment=None, freeform=True,
-        context=None, title="ask_user", max_rows=12, indent=""):
+        context=None, title="ask_user", max_rows=12, indent="", opened=None, keys=HELP):
     """The lines of the box of one question as an inline prompt draws it at `width`: `options` each a title and a
     description or None; `selected` the row the pointer is on, from 0; `split` the two columns of a wide box, as
     the box itself chooses where it is None; `query` what was typed into the filter; `comment` the comment row's
-    state, None for none; `indent` put before every line, as an overlay's box stands in from the left."""
+    state, None for none; `indent` put before every line, as an overlay's box stands in from the left; `keys` the
+    words of its line of keys. `opened` is the rows of the pane where the box's context was opened (ctrl+e): the
+    box is then the height-limited one (`renderOverlayLayout`; CC-183), its prompt cut to what room it has, its
+    list within a budget of rows and its keys right under the list, on two lines at the most."""
     inner = width - 4
     prompt = [" " + line for line in wrapped(question, inner - 2)]
     if context is not None:
         shown = [" Context:", *(" " + line for line in wrapped(context, inner - 2))]
-        prompt += [f"Context ({len(shown)} lines) \u2014 ctrl+e expand"] if len(shown) > 3 else ["", *shown]
+        folds = len(shown) > 3 and opened is None
+        prompt += [f"Context ({len(shown)} lines) \u2014 ctrl+e expand"] if folds else ["", *shown]
     split = inner >= 84 if split is None else split
+    helps = [" " + line for line in wrapped(keys, inner - 2)]
+    budget = help_rows = None
+    if opened is not None:                                         # `renderOverlayLayout`, a single-select list's
+        most = min(max(1, opened - 2), max(min(8, max(1, opened - 2)), math.floor(opened * 0.85)))
+        capacity = max(0, most - 2)
+        help_rows = 0 if capacity <= 0 else min(2, len(helps)) if capacity >= 12 else 1
+        content = max(0, capacity - help_rows)
+        blank = 1 if content >= 4 else 0
+        both = max(0, content - blank)
+        budget = room = 0
+        if both > 0:
+            least = min(3, max(0, both - 1))
+            budget = max(least, min(8, max(0, both - 1)))
+            room = both - budget
+            useful = min(len(prompt), 2 if both >= least + 2 else 1)
+            if room < useful and budget > least:
+                moved = min(useful - room, budget - least)
+                budget, room = budget - moved, room + moved
+        max_rows = max(1, budget)
 
     def listed(list_width, hide):
         head = ["Filter: " + (query or "type to filter")]
@@ -85,7 +111,15 @@ def box(question, options, *, selected=0, width=80, split=None, query="", commen
                 for n in range(count)]
     else:
         mode = listed(inner, False)
-    body = [*prompt, "", *mode, "", *(" " + line for line in wrapped(HELP, inner - 2))]
+    if opened is None:
+        body = [*prompt, "", *mode, "", *helps]
+    else:
+        mode = mode[:budget]
+        room += budget - len(mode)
+        pane = prompt[:max(0, room)]
+        if pane and len(prompt) > len(pane):                       # `applyPromptOverflowMarkers`: more below
+            pane[-1] = ("\u2193 " + pane[-1])[:inner]
+        body = [*pane, *([""] if blank and pane and mode else []), *mode, *helps[:help_rows]][:capacity]
     label, tag = f" {title} ", f" v{VERSION} "
     top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
     bottom = f"\u2570{RULE * max(0, width - 2 - len(tag) - 1)}{tag}{RULE}\u256f"

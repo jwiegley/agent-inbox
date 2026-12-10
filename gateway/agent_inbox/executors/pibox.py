@@ -3,12 +3,21 @@ before it sends a key to it, and again before it sends Enter. It reads; it detec
 open, and what it asks, is the session's own record's to say (`readers.pinative`); the screen is looked at only to
 be sure that the keys about to be sent will land in that question's box, on the row that was meant.
 
-The forms here are pi-ask-user 0.17's own (its `index.ts` and `single-select-layout.ts`), read from its source:
+The forms here are pi-ask-user 0.17's own (its `index.ts` and `single-select-layout.ts`), read from its source
+and held to real captures (`tests/fixtures/pi_tall_box.json` among them):
 
 - **The frame** (`BoxBorderTop`, `frameBodyLines`, `BoxBorderBottom`): a top line that begins `TOP`, the frame's
   title `ask_user`; body lines, each between `LEFT` and `RIGHT`; a bottom line from `BOTTOM` to its corner. A batch's
   page has another title, and an overlay's box does not begin its line, so neither is read: each is answered at the
   terminal.
+- **The frame cut off** (CC-183; Pi 1.8.0's full screen, its default: `createChatViewport`, and pi-tui's
+  `allocateStackSizes`, `layoutComponent` and `paintBox`): the box stands in the editor's place of a dock under the
+  transcript, and where the dock is taller than the pane's rows less one, each thing in it is given fewer rows, in
+  proportion, and its FIRST lines are painted into them. The frame then has no bottom line, and its last body
+  lines may be missing too, row by row; Pi's foot follows it at once. Such a frame is read where what the reader
+  needs stands above the cut (`_framed`, `_rows`, `_editor`). One thing is painted otherwise: a box that holds the
+  cursor, as the editor of a typed answer does, keeps the cursor's line as its last, and loses its TOP for it; that
+  is no frame here, and is not read.
 - **The prompt** (`buildPromptLines`): the question's lines, and after them its context or the one line that stands
   for a context folded away.
 - **The list** (`WrappedSingleSelectList.buildListLines`, `renderSingleSelectRows`): a line `Filter: ` and what was
@@ -18,6 +27,13 @@ The forms here are pi-ask-user 0.17's own (its `index.ts` and `single-select-lay
   on, `[ ]` or the same with a tick, and the row `Type something.`; and, where the rows do not all fit, the
   highlighted one's neighbours alone and a last line `(<row>/<rows>)`. A wide box shows the list at the left of a
   line down the middle (`SPLIT`) and the highlighted option's description at its right, which is not read.
+- **The two layouts** (`renderInlineLayout`, `renderOverlayLayout`): the first is prompt, a blank line, the list,
+  a blank line, the keys, and is as tall as they are. The second is the one of a box whose context was OPENED
+  (ctrl+e, or the setting that opens it), held to 85 lines in a hundred of the pane's rows: the prompt cut to the
+  room it has, a cut line marked with an arrow at its start; a blank line; the list within a budget of rows, three
+  to eight; and the keys RIGHT under the list, two lines of them at the most. So the list ends at a blank line or
+  at the first line of its keys (`KEYS`), and a highlighted option whose own lines fill the list's room is shown
+  alone and cut there, with nothing to mark it (`fits`).
 
 A multi-select list has no `Filter: ` line, and is not read. The editor of a typed answer has none either, and
 is read by itself (`read_editor`; C8.19).
@@ -38,6 +54,8 @@ SPLIT = " \u2502"  # the line down the middle of a wide box, after the list's co
 POINTER = "\u2192"
 FILTER = "Filter: "
 NO_FILTER = "type to filter"  # what the filter's line shows while nothing was typed
+KEYS = "type filter \u2022"  # how the line of the list's keys begins (`updateHelpText`, a single-select list's)
+BATCH_HINT = "tab/shift+tab questions \u2022 "  # what a batch's page puts before the keys of every mode
 COMMENT = "Add extra context after selection"  # the comment row's label (COMMENT_TOGGLE_LABEL)
 FREEFORM = "Type something."  # the typed answer's row
 OPENING_MOST = 60  # the characters of a question, white space apart, that its box must begin with
@@ -93,31 +111,37 @@ class Box:
 
 def read_box(screen: list[str]) -> Box | None:
     """The single-select box that `screen` shows, a pane's lines top to bottom as tmux captures them: the last
-    frame titled `ask_user` that begins its line and is whole, top to bottom, on the screen. None where there is
-    none, and where it is there and cannot be read as one: a body line out of the frame, no filter's line, or a
-    row in no form of the list's."""
+    frame titled `ask_user` that begins its line, whole, top to bottom, on the screen; or cut off below, with no
+    bottom line, where the prompt, the one line of the filter and the list up to its END stand in it above the
+    cut (`_framed`, `_rows`). None where there is none, and where it is there and cannot be read as one: no
+    filter's line, a row in no form of the list's, or a frame cut off before its list was seen to end."""
     tops = [index for index, line in enumerate(screen) if line.startswith(TOP) and line.endswith(TOP_END)]
     if not tops:
         return None
-    body = _framed(screen[tops[-1] + 1:])
-    return None if body is None else _box(body)
+    return _box(*_framed(screen[tops[-1] + 1:]))
 
 
-def _framed(under: list[str]) -> list[str] | None:
-    """The body of the frame whose top line `under` follows, each line without the frame's sides; None for a line
-    out of the frame, and for a frame with no bottom line, which runs off the screen."""
+def _framed(under: list[str]) -> tuple[list[str], bool]:
+    """The body of the frame whose top line `under` follows, each line without the frame's sides, and whether the
+    frame is WHOLE: its bottom line stands under them. A frame that is not whole is cut off: its lines stop at a
+    line that is none of its own, or at the screen's end. Pi's full screen (pi-tui's `layoutComponent` and
+    `paintBox`, by `allocateStackSizes`) gives a box that is taller than the room under the transcript the rows
+    that there are, and paints its FIRST lines into them: the frame then loses its bottom line, and after it its
+    last body lines, row by row, and what stands under it on the screen is the next thing of Pi's own, its foot.
+    The body of a cut frame is the lines that were seen, and nothing says how many were not."""
     body = []
     for line in under:
         if line.startswith(BOTTOM) and line.endswith(BOTTOM_END):
-            return body
+            return body, True
         if not (line.startswith(LEFT) and line.endswith(RIGHT) and len(line) >= len(LEFT) + len(RIGHT)):
-            return None
+            break
         body.append(line[len(LEFT):-len(RIGHT)])
-    return None
+    return body, False
 
 
-def _box(body: list[str]) -> Box | None:
-    """The single-select box that a frame's `body` holds (`read_box`); None where it is none."""
+def _box(body: list[str], whole: bool) -> Box | None:
+    """The single-select box that a frame's `body` holds (`read_box`), the frame `whole` or cut off below
+    (`_framed`); None where it is none."""
     filters = [index for index, line in enumerate(body) if line.startswith(FILTER)]
     if len(filters) != 1:
         return None
@@ -125,7 +149,7 @@ def _box(body: list[str]) -> Box | None:
     column = _column(body[at])
     if column == 0:
         return None
-    rows = _rows(body[at + 1:], column)
+    rows = _rows(body[at + 1:], column, whole)
     if rows is None:
         return None
     query = (body[at] if column is None else body[at][:column]).rstrip()[len(FILTER):]
@@ -144,23 +168,40 @@ def _column(line: str) -> int | None:
     return column if line[column + len(SPLIT):column + len(SPLIT) + 1] in ("", " ") else 0
 
 
-def _rows(lines: list[str], column: int | None) -> tuple[list[Row], bool | None, bool, int | None] | None:
-    """The rows of the list in `lines`, the body after the filter's line, read up to the list's end: a blank line,
+def _keys(left: str) -> bool:
+    """Whether `left`, a body line, begins the list's line of keys: one column in, KEYS, or on a batch's page the
+    page's own hint (BATCH_HINT). The line stands right under the list where the box's height is limited."""
+    words = squeezed(left)
+    return left[:1] == " " and left[1:2] not in ("", " ") \
+        and (words.startswith(squeezed(KEYS)) or words.startswith(squeezed(BATCH_HINT)))
+
+
+def _rows(lines: list[str], column: int | None,
+          whole: bool) -> tuple[list[Row], bool | None, bool, int | None] | None:
+    """The rows of the list in `lines`, the body after the filter's line, read up to the list's END: a blank line;
+    the first line of the list's keys, which stands right under the list in the height-limited layout (`_keys`);
     or in a wide box the first line that the line down the middle does not cross. With them: the comment row's
-    state, whether the typed answer's row is there, and the window. None for a line in no form of the list's."""
+    state, whether the typed answer's row is there, and the window. None for a line in no form of the list's:
+    under the window's line too, which is the list's last, nothing stands but what ends the list. And None for a
+    frame cut off below (`whole` false) whose lines stop before the list was seen to end: at its window's line,
+    or at one of the ends above. A whole frame's list may run to the frame's bottom."""
     found: list[list] = []  # each [number, squeezed text, selected, kind]
     comment, freeform, window = None, False, None
+    ended = whole
     for line in lines:
         if column is None:
             left = line.rstrip()
-            if not left:
+            if not left or _keys(left):
+                ended = True
                 break
         else:
             if line[column:column + len(SPLIT)] != SPLIT:
+                ended = True
                 break
             left = line[:column].rstrip()
             if not left:
-                continue  # the description at the right is longer than the list
+                ended = True  # the list's lines are over, and the description at the right is longer
+                continue
         if window is not None:
             return None  # nothing follows the window's line
         if (row := _ROW.fullmatch(left)) is not None:
@@ -183,6 +224,8 @@ def _rows(lines: list[str], column: int | None) -> tuple[list[Row], bool | None,
             found[-1][1] += squeezed(left)  # a title's later line, or its description's
         else:
             return None
+    if not ended and window is None:
+        return None  # a cut frame, and nothing that ends its list above the cut
     return [Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window
 
 
@@ -190,8 +233,13 @@ def on_freeform(box: Box) -> bool:
     """Whether the pointer of `box` is on the typed answer's row, and on that row alone: the list's last row,
     after the options and the comment's row, where the box has one (C8.19)."""
     marked = [index for index, row in enumerate(box.rows) if row.selected]
-    return box.freeform and marked == [len(box.rows) - 1] and box.rows[-1].number is None \
-        and box.window is None
+    return box.freeform and marked == [len(box.rows) - 1] and box.rows[-1].number is None
+
+
+def typed_row(box: Box, asked: Asked) -> bool:
+    """Whether `box`, the box of the call `asked` (`fits`), has the typed answer's row: it shows it; or it shows a
+    window of its rows, which may leave the row out, and the call gives it one, which `fits` has then counted."""
+    return box.freeform or (box.window is not None and asked.freeform)
 
 
 # The editor of a typed answer (C8.19): pi-ask-user's freeform mode (`showFreeformMode`), read from its source and
@@ -203,7 +251,7 @@ EDITOR = "Custom response"
 EDITOR_KEYS = "enter submit \u2022 "
 # A batch's page puts its own hint before the keys of every mode (`setBatchChrome`, `updateHelpText`), the
 # editor's among them: as a real capture of a page shows it before the list's keys (`fixtures/pi_batch.json`).
-BATCH_EDITOR_KEYS = "tab/shift+tab questions \u2022 " + EDITOR_KEYS
+BATCH_EDITOR_KEYS = BATCH_HINT + EDITOR_KEYS
 _EDITOR_RULE = re.compile(r"\u2500{8,}")
 
 
@@ -216,20 +264,23 @@ class Editor:
 
 
 def read_editor(screen: list[str]) -> Editor | None:
-    """The editor of a typed answer that `screen` shows: the last frame titled `ask_user` that begins its line
-    and is whole on the screen, where its body is the editor's (above). None where there is none, and for the
-    editor of a comment, whose title and keys are others."""
+    """The editor of a typed answer that `screen` shows: the last frame titled `ask_user` that begins its line,
+    whole on the screen or cut off under the editor's second rule (`_editor`), where its body is the editor's
+    (above). None where there is none, and for the editor of a comment, whose title and keys are others."""
     tops = [index for index, line in enumerate(screen) if line.startswith(TOP) and line.endswith(TOP_END)]
     if not tops:
         return None
-    body = _framed(screen[tops[-1] + 1:])
-    return None if body is None else _editor(body, EDITOR_KEYS, 3)
+    return _editor(*_framed(screen[tops[-1] + 1:]), EDITOR_KEYS, 3)
 
 
-def _editor(body: list[str], keys: str, most: int) -> Editor | None:
+def _editor(body: list[str], whole: bool, keys: str, most: int) -> Editor | None:
     """The editor of a typed answer that a frame's `body` holds (`read_editor`), its line of keys beginning
     with `keys`, on `most` lines at the most, since a narrow box wraps it, and a batch's, the longer, sooner: a
-    box of one question's own, or a batch's page's; None where it is none."""
+    box of one question's own, or a batch's page's; None where it is none. The keys stand under the second rule
+    after a blank line, or right under it where the box's height is limited (`renderOverlayLayout`: a context
+    opened; CC-183). A frame cut off below (`whole` false; `_framed`) is the editor's where the title and BOTH
+    rules stand above the cut, so that the words between them are all of them; what is seen under the second
+    rule is then still the editor's keys, and nothing else."""
     lines = [line.rstrip() for line in body]
     titles = [index for index, line in enumerate(lines) if line == " " + EDITOR]
     rules = [index for index, line in enumerate(lines) if _EDITOR_RULE.fullmatch(line)]
@@ -237,8 +288,8 @@ def _editor(body: list[str], keys: str, most: int) -> Editor | None:
         return None
     title, (first, second) = titles[0], rules
     under = [line for line in lines[second + 1:] if line]  # the line of keys, which a narrow box wraps onto more
-    if first != title + 2 or lines[title + 1] or not under \
-            or not squeezed("".join(under)).startswith(squeezed(keys)) or lines[second + 1] or len(under) > most:
+    if first != title + 2 or lines[title + 1] or (not under and whole) \
+            or (under and not squeezed("".join(under)).startswith(squeezed(keys))) or len(under) > most:
         return None
     return Editor(squeezed("".join(lines[:title])), squeezed("".join(lines[first + 1:second])))
 
@@ -256,8 +307,13 @@ def _editor(body: list[str], keys: str, most: int) -> Editor | None:
 # last so many. Nothing on the screen says which of the two it shows (`line_shows`).
 #
 # Enter on an empty line CANCELS the question, and so does Escape; arrows change nothing; Backspace takes the
-# last character out, and nothing on an empty line. A form taller than its pane shows neither its first rule nor
-# its line of keys (seen at 16 rows), and is not read.
+# last character out, and nothing on an empty line.
+#
+# In a pane with too little room (CC-183): Pi's full screen paints the form's first rows, so a form that is a row
+# or two too tall has no second rule, or neither that nor the blank line over it, and is read by its first rule
+# and its line of keys. A form taller still holds the cursor, on the line of its answer, below its room: that
+# line is then kept as its last and the form's TOP is lost instead, so that neither its first rule nor its line of
+# keys is on the screen (seen at 16 rows, and at 80 by 24 with a long context); it is not read.
 
 INPUT_KEYS = "enter submit  escape/ctrl+c cancel"  # the form's line of keys, by Pi's own bindings as they ship
 INPUT_MARK = ">"  # what the line of the answer begins with (pi-tui's `Input`, its prompt)
@@ -277,23 +333,26 @@ class Input:
 
 def read_input(screen: list[str]) -> Input | None:
     """The input form that `screen` shows, a pane's lines top to bottom as tmux captures them: the last line of
-    the form's keys on the screen, where the form stands about it whole (above), with no more than
-    INPUT_BELOW_MOST lines under its second rule, none of them a rule's or a frame's. None where there is none,
-    and where it cannot be read as one."""
+    the form's keys on the screen, where the form stands about it (above) from its first rule to that line, with
+    no more than INPUT_BELOW_MOST lines under its second rule, or under its keys where that rule was cut off,
+    none of them a rule's or a frame's. None where there is none, and where it cannot be read as one."""
     lines = [line.rstrip() for line in screen]
     found = [index for index, line in enumerate(lines) if line == " " + INPUT_KEYS]
-    if not found or found[-1] < 5 or found[-1] + 2 >= len(lines):
+    if not found or found[-1] < 5:
         return None
     keys = found[-1]
-    answer, rule = lines[keys - 2], lines[keys + 2]
-    if lines[keys - 1] or lines[keys - 3] or lines[keys + 1] or _INPUT_RULE.fullmatch(rule) is None \
+    answer = lines[keys - 2]
+    over = [index for index in range(keys - 3) if _INPUT_RULE.fullmatch(lines[index])]
+    if lines[keys - 1] or lines[keys - 3] or not over \
             or not (answer == INPUT_MARK or answer.startswith(INPUT_MARK + " ")):
         return None
-    below = [line for line in lines[keys + 3:] if line]
+    rule = lines[over[-1]]
+    # Under the keys a blank line and the second rule, the first one's like; or, where the form is taller than
+    # the room that Pi's full screen has for it and its last rows are not painted (CC-183), the blank line alone,
+    # or nothing of the form's. What follows is Pi's foot in both.
+    under = lines[keys + 1:]
+    below = [line for line in (under[2:] if under[:2] == ["", rule] else under) if line]
     if len(below) > INPUT_BELOW_MOST or any(line[0] in (TOP[0], LEFT[0], BOTTOM, rule[0]) for line in below):
-        return None
-    over = [index for index in range(keys - 3) if lines[index] == rule]
-    if not over:
         return None
     prompt = lines[over[-1] + 1:keys - 3]
     if len(prompt) < 2 or prompt[0] or not prompt[1] or any(line and not line.startswith(" ") for line in prompt):
@@ -347,9 +406,10 @@ class Batch:
 
 
 def read_batch(screen: list[str]) -> Batch | None:
-    """The batch that `screen` shows: the last frame on it whose top line is a batch's, whole on the screen. None
-    where there is none, where its title marks no page as shown or more than one, the review among them, and
-    where the frame runs off the screen."""
+    """The batch that `screen` shows: the last frame on it whose top line is a batch's. None where there is none,
+    where its title marks no page as shown or more than one, the review among them, and for a review whose frame
+    has no bottom line. A page's frame may be cut off below as the box of one question may (`read_box`,
+    `_editor`): its `box` and its `editor` are then None where the cut left too little."""
     tops = [index for index, line in enumerate(screen) if _BATCH_TOP.fullmatch(line)]
     if not tops:
         return None
@@ -362,14 +422,15 @@ def read_batch(screen: list[str]) -> Batch | None:
     on_review = title[2] == "[review]"
     if len(shown) + on_review != 1:
         return None
-    body = _framed(screen[tops[-1] + 1:])
-    if body is None:
-        return None
+    body, whole = _framed(screen[tops[-1] + 1:])
+    if on_review and not whole:
+        return None  # the review is read whole: its last line says what its Enter does
     answered = tuple(mark[3] is not None for mark in marks)
     if on_review:
         return Batch(answered, None, None, _review(body))
-    box = _box(body)
-    return Batch(answered, shown[0], box, None, None if box is not None else _editor(body, BATCH_EDITOR_KEYS, 4))
+    box = _box(body, whole)  # a page is the box of one question, cut off as one is (`read_box`; CC-183)
+    return Batch(answered, shown[0], box, None,
+                 None if box is not None else _editor(body, whole, BATCH_EDITOR_KEYS, 4))
 
 
 def _review(body: list[str]) -> tuple[tuple[int, str, str], ...] | None:
@@ -450,9 +511,11 @@ def fits(box: Box, asked: Asked) -> str | None:
     order: `filter`, something was typed into its filter, so its numbers are not the call's; `question`, it does
     not begin with the question's opening words, OPENING_MOST characters of them at the most; `options`, its rows
     are not the call's options, each under its own number with its own title, in order and all of them, or, where
-    the box shows a window of them, those it shows, with as many rows in all as the call gives it; `comment`, a
-    comment is turned on, so that Enter would open its editor and choose nothing; `pointer`, the pointer is on no
-    row, or on more than one."""
+    the box shows a window of them, those it shows, with as many rows in all as the call gives it (below); `comment`,
+    a comment is turned on, so that Enter would open its editor and choose nothing; `pointer`, the pointer is on no
+    row, or on more than one. An option that a window shows ALONE may be cut off at the list's room
+    (`renderSingleSelectRows`: the highlighted one's own lines, as many as fit): it is the call's by its number,
+    its whole title, and a beginning of its description."""
     if box.query:
         return "filter"
     question = squeezed(asked.question or "")
@@ -463,11 +526,18 @@ def fits(box: Box, asked: Asked) -> str | None:
     if not options or numbers != list(range(numbers[0], numbers[0] + len(numbers))) \
             or numbers[-1] > len(asked.options):
         return "options"
+    alone = box.window is not None and len(box.rows) == 1
     for row in options:
         title, description = asked.options[row.number - 1]
-        if row.text not in (squeezed(title), squeezed(title) + squeezed(description or "")):
+        full = squeezed(title) + squeezed(description or "")
+        if row.text not in (squeezed(title), full) \
+                and not (alone and row.text.startswith(squeezed(title)) and full.startswith(row.text)):
             return "options"
-    rows = len(asked.options) + (box.comment is not None) + box.freeform
+    # A window shows the pointer's row and those about it that fit, so the rows after the options may be out of
+    # it. The typed answer's row is the call's to say (`Asked.freeform`). The comment's is not the record's, and
+    # its state decides what Enter does: a window whose count says that it is there and that does not show it is
+    # not the call's box.
+    rows = len(asked.options) + (box.comment is not None) + asked.freeform
     if (box.window is None and numbers != list(range(1, len(asked.options) + 1))) \
             or (box.window is not None and box.window != rows):
         return "options"

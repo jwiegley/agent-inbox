@@ -23,7 +23,7 @@ from agent_inbox.store import get_item
 from agent_inbox.vocab import NO_TERMINAL, SEVERAL_CHOICES, TYPED_ANSWER
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
-from tests.piboxes import box, input_form
+from tests.piboxes import RULE, box, input_form
 from tests.test_native_answer import CLIO, NAME, PANE, Catalog, Pane, answer, answered, receipt
 from tests.test_native_answer import Reader as PiReader
 from tests.test_piasks import PI, SID
@@ -272,7 +272,8 @@ def test_a_form_whose_line_holds_words_already_gets_no_key(tmp_path):
     (lambda pane: ["pi 1.8", "", *input_form(ASKING), *FOOT], "other_box"),
     (lambda pane: ["pi 1.8", "", "> Name the index for me.", "", *FOOT], "no_box"),
     (lambda pane: ["pi 1.8", "", *box(ASKING, [("Index", None), ("Contents", None)]), *FOOT], "no_box"),
-    (lambda pane: ["pi 1.8", "", *input_form(ASKING, CONTEXT)[:-1], *FOOT], "no_box"),
+    (lambda pane: ["pi 1.8", "", *input_form(ASKING, CONTEXT)[:-3], *FOOT], "no_box"),    # cut off over its keys
+    (lambda pane: ["pi 1.8", "", *input_form(ASKING, CONTEXT)[1:], *FOOT], "no_box"),     # no rule over it
 ])
 def test_a_screen_that_does_not_show_this_questions_form_whole_gets_no_key(tmp_path, shows, why):
     ctx, pane = made(tmp_path)
@@ -280,6 +281,22 @@ def test_a_screen_that_does_not_show_this_questions_form_whole_gets_no_key(tmp_p
     assert reply(ctx, TEXT, ID)[0] == 202
     assert pane.keys == [] and pane.open
     not_sent(ctx, why)
+
+
+@pytest.mark.parametrize("cut", [1, 2])
+def test_a_form_whose_last_rows_pis_full_screen_did_not_paint_takes_his_words(tmp_path, cut):
+    # CC-183: the second rule, or that and the blank line over it, cut off; the foot right under what is left.
+    ctx, pane = made(tmp_path)
+
+    def shows(pane):
+        if not pane.open:
+            return ["pi 1.8", "", "> Name the index for me.", "", " ask_user " + pane.question, "", *FOOT]
+        return ["pi 1.8", "", *input_form(ASKING, CONTEXT, pane.text)[:-cut], *FOOT[:1]]
+    pane.shows = shows
+    assert not any(line.startswith(RULE) for line in pane.shown()[-3:]) and pane.shown()[-1] == FOOT[0]
+    assert reply(ctx, TEXT, ID)[0] == 202
+    assert pane.keys == [("type", TEXT), "Enter"] and not pane.open
+    assert receipt(ctx)["state"] == "recorded"
 
 
 def test_a_pane_that_is_scrolled_back_gets_no_key(tmp_path):
