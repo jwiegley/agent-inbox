@@ -3,7 +3,7 @@
 // was shown again, which his first input ends, a second ends, and a pointer
 // found resting on the page ends.
 import { describe, expect, it } from "vitest";
-import { SHOWN_GRACE_MS, Unseen } from "../../../src/core/app/unseen";
+import { IDLE_RELOAD_MS, SHOWN_GRACE_MS, Unseen } from "../../../src/core/app/unseen";
 
 const T = 1_700_000_000_000;
 
@@ -100,5 +100,93 @@ describe("whether John cannot have a pointer on the page (2026-12-03)", () => {
 
   it("the moment is a second", () => {
     expect(SHOWN_GRACE_MS).toBe(1_000);
+  });
+});
+
+// J209, John's choice of 2026-12-09: a tab that is shown reloads itself for
+// a new version once he has given it no input for two minutes. A fix that
+// was served that day never reached the tab he had in front, which reloaded
+// for nothing by itself while it was shown. The time is counted from his
+// last input, and from the page's load and its last showing where those
+// are later.
+describe("a page that is shown and that he has left alone (J209, 2026-12-09)", () => {
+  // A page loaded in front, past the moment after its load, at `at(0)`.
+  function shown(rests: () => boolean = () => false): { unseen: Unseen; at: (ms: number) => void } {
+    const page = made(rests);
+    page.unseen.began(true);
+    return page;
+  }
+
+  it("aShownPageLeftAloneForLessThanTwoMinutesMayNotBeDrawnAnew", () => {
+    const { unseen, at } = shown();
+    for (const ms of [SHOWN_GRACE_MS, 60_000, IDLE_RELOAD_MS - 1]) {
+      at(ms);
+      expect(unseen.now(), String(ms)).toBe(false);
+    }
+  });
+
+  it("aShownPageLeftAloneForTwoMinutesMay", () => {
+    const { unseen, at } = shown();
+    at(IDLE_RELOAD_MS);
+    expect(unseen.now()).toBe(true);
+    at(10 * IDLE_RELOAD_MS);
+    expect(unseen.now()).toBe(true);
+    expect(IDLE_RELOAD_MS).toBe(120_000);
+  });
+
+  it("anInputAtOneFiftyNineBeginsTheTimeAnew", () => {
+    const { unseen, at } = shown();
+    at(IDLE_RELOAD_MS - 1_000); unseen.input();
+    at(IDLE_RELOAD_MS);
+    expect(unseen.now()).toBe(false);
+    at(2 * IDLE_RELOAD_MS - 1_001);
+    expect(unseen.now()).toBe(false);
+    at(2 * IDLE_RELOAD_MS - 1_000);
+    expect(unseen.now()).toBe(true);
+    // And an input of a page that was left alone ends it at once.
+    unseen.input();
+    expect(unseen.now()).toBe(false);
+  });
+
+  it("aShowingBeginsTheTimeAnewSoThatAPageHeCameBackToHasTheMomentAfterItAndNoMore", () => {
+    const { unseen, at } = shown();
+    // Hidden for an hour, with no input of his in it, and shown again.
+    at(1_000); unseen.setVisible(false); at(3_600_000); unseen.setVisible(true);
+    expect(unseen.now()).toBe(true);
+    at(3_600_000 + SHOWN_GRACE_MS);
+    expect(unseen.now()).toBe(false);
+    at(3_600_000 + IDLE_RELOAD_MS - 1);
+    expect(unseen.now()).toBe(false);
+    at(3_600_000 + IDLE_RELOAD_MS);
+    expect(unseen.now()).toBe(true);
+  });
+
+  it("aPointerThatRestsOnThePageIsNoInputAndKeepsNothingHere", () => {
+    const { unseen, at } = shown(() => true);
+    expect(unseen.now()).toBe(false);
+    at(IDLE_RELOAD_MS);
+    expect(unseen.now()).toBe(true);
+  });
+
+  it("aClockSetBackSinceHeWasLastAtThePageBeginsTheTimeAnew", () => {
+    const { unseen, at } = shown();
+    at(100_000); unseen.input();
+    at(50_000);
+    expect(unseen.now()).toBe(false);
+    at(50_000 + IDLE_RELOAD_MS - 1);
+    expect(unseen.now()).toBe(false);
+    at(50_000 + IDLE_RELOAD_MS);
+    expect(unseen.now()).toBe(true);
+  });
+
+  it("theTimeAtWhichAShownPageWillHaveBeenLeftAloneFollowsHisInputsAndAHiddenPageHasNone", () => {
+    const { unseen, at } = shown();
+    expect(unseen.aloneAt()).toBe(T + IDLE_RELOAD_MS);
+    at(30_000); unseen.input();
+    expect(unseen.aloneAt()).toBe(T + 30_000 + IDLE_RELOAD_MS);
+    unseen.setVisible(false);
+    expect(unseen.aloneAt()).toBeNull();
+    at(90_000); unseen.setVisible(true);
+    expect(unseen.aloneAt()).toBe(T + 90_000 + IDLE_RELOAD_MS);
   });
 });

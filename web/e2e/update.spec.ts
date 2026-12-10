@@ -10,7 +10,12 @@
 // alike, which then shows that item; a field that holds text keeps a tab,
 // whichever screen's; a tab he looks at reloads for nothing by itself, the
 // stream's root included, and `Update ready` beside its freshness line is
-// the one press that reloads it, whose coming moves nothing; a page loaded
+// the one press that reloads it, whose coming moves nothing; but a shown
+// tab that he leaves alone for two minutes, with nothing to lose, reloads
+// by itself (J209, 2026-12-09), a pointer that moves beginning the two
+// minutes anew and a draft in a chat's composer keeping the tab, from the
+// stream, a chat and the Fleet alike, each of which it then stands on; a
+// page loaded
 // from the worker's kept index of the earlier build loads itself anew, once,
 // in the moment after its load (in Chromium); a navigation
 // takes the new bundle's index from the network whatever the old worker's
@@ -26,7 +31,9 @@
 // me explicitly changing it") changed one rule this file held: until it, a
 // tab on the stream's root with nothing to lose reloaded by itself whenever
 // it heard of another bundle, shown or not, and a tab on any other route
-// never did.
+// never did. And J209 turned one rule of that ruling's: a shown tab reloaded
+// for nothing by itself, however long he left it, and a fix served on
+// 2026-12-09 never reached the tab he had in front.
 //
 // How a page hears of the other bundle. A page that is live hears it by
 // itself, in the `health` frame that hera sends when its stream next wakes,
@@ -63,22 +70,23 @@
 // What the file types and leaves, in a project. Typed operations: one in a
 // phone project, the answer to a poll declared for dev-prose, `> Keep` in its
 // pane; two in a desktop project, that answer and one message to
-// dev-positron, typed into its pane after its hold. Twelve devices paired in
-// chromium-desktop, eleven in webkit-desktop and ten in a phone project, each revoked with its
+// dev-positron, typed into its pane after its hold. Fifteen devices paired in
+// chromium-desktop, fourteen in webkit-desktop and thirteen in a phone project, each revoked with its
 // profile. It leaves dev-menu's menu open, as it asked for it, no declared
 // question standing, dev-positron at its prompt, and the first bundle served.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
-import { expect, paced, takeLines, test, WORKER_WAIT_MS } from "./fixtures";
+import { expect, paced, takeLines, test, UNAUTHORIZED_LINE, WORKER_WAIT_MS } from "./fixtures";
+import type { Guard } from "./fixtures";
 import { declaredPoll, keepRecorded, markWindow, openHealth, openSettings, PROSE, sameWindow, secondProfile, takeSettingsReports, toTheStream } from "./support/appPage";
 import { backToFirstBundle, bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
-import { ownDevice, said } from "./support/chat";
+import { openChat, ownDevice, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { declare, openForm, scan, typedIn, typedOnce } from "./support/fleet";
 import { webRoot } from "./support/gateway";
 import {
-  ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, putAway, rowOf, setVisibility, shownAtHisHand, waitedOut, WRITE_WAIT_MS,
+  ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, listedIds, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, putAway, rowOf, setVisibility, shownAtHisHand, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
 import { addressPerMinute } from "./support/restart";
@@ -174,6 +182,12 @@ const LIST_DOWN_LEAST = 24;
 const LIST_DOWN = 60;
 // What a test types into the field of a new quick reply, in Settings, and leaves there.
 const HALF_A_REPLY = "Go ahead, and";
+// For how long a shown page must be left alone before it reloads by itself (`IDLE_RELOAD_MS` of src/core/app/unseen.ts),
+// and how far short of that, and past it, a case puts the page's clock: the rest is the machine's own time.
+const IDLE_RELOAD_MS = 120_000;
+const LEFT_SHORT_MS = 1_500;
+// What a case writes into the composer of dev-prose's chat and leaves there.
+const CHAT_DRAFT = "Keep the index as it is, and";
 // How often J is pressed at the most to bring the selection to a row of the stream.
 const J_MOST = 40;
 // A test pairs a browser, installs two workers and loads its page several times; the tests that wait for the
@@ -733,6 +747,181 @@ test("aFieldThatHoldsTextKeepsATabFromReloadingByItself", async ({ fresh, guard,
     // Settings was drawn twice: before the page was put away, and by the load.
     await openHealth(page);
     await takeSettingsReports(guard, browserName, 2);
+  });
+});
+
+// J209, John's choice of 2026-12-09: a tab that is shown reloads itself for a new version once he has given it no
+// input for two minutes (`IDLE_RELOAD_MS` of src/core/app/unseen.ts) and it has nothing to lose. The three cases
+// below move the page's own clock (`fresh.clock.install()`, which lets it run, and `fastForward`), so that two
+// minutes are a moment of the machine's: the page counts its time by `Date.now()`, and its timer is its window's.
+// A page whose clock is ahead of hera's signs what hera refuses, 60 s being all it allows: the calls it makes in
+// that time, a touch reported among them, are answered 401, and the lines that a browser writes for those are
+// the cases' own doing and taken out of the guard. Its look at hera's build list is signed by nothing, and is
+// answered. Once the page has been loaded again its clock is the machine's again.
+
+// An input of John's now, a pointer that moves over the page: a mouse's, where the project has one, moved to a
+// place of the page it was not at, and on a phone the event that a pointer's move is. The page's clock at it.
+async function pointerMoved(page: Page, phone: boolean, to: number): Promise<number> {
+  if (phone) await page.evaluate(() => { document.dispatchEvent(new Event("pointermove")); });
+  else await page.mouse.move(to, to);
+  return page.evaluate(() => Date.now());
+}
+
+// The page's clock is put on to `ms` after `since`, the time of an input of his, with nothing of his in between.
+async function leftAloneSince(page: Page, since: number, ms: number): Promise<void> {
+  const more = since + ms - (await page.evaluate(() => Date.now()));
+  if (more > 0) await page.clock.fastForward(more);
+}
+
+// The page was loaded again and is the second bundle's; its clock, which the case moved, is the machine's again,
+// and the page is live on the second bundle, reads no update and offers none. Whose worker controls it by then is
+// not asked: the page lets the second bundle's worker in once it hears hera name its bundle, and Chromium lets a
+// worker take over only once the one before it has been idle, which the calls of a page whose clock was ahead put
+// off past any wait of a case (the cases above this ruling's hold the takeover).
+async function reloadedByItselfInto(page: Page, second: Bundle): Promise<void> {
+  await loadedInto(page, second.bundle);
+  expect(await sameWindow(page), "the page was loaded again").toBe(false);
+  await page.clock.setSystemTime(new Date());
+  await live(page);
+  expect(await bundleOf(page)).toBe(second.bundle);
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-update", "current");
+  await expect.poll(() => freshnessWords(page)).not.toContain(UPDATE_READY);
+  await expect(page.getByTestId("freshness-update")).toHaveCount(0);
+}
+
+// A case of this ruling's, `body`, on a page whose clock it moves: whatever became of it, the page's clock is the
+// machine's again before the case's end brings the page back to the first bundle, and the 401 that hera gave the
+// page while its clock was ahead are taken out of the guard.
+async function withItsClockMoved(page: Page, guard: Guard, body: () => Promise<void>): Promise<void> {
+  try {
+    await endingOnTheFirst(page, [], async () => {
+      try {
+        await body();
+      } finally {
+        await page.clock.setSystemTime(new Date()).catch(() => undefined);
+      }
+    });
+  } finally {
+    takeLines(guard, UNAUTHORIZED_LINE);
+  }
+}
+
+// The stream's root, shown, with nothing to lose, the second bundle served under it. It reads `Update ready`, and
+// one second short of two minutes after his last input it is the page it was, with no record of a reload. A
+// pointer moves over it then: past the two minutes of the first input it is still the page it was. One second
+// short of two minutes after that move, the same; and a little over the two minutes, with nothing pressed, it is
+// the second bundle's page, at the stream, the list holding the rows it held, and the record written.
+test("aShownTabHeLeavesAloneForTwoMinutesReloadsByItselfAndAPointerThatMovesBeginsTheTimeAnew", async ({ fresh, guard }, info) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle(), phone = info.project.name.endsWith("-phone");
+  // dev-menu's question stands, so that the Inbox lists a row at the least.
+  openForm(MENU);
+  await fresh.clock.install();
+  const page = await ownPage(fresh);
+  await withItsClockMoved(page, guard, async () => {
+    await onTheRootWithNothingToLose(page);
+    await expect(page.getByTestId("row").first()).toBeVisible({ timeout: ROW_WAIT_MS });
+    const rows = await listedIds(page);
+    expect(rows.length, "the rows of the list").toBeGreaterThan(0);
+
+    // The second bundle is served while the page is shown and live: it hears by its stream.
+    await serveBundle(second.dir);
+    await readsUpdateReady(page, HEARD_WAIT_MS);
+    await updateInItsPlace(page);
+
+    // His last input, and 1:59 after it: the page he looks at, `Update ready` beside its line.
+    const first = await pointerMoved(page, phone, 200);
+    await leftAloneSince(page, first, IDLE_RELOAD_MS - LEFT_SHORT_MS);
+    expect(await sameWindow(page), "the page, a second short of two minutes after his input").toBe(true);
+    expect(await kept(page, MARKS, RELOADED), "the record of a reload, the page having made none").toBeUndefined();
+    await readsUpdateReady(page);
+
+    // A pointer moves: the two minutes begin anew, and those of his first input pass with nothing loaded.
+    const moved = await pointerMoved(page, phone, 260);
+    await page.waitForTimeout(2 * LEFT_SHORT_MS);
+    expect(await sameWindow(page), "the page, past two minutes after his first input and seconds after his pointer moved").toBe(true);
+    await leftAloneSince(page, moved, IDLE_RELOAD_MS - LEFT_SHORT_MS);
+    expect(await sameWindow(page), "the page, a second short of two minutes after his pointer moved").toBe(true);
+    expect(await kept(page, MARKS, RELOADED), "the record of a reload, the page having made none").toBeUndefined();
+    await updateInItsPlace(page);
+
+    // A little over the two minutes, with nothing pressed: the second bundle's page, at the stream, with its rows.
+    await reloadedByItselfInto(page, second);
+    await expect(page).toHaveURL(env.origin + "/stream");
+    await expect(page.getByTestId("stream")).toBeVisible();
+    await expect.poll(() => listedIds(page), { message: "the rows of the list on the page that was loaded", timeout: ROW_WAIT_MS }).toEqual(expect.arrayContaining(rows));
+    expect(await kept(page, MARKS, RELOADED)).toEqual({ bundle: second.bundle, at: expect.any(Number) });
+  });
+});
+
+// A draft keeps it. dev-prose's chat in front, a draft in its composer, the second bundle served under the page:
+// two minutes and more after his last input the page has looked at hera's build list, and is the page it was,
+// its composer holding the draft, `Update ready` in its line. The composer emptied, which is an input of his, and
+// two minutes after that with nothing pressed, it is the second bundle's page, at the chat's own address, the
+// chat on its screen.
+test("aDraftInAChatsComposerKeepsAShownTabHeLeavesAloneAndItReloadsOnceTheDraftIsGone", async ({ fresh, guard }, info) => {
+  test.setTimeout(FLEET_TEST_MS);
+  const second = secondBundle(), phone = info.project.name.endsWith("-phone");
+  await fresh.clock.install();
+  const page = await ownPage(fresh);
+  await withItsClockMoved(page, guard, async () => {
+    await openStream(page);
+    await openChat(page, PROSE);
+    const chat = page.getByTestId("chat"), composer = page.getByTestId("composer");
+    const id = (await chat.getAttribute("data-item")) ?? "", address = page.url();
+    await composer.fill(CHAT_DRAFT);
+    await expect(composer).toHaveValue(CHAT_DRAFT);
+    await markWindow(page);
+
+    await serveBundle(second.dir);
+    await readsUpdateReady(page, HEARD_WAIT_MS);
+
+    // Two minutes and more after his last input: the page looks at hera's build list, and stays, since it holds a draft.
+    const looks: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/" + BUILD_LIST) looks.push(request.url());
+    });
+    const first = await pointerMoved(page, phone, 200);
+    await leftAloneSince(page, first, IDLE_RELOAD_MS + LEFT_SHORT_MS);
+    await expect.poll(() => looks.length, { message: "the looks at hera's build list that the page made once it was left alone", timeout: ACT_WAIT_MS }).toBeGreaterThan(0);
+    await page.waitForTimeout(2 * LEFT_SHORT_MS);
+    expect(await sameWindow(page), "the page that holds a draft, two minutes and more after his input").toBe(true);
+    expect(await kept(page, MARKS, RELOADED), "the record of a reload, the page having made none").toBeUndefined();
+    await expect(composer).toHaveValue(CHAT_DRAFT);
+    await readsUpdateReady(page);
+
+    // The composer emptied, which is his input: a second short of two minutes after it the page stands, and a little over them it is loaded again.
+    await composer.fill("");
+    const emptied = await page.evaluate(() => Date.now());
+    await leftAloneSince(page, emptied, IDLE_RELOAD_MS - LEFT_SHORT_MS);
+    expect(await sameWindow(page), "the page, a second short of two minutes after the composer was emptied").toBe(true);
+    await reloadedByItselfInto(page, second);
+    await expect(page).toHaveURL(address);
+    await expect(page.locator('[data-testid="chat"][data-item="' + id + '"]'), "the chat, on the page that was loaded").toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(page.getByTestId("composer")).toHaveValue("");
+  });
+});
+
+// The Fleet in front: left alone for two minutes, the page is loaded again and stands on the Fleet, its list drawn.
+test("aShownTabOnTheFleetHeLeavesAloneReloadsByItselfAndStandsOnTheFleet", async ({ fresh, guard }, info) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle(), phone = info.project.name.endsWith("-phone");
+  await fresh.clock.install();
+  const page = await ownPage(fresh);
+  await withItsClockMoved(page, guard, async () => {
+    await openStream(page);
+    await page.getByTestId("nav-fleet").click();
+    await expect(page.getByTestId("fleet-header")).toContainText("hera ", { timeout: ROW_WAIT_MS });
+    await markWindow(page);
+    await serveBundle(second.dir);
+    await readsUpdateReady(page, HEARD_WAIT_MS);
+
+    const last = await pointerMoved(page, phone, 200);
+    await leftAloneSince(page, last, IDLE_RELOAD_MS - LEFT_SHORT_MS);
+    expect(await sameWindow(page), "the page, a second short of two minutes after his input").toBe(true);
+    await reloadedByItselfInto(page, second);
+    await expect(page).toHaveURL(env.origin + "/fleet");
+    await expect(page.getByTestId("fleet-header")).toContainText("hera ", { timeout: ROW_WAIT_MS });
   });
 });
 

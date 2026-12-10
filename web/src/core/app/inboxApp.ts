@@ -379,10 +379,12 @@ export class InboxApp {
   #inForce: InForce | null = null;
   // Whether the page is visible, as start() or setVisible() last said.
   #visible = false;
-  // Whether John cannot have a pointer on the page (app/unseen.ts), which the watch of updates asks before a tab reloads by itself.
+  // Whether the page may be drawn anew under John, who cannot have a pointer on it or has left it alone (app/unseen.ts), which the watch of updates asks before a tab reloads by itself.
   readonly #unseen: Unseen;
   // The timer of a hidden page's next look at hera's build list; null while none is set.
   #lookTimer: unknown = null;
+  // The timer of a shown page's look once John has left it alone long enough (J209); null while none is set.
+  #aloneTimer: unknown = null;
   // What gives up the looks on their way, each at the page's leaving.
   readonly #looks = new Set<AbortController>();
   // The page is being unloaded, as it was last told (`leaving`): it looks at nothing more.
@@ -526,7 +528,8 @@ export class InboxApp {
 
   // An input of John's, of any kind, a pointer that only moves over the
   // page among them: the moment after a showing in which a tab may still
-  // reload by itself is over (app/unseen.ts).
+  // reload by itself is over, and the time for which he has left the page
+  // alone begins anew (app/unseen.ts). No timer is moved for it (`#aloneLater`).
   touched(): void {
     this.#unseen.input();
   }
@@ -542,9 +545,38 @@ export class InboxApp {
   #updatesAt(visible: boolean): void {
     if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
     this.#lookTimer = null;
+    this.#aloneLater();
     if (this.#leaving) return;
     if (visible) void this.#look();
     else this.#lookLater(HIDE_LOOK_MS);
+  }
+
+  // A page that is shown and that John leaves alone (J209; app/unseen.ts):
+  // the timer is set for the time at which he will have left it alone long
+  // enough, as things stand. His inputs move that time on and no timer: the
+  // timer that comes due too early finds the page not left alone yet, and
+  // is set again for the time that then holds. Due in time, on a page that
+  // reads that an update is ready, it has the page look at hera's build
+  // list, and hera's answer is the tab's own moment, as a hidden page's
+  // look is; and the page looks again every HIDDEN_LOOK_MS while it is
+  // still left alone, so that a tab whose hold has run out or whose write
+  // has landed since reloads then. A page that runs what hera serves, as
+  // far as it has heard, looks at nothing: it follows its stream. Nothing
+  // is set for a hidden page, which has its own looks, for one that is
+  // leaving, or for one that was handed no look.
+  #aloneLater(): void {
+    if (this.#aloneTimer !== null) this.#fn.clearTimeout(this.#aloneTimer);
+    this.#aloneTimer = null;
+    const at = this.#unseen.aloneAt();
+    if (this.#served === null || !this.#visible || this.#leaving || at === null) return;
+    const left = at - this.#fn.now();
+    this.#aloneTimer = this.#fn.setTimeout(() => {
+      this.#aloneTimer = null;
+      const due = this.#visible && !this.#leaving && this.#unseen.now() && this.update.state.get() === "ready";
+      void (due ? this.#look() : Promise.resolve()).then(() => {
+        if (this.#aloneTimer === null) this.#aloneLater();
+      });
+    }, left > 0 ? left : HIDDEN_LOOK_MS);
   }
 
   // The page's `pagehide`: it is being unloaded, for a reload, a navigation
@@ -561,6 +593,8 @@ export class InboxApp {
     this.#leaving = true;
     if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
     this.#lookTimer = null;
+    if (this.#aloneTimer !== null) this.#fn.clearTimeout(this.#aloneTimer);
+    this.#aloneTimer = null;
     for (const look of [...this.#looks]) look.abort();
     this.#looks.clear();
   }
