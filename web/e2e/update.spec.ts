@@ -713,7 +713,9 @@ test("aTabOnAnItemsPageReloadsByItselfAndShowsThatItem", async ({ fresh }) => {
 // A field that holds text keeps a tab, whichever screen's it is: in Settings, a quick reply half written, which
 // no store holds until it is added. (The History's search is no such field: the page empties it as it is put
 // away.) Shown again with no input of his, the page stays, reads `Update ready`, and the field holds what he
-// typed; emptied and put away, it is the second bundle's page, on Settings.
+// typed; emptied and put away, it is the second bundle's page, on Settings. Settings draws another field beside
+// it that holds text throughout, the question of its Why link, the default's words: text that the page put there
+// keeps no tab (typedText of src/ports.ts), and while it did this case was red.
 test("aFieldThatHoldsTextKeepsATabFromReloadingByItself", async ({ fresh, guard, browserName }) => {
   test.setTimeout(UPDATE_TEST_MS);
   const env = readEnv(), second = secondBundle();
@@ -723,6 +725,7 @@ test("aFieldThatHoldsTextKeepsATabFromReloadingByItself", async ({ fresh, guard,
     const reply = page.getByTestId("reply-new");
     await reply.fill(HALF_A_REPLY);
     await expect(reply).toHaveValue(HALF_A_REPLY);
+    await expect(page.getByTestId("why-text"), "the field of the Why link's question, which the page filled").not.toHaveValue("");
     await markWindow(page);
     await page.mouse.move(-10, -10);
     expect(await page.evaluate(() => document.querySelector(":hover") === null), "nothing of the page is under a pointer").toBe(true);

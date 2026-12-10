@@ -13,7 +13,7 @@
 // the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
 import {
-  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, fieldHoldsText, hearWorker, hasKeys, installedWindow, keepRegistration, listOffset, pointerRests, putListAt,
+  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, hearWorker, hasKeys, installedWindow, keepRegistration, listOffset, pointerRests, putListAt, typedText,
   registerWorker, watchEveryInput, watchInput,
 } from "../src/ports";
 import { TestClock, settle } from "./support/clock";
@@ -285,24 +285,55 @@ describe("what says John is at the page (2026-12-03)", () => {
 // a field of the page that holds text keeps the tab, whichever screen's it
 // is; and the list's place goes through the reload in the entry's state.
 describe("what a reload of the page's own keeps (9.3; 2026-12-03)", () => {
-  const fields = (values: unknown[]): { asked: string[]; querySelectorAll: (selector: string) => Iterable<unknown> } => {
+  // A document whose fields are `fields`, each an object with a value, and what it was asked; and a target whose `input` a test fires at a field.
+  const page = (fields: unknown[]): { asked: string[]; querySelectorAll: (selector: string) => Iterable<unknown> } => {
     const asked: string[] = [];
-    return { asked, querySelectorAll: (selector) => { asked.push(selector); return values.map((value) => ({ value })); } };
+    return { asked, querySelectorAll: (selector) => { asked.push(selector); return fields; } };
+  };
+  const typing = (): { heard: [string, unknown][]; type: (field: unknown) => void; addEventListener: (type: string, listener: (event: { target: unknown }) => void, options: unknown) => void } => {
+    const heard: [string, unknown][] = [], listeners: ((event: { target: unknown }) => void)[] = [];
+    return { heard, type: (field) => listeners.forEach((listener) => listener({ target: field })),
+      addEventListener: (type, listener, options) => {
+        heard.push([type, options]);
+        listeners.push(listener);
+      } };
   };
 
-  it("aFieldThatHoldsTextIsSomethingToLoseWhicheverFieldItIs", () => {
-    const none = fields(["", ""]);
-    expect(fieldHoldsText(none)).toBe(false);
+  // A field that only shows what the page put there is nothing of his: Settings draws the question of its Why link
+  // in a field, and while every field that held text counted, a page with Settings in front never reloaded by itself.
+  it("aFieldHeTypedIntoThatHoldsTextIsSomethingToLoseWhicheverFieldItIsAndAFieldThePageFilledIsNot", () => {
+    const target = typing(), holds = typedText(target);
+    // His typing is heard by `input`, as it is captured, and passively.
+    expect(target.heard).toEqual([["input", { capture: true, passive: true }]]);
+    const search = { value: "" }, question = { value: "Why does this need me?" };
+    const doc = page([search, question]);
+    // Nothing typed: the question that Settings drew is the page's own text.
+    expect(holds(doc)).toBe(false);
     // The fields that take typed text, and no range, checkbox or choice, which hold a value always.
-    expect(none.asked).toEqual(['textarea, input[type="text"], input[type="search"], input:not([type])']);
-    expect(fieldHoldsText(fields([]))).toBe(false);
-    expect(fieldHoldsText(fields(["", "sinope"]))).toBe(true);
-    expect(fieldHoldsText(fields([" "]))).toBe(true);
-    // What is no text is none; and a document that cannot be asked is taken to hold some.
-    expect(fieldHoldsText(fields([7, null, undefined]))).toBe(false);
-    expect(fieldHoldsText({ querySelectorAll: () => { throw new Error("no selector"); } })).toBe(true);
-    // main.tsx says it with what the root says of the page, at each asking.
-    expect(readText("src/main.tsx")).toContain("screen: () => ({ ...screen.now(), typing: fieldHoldsText(document) }),");
+    expect(doc.asked).toEqual(['textarea, input[type="text"], input[type="search"], input:not([type])']);
+    // He types into the search: it holds his text, and holds none again once it is emptied.
+    search.value = "sinope"; target.type(search);
+    expect(holds(doc)).toBe(true);
+    search.value = "";
+    expect(holds(doc)).toBe(false);
+    search.value = " ";
+    expect(holds(doc)).toBe(true);
+    // He types into the question: his words, until the field is drawn anew, which is another field.
+    search.value = ""; question.value = "Why me?"; target.type(question);
+    expect(holds(doc)).toBe(true);
+    expect(holds(page([{ value: "Why me?" }]))).toBe(false);
+    // A field he typed into that is no longer of the page is none; what is no text is none; nothing typed into no field is none.
+    expect(holds(page([]))).toBe(false);
+    const odd = { value: 7 as unknown };
+    target.type(odd); target.type(null); target.type("field");
+    expect(holds(page([odd, null, undefined, "field"]))).toBe(false);
+    // A document that cannot be asked is taken to hold some.
+    expect(holds({ querySelectorAll: () => { throw new Error("no selector"); } })).toBe(true);
+    // main.tsx hears his typing from the page's start, and says it with what the root says of the page, at each asking.
+    const main = readText("src/main.tsx");
+    expect(main).toContain("const holdsTypedText = typedText(document);");
+    expect(main).toContain("screen: () => ({ ...screen.now(), typing: holdsTypedText(document) }),");
+    expect(main.indexOf("typedText(document)")).toBeLessThan(main.indexOf("new InboxApp("));
   });
 
   it("theListsPlaceIsItsScrollersOffsetAndAListAtItsTopHasNone", () => {
