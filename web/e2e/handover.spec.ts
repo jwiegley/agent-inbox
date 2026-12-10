@@ -30,10 +30,10 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, message, openChat, ownDevice, taps } from "./support/chat";
+import { agentIds, agentsAfter, atTheList, chatRow, giveReplies, openChat, ownDevice, reopened, rowLeft, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
-import { goOffline, goOnline, live, member, openStream, outbox, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session these tests chat with.
@@ -53,9 +53,6 @@ const NOTHING_SENT_MS = 2_000;
 const QUIET_MS = 5_000;
 // A test that waits for the fleet more than once: a pass, a pane and the page live again.
 const LONG_TEST_MS = 240_000;
-// The database of the client and the store and key of John's settings (src/core/store/settings.ts).
-const DATABASE = "inbox";
-const SETTINGS = "settings";
 
 // The chat's screen, and what stands in it: the composer, Send, and the line under the composer.
 function chat(page: Page): { screen: Locator; composer: Locator; send: Locator; line: Locator } {
@@ -78,26 +75,33 @@ async function newestShown(page: Page): Promise<string> {
 }
 
 // The page is cut off from hera, and QUEUED_TEXT is sent in the chat on
-// screen, which stays listed through the cut: the message waits in the
-// outbox with the value of its tap, the line under the composer says so, the
-// list shows no message of its id, and nothing was asked of hera. The
-// outbox's one record, and the newest agent message that the document listed
-// at the click.
+// screen, which was opened from its row and stays listed through the cut:
+// the message waits in the outbox with the value of its tap, and nothing was
+// asked of hera. The outbox's one record, and the newest agent message that
+// the document listed at the click.
+//
+// Since J210 the outbox's keeping is a taking, as hera's 202 is: the pane
+// has gone on from the chat, and the list is on screen at the end. The
+// chat's row stands in it, since nothing parks a chat before hera has the
+// message. The line under the composer, `Queued: sends when hera answers`,
+// is no longer on screen after such a send (the model's is the unit tests':
+// test/core/chat/modelSend.test.ts).
 async function queuedOffline(page: Page, seen: Watched): Promise<{ entry: unknown; id: string; shown: string }> {
-  const { screen, composer, send, line } = chat(page);
+  const { screen, composer, send } = chat(page);
   await goOffline(page);
   await expect(screen, "a personal chat stays listed while hera cannot be reached").toHaveAttribute("data-listed", "true");
+  const sentIn = (await screen.getAttribute("data-item")) ?? "";
   const shown = await newestShown(page);
   await composer.fill(QUEUED_TEXT);
   await send.click();
-  await expect(line).toHaveText(QUEUED);
   await expect.poll(() => outbox(page), "the outbox keeps the message").toHaveLength(1);
   const [entry] = await outbox(page);
   expect(entry).toMatchObject({ kind: "message", text: QUEUED_TEXT, shown_message_id: shown });
   expect(await taps(page), "the one tap, and the newest agent message the document listed at it").toEqual([shown]);
   const id = String(member(entry, "id"));
-  await expect(message(page, id), "a message that waits in the outbox has no place in the list").toHaveCount(0);
-  await expect(composer).toHaveValue("");
+  await expect(page.locator('[data-testid="chat"][data-item="' + sentIn + '"]'), "the pane went on from the chat once the outbox kept the message").toHaveCount(0);
+  await atTheList(page);
+  await expect(chatRow(page, PROSE), "the chat's row stands: nothing parks a chat before hera has the message").toBeVisible();
   expect(posted(seen), "nothing is sent while hera cannot be reached").toEqual([]);
   return { entry, id, shown };
 }
@@ -132,35 +136,6 @@ function takeTheCut(guard: Guard, engine: string): void {
   const taken = takeCutLines(guard);
   if (engine === "chromium") expect(taken, "Chromium's lines for the requests that were cut").toBeGreaterThan(0);
   else expect(taken, "WebKit writes no line for a request that was cut").toBe(0);
-}
-
-// John's own quick replies set to `replies`, as Settings' editor will set
-// them (a later plan's): the record `settings` of the store `settings` is
-// written with them through the page's own IndexedDB, John's other settings
-// kept, and the page is loaded again, paced, so that it reads the record.
-async function giveReplies(page: Page, replies: readonly string[]): Promise<void> {
-  await page.evaluate(async ({ database, settings, words }) => {
-    const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
-      request.addEventListener("success", () => { found(request.result); });
-      request.addEventListener("error", () => { failed(request.error ?? new Error("the database could not be read")); });
-    });
-    const db = await asked(indexedDB.open(database));
-    try {
-      const tx = db.transaction(settings, "readwrite"), store = tx.objectStore(settings);
-      const done = new Promise<void>((committed, failed) => {
-        tx.addEventListener("complete", () => { committed(); });
-        tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the settings could not be written")); });
-      });
-      const kept: unknown = await asked<unknown>(store.get(settings));
-      store.put({ ...(typeof kept === "object" && kept !== null ? kept : {}), quick_replies: words }, settings);
-      await done;
-    } finally {
-      db.close();
-    }
-  }, { database: DATABASE, settings: SETTINGS, words: [...replies] });
-  await paced(page);
-  await page.reload();
-  await live(page);
 }
 
 test.beforeEach(() => {
@@ -199,17 +174,24 @@ test("whatWasSentIsWhatTheDomListedAtTheClick", async ({ fresh }, info) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
-  const { composer, send } = chat(page);
+  const { screen, composer, send } = chat(page);
+  const raced = (await screen.getAttribute("data-item")) ?? "";
   const text = (round: number): string => "Round " + String(round) + " of the race, " + info.project.name + ".";
   const question = (round: number): string => "What of round " + String(round) + ", " + info.project.name + "?";
   // hera took the round's message, the session's pane holds it, and the session's reply has joined the list: the
   // round's write is settled, and nothing of it is still on its way to the list when the next round begins. hera
   // pages no question of a session while a send of its own to that session waits for its reply.
+  //
+  // Since J210 each Send from this chat, which was opened from its row, parks it, and the pane goes on: the chat's
+  // row leaves the list, the session's reply brings it back, and the chat is opened from its row again, where the
+  // reply is read and the next round is written.
   const settled = async (round: number, typed: readonly string[]): Promise<void> => {
     await expect.poll(() => answered(seen), { message: "hera took the message of round " + String(round), timeout: ROW_WAIT_MS })
       .toEqual(Array.from({ length: round }, () => 202));
+    await rowLeft(page, raced);
     await typedOnce(PROSE, typed, "> " + text(round));
     const id = String(member(posted(seen)[round - 1], "message_id"));
+    await reopened(page, raced, REPLY_WAIT_MS);
     await expect.poll(() => agentsAfter(page, id), { message: "the session's reply to round " + String(round) + " joins", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   };
 
@@ -269,6 +251,8 @@ test("aMessageQueuedOfflineCarriesTheValueOfItsTap", async ({ fresh, guard, brow
   const letThrough = await keepSendsCutOff(page);
   try {
     await goOnline(page);
+    // The pane went on at the outbox's keeping (J210): the chat, a row still, is opened again, to read what its document lists.
+    await openChat(page, PROSE);
     await expect.poll(() => newestShown(page), { message: "the newest agent message that the document lists, the send held back", timeout: ROW_WAIT_MS }).not.toBe(shown);
     expect(answered(seen), "no send of the message has an answer while the sends are cut off").toEqual([]);
   } finally {
@@ -299,9 +283,12 @@ test("aQueuedMessageKeepsItsValueAcrossAReload", async ({ fresh, guard, browserN
   const typed = typedIn(PROSE);
   const { entry, id, shown } = await queuedOffline(page, seen);
 
+  // The pane went on at the outbox's keeping (J210): the chat, a row still, is opened again, cut off as the page is.
+  const { screen, line } = chat(page);
+  await chatRow(page, PROSE).getByTestId("row-open").click({ position: ROW_START });
+  await expect(screen).toBeVisible();
   // The page is loaded again, still cut off: its files load, since only the calls to hera are cut. The chat is
   // not listed, and says so under its composer; the outbox keeps the message as it was, with its tap's value.
-  const { screen, line } = chat(page);
   await paced(page);
   await page.reload();
   await expect(screen).toBeVisible({ timeout: LIVE_WAIT_MS });

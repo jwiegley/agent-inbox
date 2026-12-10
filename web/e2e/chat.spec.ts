@@ -51,6 +51,14 @@
 // in dev-menu's chat, which hera holds unsent at the session's menu.
 // Its case of Task 34, the bottom's wait, types one line in every project:
 // a chip's word, into dev-prose's pane.
+// Since J210 a reply made in a chat that was opened from its row parks the
+// chat and the pane goes on (src/core/chat/goOn.ts, `repliesPark`;
+// e2e/chats-move-on.spec.ts holds it): rows 7 and 8 and the confirmed
+// command send from dev-prose's row, and read the chat again from the row
+// that the reply brings back, or by its link, and after the command's Undo
+// from the row that hera's cancel brings back (CC-181). The cases of
+// dev-menu's chat open it
+// over the menu's item, where nothing parks and a Send stays.
 // It leaves dev-menu at an open menu, with messages of John's held in its
 // chat under their Send again; dev-prose's chat in the stream; dev-limited's
 // chat out of it and no hold on that session; the steward's question open;
@@ -63,7 +71,7 @@ import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, agentsAfter, box, chatRow, message, ON_ITS_WAY, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, recordLines, reopened, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
@@ -320,6 +328,7 @@ test.beforeEach(() => {
 test("row7AProseQuestionsChat", async ({ fresh }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const lines = await recordLines(page);
   // The question that made the chat a row stands in a message of the agent's, set apart, in bold.
   const ask = page.locator(AGENTS).getByTestId("message-ask").first();
@@ -333,8 +342,13 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
   const tapped = await taps(page);
   expect(tapped).toHaveLength(1);
   expect(member(posted(seen)[0], "shown_message_id")).toBe(tapped[0]);
-  // The message reads one of hera's lines for a message on its way, and the session's reply joins after it.
-  await expect.poll(() => lines.delivery(id), { message: "the lines under the message", timeout: REPLY_WAIT_MS }).toContainEqual(expect.stringMatching(ON_ITS_WAY));
+  // Since J210 a Send from a chat that was opened from its row parks it, and the pane goes on: the chat's row leaves
+  // the list, and hera's line for a message on its way is under no message on screen (the dashboard reads it,
+  // fleet.spec.ts). The session's reply brings the chat back as a row; opened from it again, the reply stands
+  // after his message.
+  expect(member(posted(seen)[0], "park")).toBe(true);
+  await rowLeft(page, chat);
+  await reopened(page, chat, REPLY_WAIT_MS);
   await expect.poll(() => agentsAfter(page, id), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   expect(posted(seen)).toHaveLength(1);
 });
@@ -448,6 +462,7 @@ test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "", link = linkOfTheChat(page);
   const typed = typedIn(PROSE);
   // dev-prose is set to queue, as a Claude session whose turn is running: agent-deck's stand-in takes the message
   // into the pane, answers that the session queued it, and the session says nothing while the queue stands.
@@ -456,6 +471,10 @@ test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
   try {
     id = await said(page, seen, ROW8_TEXT);
     await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    // Since J210 the Send parked the chat and the pane went on: the chat has no row while the session works. It is
+    // opened by the link to its tag, as a notification's link opens a chat, to read what hera says of the message.
+    await rowLeft(page, chat);
+    await openChatByLink(page, link, chat);
     // hera's own line for it, which stands while the session works, with no Send again; and the line was typed.
     await expect(message(page, id).getByTestId("delivery-line")).toHaveText(QUEUED_LINE, { timeout: RECORDED_WAIT_MS });
     await expect(message(page, id).getByTestId("send-again")).toHaveCount(0);
@@ -699,10 +718,16 @@ test("aChipSendsItsWord", async ({ fresh }, info) => {
   await expect(chips).toHaveCount(0, { timeout: REPLY_WAIT_MS });
 });
 
+// Since J210 the chat, opened from its row, is one whose replies park it: the confirmed message keeps the park its
+// first send had, and the pane goes on once hera has taken it. Its Undo is then pressed on the strip of the screen
+// that follows, and hera's cancel puts the chat back as it stood before the message parked it (CC-181): a row
+// again, which opens to the chat with the text in its composer.
 test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard }, info) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
+  const screen = page.locator('[data-testid="chat"][data-item="' + chat + '"]');
   const typed = typedIn(PROSE);
   const confirm = page.getByTestId("confirm"), composer = page.getByTestId("composer");
 
@@ -716,6 +741,7 @@ test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard },
   await expect(composer).toHaveValue(COMMAND);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(posted(seen)).toHaveLength(1);
+  await expect(screen, "hera's question, and its Cancel, keep him in the chat").toBeVisible();
 
   // Sent again from the composer, a new tap; and while hera's question stands, the session says more.
   await page.getByTestId("send").click();
@@ -725,13 +751,16 @@ test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard },
   const saying = laterSoon(PROSE, more);
   await expect(page.locator(AGENTS).filter({ hasText: more }).last()).toBeVisible({ timeout: ROW_WAIT_MS });
   await saying;
+  const newest = (await agentIds(page)).at(-1);
   // The confirmation's Send is no tap of the list's: the message goes again under its id, as a command, with what
-  // its own tap took, which is no longer the newest agent message that the document lists.
+  // its own tap took, which is no longer the newest agent message that the document lists. It parks the chat, as
+  // its first send said, and the pane goes on.
   await page.getByTestId("confirm-send").click();
-  // Undo first, inside the hold: between hera's 202 and the press stands the reading of the hold's id and nothing
-  // else, so that no load on the machine lets the hold's 5 s run out and the command be typed into the pane. hera
-  // cancels the hold; what was sent is read after.
+  // Undo first, inside the hold: between hera's 202 and the press stand the reading of the hold's id and the
+  // pane's going on, so that no load on the machine lets the hold's 5 s run out and the command be typed into the
+  // pane. hera cancels the hold; what was sent is read after.
   const hold = await holdOf(seen, "/messages", 3);
+  await expect(screen, "the pane went on from the chat once hera took the confirmed message").toHaveCount(0);
   await page.getByTestId("strip-undo").click();
   await cancelled(seen, hold);
   await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([422, 422, 202]);
@@ -740,12 +769,14 @@ test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard },
   expect(tapped).toHaveLength(2);
   expect(member(asked, "shown_message_id")).toBe(tapped[1]);
   expect(confirmed).toEqual(expect.objectContaining({
-    message_id: member(asked, "message_id"), text: COMMAND, as_command: true, shown_message_id: member(asked, "shown_message_id"),
+    message_id: member(asked, "message_id"), text: COMMAND, as_command: true, shown_message_id: member(asked, "shown_message_id"), park: true,
   }));
-  expect(member(asked, "as_command")).toBe(false);
-  expect((await agentIds(page)).at(-1), "the newest agent message in the document by then").not.toBe(tapped[1]);
+  expect([member(asked, "as_command"), member(asked, "park")]).toEqual([false, true]);
+  expect(newest, "the newest agent message in the document at the confirmation").not.toBe(tapped[1]);
 
-  // The text is the composer's again, and nothing of it reaches the pane.
+  // His words have their place again: the chat is a row once more, and opened from it the text is the composer's.
+  // Nothing of it reaches the pane.
+  await reopened(page, chat, RECORDED_WAIT_MS);
   await expect(composer).toHaveValue(COMMAND);
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(typedIn(PROSE), "nothing was typed into dev-prose's pane").toEqual(typed);

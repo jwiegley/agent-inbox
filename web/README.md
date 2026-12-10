@@ -1995,14 +1995,14 @@ open decision 3; W7 takes them should one engine not be enough).
 
 | Test | Spec | The row it stands for | Projects |
 |---|---|---|---|
-| `row7AProseQuestionsChat` | chat | row 7: `dev-prose`'s chat shows its question set apart, in bold; a message sent there has `Message to dev-prose` on the strip, reads one of hera's lines for a message on its way, and the session's reply joins after it; it names the newest agent message that the document listed at the tap | all four |
-| `row8AQueuedMessageReadsHerasLine` | chat | row 8, for real since W7: `dev-prose` is set to queue (`queueOn`), so that the fleet's stand-in for agent-deck answers the send as agent-deck answers for a working Claude session; a message sent there reads hera's own line `Queued; the session is working`, with no Send again, its line typed into the pane once and nothing said by the session after it; the queue ended (`queueOff`, in a `finally`), the session's reply joins after the message | all four |
+| `row7AProseQuestionsChat` | chat | row 7: `dev-prose`'s chat shows its question set apart, in bold; a message sent there has `Message to dev-prose` on the strip and names the newest agent message that the document listed at the tap; since J210 it says `park`, the pane goes on and the chat's row leaves the list; the session's reply brings the row back, and in the chat opened from it again the reply stands after the message | all four |
+| `row8AQueuedMessageReadsHerasLine` | chat | row 8, for real since W7: `dev-prose` is set to queue (`queueOn`), so that the fleet's stand-in for agent-deck answers the send as agent-deck answers for a working Claude session; a message sent there parks the chat (J210), whose row leaves the list, and the chat, opened by its link while the queue stands, reads hera's own line `Queued; the session is working` under the message, with no Send again, its line typed into the pane once and nothing said by the session after it; the queue ended (`queueOff`, in a `finally`), the session's reply joins after the message | all four |
 | `row9AMessageIntoASessionAtItsMenuIsNotSent` | chat | row 9: Chat with the session on `dev-menu` while its menu is open; the chat shows the menu's question pinned over the composer, with its options; a message reads `Not sent: a menu or a draft is open in the session`, with Send again, and nothing is typed into the pane | all four |
 | `row10AnsweredInThePinnedBarThenSentAgain` | chat | row 10: the menu answered in the pinned bar, by the path `screen`; then Send again on row 9's message: `Message to dev-menu` with Undo on the strip, a new message of John's that reads `Sent; no reply matched yet`, the session's reply after it, and no Send again under the first; the one Send again carries its own id, the hold and what the document listed at its tap | all four |
 | `row11ChatWithTheSessionOpensAChatWithNextAndLeavingWritesNothing` | chat | row 11: Chat with the session from the menu of a notice of `dev-limited`'s: a chat that lists no agent message, with Next; Back sends no Done for now. Then a message in it, which hera holds unsent, and the chat left out of the stream | all four |
 | `anEmptyChatsFirstMessageNamesNullExplicitly` | chat | the design's 7.7, point 5: the first message of a chat that lists no agent message holds `"shown_message_id":null` in its body as sent, and the key is never left out | all four |
 | `aChipSendsItsWord` | chat | S7.2: a yes/no question of the session's brings the chips `Yes` and `No`, which go while the composer holds text; a chip's tap sends its word as John's message, naming the question; once the session has replied the chips are gone | all four |
-| `aConfirmedCommandKeepsItsIdAndItsFirstTapsValue` | chat | S7.4, C3.4 and 7.7, point 4: a text that begins with a slash is answered 422 and asked about, `Send as a command?`; Cancel sends nothing and the composer keeps the text; sent again, and confirmed once the session has said more, it goes under the same id, as a command, with the value of its own tap, which is the newest agent message no longer; undone inside its hold, with nothing typed | all four |
+| `aConfirmedCommandKeepsItsIdAndItsFirstTapsValue` | chat | S7.4, C3.4 and 7.7, point 4: a text that begins with a slash is answered 422 and asked about, `Send as a command?`; Cancel sends nothing and the composer keeps the text; sent again, and confirmed once the session has said more, it goes under the same id, as a command, with the value of its own tap, which is the newest agent message no longer, and with the `park` of its first send, so that the pane goes on (J210); undone inside its hold from the strip of the screen that follows, with nothing typed, and the chat is then a row again that opens to the text in its composer (CC-181) | all four |
 | `aStewardsControlAsksWithItsEffect` | chat | S7.4, C11.6: `pause` in the steward's chat is answered 422 and asked about by what it does, `Confirm: pause dev-steward` and the rest; cancelled, with the text kept and nothing typed, and never confirmed | all four |
 | `aPersonalChatsDraftSurvivesAReload` | chat | the design's 7.3: a personal chat's draft is in the store `drafts` and nowhere else that the page keeps, stands in the composer after a reload, and leaves the store once the composer is emptied | all four |
 | `theKeysOfAChat` | chat | the design's section 8, the Chat row: a digit and Y answer no pinned question; C puts the focus in the composer, where J is a letter, and Escape takes it out; Cmd-Return or Ctrl-Return sends one message; E is Done for now with its Undo and leaves the chat, and Z brings the chat's row back; Cmd-Shift-Return or Ctrl-Shift-Return sends and goes on once hera holds the message; each message sent by a key names the newest agent message in the document | desktop |
@@ -2020,7 +2020,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`), the question's id taken once its row of the stream reads the seven's `Which lane should the evaluation run first?` (`sevenAsked`; until hera's next tick, 5 s at the most, the row is still that of the menu of two just answered in its pane, whose id the case took once in `chromium-phone` in the whole run of 2026-11-27; `aDoubleTapOnMoreOptionsAnswersNothing` waits the same way): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
 | `aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged` | chat | the pre-flight ruling D4, what W3 left to a browser, by the parity pass's Task 34, on a device of the test's own, under the page's stopped clock: `dev-prose`'s chat with hera's chips Yes and No under a yes/no question and a declared poll pinned over the composer; the composer takes the focus and the pinned panel is collapsed, which moves the bottom; a tap on the chip Yes and one on the pinned option A, each at the control's own point and inside that wait, send no message and write nothing to any item, and both are drawn disabled and busy while the clock stands; what the taps did to John's writing is stated as built (below, "The waits a spec respects"): the composer has lost the focus, and after a mouse's click he still writes and the panel stays collapsed, while after a finger's tap he writes no longer and the panel has opened out; once the settle time was let pass both take a press, and one press on the chip is one message, `Yes`, with the newest agent message the document listed, which the session's pane takes once; nothing is written to the pinned question, which leaves or stands resolved | all four; a finger's tap in the phone projects |
 | `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
-| `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; hera in reach again for everything but the send, which alone stays cut off until the document lists that newer message (the parity pass's Task 35; below, "The send that waited is made anew once the page has learned"), the message goes at the page's next flush, hera takes it once, and every send of it, those that were cut off and the one hera took, names the tap's value | all four |
+| `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached waits in the outbox with what the document listed at its tap, and since J210 the pane goes on from the chat at the outbox's keeping, the chat's row standing; hera's chat takes a newer message meanwhile; hera in reach again for everything but the send, which alone stays cut off until the document lists that newer message (the parity pass's Task 35; below, "The send that waited is made anew once the page has learned"), the message goes at the page's next flush, hera takes it once, and every send of it, those that were cut off and the one hera took, names the tap's value | all four |
 | `aQueuedMessageKeepsItsValueAcrossAReload` | handover | 7.7's point 4 across a reload: the page loaded again while cut off shows the chat not listed, `Offline: opens when hera answers` under its composer, and the outbox's record as it was; once hera answers the message goes, once, with the tap's value | all four |
 | `aChatNotListedTakesNoSend` | handover | 7.7's point 6: in a chat that is not listed, a text written and Send pressed ask nothing of hera and keep nothing in the outbox, and the composer keeps the text; once hera answers the chat lists, and Send sends the text with what the document lists at that tap | all four |
 | `twoTabsSendAQueuedMessageOnce` | handover | 7.8: a message that waited while two tabs were open on its chat goes once when both find hera again together, under the id it was kept by | all four |
@@ -8105,6 +8105,91 @@ And by `test/core/app/sessionQuickSay.test.ts`,
 the list's case of `test/core/stream/model.test.ts`; the setting in a
 browser by `theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBack`
 of `e2e/settings.spec.ts`.
+
+### A reply in a chat of the pass moves on, since J210
+
+John, 2026-12-09 (J206): "I never want to be held waiting while
+transmission is going on, especially when that transmission work almost
+always succeeds. If it doesn't succeed, then it can return back to the
+inbox as something I need to review." Asked whether Send in a chat should
+go on too, he chose "Everything moves on, Send too" (J210).
+
+- **Which chat.** One that stands in the pass: opened from its row, or
+  come to by the pass (`repliesPark` of `src/core/chat/goOn.ts`, which is
+  `goesOn(state) === "pass"`). A chat pushed over an item's screen (Chat
+  about this; Chat with the session; No, then chat) is as it was: he
+  opened it to write, its way back is the item, nothing parks, Send stays
+  in it and Send and next leads back to the item.
+- **What a reply does there.** A typed message by Send and by the Send
+  key, a chip of the chat's own, a quick reply of his, and Send and next
+  each say `park: true` in the message's body (C3.4, CC-180): hera puts
+  the chat down in the transaction that takes the message, so its row
+  leaves the list on every device. The screen goes on (`goOnLate`, the
+  pass told `late`) once that very write was taken, by hera's 202 or by
+  the outbox's keeping of it, and only while it still shows that chat
+  (`thenIfStillShown`). Measured on the fixture fleet in chromium-desktop:
+  the pane has left the chat about 180 ms after the press.
+- **What brings the chat back.** hera, once: at the session's reply, and
+  where the message did not reach its session (held unsent, uncertain,
+  refused by agent-deck, the session stopped), in which case the message
+  stands in the chat under her line with its Send again.
+- **What keeps him in the chat.** A send that hera refuses, with her line
+  and his words in the composer; one she asks about (the confirmation of
+  a command or of a control), whose message keeps the park its first send
+  had and goes on once he has confirmed it and she has taken it; one the
+  device refuses at the tap; and a word sent by a chip while the composer
+  holds text, which parks the chat and leaves him with what he was
+  writing, since the bottom then offers Send and not Next. Send again
+  under a message parks nothing, as before.
+- **A pinned question's option.** It is an answer to an item and no
+  message: nothing parks. In a chat of the pass the screen goes on once
+  the flow has taken the answer, held by hera or kept by the outbox
+  (`answerTaken`); refused or uncertain, he stays with its line. Chat
+  about this, Reply and a steward's letter sheet from a pinned panel are
+  as they were.
+- **Undo.** What is on its way keeps its Undo on the strip of the screen
+  that follows, as after a Done for now. His Undo of a parked message is
+  hera's to answer (CC-181): her cancel puts the chat back as it stood
+  before the message parked it, a row again where it was one. The pane
+  stays where he is; the page puts his words into that chat's stored
+  draft, as for any chat whose screen has gone (the flow's
+  `putTextBack`), so the row opens to a composer that holds them, and no
+  message of them stands in the list.
+- **Offline.** A message that the outbox keeps is taken: the screen goes
+  on. The outbox's entry carries no `park`, so the flush sends the
+  message as any other and the chat stays a row until the session
+  replies. Carrying it would add a required key to `OutboxEntry`, read
+  at 41 places of ten unit test files; it was left.
+
+Held by `e2e/chats-move-on.spec.ts`, seven cases on the fixture fleet: a
+typed Send and a quick reply from dev-prose's row, each with the reply
+that brings the chat back; his Undo of a typed message from the strip of
+the screen that follows; a message to dev-menu at its menu, by the Send
+key in the desktop projects, which comes back as a row with `Not sent: a
+menu or a draft is open in the session`; a send that hera refuses; a
+pinned option answered in dev-menu's chat opened from its row; and a Send
+in that chat pushed over the menu's item, which parks nothing and stays.
+The file is named to run after `e2e/chat.spec.ts`, whose state of
+dev-menu's chat it finds and leaves. And by the unit cases of
+`test/core/chat/modelSend.test.ts` (`park` in the body by the tap's word,
+through a confirmation, at a refusal, into the outbox), of
+`test/core/chat/goOn.test.ts` (`repliesPark`, `answerTaken`) and the
+screen's wiring in `test/ui/chat.test.ts`.
+
+Cases of other files that were turned to it, each sending from a chat
+opened from its row: rows 7 and 8 of `e2e/chat.spec.ts`, which now wait
+for the row to leave and read the chat again, row 7 from the row the
+reply brings back and row 8 by the chat's link while the session's queue
+stands (`openChatByLink` of `e2e/support/chat.ts`); the confirmed command
+of that file, whose Undo is now pressed on the strip of the screen that
+follows and whose text is read in the chat opened from the row that the
+Undo brings back; and four of
+`e2e/handover.spec.ts`, the three rounds of
+`whatWasSentIsWhatTheDomListedAtTheClick`, which open the chat from its
+row again after each reply, and the three that send offline, which no
+longer read `Queued: sends when hera answers` under a composer that is
+not on screen. What those cases hold, the value of the tap and the one
+send, is as it was.
 
 ### A session's goal on the Fleet
 

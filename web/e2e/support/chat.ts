@@ -25,7 +25,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { LIVE_WAIT_MS, paced, pairIn } from "../fixtures";
 import { uniqueName } from "./gateway";
-import { ACT_WAIT_MS, alter, live, member, openItem, openStream, row, ROW_START, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./page";
+import { ACT_WAIT_MS, alter, backToTheStream, live, member, openItem, openStream, row, ROW_START, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./page";
 import type { Watched } from "./page";
 
 // A message of the chat's list, by who wrote it (`data-from`).
@@ -87,6 +87,45 @@ export async function openChat(page: Page, title: string): Promise<void> {
   const id = (await found.getAttribute("data-item")) ?? "";
   await found.getByTestId("row-open").click({ position: ROW_START });
   await expect(listedChat(page, id), "the chat of " + title + ", listed").toBeVisible({ timeout: ACT_WAIT_MS });
+}
+
+// Since J210 a reply made in a chat that was opened from its row parks the chat, and the pane goes on from it
+// (src/core/chat/goOn.ts, `repliesPark`): the chat's row leaves the list, and is back at the session's reply, or
+// where the message did not reach its session. What a case that goes on reading such a chat needs is here.
+
+// The list of the Inbox, on screen: beside the pane where the window is wide, and else come to by the way back from the screen the pass stands on.
+export async function atTheList(page: Page): Promise<void> {
+  if (await page.getByTestId("stream").isVisible()) return;
+  await backToTheStream(page);
+}
+
+// The row of the chat `id` has left the list, which is on screen then: hera parked the chat by the message she took.
+export async function rowLeft(page: Page, id: string): Promise<void> {
+  await atTheList(page);
+  await expect(rowOf(page, id), "the row of the chat that his reply parked has left the list").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+}
+
+// The chat `id`, back as a row within `within` ms, opened from that row again and listed.
+export async function reopened(page: Page, id: string, within: number): Promise<void> {
+  await atTheList(page);
+  await expect(rowOf(page, id), "the chat's row, back in the list").toBeVisible({ timeout: within });
+  await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
+  await expect(listedChat(page, id), "the chat, opened from its row again, listed").toBeVisible({ timeout: ACT_WAIT_MS });
+}
+
+// The chat `id`, of which the list may hold no row, opened by `link`, the path its screen stood at when it was
+// open (`/item/<tag>`: a chat is an item, and opens by its tag), as a notification's link opens it: the page is
+// loaded anew by the link and awaited until the chat is listed. The page's own store keeps no chat that left the
+// stream, so the path is taken while the chat is on screen (`linkOfTheChat`).
+export async function openChatByLink(page: Page, link: string, id: string): Promise<void> {
+  if (!link.startsWith("/item/")) throw new Error("no path of an item: " + link);
+  await page.goto(link);
+  await expect(listedChat(page, id), "the chat, opened by its link, listed").toBeVisible({ timeout: ROW_WAIT_MS });
+}
+
+// The path of the page, which shows a chat's screen: that chat's link.
+export function linkOfTheChat(page: Page): string {
+  return new URL(page.url()).pathname;
 }
 
 // The chat of the session that asks the question of `itemTitle`, opened
@@ -159,6 +198,39 @@ export async function ownDevice(fresh: BrowserContext, hold: number): Promise<{ 
   const { page } = await pairIn(fresh, uniqueName("chat"));
   await openStream(page, hold);
   return { page, seen };
+}
+
+// The database of the client and the store and key of John's settings (src/core/store/settings.ts).
+const DATABASE = "inbox";
+const SETTINGS = "settings";
+
+// John's own quick replies set to `replies`, as Settings' editor will set
+// them (a later plan's): the record `settings` of the store `settings` is
+// written with them through the page's own IndexedDB, John's other settings
+// kept, and the page is loaded again, paced, so that it reads the record.
+export async function giveReplies(page: Page, replies: readonly string[]): Promise<void> {
+  await page.evaluate(async ({ database, settings, words }) => {
+    const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
+      request.addEventListener("success", () => { found(request.result); });
+      request.addEventListener("error", () => { failed(request.error ?? new Error("the database could not be read")); });
+    });
+    const db = await asked(indexedDB.open(database));
+    try {
+      const tx = db.transaction(settings, "readwrite"), store = tx.objectStore(settings);
+      const done = new Promise<void>((committed, failed) => {
+        tx.addEventListener("complete", () => { committed(); });
+        tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the settings could not be written")); });
+      });
+      const kept: unknown = await asked<unknown>(store.get(settings));
+      store.put({ ...(typeof kept === "object" && kept !== null ? kept : {}), quick_replies: words }, settings);
+      await done;
+    } finally {
+      db.close();
+    }
+  }, { database: DATABASE, settings: SETTINGS, words: [...replies] });
+  await paced(page);
+  await page.reload();
+  await live(page);
 }
 
 // The name, on a page's `window`, of what the recorder of lines keeps.
