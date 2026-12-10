@@ -11,6 +11,7 @@ from agent_inbox.executors import native, nativeform, pibox
 from agent_inbox.executors.native import REMOTE_STEP
 from agent_inbox.readers.pinative import Asked
 from agent_inbox.store import get_item
+from tests.helpers import kept_as
 from tests.piboxes import HELP_OPENED, box
 from tests.test_native_answer import CLIO, ID, answer, made, receipt, records, state, stopped
 from tests.test_typed_answer import PI_ID, TEXT, made_pi, reply
@@ -131,6 +132,34 @@ def test_the_look_before_enter_still_proves_the_row_in_a_cut_box(tmp_path):
     assert pane.keys == ["3"]                                        # and no Enter after it
     pane.keys, pane.press = [], real
     stopped(ctx, pane, "wrong_row")
+
+
+def test_a_lone_row_of_another_option_whose_title_begins_the_same_gets_no_enter(tmp_path):
+    options = [{"title": "Yes", "description": "At once. " + WORDS * 12},
+               {"title": "Yes, later", "description": "After the release. " + WORDS * 12}, {"title": "No"}]
+    ctx, pane, item = made(tmp_path, options=options, context=CONTEXT)
+    roomed(pane)
+    pane.selected, real = 2, pane.press                              # the pointer on `No`
+
+    def astray(key):                                                 # a box that takes the digit 1 to option 2
+        real("2" if key == "1" else key)
+        pane.keys[-1] = key
+    pane.press = astray
+    answer(ctx, item, "1")
+    assert pane.keys == ["1"]                                        # the look before Enter saw another row: no Enter
+    seen = pibox.read_box(pane.shown())
+    assert (seen.window, [row.number for row in seen.rows], seen.highlighted()) == (4, [2], 2)
+    assert seen.rows[0].text.startswith("Yes") and pane.open
+    # Not sent, and the line says where the pointer was left: `the pointer was last seen on option 2`.
+    assert state(ctx) == kept_as(receipt(ctx), "moved", 2)
+    assert [(one["status"], one["reason"]) for one in records(ctx)] == [("calling", None), ("not_sent", "moved")]
+
+
+def test_the_comment_rows_refusal_reads_as_another_question(tmp_path):
+    ctx, pane, item = tall(tmp_path, comment=False)
+    answer(ctx, item, "2")
+    assert pane.keys == [] and receipt(ctx)["code"] == "other_box"
+    assert "the screen shows another question" in receipt(ctx)["text"]
 
 
 def test_johns_words_go_through_the_typed_row_of_a_window_that_did_not_show_it(tmp_path):

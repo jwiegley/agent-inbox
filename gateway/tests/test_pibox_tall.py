@@ -202,6 +202,29 @@ def test_an_option_shown_alone_and_cut_is_the_calls_by_its_title_and_the_descrip
     assert fits(dataclasses.replace(got, rows=(dataclasses.replace(got.rows[0], text="Yes"),)), asked(long)) is None
 
 
+def test_a_lone_option_that_the_call_gives_no_description_is_its_title_and_nothing_after_it():
+    long = (("Yes", WORDS * 12), ("No", None))
+    got = read_box(drawn(long))
+    assert got.window == 3 and len(got.rows) == 1 and got.rows[0].text.startswith("YesItis")
+    bare = asked((("Yes", None), ("No", None)))
+    assert fits(got, bare) == "options"                              # more words after the title than the call has
+    assert fits(dataclasses.replace(got, rows=(dataclasses.replace(got.rows[0], text="Yes"),)), bare) is None
+
+
+def test_a_lone_row_under_another_options_number_is_not_that_option():
+    pair = (("Yes", "At once. " + WORDS * 12), ("Yes, later", "After the release. " + WORDS * 12), ("No", None))
+    one, two = read_box(drawn(pair)), read_box(drawn(pair, selected=1))
+    for got, number in ((one, 1), (two, 2)):                         # each alone in its window, cut, and the call's
+        assert (got.window, [row.number for row in got.rows], got.highlighted()) == (4, [number], number)
+        assert fits(got, asked(pair)) is None
+    assert two.rows[0].text.startswith(squeezed("Yes"))              # the same beginning as the first one's title
+    for got, other in ((two, 1), (one, 2)):                          # the one's words under the other's number
+        moved = dataclasses.replace(got, rows=(dataclasses.replace(got.rows[0], number=other),))
+        assert fits(moved, asked(pair)) == "options"
+    # And the call's options in another order are other options under these numbers.
+    assert fits(one, asked((pair[1], pair[0], pair[2]))) == "options"
+
+
 def test_a_list_that_shows_every_row_has_the_typed_row_only_where_it_shows_it():
     bare = read_box(drawn(SHORT, freeform=False))
     assert bare.window is None and bare.freeform is False
