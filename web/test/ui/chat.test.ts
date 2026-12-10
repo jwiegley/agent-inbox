@@ -1024,19 +1024,28 @@ describe("the chat's pinned bottom", () => {
   it("theScreenHandsEachPressOfTheBottomToCoresOwnHands", () => {
     const screen = readText("src/ui/chat/ChatScreen.tsx");
     // Every control that sends takes what the list had drawn first, through the one helper, and begins its write through the bottom's record, inside the act.
-    expect(screen).toContain("const send = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n    void writes.run(() => model.send(tap));\n  });");
-    expect(screen).toContain("void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOnLate));");
+    // In a chat that stands in the pass every reply parks it and the screen goes on once that write was taken (J210; core's `repliesPark`, asked at the
+    // press): Send is then Send and next with `park`, and in a chat pushed over an item's screen Send stays and nothing parks.
+    expect(screen).toContain("const parks = (): boolean => repliesPark(page.current.state);");
+    expect(screen).toContain("const send = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n"
+      + "    if (parks()) void writes.run(() => thenIfStillShown(model.sendThenNext(tap, true), shows, goOnLate));\n    else void writes.run(() => model.send(tap));\n  });");
+    expect(screen).toContain("const sendAndNext = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n"
+      + "    void writes.run(() => thenIfStillShown(model.sendThenNext(tap, parks()), shows, goOnLate));\n  });");
     // A word's tap is his act on the chips, the replies and the control under the composer, said to the record of the resting pointer before the write (core/chat/ground.ts).
     expect(screen).toContain("const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    rests.acted(LEAVE);\n    for (const key of [CHIPS, REPLIES]) rests.answered(key);\n"
-      + "    toEnd();\n    void writes.run(() => model.sendQuickReply(word, tap));\n  });");
+      + "    toEnd();\n    void writes.run(() => thenIfStillShown(model.sendQuickReply(word, tap, parks()), shows, goOnLate));\n  });");
     expect(screen.match(/atTap\(drawn, /g)).toHaveLength(3);
     // No send is made but in such an act: the model's three sends are named once each, and the key's hands are the buttons' own listeners.
-    for (const sent of [/model\.send\(/g, /model\.sendThenNext\(/g, /model\.sendQuickReply\(/g]) expect(screen.match(sent), String(sent)).toHaveLength(1);
+    // Send and next is named twice, once more for the Send that parks.
+    for (const [sent, times] of [[/model\.send\(/g, 1], [/model\.sendThenNext\(/g, 2], [/model\.sendQuickReply\(/g, 1]] as const)
+      expect(screen.match(sent), String(sent)).toHaveLength(times);
     expect(screen).toMatch(/chatKey\(action, \{ bottom: view\?\.bottom\.type \?\? null, over: over\.kind\(\) \}, \{\n\s+send,\n\s+sendAndNext,\n\s+next: goOn,/);
     expect(screen).toContain("tapWord={tapWord} onSend={send}");
     // A confirmation's Send takes no tap: the message keeps what its first tap took (7.7 point 4).
     // It waits with the bottom: whether it does is the view's word in this drawing, core's, and no effect's.
-    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => model.confirmPrompt())}\n          onCancel={() => model.cancelPrompt()} />");
+    // The message keeps the park its first send had, and the screen goes on where the model then says so (J210).
+    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => thenIfStillShown(model.confirmPrompt(), shows, goOnLate))}\n"
+      + "          onCancel={() => model.cancelPrompt()} />");
     // The leaving and Not a question are core's one function, as is where the chat goes on to, which writes no entry of the history.
     expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "leave", goOn);');
     expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);');
@@ -1047,7 +1056,8 @@ describe("the chat's pinned bottom", () => {
     // 2026-12-03). It is the one such way to a list: his Done for now, Not a question and Next keep `goOn`, in the turn of his press, and the way back, after an
     // Undo too, leads to the item's page beneath the chat.
     expect(screen).toContain('const goOnLate = (): void => {\n    if (goesOn(page.current.state) === "back") page.current.onBack();\n    else page.current.onNext(true);\n  };');
-    expect([screen.match(/goOnLate\)/g)?.length, screen.match(/onNext\(true\)/g)?.length]).toEqual([1, 1]);
+    // Since J210 the replies that park, the confirmation of one and a pinned option's answer go on the same late way: five sites, and one `onNext(true)`.
+    expect([screen.match(/goOnLate\)/g)?.length, screen.match(/onNext\(true\)/g)?.length]).toEqual([5, 1]);
     // The strip's Undo and Z are the session's Undo on a chat, and go back only while this screen still shows the chat.
     expect(screen).toContain("const undoLatest = (): void => void thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack());");
     expect(screen).toContain("const shows = (): boolean => stands.current && page.current.session === session && page.current.chat.id === id;");
@@ -1415,8 +1425,13 @@ describe("the questions pinned over a chat's composer", () => {
     expect(screen).toContain("const pinned = usePinnedQuestions({ app: props.app, session, model, writing: johnWrites, now, timeZone, size: props.size });");
     // An option's tap and Chat about this are writes of the bottom's, begun through its record inside the press; the list answers, and holds the Chat.
     // Each is his act on that question, said to the record of the resting pointer before the write (core/chat/ground.ts).
+    // In a chat that stands in the pass the screen goes on once the flow has taken the answer (J210; core's `answerTaken`), and Chat about this stays as it was.
     expect(screen).toContain("const answer = (questionId: string, key: string): void => {\n    if (pins === null) return;\n    answeredBy(questionId);\n"
-      + "    void writes.run(() => pins.tapOption(questionId, key));\n  };");
+      + "    // In a chat that stands in the pass the screen goes on once the flow has taken the answer (J210; `answerTaken`):\n"
+      + "    // it is an answer to an item and parks nothing. Refused or uncertain, he stays in the chat with its line.\n"
+      + "    if (parks()) void writes.run(() => thenIfStillShown(pins.tapOption(questionId, key).then(answerTaken), shows, goOnLate));\n"
+      + "    else void writes.run(() => pins.tapOption(questionId, key));\n  };");
+    expect(screen.match(/pins\.tapOption\(/g)).toHaveLength(2);
     expect(screen).toContain("          answeredBy(question.id);\n          void writes.run(() => pins.chatAbout(question.id));");
     expect(screen).toMatch(/const hands: PinnedHands = \{\n\s+answer,\n/);
     expect(screen).toContain("void writes.run(() => pins.chatAbout(question.id));");

@@ -9,7 +9,7 @@
 // of test/core/item/screenModel.test.ts.
 import { describe, expect, it } from "vitest";
 import { cleanHistoryState } from "../../../src/core/app/routes";
-import { goesOn, leaveAndGoOn, thenIfStillShown } from "../../../src/core/chat/goOn";
+import { answerTaken, goesOn, leaveAndGoOn, repliesPark, thenIfStillShown } from "../../../src/core/chat/goOn";
 import type { Leaving } from "../../../src/core/chat/goOn";
 
 // A chat's model as the leaving reads it, noting what it was asked; `waits` says whether the bottom's controls wait.
@@ -33,6 +33,25 @@ describe("where a chat goes on to", () => {
     // Only the client's own word says so: a state read back with any other value under `from` holds none.
     expect(goesOn(cleanHistoryState({ v: 1, from: "item" }))).toBe("back");
     for (const other of ["stream", "chat", "", 1, true, null]) expect(goesOn(cleanHistoryState({ v: 1, from: other })), String(other)).toBe("pass");
+  });
+
+  // J210: a reply parks the chat and takes the screen on exactly where going on leads through the pass.
+  it("aReplyParksAChatThatStandsInThePassAndNoneThatWasPushedOverAnItem", () => {
+    expect(repliesPark({ v: 1, item_id: "chat:e6f7a8b9-1794060000" })).toBe(true);
+    expect(repliesPark({ v: 1 })).toBe(true);
+    expect(repliesPark({ v: 1, item_id: "chat:e6f7a8b9-1794060000", from: "item" })).toBe(false);
+    // By the client's own word alone, as the way on is.
+    expect(repliesPark(cleanHistoryState({ v: 1, from: "item" }))).toBe(false);
+    for (const other of ["stream", "chat", "", 1, true, null]) expect(repliesPark(cleanHistoryState({ v: 1, from: other })), String(other)).toBe(true);
+  });
+
+  // J210: from a pinned question's option the screen goes on once the flow has taken the answer, held or kept, and for nothing else.
+  it("anAnswerIsTakenWhenTheFlowHoldsOrKeepsItAndNotWhenItIsRefusedUncertainOrNeverMade", () => {
+    expect(answerTaken({ type: "held", holdId: "hold-1" })).toBe(true);
+    expect(answerTaken({ type: "queued" })).toBe(true);
+    expect(answerTaken({ type: "refused", line: "That question changed." })).toBe(false);
+    expect(answerTaken({ type: "uncertain", line: "Uncertain: check the session" })).toBe(false);
+    expect(answerTaken(null)).toBe(false);
   });
 
   it("leavingWritesThroughTheModelAndThenGoesOn", () => {

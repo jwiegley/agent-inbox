@@ -335,7 +335,9 @@ const NOT_WHITE_SPACE = /\P{White_Space}/u;
 // - atMs: the page's clock at the tap.
 // - fromComposer: whether the text is the composer's, which leaves the composer once hera or the outbox holds it; a chip's word is not.
 // - asCommand, confirm: what John has confirmed for it (C3.4, C8.6).
-interface Outgoing { id: string; again: boolean; text: string; tap: ShownAtTap; atMs: number; fromComposer: boolean; asCommand: boolean; confirm: string | null }
+interface Outgoing { id: string; again: boolean; text: string; tap: ShownAtTap; atMs: number; fromComposer: boolean; asCommand: boolean; confirm: string | null;
+  // Whether the message parks its chat as hera takes it (C3.4, CC-180; J210): said at the tap, and kept through a confirmation of the same message.
+  park: boolean }
 
 // Whether `text` has more than `most` code points; the count stops once it is past `most`.
 function longerThan(text: string, most: number): boolean {
@@ -1082,7 +1084,7 @@ export class ChatModel {
   // text he did not type in it (`armedUnread`), until his own next key.
   async send(tap: ShownAtTap | null): Promise<void> {
     if (this.#sendWaits()) return;
-    await this.#post(this.#draft, true, tap);
+    await this.#post(this.#draft, true, tap, false);
   }
 
   // Send and next (section 8's Chat row): sends the composer's text as
@@ -1093,9 +1095,25 @@ export class ChatModel {
   // device could not read, a composer that holds text typed meanwhile, and
   // a model whose screen has gone all leave John in the chat, and so does
   // a press inside Send's own wait, which sends nothing.
-  async sendThenNext(tap: ShownAtTap | null): Promise<boolean> {
+  //
+  // With `park` the message parks its chat as hera takes it (C3.4, CC-180):
+  // John's choice of 2026-12-09 (J210), "Everything moves on, Send too", for
+  // a chat that stands in the pass. "I never want to be held waiting while
+  // transmission is going on, especially when that transmission work almost
+  // always succeeds. If it doesn't succeed, then it can return back to the
+  // inbox as something I need to review" (J206): hera puts the chat down in
+  // the accepting transaction, and brings it back as a row at the session's
+  // reply, or where the message did not reach its session.
+  async sendThenNext(tap: ShownAtTap | null, park: boolean = false): Promise<boolean> {
     if (this.#sendWaits()) return false;
-    const taken = await this.#post(this.#draft, true, tap);
+    return this.#goesOn(await this.#post(this.#draft, true, tap, park));
+  }
+
+  // Whether the screen is to go on from the chat after a send that was
+  // `taken`, by hera's 202 or by the outbox: while the model's screen
+  // stands and the bottom offers Next, which it does not over a composer
+  // that holds text.
+  #goesOn(taken: boolean): boolean {
     return taken && !this.#closed && this.#drawn().bottom.type === "next";
   }
 
@@ -1109,9 +1127,14 @@ export class ChatModel {
   // another window, left to wait. A word kept as `Not sent
   // \u00B7 Send`, and one whose hold John undoes, goes before what the
   // composer holds.
-  async sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
-    if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES) || this.#queuedStill()) return;
-    await this.#post(text, false, tap);
+  //
+  // With `park` the word parks its chat, as a typed message does
+  // (`sendThenNext`), and it says whether the screen is to go on from the
+  // chat, by that send's own rule; without it, never.
+  async sendQuickReply(text: string, tap: ShownAtTap | null, park: boolean = false): Promise<boolean> {
+    if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES) || this.#queuedStill()) return false;
+    const taken = await this.#post(text, false, tap, park);
+    return park && this.#goesOn(taken);
   }
 
   // John confirmed what `view.prompt` asks: the message it asks about goes
@@ -1122,12 +1145,15 @@ export class ChatModel {
   // its way, and while the bottom's controls wait (still.ts): the question
   // came by hera's answer, a moment after John's tap on Send or on a chip,
   // and a tap that was already on its way confirms nothing he has not read.
-  async confirmPrompt(): Promise<void> {
+  // The message parks its chat where its first send said so (J210), and it
+  // then says whether the screen is to go on, as that send would have.
+  async confirmPrompt(): Promise<boolean> {
     const asked = this.#prompt, pending = this.#pending;
-    if (this.#closed || asked === null || pending === null || this.#posting || this.still.waits()) return;
+    if (this.#closed || asked === null || pending === null || this.#posting || this.still.waits()) return false;
     this.#prompt = null;
     this.#pending = null;
-    await this.#submit(asked.type === "command" ? { ...pending, asCommand: true } : { ...pending, confirm: asked.name });
+    const taken = await this.#submit(asked.type === "command" ? { ...pending, asCommand: true } : { ...pending, confirm: asked.name });
+    return pending.park && this.#goesOn(taken);
   }
 
   // Sends nothing: the confirmation is closed, and the text stays in the composer.
@@ -1211,7 +1237,7 @@ export class ChatModel {
   // `text` as a new message, unless the device refuses it first: `send`
   // says in which order. It says whether the message was taken, by hera's
   // 202 or by the outbox (`submit`).
-  async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null): Promise<boolean> {
+  async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null, park: boolean): Promise<boolean> {
     if (this.#closed || this.#posting || this.#ofAnotherChat(tap)) return false;
     this.#prompt = null;
     this.#pending = null;
@@ -1228,7 +1254,7 @@ export class ChatModel {
     } else if (longerThan(text, LONGEST_TEXT)) {
       this.#setSendLine(L.textTooLong);
     } else {
-      return this.#submit({ ...this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null });
+      return this.#submit({ ...this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null, park });
     }
     this.#set();
     return false;
@@ -1338,7 +1364,7 @@ export class ChatModel {
       if (this.#deps.offline()) return await this.#keep(message, holdMs, message.again);
       this.#set();
       const body = { message_id: message.id, text: message.text, as_command: message.asCommand, confirm: message.confirm, hold_ms: holdMs,
-        shown_message_id: message.tap.shown_message_id, park: false };
+        shown_message_id: message.tap.shown_message_id, park: message.park };
       const reply = await flow.call(() => postMessage(chatId, body, message.id));
       if (this.#closed) {
         if (reply.type === "accepted") flow.track(reply.value, this.#chat, () => this.#undone(message));

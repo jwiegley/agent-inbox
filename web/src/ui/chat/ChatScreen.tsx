@@ -145,7 +145,7 @@ import { BottomWrites } from "../../core/chat/bottom";
 import { DrawnList } from "../../core/chat/drawn";
 import type { ShownAtTap } from "../../core/chat/drawn";
 import type { ChatEntry } from "../../core/chat/entries";
-import { goesOn, leaveAndGoOn, thenIfStillShown } from "../../core/chat/goOn";
+import { answerTaken, goesOn, leaveAndGoOn, repliesPark, thenIfStillShown } from "../../core/chat/goOn";
 import { BottomHeld, LEAVE } from "../../core/chat/ground";
 import type { At } from "../../core/chat/ground";
 import { CHIPS, REPLIES, bottomDrawn, bottomParts, bottomPending, questionKey, sameBottomPart } from "../../core/chat/held";
@@ -605,15 +605,23 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // Send, and send and next: what the list had drawn is taken first, and the
   // write is begun through the bottom's record, inside the act. After the
   // second the screen goes on where the model says so.
+  //
+  // In a chat that stands in the pass, opened from its row or come to by the pass, every reply parks the chat and the
+  // screen goes on (J210; `repliesPark`): the message says `park`, hera puts the chat down as she takes it, and the
+  // screen goes on once that very write was taken, by her 202 or by the outbox, while it still shows the chat. The
+  // chat comes back as a row at the session's reply, and where the message did not reach its session. A chat pushed
+  // over an item's screen is as it was: nothing parks, Send stays, and Send and next leads back to the item.
+  const parks = (): boolean => repliesPark(page.current.state);
   const send = atTap(drawn, (tap) => {
     if (model === null) return;
     toEnd();
-    void writes.run(() => model.send(tap));
+    if (parks()) void writes.run(() => thenIfStillShown(model.sendThenNext(tap, true), shows, goOnLate));
+    else void writes.run(() => model.send(tap));
   });
   const sendAndNext = atTap(drawn, (tap) => {
     if (model === null) return;
     toEnd();
-    void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOnLate));
+    void writes.run(() => thenIfStillShown(model.sendThenNext(tap, parks()), shows, goOnLate));
   });
   // A chip of the chat's own, and a quick reply of John's: the word goes as his message, with what the list had drawn at the tap.
   const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {
@@ -621,7 +629,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     rests.acted(LEAVE);
     for (const key of [CHIPS, REPLIES]) rests.answered(key);
     toEnd();
-    void writes.run(() => model.sendQuickReply(word, tap));
+    void writes.run(() => thenIfStillShown(model.sendQuickReply(word, tap, parks()), shows, goOnLate));
   });
   // The leaving of the chat, and Not a question: the model's held write, and on at once.
   const leave = (): void => {
@@ -663,7 +671,10 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const answer = (questionId: string, key: string): void => {
     if (pins === null) return;
     answeredBy(questionId);
-    void writes.run(() => pins.tapOption(questionId, key));
+    // In a chat that stands in the pass the screen goes on once the flow has taken the answer (J210; `answerTaken`):
+    // it is an answer to an item and parks nothing. Refused or uncertain, he stays in the chat with its line.
+    if (parks()) void writes.run(() => thenIfStillShown(pins.tapOption(questionId, key).then(answerTaken), shows, goOnLate));
+    else void writes.run(() => pins.tapOption(questionId, key));
   };
   const hands: PinnedHands = {
     answer,
@@ -828,7 +839,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />
       )}
       {model !== null && view !== null && stood.prompt !== null && (
-        <ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => model.confirmPrompt())}
+        <ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => thenIfStillShown(model.confirmPrompt(), shows, goOnLate))}
           onCancel={() => model.cancelPrompt()} />
       )}
       {sheet !== null && (

@@ -1089,6 +1089,103 @@ describe("the plan's own cases", () => {
     expect(await late).toBe(false);
     await settle();
   });
+
+  // J210 (John's choice of 2026-12-09, "Everything moves on, Send too"): a
+  // reply in a chat that stands in the pass parks it. The model's part is the
+  // body's `park`, as the screen says it at the tap, and no send says it by
+  // itself: Send, and Send and next with nothing said, say false.
+  it("aSendSaysParkToHeraOnlyWhereItsTapSaidSo", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    model.typed("Skip them and migrate.");
+    expect([await model.sendThenNext(tap(model), true), sentBody(-1).park, view(model).bottom]).toEqual([true, true, { type: "next" }]);
+    model.typed("And the cache size?");
+    expect([await model.sendThenNext(tap(model), false), sentBody(-1).park]).toEqual([true, false]);
+    model.typed("One more.");
+    expect([await model.sendThenNext(tap(model)), sentBody(-1).park]).toEqual([true, false]);
+    model.typed("The last.");
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).park, sentBody(-1).text]).toEqual([4, false, "The last."]);
+  });
+
+  // What hera did not take leaves him in the chat with its line, parked or
+  // not: her refusal parks nothing (C3.4), and the screen is told to stay.
+  // The outbox's keeping is a taking: the screen goes on, and the entry
+  // holds no `park`, so the flush sends the message as any other.
+  it("aParkingSendThatHeraRefusesStaysAndOneTheOutboxKeepsGoesOn", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, refuses(409, "session_busy", "Not sent: a menu or a draft is open in the session"));
+    model.typed("Skip them and migrate.");
+    expect([await model.sendThenNext(tap(model), true), sentBody(-1).park, view(model).line, view(model).draft, view(model).bottom]).toEqual([
+      false, true, "Not sent: a menu or a draft is open in the session", "Skip them and migrate.", { type: "send" }]);
+    offline = true;
+    expect(await model.sendThenNext(tap(model), true)).toBe(true);
+    expect([(await outbox.all()).map((entry) => [entry.text, Object.keys(entry).includes("park")]), view(model).line, view(model).bottom]).toEqual([
+      [["Skip them and migrate.", false]], QUEUED, { type: "next" }]);
+    offline = false;
+    expect(posts()).toHaveLength(1);
+  });
+
+  // A message hera asks about keeps the park its first send had: the
+  // confirmation sends the same message again, under its id, and then says
+  // to go on as that send would have. One that parked nothing never says so.
+  it("aConfirmationKeepsTheParkOfItsFirstSendAndThenSaysToGoOn", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    model.typed("/compact");
+    expect([await model.sendThenNext(tap(model), true), view(model).prompt]).toEqual([false, { type: "command" }]);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await settled();
+    expect(await model.confirmPrompt()).toBe(true);
+    const [first, second] = [sentBody(-2), sentBody(-1)];
+    expect([first.park, first.as_command, second.park, second.as_command, second.message_id === first.message_id]).toEqual([true, false, true, true, true]);
+    expect(view(model)).toMatchObject({ prompt: null, draft: "", bottom: { type: "next" } });
+
+    // The same message with no park: confirmed, it is taken, and nothing says to go on.
+    const other = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    other.typed("/compact");
+    expect([await other.sendThenNext(tap(other)), view(other).prompt]).toEqual([false, { type: "command" }]);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await settled();
+    expect([await other.confirmPrompt(), sentBody(-1).park, sentBody(-1).as_command, view(other).bottom]).toEqual([false, false, true, { type: "next" }]);
+    // A confirmation that is not open says nothing goes on.
+    await settled();
+    expect(await other.confirmPrompt()).toBe(false);
+  });
+
+  // A chip's word and a quick reply of his: with `park` the word parks the
+  // chat and says to go on once it was taken; without it the word is sent
+  // as ever and the screen is never told to go on.
+  it("aQuickReplyThatParksSaysToGoOnOnceTakenAndOneThatDoesNotNeverDoes", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
+    expect([await model.sendQuickReply("Yes", tap(model), true), sentBody(-1).text, sentBody(-1).park, view(model).bottom]).toEqual([
+      true, "Yes", true, { type: "next" }]);
+    // Inside the bottom's wait a second word sends nothing and goes nowhere.
+    expect([await model.sendQuickReply("No", tap(model), true), posts().length]).toEqual([false, 1]);
+
+    const plain = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    expect([await plain.sendQuickReply("Yes", tap(plain)), sentBody(-1).park, view(plain).bottom]).toEqual([false, false, { type: "next" }]);
+    expect(posts()).toHaveLength(2);
+
+    // hera's refusal of a parking word leaves him in the chat.
+    const refusedOne = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    f.on("POST", POST, refuses(409, "session_busy", "Not sent: a menu or a draft is open in the session"));
+    await settled();
+    expect([await refusedOne.sendQuickReply("Yes", tap(refusedOne), true), view(refusedOne).line]).toEqual([
+      false, "Not sent: a menu or a draft is open in the session"]);
+
+    // Over a composer that holds text the word goes, parking, and he stays with what he was writing: the bottom offers Send, not Next.
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const writing = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    writing.typed("Half a thought");
+    await settled();
+    expect([await writing.sendQuickReply("Yes", tap(writing), true), sentBody(-1).park, view(writing).draft, view(writing).bottom]).toEqual([
+      false, true, "Half a thought", { type: "send" }]);
+  });
 });
 
 // The cases of the fix wave that followed the whole-branch review of W3
