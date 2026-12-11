@@ -8,8 +8,9 @@ failure and was logged again at each, `conductor.poll_failed`, hundreds of lines
 the row of such a send ends `gone`, by the test that C1.8's rule 9 makes of an item's session: the catalog lacks
 it by a listing of its host that was got, in two such listings in a row and for two minutes from the first. Its
 message, where the chat still holds one, reads `Session stopped {time}; sent; no reply`, the line that a
-discussion's turn reads for the same end. Nothing is ever let go on a listing that failed, on one listing alone,
-or for a send whose host the store cannot tell.
+discussion's turn reads for the same end. The send is read once more in the round that lets it go, and a reply
+that this last read finds is its reply: the reply wins. Nothing is ever let go on a listing that failed, on one
+listing alone, for a send whose host the store cannot tell, or while no copy is approved to make that last read.
 
 The listings here are hera's, read by the context's own catalog from a stand-in for agent-deck that the test
 changes between reads (`hera_listing`, `read`)."""
@@ -25,6 +26,7 @@ from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import match_replies, send
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.api.app import build_app
 from agent_inbox.store import CLOSED_ITEMS_KEPT_S, events_after, get_item, prune, put_item, txn
 from agent_inbox.withdrawal import send_in_flight
@@ -143,7 +145,8 @@ def test_a_send_whose_session_is_gone_from_its_hosts_listings_is_let_go_once(tmp
     assert read(ctx, listing, 131, there=False) == 0  # and a third, two minutes after it: gone
     (row,) = rows(ctx)
     assert (row["state"], row["sent_at"], row["reply_message_id"]) == ("gone", float(NOW), None)
-    assert len(polls(ctx)) == 2  # let go before that tick's poll
+    assert len(polls(ctx)) == 3  # read once more in that round, and let go when the read found no reply
+    typed = route.sends(ctx)
     (john,) = messages(ctx)
     given = john["delivery"]
     assert (given["state"], given["line"], given["sent_at"], given["replied_at"], given["resend"]) == (
@@ -159,9 +162,83 @@ def test_a_send_whose_session_is_gone_from_its_hosts_listings_is_let_go_once(tmp
     ctx.run = answering(ctx.calls, transcript=completed("Back."))
     for at, there in ((200, False), (400, True), (4000, True), (8000, False)):
         assert read(ctx, listing, at, there=there) == 0
-    assert rows(ctx) == [row] and len(polls(ctx)) == 2 and messages(ctx) == [john]
+    assert rows(ctx) == [row] and len(polls(ctx)) == 3 and messages(ctx) == [john]
+    assert route.sends(ctx) == typed and len(typed) == 1  # and nothing is typed for it again
+    assert get_item(ctx.db, STEWARD_CHAT) == chat
     assert logged(caplog, "conductor.let_go") == [{"send": send_id, "code": "session_gone", "was": "sent"}]
     assert logged(caplog, "conductor.poll_failed") == []
+
+
+@pytest.mark.parametrize("first,was", [(0, "sent"), (3660, "held")])
+def test_a_reply_that_the_last_read_finds_wins_over_the_let_go(tmp_path, caplog, first, was):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls)
+    listing = hera_listing(ctx)
+    if first:
+        assert read(ctx, listing, first) == 0
+    assert states(ctx) == [was]
+    assert read(ctx, listing, first + 10, there=False) == 0 and read(ctx, listing, first + 70, there=False) == 0
+    count = len(polls(ctx))
+    ctx.run = answering(ctx.calls, transcript=completed("Done, just before I was closed."))
+    assert read(ctx, listing, first + 131, there=False) == 1  # the round that would have let it go
+    (row,) = rows(ctx)
+    john, reply = messages(ctx)
+    assert (row["state"], row["reply_message_id"]) == ("replied", reply["message_id"])
+    assert (john["delivery"]["state"], john["delivery"]["line"], reply["text"]) == (
+        "replied", None, "Done, just before I was closed.")
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "replied"
+    assert len(polls(ctx)) == count + 1 and logged(caplog, "conductor.let_go") == []
+    for at in (200, 400, 4000):
+        assert read(ctx, listing, first + at, there=False) == 0
+    assert rows(ctx) == [row] and len(polls(ctx)) == count + 1 and logged(caplog, "conductor.let_go") == []
+
+
+def test_a_last_read_that_fails_is_not_logged_as_a_poll_that_failed(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls)
+    listing = hera_listing(ctx)
+    assert read(ctx, listing, 10, there=False) == 0 and read(ctx, listing, 70, there=False) == 0
+    ctx.run = answering(ctx.calls, transcript=FAILED)
+    assert read(ctx, listing, 131, there=False) == 0 and states(ctx) == ["gone"]
+    assert logged(caplog, "conductor.poll_failed") == [] and len(logged(caplog, "conductor.let_go")) == 1
+
+
+@pytest.mark.parametrize("last", [route.COPY_HELD, {"outcome": "completed", "content": None, "state": {"cursor": 9}}])
+def test_a_last_read_that_the_copy_holds_lets_the_send_go_all_the_same_and_brings_no_chat_back(tmp_path, caplog, last):
+    # Within its hour a poll that the copy holds ends a row `held`, its line `Held: no reply yet; check the
+    # session`, and brings a chat that had moved on back for that line. The last read of a send whose session is
+    # gone does none of that: there is no session to check.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = sent_message(tmp_path)
+    put_item(ctx.db, close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz),
+             float(NOW), ctx.tag_key)
+    ctx.run = answering(ctx.calls)
+    listing = hera_listing(ctx)
+    assert read(ctx, listing, 10, there=False) == 0 and read(ctx, listing, 70, there=False) == 0
+    ctx.run = answering(ctx.calls, transcript=last)  # held by the copy, or answered out of form
+    assert read(ctx, listing, 131, there=False) == 0 and states(ctx) == ["gone"]
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["stream"], chat["reason"]["code"], messages(ctx)[0]["delivery"]["line"]) == (
+        None, "moved_on", GONE_LINE)
+    assert logged(caplog, "conductor.unmatched") == [] and len(logged(caplog, "conductor.let_go")) == 1
+
+
+def test_no_send_is_let_go_while_no_copy_is_approved_to_read_it_once_more(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    (kept,) = ctx.db.execute("SELECT value FROM meta WHERE key = ?", (COPY_KEY,)).fetchall()
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    ctx.run = answering(ctx.calls)
+    listing = hera_listing(ctx)
+    for at in (10, 70, 131, 400):
+        assert read(ctx, listing, at, there=False) == 0
+    assert states(ctx) == ["sent"] and polls(ctx) == []
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (COPY_KEY, kept["value"]))
+    assert read(ctx, listing, 460, there=False) == 0  # a copy again: read once more, and let go
+    assert states(ctx) == ["gone"] and len(polls(ctx)) == 1
 
 
 @pytest.mark.parametrize("listings", [
@@ -188,7 +265,8 @@ def test_only_two_read_listings_two_minutes_apart_let_a_send_go(tmp_path, listin
         assert states(ctx) == [state], at
 
 
-def test_a_send_is_not_let_go_for_a_host_that_no_listing_names(tmp_path):
+def test_a_send_is_not_let_go_for_a_host_that_no_listing_names(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, _ = sent_message(tmp_path)
     ctx.run = answering(ctx.calls)
     listing = hera_listing(ctx)
@@ -201,6 +279,7 @@ def test_a_send_is_not_let_go_for_a_host_that_no_listing_names(tmp_path):
     assert states(ctx) == ["sent"] and len(polls(ctx)) == 4  # read on, as any send that waits
     ctx.catalog = None  # and with no catalog at all nothing is judged either
     assert ticked_at(ctx, 600) == 0 and states(ctx) == ["sent"] and len(polls(ctx)) == 5
+    assert logged(caplog, "conductor.match_failed") == []  # no judgment is one that was made, not one that failed
 
 
 def test_a_send_held_for_want_of_a_reply_is_let_go_too_and_its_line_turns(tmp_path, caplog):
@@ -225,9 +304,10 @@ def test_a_send_held_for_want_of_a_reply_is_let_go_too_and_its_line_turns(tmp_pa
     assert not waits_on_held(ctx.db, get_item(ctx.db, STEWARD_CHAT))
     assert logged(caplog, "conductor.let_go") == [{"send": send_id, "code": "session_gone", "was": "held"}]
     ctx.run = answering(ctx.calls, transcript=completed("Back."))
+    assert len(polls(ctx)) == count + 1  # read once more in that round, though its five minutes were not up
     for at in (3970, 4300, 9000):  # the five minutes of its later polls come and go
         assert read(ctx, listing, at, there=False) == 0
-    assert rows(ctx) == [row] and len(polls(ctx)) == count and messages(ctx) == [john]
+    assert rows(ctx) == [row] and len(polls(ctx)) == count + 1 and messages(ctx) == [john]
 
 
 def test_a_send_let_go_keeps_none_of_the_words_its_polls_carried(tmp_path):
@@ -253,7 +333,7 @@ def test_a_send_that_no_reply_can_be_matched_to_any_more_is_not_let_go(tmp_path,
     ctx.run = answering(ctx.calls, transcript=completed("Done."))
     assert run(match_replies(ctx, NOW + 30)) == 1
     stored = rows(ctx), messages(ctx)
-    assert conductor._let_go(ctx, before, float(NOW + 31), float(NOW + 160)) is False
+    conductor._let_go(ctx, before, float(NOW + 31), float(NOW + 160))
     assert (rows(ctx), messages(ctx)) == stored and stored[0][0]["state"] == "replied"
     assert logged(caplog, "conductor.let_go") == []
 
@@ -381,7 +461,7 @@ def test_one_send_that_cannot_be_judged_is_not_the_others(tmp_path, caplog, monk
     for at in (10, 70, 131):
         assert read(ctx, listing, at, there=False) == 0
     assert states(ctx) == ["sent", "gone"]
-    assert {poll["request"]["prompt"] for poll in polls(ctx)} == {"digest"}  # the first is left for the next tick
+    assert [poll["request"]["prompt"] for poll in polls(ctx)] == ["Status, please.", "digest"] * 3  # read on
     assert logged(caplog, "conductor.match_failed") == [{"send": first["send_id"], "error": "valueerror"}] * 3
     monkeypatch.undo()
     for at in (140, 200, 261):  # judged again, from its own first listing

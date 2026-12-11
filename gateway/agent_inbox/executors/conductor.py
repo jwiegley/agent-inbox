@@ -118,13 +118,16 @@ launcher failed is made again a minute after the failure, on the monotonic clock
 A send still read so, within its hour or held for want of a reply after it, whose session is gone from its host is
 let go (CC-185; `_session_gone`, `_let_go`): the catalog lacks the session by a listing of its host that was got, in
 two such listings or more in a row and for GONE_AFTER_S from the first, as C1.8's rule 9 judges an item's session.
-Its row ends `gone`, a state of its own, read no more and matched to no reply; John's message, where the chat holds
+It is read once more in that round, whenever its last poll was, and a reply that this last read finds is its reply,
+as any is: the reply wins (`_last_read`). Else
+its row ends `gone`, a state of its own, read no more and matched to no reply; John's message, where the chat holds
 one, reads `Session stopped {time}; sent; no reply`, the time when the listings first lacked the session, as a
 discussion's turn reads whose session went before it answered (`shape.chats.delivery_of`); the chat's turn follows;
 and it is logged once, `conductor.let_go`, with the send's id and the code `session_gone`. Nothing brings the chat
 back for it, and nothing notifies. A listing that was not got, a host that no listing names and one listing alone let
 nothing go, nor is a send judged whose chat and item the store no longer holds, which alone tell its host; one
-whose typed text its session's record does not show yet is the watch's (`watch_typed`). A new process judges the
+whose typed text its session's record does not show yet is the watch's (`watch_typed`); and while no copy is
+approved a send that only the copy reads waits, unread, for its last read. A new process judges the
 sends it finds by the same rule, and says once, START_JUDGED_S after its first reading, how many of them it let go
 (`conductor.start_judged`). A row that ended `held` with no later polls, or whose day of them is over, is history
 and stays as it is.
@@ -2050,14 +2053,15 @@ async def match_replies(ctx: Context, now: float) -> int:
     failure, and write what each found in the order of the sends, oldest first, so that the replies stand in the
     order John asked; and return how many rows turned `replied` (see the module's docstring). The reads go through
     `Transcripts` from the approved copy; with none approved, nothing is read. A row that cannot be read or written is
-    logged and left for the next tick. Before any is read, each row whose session is gone from its host is let go,
-    and is read no more (`_still_read`; CC-185)."""
+    logged and left for the next tick. A row whose session is gone from its host (`_gone_since`; CC-185) is read
+    in this round whenever its last poll was, and then let go unless the read found its reply (`_last_read`)."""
     settle_cut_off(ctx, now)
     await watch_typed(ctx, now)
     rows = [row for row in ctx.db.execute(
         f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
         "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if not _unseen(row)]
-    rows = [row for row in _still_read(ctx, rows, now) if _poll_due(ctx, row)]
+    gone = _gone_since(ctx, rows, now)
+    rows = [row for row in rows if row["send_id"] in gone or _poll_due(ctx, row)]
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
@@ -2081,19 +2085,23 @@ async def match_replies(ctx: Context, now: float) -> int:
         try:
             if isinstance(result, BaseException):
                 raise result
-            replied += await _match(ctx, row, result, now)
+            if row["send_id"] in gone:
+                replied += await _last_read(ctx, row, result, gone[row["send_id"]], now)
+            else:
+                replied += await _match(ctx, row, result, now)
         except Exception as error:  # one row that cannot be read is not the others'
             log_event("conductor.match_failed", send=row["send_id"], error=type(error).__name__.lower())
     return replied
 
 
-def _still_read(ctx: Context, rows: list[sqlite3.Row], now: float) -> list[sqlite3.Row]:
-    """`rows`, the sends whose replies are still read, less those let go at `now`, their sessions gone from their
-    hosts (`_session_gone`, `_let_go`; CC-185); a row that cannot be judged is logged, `conductor.match_failed`,
-    and left for the next tick, as one that cannot be read is. The context's notes of a send that is read no more
-    are dropped (`context.SendPolls`). And the start's line, once: the rows of the process's first reading are
-    noted, and START_JUDGED_S after it, on the monotonic clock, `conductor.start_judged` says how many they were
-    and how many of them were let go since, with the code that each was let go for."""
+def _gone_since(ctx: Context, rows: list[sqlite3.Row], now: float) -> dict[str, float]:
+    """Of `rows`, the sends whose replies are still read, those whose sessions are gone from their hosts at `now`,
+    each by its id with when the listings first lacked its session (`_session_gone`; CC-185): the round reads each
+    once more and lets it go (`_last_read`). A row that cannot be judged is logged, `conductor.match_failed`, and
+    is read on as any. The context's notes of a send that is read no more are dropped (`context.SendPolls`). And
+    the start's line, once: the rows of the process's first reading are noted, and START_JUDGED_S after it, on
+    the monotonic clock, `conductor.start_judged` says how many they were and how many of them were let go in the
+    rounds before this one, with the code that each was let go for."""
     polls = ctx.polls
     reading = {row["send_id"] for row in rows}
     if polls.started is None:
@@ -2101,20 +2109,37 @@ def _still_read(ctx: Context, rows: list[sqlite3.Row], now: float) -> list[sqlit
     polls.failing &= reading
     for send_id in polls.absent.keys() - reading:
         del polls.absent[send_id]
-    sessions, hosts = (None, {}) if ctx.catalog is None else (ctx.catalog.sessions(), ctx.catalog.hosts())
-    kept = []
-    for row in rows:
-        try:
-            since = None if sessions is None else _session_gone(ctx, row, sessions, hosts, now)
-            if since is None or not _let_go(ctx, row, since, now):
-                kept.append(row)
-        except Exception as error:  # one row that cannot be judged is not the others'
-            log_event("conductor.match_failed", send=row["send_id"], error=type(error).__name__.lower())
     if not polls.summed and ctx.clock.monotonic() - polls.started >= START_JUDGED_S:
         polls.summed = True
         log_event("conductor.start_judged", polled=len(polls.at_start), let_go=polls.let_go_at_start,
                   code=_SESSION_GONE)
-    return kept
+    gone: dict[str, float] = {}
+    if ctx.catalog is None:
+        return gone
+    sessions, hosts = ctx.catalog.sessions(), ctx.catalog.hosts()
+    for row in rows:
+        try:
+            since = _session_gone(ctx, row, sessions, hosts, now)
+        except Exception as error:  # one row that cannot be judged is not the others'
+            log_event("conductor.match_failed", send=row["send_id"], error=type(error).__name__.lower())
+            continue
+        if since is not None:
+            gone[row["send_id"]] = since
+    return gone
+
+
+async def _last_read(ctx: Context, row: sqlite3.Row, result: dict, since: float, now: float) -> int:
+    """What the last poll `result` makes of a row whose session is gone from its host since `since` (CC-185), 1
+    when the row turned `replied`, else 0. A completed poll is the row's reply, as it is for any row (`_match`):
+    the reply wins. Anything else lets the send go (`_let_go`), a completed poll among it that could begin no chat
+    for its reply: a pending poll, one that the launcher failed, which is not logged as a poll that failed, and
+    one that the copy held, which makes no `Held: no reply yet` of it and brings no chat back, since there is no
+    session left to check."""
+    replied = 0
+    if result.get("outcome") == "completed" and isinstance(result.get("content"), str):
+        replied = await _match(ctx, row, result, now)
+    _let_go(ctx, row, since, now)  # (not a row that the reply ended: `_awaiting`)
+    return replied
 
 
 def _session_gone(ctx: Context, row: sqlite3.Row, sessions: dict[str, Session], hosts: dict, now: float
@@ -2144,9 +2169,10 @@ def _session_gone(ctx: Context, row: sqlite3.Row, sessions: dict[str, Session], 
     return first if run >= 2 and now - first >= GONE_AFTER_S else None
 
 
-def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> bool:
-    """Let the send of `row` go, its session gone from its host since `since` (`_session_gone`; CC-185), and
-    whether this call did: in one transaction, while a reply might still be matched to the row (`_awaiting`), the
+def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> None:
+    """Let the send of `row` go, its session gone from its host since `since` (`_session_gone`; CC-185) and its
+    last read made (`_last_read`): in one transaction, and only while a reply might still be matched to the row
+    (`_awaiting`), which a row that the last read ended `replied` is not, the
     row ends `gone`, its baseline without the words its polls carried and without the mark of its later polls;
     John's message that it carried reads `Session stopped {time}; sent; no reply`, the time `since`; and the chat's
     turn follows. Once: a row `gone` is read no more. It is logged as `conductor.let_go`, with the state the row was
@@ -2155,7 +2181,7 @@ def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> bool:
     send_id = row["send_id"]
     with txn(ctx.db):
         if not _awaiting(ctx.db, send_id):
-            return False
+            return
         try:
             baseline = json.loads(row["baseline"] or "null")
         except ValueError:
@@ -2174,7 +2200,6 @@ def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> bool:
     if send_id in ctx.polls.at_start:  # (its other notes go at the next tick, with every send read no more)
         ctx.polls.let_go_at_start += 1
     log_event("conductor.let_go", send=send_id, code=_SESSION_GONE, was=row["state"])
-    return True
 
 
 def _poll_failed(ctx: Context, send_id: str, result: dict) -> bool:
