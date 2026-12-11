@@ -3,7 +3,7 @@ installs, asked of the system and never taken from the store by name. The store 
 of a package, nix-config's patches change what a build does, and a case that took the first by name ran a build
 that no session ran. Held by `tests/test_live_builds.py`.
 
-And the agent directory that such a case gives its Pi (`pi_agent_dir`; CC-186), held by
+And the agent directory that such a case gives its Pi (`pi_agent_dir`; for Pi 1.9.1, 2026-12-11), held by
 `tests/test_pi_agent_dir.py`."""
 import json
 import os

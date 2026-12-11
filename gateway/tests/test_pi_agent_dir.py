@@ -1,5 +1,5 @@
 # gateway/tests/test_pi_agent_dir.py
-"""The agent directory that a case gives a real Pi (CC-186): never one that Pi would open its intro in.
+"""The agent directory that a case gives a real Pi, since Pi 1.9.1: never one that Pi would open its intro in.
 
 Pi 1.9.1 plays a full-screen intro at its first interactive start in an agent directory whose settings do not say
 `radiusIntroShown`. It does not end by itself; the keys typed into it are swallowed, and Enter leaves the session
