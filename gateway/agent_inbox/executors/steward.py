@@ -147,8 +147,9 @@ ZONE = "America/Los_Angeles"  # the global constraints' zone of composed times, 
 # conductor route's own bound holds the answer (`executors.conductor.in_call`; the review of Task 35c).
 SENDING_BOUND_S = SEND_TIMEOUT_S + CUT_OFF_GRACE_S + 60.0
 # The states of a send's row in which the send was made, its text typed and agent-deck's answer `sent`: `replied` once
-# its reply is matched, and `held` once the copy held its poll; as `sent` itself, the answer was sent.
-_MADE = {"replied": "sent", "held": "sent"}
+# its reply is matched, `held` once the copy held its poll, and `gone` once its session left its host with no reply
+# matched (CC-185); as `sent` itself, the answer was sent.
+_MADE = {"replied": "sent", "held": "sent", "gone": "sent"}
 # An answer's row of `answers` once its text was delivered: `sent`, and `applied` once the steward said so, which
 # the settle reads again while no line of DECISIONS.md is known for it (`sent_answer`, `settle`).
 _DELIVERED = ("sent", "applied")
@@ -485,7 +486,8 @@ def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] |
     as a write names it (`receipts.as_write`), under whose device its row
     stands, the pseudo device for one from a notification, with when the send returned (`sent_at`, Unix seconds), the
     send's id (`send_id`), as `send_steward_answer` kept them, and the state of the send's row of `conductor_sends`
-    (`send_state`: `sent` while its turn runs, `replied` or `held` once it has completed); and the text of the
+    (`send_state`: `sent` while its turn runs, `replied` or `held` once it has completed, `gone` once its session
+    left its host with no reply matched); and the text of the
     steward's reply to the send, once `executors.conductor.match_replies` has matched one into the steward's chat, else
     None. None for an item that holds no answer, for an answer still being sent, or whose send ended otherwise, and
     for one applied with no send of its own on its row; one whose executor was cut off, and one whose typed line its
@@ -520,7 +522,7 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     row of `conductor_sends`, the one whose id the executor kept on the answer's row (`_link`): no id kept, or no row
     under it, or a row `refused`, is `Not sent`, the item `refused` in its run; a row `uncertain`, a watched one's
     after its ten minutes among them, is `uncertain`, the item `uncertain` in its run; and a row whose send was made,
-    `sent`, `replied` or `held`, is delivered, `sent`, with the time the row says the send returned, the item
+    `sent`, `replied`, `held` or `gone`, is delivered, `sent`, with the time the row says the send returned, the item
     answered (`_write_delivered`), unless the row is still watched, its record not yet showing the line, which
     leaves everything as it is, `Sending`. Each is written as the executor writes its own outcome (`_write`), its
     `steward-answer` record's code `cut_off`, or `watched` for a send that was watched. None, writing nothing: for

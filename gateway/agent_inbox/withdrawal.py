@@ -984,8 +984,8 @@ def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
 def own_requests(db: sqlite3.Connection, session_id: str) -> set[str] | None:
     """The requests that the session `session_id` took the gateway's own direct-route sends as, for rule 5 (C1.8,
     C8.3; S5 of phase 2E's whole-branch review): of every send to the session that may have typed, whatever its
-    state, `sending`, `sent`, `replied`, `uncertain` or `held`, the request that a poll gave for it, which its row
-    keeps in its baseline (`executors.conductor._learned`). None where one of them has no request on record, or a
+    state, `sending`, `sent`, `replied`, `uncertain`, `held` or `gone`, the request that a poll gave for it, which its
+    row keeps in its baseline (`executors.conductor._learned`). None where one of them has no request on record, or a
     baseline that cannot be read: the newest request that a read of the session finds may then be the gateway's
     own, and nothing can be judged by it. A send that typed nothing counts for nothing: one refused, and one whose
     row keeps no baseline yet, which is kept just before agent-deck is called."""

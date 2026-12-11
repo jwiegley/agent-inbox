@@ -152,9 +152,9 @@ def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
     It is settled from its send's row of `conductor_sends`, the one whose id the executor kept on the answer's row
     (`_link`), and by nothing else: no id kept, or no row under it, or a row `refused`, is `Not sent`, nothing having
     been typed, the item back `open` in its run and its declaration standing; any other row, `uncertain`, `sent`,
-    `replied` or `held`, is `Uncertain: check the session`, the item `uncertain`, since the row does not say whether
-    the label was typed and submitted for the question or queued for another turn. A row still `sending` is first
-    settled by the direct route's own settle of the sends that no process awaits
+    `replied`, `held` or `gone`, is `Uncertain: check the session`, the item `uncertain`, since the row does not say
+    whether the label was typed and submitted for the question or queued for another turn. A row still `sending` is
+    first settled by the direct route's own settle of the sends that no process awaits
     (`executors.conductor.settle_cut_off`), which the engine's tick and the start run before this in any case; one
     that this process still awaits stays `sending`, and its answer is left as it is. Each outcome is written as the
     executor writes its own (`_write`), and nothing is sent.

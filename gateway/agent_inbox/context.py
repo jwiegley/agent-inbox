@@ -32,6 +32,20 @@ if TYPE_CHECKING:  # the engine and the holds take a context, so their modules a
 
 
 @dataclass
+class SendPolls:
+    """What the direct route keeps, for the life of the process, of the sends whose replies it still reads
+    (`executors.conductor.match_replies`; CC-185). None of it is stored: a start begins each again."""
+    # By the send's id, the run of read listings of its host that lacked its session: the time the run was first
+    # seen, the time of the last listing counted, and how many were (`executors.conductor._session_gone`).
+    absent: dict[str, tuple[float, float | None, int]] = field(default_factory=dict)
+    failing: set[str] = field(default_factory=set)  # the sends whose last poll failed, each logged once for it
+    started: float | None = None  # the monotonic time of the process's first reading of the replies
+    at_start: frozenset[str] = frozenset()  # the sends that it found still read
+    let_go_at_start: int = 0  # how many of those were let go since
+    summed: bool = False  # once `conductor.start_judged` has said so
+
+
+@dataclass
 class Context:
     cfg: Config
     db: sqlite3.Connection
@@ -112,6 +126,9 @@ class Context:
     # The reader of the Pi sessions' own files (C8.13), which keeps in the background what each listed Pi session's
     # file says of a pending `ask_user` call: None reads none, and no such call is then an item.
     pinative: PiNative | None = None
+    # The direct route's own notes of the sends it still reads (CC-185): which sessions the listings lack, which
+    # polls fail, and what the start found.
+    polls: SendPolls = field(default_factory=SendPolls)
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

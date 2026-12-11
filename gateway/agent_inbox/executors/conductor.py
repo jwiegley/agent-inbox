@@ -112,7 +112,22 @@ steward whose chat cannot be begun, its session naming no conductor, logged once
 polled again from the baseline it kept, every five minutes for up to a day after its send, so that a reply that comes
 after the hour, a director's task that ran long, still joins the chat and John's message turns `replied`; a poll that
 the copy holds ends those polls as it ends a row within the hour (M22 of the whole-branch review). A poll that the
-launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick.
+launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick, and is logged,
+`conductor.poll_failed`, once for its send for as long as its polls go on failing (CC-185).
+
+A send still read so, within its hour or held for want of a reply after it, whose session is gone from its host is
+let go (CC-185; `_session_gone`, `_let_go`): the catalog lacks the session by a listing of its host that was got, in
+two such listings or more in a row and for GONE_AFTER_S from the first, as C1.8's rule 9 judges an item's session.
+Its row ends `gone`, a state of its own, read no more and matched to no reply; John's message, where the chat holds
+one, reads `Session stopped {time}; sent; no reply`, the time when the listings first lacked the session, as a
+discussion's turn reads whose session went before it answered (`shape.chats.delivery_of`); the chat's turn follows;
+and it is logged once, `conductor.let_go`, with the send's id and the code `session_gone`. Nothing brings the chat
+back for it, and nothing notifies. A listing that was not got, a host that no listing names and one listing alone let
+nothing go, nor is a send judged whose chat and item the store no longer holds, which alone tell its host; one
+whose typed text its session's record does not show yet is the watch's (`watch_typed`). A new process judges the
+sends it finds by the same rule, and says once, START_JUDGED_S after its first reading, how many of them it let go
+(`conductor.start_judged`). A row that ended `held` with no later polls, or whose day of them is over, is history
+and stays as it is.
 
 The reply is marked `after_other_input` when the poll saw another human request first (§7.5, C2.2): the newest request
 that the session took before the prompt, which the copy's snapshot finds and each poll carries in its state
@@ -174,7 +189,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
-from agent_inbox.currency import asks, johns_write
+from agent_inbox.currency import GONE_AFTER_S, asks, johns_write
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, back_undelivered, delivery, event_of,
                                               record_delivery, still_parked, stored_message, turn_key, write_event)
 from agent_inbox.executors.router import writable_copy
@@ -237,6 +252,9 @@ _LATE = "late"  # the baseline's mark of a row held for want of a reply in its h
 # Whether a row's baseline bears that mark, read only from a baseline that is JSON, so that a row that cannot be read
 # fails no query of the others (CASE keeps the order of its tests, where AND need not).
 _MARKED_LATE = f"CASE WHEN json_valid(baseline) THEN json_extract(baseline, '$.{_LATE}') END = 1"
+_LET_GO = "gone"  # the state of a send's row that was let go: its session gone from its host, no reply matched (CC-185)
+_SESSION_GONE = "session_gone"  # ... and the code that its log line gives for it
+START_JUDGED_S = 300.0  # a process says what it let go of the sends it found this long after its first reading of them
 _GONE = ("stopped", "deleted", "error")  # a session no longer active, as the copy's `Live.validate` reads one
 _BEGINS = ("more", "digest")  # the sends whose reply begins the steward's chat when it has none (§7.1)
 # John's own asks, whose reply brings a chat done for now back (§7.3): the sends of these ops, and a continuation that
@@ -2032,12 +2050,14 @@ async def match_replies(ctx: Context, now: float) -> int:
     failure, and write what each found in the order of the sends, oldest first, so that the replies stand in the
     order John asked; and return how many rows turned `replied` (see the module's docstring). The reads go through
     `Transcripts` from the approved copy; with none approved, nothing is read. A row that cannot be read or written is
-    logged and left for the next tick."""
+    logged and left for the next tick. Before any is read, each row whose session is gone from its host is let go,
+    and is read no more (`_still_read`; CC-185)."""
     settle_cut_off(ctx, now)
     await watch_typed(ctx, now)
     rows = [row for row in ctx.db.execute(
         f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
-        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if _poll_due(ctx, row) and not _unseen(row)]
+        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if not _unseen(row)]
+    rows = [row for row in _still_read(ctx, rows, now) if _poll_due(ctx, row)]
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
@@ -2065,6 +2085,111 @@ async def match_replies(ctx: Context, now: float) -> int:
         except Exception as error:  # one row that cannot be read is not the others'
             log_event("conductor.match_failed", send=row["send_id"], error=type(error).__name__.lower())
     return replied
+
+
+def _still_read(ctx: Context, rows: list[sqlite3.Row], now: float) -> list[sqlite3.Row]:
+    """`rows`, the sends whose replies are still read, less those let go at `now`, their sessions gone from their
+    hosts (`_session_gone`, `_let_go`; CC-185); a row that cannot be judged is logged, `conductor.match_failed`,
+    and left for the next tick, as one that cannot be read is. The context's notes of a send that is read no more
+    are dropped (`context.SendPolls`). And the start's line, once: the rows of the process's first reading are
+    noted, and START_JUDGED_S after it, on the monotonic clock, `conductor.start_judged` says how many they were
+    and how many of them were let go since, with the code that each was let go for."""
+    polls = ctx.polls
+    reading = {row["send_id"] for row in rows}
+    if polls.started is None:
+        polls.started, polls.at_start = ctx.clock.monotonic(), frozenset(reading)
+    polls.failing &= reading
+    for send_id in polls.absent.keys() - reading:
+        del polls.absent[send_id]
+    sessions, hosts = (None, {}) if ctx.catalog is None else (ctx.catalog.sessions(), ctx.catalog.hosts())
+    kept = []
+    for row in rows:
+        try:
+            since = None if sessions is None else _session_gone(ctx, row, sessions, hosts, now)
+            if since is None or not _let_go(ctx, row, since, now):
+                kept.append(row)
+        except Exception as error:  # one row that cannot be judged is not the others'
+            log_event("conductor.match_failed", send=row["send_id"], error=type(error).__name__.lower())
+    if not polls.summed and ctx.clock.monotonic() - polls.started >= START_JUDGED_S:
+        polls.summed = True
+        log_event("conductor.start_judged", polled=len(polls.at_start), let_go=polls.let_go_at_start,
+                  code=_SESSION_GONE)
+    return kept
+
+
+def _session_gone(ctx: Context, row: sqlite3.Row, sessions: dict[str, Session], hosts: dict, now: float
+                  ) -> float | None:
+    """When the listings first lacked the session of the send's `row`, once they say that it is gone, else None:
+    `sessions`, the catalog's, lack it; its host's last listing was got (`hosts`, the catalog's states); and two
+    such listings or more in a row have lacked it, for GONE_AFTER_S from the first (C1.8's rule 9, as
+    `currency.Currency._session_gone` judges an item's session). Each listing counts once, by the time it was got,
+    however many ticks find it; a listing that was not got neither counts nor starts the run over; one that names
+    the session again does. The host is the one that the send's chat names, else its item: a send whose chat and
+    item the store holds no more is judged by no listing. The run is kept for the life of the process alone
+    (`context.SendPolls.absent`), so that a start counts two listings of its own."""
+    absent, send_id = ctx.polls.absent, row["send_id"]
+    if row["session_id"] in sessions:
+        absent.pop(send_id, None)
+        return None
+    item = get_item(ctx.db, row["chat_id"])
+    if item is None and row["item_id"] is not None:
+        item = get_item(ctx.db, row["item_id"])
+    host = None if item is None else hosts.get(item["asker"]["host"])
+    if host is None or not host.reachable:
+        return None
+    first, counted, run = absent.get(send_id, (now, None, 0))
+    if counted != host.listed_at:
+        counted, run = host.listed_at, run + 1
+    absent[send_id] = (first, counted, run)
+    return first if run >= 2 and now - first >= GONE_AFTER_S else None
+
+
+def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> bool:
+    """Let the send of `row` go, its session gone from its host since `since` (`_session_gone`; CC-185), and
+    whether this call did: in one transaction, while a reply might still be matched to the row (`_awaiting`), the
+    row ends `gone`, its baseline without the words its polls carried and without the mark of its later polls;
+    John's message that it carried reads `Session stopped {time}; sent; no reply`, the time `since`; and the chat's
+    turn follows. Once: a row `gone` is read no more. It is logged as `conductor.let_go`, with the state the row was
+    in. No chat is brought back for it, unlike a send held for want of a reply (`_unmatched`): the session is
+    gone, and there is nothing there for John to check."""
+    send_id = row["send_id"]
+    with txn(ctx.db):
+        if not _awaiting(ctx.db, send_id):
+            return False
+        try:
+            baseline = json.loads(row["baseline"] or "null")
+        except ValueError:
+            baseline = None
+        if isinstance(baseline, dict):
+            baseline = _wordless({key: value for key, value in baseline.items() if key != _LATE})
+        ctx.db.execute("UPDATE conductor_sends SET state = ?, baseline = COALESCE(?, baseline) WHERE send_id = ?",
+                       (_LET_GO, json.dumps(baseline, ensure_ascii=False) if isinstance(baseline, dict) else None,
+                        send_id))
+        chat = get_item(ctx.db, row["chat_id"])
+        line = vocab_line(DELIVERY[("session_stopped", "sent")], ctx.cfg.tz, time=ts(since))
+        _johns_delivery(ctx, row, "session_stopped", line, now, True if chat is None else chat["positron"])
+        _turn_follows(ctx, row["chat_id"], now)
+    for polled in (_POLL_FAILED, _LATE_POLLED, _OWN_POLLED):
+        polled.pop(send_id, None)
+    if send_id in ctx.polls.at_start:  # (its other notes go at the next tick, with every send read no more)
+        ctx.polls.let_go_at_start += 1
+    log_event("conductor.let_go", send=send_id, code=_SESSION_GONE, was=row["state"])
+    return True
+
+
+def _poll_failed(ctx: Context, send_id: str, result: dict) -> bool:
+    """Whether the poll `result` of the send `send_id` is one that the launcher failed, logged as
+    `conductor.poll_failed` once for the send for as long as its polls go on failing (CC-185): a poll that was
+    read, whatever it says, ends that, and the next failure after it is logged again. A process that starts logs
+    each anew (`context.SendPolls.failing`)."""
+    failed = result.get("outcome") == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]
+    failing = ctx.polls.failing
+    if not failed:
+        failing.discard(send_id)
+    elif send_id not in failing:
+        failing.add(send_id)
+        log_event("conductor.poll_failed", send=send_id)
+    return failed
 
 
 def _unseen(row: sqlite3.Row) -> bool:
@@ -2113,7 +2238,7 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     if row["state"] == "held":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
-    outcome = result.get("outcome")
+    outcome, failed = result.get("outcome"), _poll_failed(ctx, row["send_id"], result)
     expired = row["sent_at"] is not None and now - row["sent_at"] > NO_REPLY_S
     if outcome == "completed" and isinstance(result.get("content"), str):
         made = None
@@ -2135,8 +2260,7 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
                 ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'sent'",
                                (json.dumps(kept, ensure_ascii=False), row["send_id"]))
         return 0
-    if outcome == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]:
-        log_event("conductor.poll_failed", send=row["send_id"])
+    if failed:  # logged once for the send while its polls go on failing (`_poll_failed`)
         if expired:  # held, and polled again later (M22)
             _unmatched(ctx, row, now, baseline={**baseline, _LATE: True}, event="conductor.no_reply")
             _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
@@ -2156,7 +2280,7 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
     row staying `held`, as within the hour it ends the row at once."""
     _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
     baseline = json.loads(row["baseline"])
-    outcome = result.get("outcome")
+    outcome, failed = result.get("outcome"), _poll_failed(ctx, row["send_id"], result)
     if outcome == "completed" and isinstance(result.get("content"), str):
         made = None
         if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
@@ -2173,8 +2297,7 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'held'",
                            (json.dumps(_wordless(kept), ensure_ascii=False), row["send_id"]))
         return 0
-    if outcome == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]:
-        log_event("conductor.poll_failed", send=row["send_id"])
+    if failed:
         return 0
     log_event("conductor.late_ended", send=row["send_id"])
     with txn(ctx.db):
