@@ -36,7 +36,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
 from tests.goalpanes import live_extension
-from tests.livebuilds import version_of
+from tests.livebuilds import pi_agent_dir, version_of
 from tests.helpers import CTX_NOW, enrol, make_ctx, run
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
@@ -83,7 +83,8 @@ class Pane:
         self.script = base / "script.json"
         self.propose(DRAFT)
         keep = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "TMPDIR": str(base / "tmp"),
-                "PI_CODING_AGENT_DIR": str(base / "agent"), "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+                "PI_CODING_AGENT_DIR": pi_agent_dir(base / "agent"),
+                "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
                 "FAUX_SCRIPT": str(self.script), "FAUX_LOG": str(base / "faux.log"), "PI_AI_FAUX": faux}
         argv = ["env", "-i", *(f"{name}={value}" for name, value in keep.items()), pi, "--offline", "--no-approve",
                 "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", ext,

@@ -51,7 +51,7 @@ from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import get_item, get_messages
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed
-from tests.livebuilds import live_build
+from tests.livebuilds import live_build, pi_agent_dir
 from tests.test_native_answer import Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -102,7 +102,8 @@ class Pane:
         self.arm([])
         self.refill()
         keep = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "TMPDIR": str(base / "tmp"),
-                "PI_CODING_AGENT_DIR": str(base / "agent"), "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+                "PI_CODING_AGENT_DIR": pi_agent_dir(base / "agent"),
+                "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
                 "FAUX_SCRIPT": str(self.script), "FAUX_LOG": str(base / "faux.log"), "PI_AI_FAUX": faux}
         subprocess.run(["git", "init", "-q", str(self.proj)], check=True,
                        env={"PATH": os.environ["PATH"], "HOME": str(base / "home")})

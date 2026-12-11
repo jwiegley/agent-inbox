@@ -1,13 +1,34 @@
 """Which build of a program a real-program case runs (CC-171 and its follow-ups): the one that the running system
 installs, asked of the system and never taken from the store by name. The store holds many builds of one version
 of a package, nix-config's patches change what a build does, and a case that took the first by name ran a build
-that no session ran. Held by `tests/test_live_builds.py`."""
+that no session ran. Held by `tests/test_live_builds.py`.
+
+And the agent directory that such a case gives its Pi (`pi_agent_dir`; CC-186), held by
+`tests/test_pi_agent_dir.py`."""
+import json
 import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 SYSTEM = "/run/current-system"
+# What a case's Pi finds in its settings before it first starts. Pi 1.9.1 plays a full-screen intro at its first
+# interactive start in an agent directory whose settings do not say this: it does not end by itself, it swallows
+# the keys typed into it, and Enter leaves the session at a sign-in selector, so a case's first prompt was lost.
+PI_SETTINGS = {"radiusIntroShown": True}
+
+
+def pi_agent_dir(path: str | Path) -> str:
+    """`path` as the agent directory of a case's own Pi, the value of its PI_CODING_AGENT_DIR: made if it is not
+    there, and its `settings.json` holding PI_SETTINGS over whatever it held, so that the Pi starts at its
+    composer in every version. The one place that a case or a recorder takes such a directory from."""
+    made = Path(path)
+    made.mkdir(parents=True, exist_ok=True)
+    file = made / "settings.json"
+    held = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+    file.write_text(json.dumps({**held, **PI_SETTINGS}, indent=2) + "\n", encoding="utf-8")
+    return str(made)
 
 
 def installed(requisites: str, package: str, named: str) -> str | None:

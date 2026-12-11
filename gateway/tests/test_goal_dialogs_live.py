@@ -27,6 +27,7 @@ from agent_inbox.shape import goalask
 from agent_inbox.store import get_item, open_items
 from tests.goalpanes import MANY, ONE, TASKS, THIRTY, TWO, live_extension
 from tests.helpers import run
+from tests.livebuilds import pi_agent_dir
 from tests.test_goal_live import NAME, Gateway
 from tests.test_native_answer import receipt
 from tests.test_piasks import SID
@@ -63,7 +64,8 @@ class Pane:
         subprocess.run(["git", "init", "-q", str(base / "proj")], check=True,
                        env={"PATH": os.environ["PATH"], "HOME": str(base / "home")})
         keep = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "TMPDIR": str(base / "tmp"),
-                "PI_CODING_AGENT_DIR": str(base / "agent"), "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+                "PI_CODING_AGENT_DIR": pi_agent_dir(base / "agent"),
+                "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
                 "FAUX_SCRIPT": str(self.script), "FAUX_LOG": str(base / "faux.log"), "PI_AI_FAUX": faux}
         argv = ["env", "-i", *(f"{name}={value}" for name, value in keep.items()), pi, "--offline", "--no-approve",
                 "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", ext,

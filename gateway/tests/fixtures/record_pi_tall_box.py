@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
-from tests.livebuilds import live_build, version_of  # noqa: E402
+from tests.livebuilds import live_build, pi_agent_dir, version_of  # noqa: E402
 
 NAME = "agentdeck_tall-box_1a2b3c4d"
 SOCKET = "tall-box-record"
@@ -197,7 +197,8 @@ def main() -> None:
     env = {**os.environ, "TMUX_TMPDIR": str(base / "t"), "TMUX": ""}
     script = base / "script.json"
     keep = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "TMPDIR": str(base / "tmp"),
-            "PI_CODING_AGENT_DIR": str(base / "agent"), "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+            "PI_CODING_AGENT_DIR": pi_agent_dir(base / "agent"),
+            "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
             "FAUX_SCRIPT": str(script), "PI_AI_FAUX": faux}
     argv = ["env", "-i", *(f"{name}={value}" for name, value in keep.items()), pi, "--offline", "--no-approve",
             "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", ext,
