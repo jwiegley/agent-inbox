@@ -2,10 +2,9 @@
 // of `GET /v1/fleet`, and when it is read again; the said and doing lines of
 // the rows on screen, which `GET /v1/sessions?ids=` serves, and when they are
 // asked for; and a session's and a steward's detail, with a steward's
-// DIGEST.md on John's word. FleetModel of Side/FleetModel.swift and its
-// details of Side/FleetDetails.swift, carried: what is held, what is shown,
-// when the snapshot is read, the on-screen read, the details, the chat a row
-// opens, and `forget()`.
+// DIGEST.md on John's word. It says what is held, what is shown, when the
+// snapshot is read, the on-screen read, the details, the chat a row opens,
+// and `forget()`.
 //
 // The snapshot is read only while a fleet view is shown: when one opens, on a
 // return to the front, on reconnection and once more 5 s after it, on a

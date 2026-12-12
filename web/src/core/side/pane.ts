@@ -1,9 +1,8 @@
 // A session's pane as the pane's screen shows it (S6.9, C3.2): the text
 // hera captured, read again 2 s after each answer while one view shows it,
-// and what a screen draws of that text. PaneModel of Side/PaneModel.swift,
-// carried; the drawing's bounds are the page's own, since natively the text
-// went whole to one text view. The pane is masked and read-only, and nothing
-// here can send anything to the session.
+// and what a screen draws of that text, within bounds that are the page's
+// own. The pane is masked and read-only, and nothing here can send anything
+// to the session.
 //
 // A pane is work content, a Positron session's included, so its text lives
 // in this model, in memory, and nowhere else: the model is handed no

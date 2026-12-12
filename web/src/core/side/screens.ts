@@ -1,8 +1,7 @@
 // The fleet's screens that are pushed over another, as an entry of the
 // history names them (section 8; D17, P9): the pane of a session, a session's
-// detail, a steward's detail and a topic. Natively these were destinations of
-// SwiftUI's navigation path; here the browser's history is the stack, and an
-// entry's state says which screen it is of.
+// detail, a steward's detail and a topic. The browser's history is the
+// stack, and an entry's state says which screen it is of.
 //
 // A state names its screen by identifiers of C0.5 alone, a session's id, a
 // steward's name or a topic's channel, and by the client's own word `view`

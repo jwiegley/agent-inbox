@@ -4,8 +4,7 @@
 // stands, the rows the keys move over, and the sessions drawn. And what the
 // screen keeps between two drawings, the place a list made anew owes its
 // selected row, where the sidebar's entries lead, how a column of the table
-// stands, and whether the list is in front. The screen is the web's own:
-// natively these were FleetView's body and its state.
+// stands, and whether the list is in front.
 //
 // A component draws what these give and decides nothing. Every text here is
 // a member of the lines or hera's own, passed through by the rows (rows.ts)

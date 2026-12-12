@@ -3,7 +3,7 @@
 // good. The view that polls holds the exclusive lock `pane`, which every tab
 // and window of the browser shares; any other view polls nothing and draws
 // the other-window line, until Show it here asks for the pane over the
-// channel. Natively one app had one pane view: this is new with the design.
+// channel.
 //
 // A tab has one lease (the session's), and a view of that tab is a viewer of
 // it. The lease's rule:

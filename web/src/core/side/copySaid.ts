@@ -1,10 +1,9 @@
 // What a pane's Copy says of the copy it made (John's decision J46 of
 // 2026-11-22; the contracts' C11.7): `Copied` in the button's place for
 // about 2 seconds after a copy the browser took, and `Could not copy.` after
-// one it refused or could not make. Before that the button said nothing
-// either way (W4's ruling X16, which built nothing), and a copy the browser
-// refused, as it does on an origin that is not secure or without a tap of
-// John's, looked like one that worked.
+// one it refused or could not make, as it does on an origin that is not
+// secure or without a tap of John's: such a copy never looks like one that
+// worked.
 //
 // This record decides the word and for how long, on the page's clock; the
 // pane's screen (PaneScreen.tsx) reads `label()` in its drawing, draws again

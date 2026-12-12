@@ -117,7 +117,6 @@ const FLOOR = "floor";
 const VERIFIED_AT = "verified_at";
 const ACKNOWLEDGED = "acknowledged";
 const ALARM = "alarm:";
-// A key `rewound_head`, which a profile may keep from the fix wave's builds, is ignored and left (W5 was not live).
 
 // The checkpoint a record of the store is, or null for no record and for one that no call here wrote.
 function checkpointOf(kept: unknown): AuditCheckpoint | null {

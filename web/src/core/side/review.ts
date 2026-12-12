@@ -1,8 +1,7 @@
 // The router review (S12.1; C3.2, C3.5): what changed in the conductor's
 // repository since the copy of the router that John approved, for him to
-// read, and the approval of its head. What ReviewModel.swift decided, for
-// its router kind; the builds review is not carried over (the web design,
-// section 8).
+// read, and the approval of its head. It is the router's review alone: the
+// page has no review of builds (the web design, section 8).
 //
 // Everything is memory only. The model is handed no database: the commits,
 // the files with their diffs and hera's line for a refusal live here and

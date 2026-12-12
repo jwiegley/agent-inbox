@@ -1,7 +1,7 @@
 // A screen that shows the fleet (C2.4): the Fleet itself, a session's or a
 // steward's detail, or a topic. The snapshot is read while one of them is
-// shown. FleetShown of Side/FleetModel.swift, carried as a union tagged by
-// `type`; each holds an identifier of C0.5 and nothing an agent wrote.
+// shown. A union tagged by `type`; each holds an identifier of C0.5 and
+// nothing an agent wrote.
 export type FleetShown =
   | { type: "fleet" }
   // A session's detail, by the session's id.

@@ -1,7 +1,6 @@
 // The pane's screen (S6.9; C3.2; the design, 7.8 and section 8; the
 // look-and-feel addendum, 4.14): a session's pane as hera captured it, read
-// again every 2 s by one view of the device, and never written. PaneView.swift,
-// carried, with what only the page has: one view for the device, the
+// again every 2 s by one view of the device, and never written, with the
 // other-window line and Show it here. Its bar has the way back, the heading,
 // which names the session beside `Pane` (below), and Copy, the command that
 // attaches a terminal to the session, which reads what became of the copy
@@ -265,10 +264,8 @@ export interface PaneScreenDrawnProps {
 // pins; and the body.
 //
 // Copy is not drawn until the session's host is known, since the command it
-// copies names that host. It stood there disabled until then, with a line
-// after the note that said it waited (the polish wave's audit 2, row 7);
-// John's rule is the stronger one (J123, J141): what he cannot press is not
-// drawn. Its place in the bar is kept meanwhile, laid out and neither seen
+// copies names that host (John's rule, J123 and J141: what he cannot press
+// is not drawn). Its place in the bar is kept meanwhile, laid out and neither seen
 // nor reachable, so that its coming, a frame after each opening and later
 // where the fleet has yet to list the session, moves nothing of the bar.
 export function PaneScreenDrawn(props: PaneScreenDrawnProps): VNode {

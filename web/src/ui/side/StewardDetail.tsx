@@ -1,7 +1,7 @@
 // A steward's detail (S10.5, S10.6; C3.7, C11.10; the design, section 8),
-// which its row of the Fleet opens and the header of a question it asks:
-// StewardDetailView.swift, carried. Under Status, its topic, the word and
-// reason of its session as hera gives them, and its STATUS line; its
+// which its row of the Fleet opens and the header of a question it asks.
+// Under Status, its topic, the word and reason of its session as hera gives
+// them, and its STATUS line; its
 // purpose; its open questions, each a panel answered in place
 // (OpenItems.tsx); TOPIC.md's members; its newest decisions, each over its
 // option's text; and its two digests. Digest is the typed one, a held write
@@ -149,10 +149,9 @@ export interface StewardDetailDrawnProps {
 // The screen as it stands, of what core gave: a function of its props, which calls no hook.
 //
 // Its foot is its Chat's alone. A steward that the fleet lists with no
-// session has none to chat with: Chat stood there live, and a press said
-// only `Chat with this session at its terminal for now.` John's rule (J123,
-// J141): it is not drawn, and with no line to say either the screen has no
-// foot, as a topic's has none.
+// session has none to chat with: by John's rule (J123, J141) Chat is not
+// drawn, and with no line to say either the screen has no foot, as a
+// topic's has none.
 export function StewardDetailDrawn(props: StewardDetailDrawnProps): VNode {
   const { shown } = props;
   const foot = props.chat === null && props.footLine === null ? undefined

@@ -2,11 +2,7 @@
 // section 8): the freshness line whole, the time of hera's snapshot, the
 // device's alarms that stand, those John acknowledged in the last 30 days
 // (his J50), and one section for each block of C10.1 the snapshot holds, in
-// C10.1's order. What HealthView.swift decides of its
-// rows, carried, less the builds, the listener, the roster and its acts (the
-// design, 5.5 and section 8's list of what is not carried over); HealthLines
-// of Stream/Freshness.swift is the reconciliation's first row here and the
-// note of a source.
+// C10.1's order.
 //
 // A screen draws these as they stand and decides nothing: every label and
 // every word of the client's is a member of the lines, and every value of
@@ -29,12 +25,10 @@
 // head and with its alarms, over every section (HealthScreen.tsx).
 // Under the last section stands this device, which has nothing to press.
 //
-// Two things differ from the Swift's view. A row whose time the snapshot
-// gives as null stands with the dash, where the Swift leaves the row out, so
-// that the section reads the same before and after hera's first pass. And a
-// tripped breaker carries a note that says where it is reset, where the
-// Swift offers `Clear the breaker`: no browser clears it (the design, 5.6,
-// row 15; E10), and nothing here names that call.
+// A row whose time the snapshot gives as null stands with the dash, so that
+// the section reads the same before and after hera's first pass. And a
+// tripped breaker carries a note that says where it is reset: no browser
+// clears it (the design, 5.6, row 15; E10), and nothing here names that call.
 import * as L from "../lines";
 import type { Connection, SyncState } from "../net/sync";
 import type { DeviceAlarm } from "../security/alarms";

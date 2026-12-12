@@ -181,6 +181,13 @@ export class Journal {
   }
 }
 
+// The ids of a device's own making that an audit record names, in the order
+// they are judged: its answer's, its message's, and its write's. What the
+// journal is asked for (security/watch.ts), and what `strangers` holds to it.
+export function auditIds(record: AuditSummary): string[] {
+  return [record.answer_id, record.message_id, record.write_id].filter((one) => one !== null);
+}
+
 // The answers, the messages and the other signed writes recorded in this
 // device's name that it did not sign (S12.9; C2.4): the records of `records`,
 // one sync's `audit.records`, in their order, whose `device_id` is
@@ -203,13 +210,6 @@ export class Journal {
 // One attributed to any other device is never a stranger here, an answer
 // from a notification among them, which the gateway records under the pseudo
 // device `ha` and never under an enrolled device (C7.7).
-// The ids of a device's own making that an audit record names, in the order
-// they are judged: its answer's, its message's, and its write's. What the
-// journal is asked for (security/watch.ts), and what `strangers` holds to it.
-export function auditIds(record: AuditSummary): string[] {
-  return [record.answer_id, record.message_id, record.write_id].filter((one) => one !== null);
-}
-
 export function strangers(
   records: readonly AuditSummary[],
   ownDeviceId: string,

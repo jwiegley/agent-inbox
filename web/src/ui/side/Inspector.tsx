@@ -1,6 +1,6 @@
 // The inspector (S11; the design, section 8): the fourth pane of a wide
 // window, beside the detail, which shows the session of the item the detail
-// shows, or else of the stream's selected row. InspectorView.swift, carried.
+// shows, or else of the stream's selected row.
 // Under the word `Inspector`: the item's status line, as its own screen's
 // header words it; then, of the session's detail (S10.6), its word and its
 // reason as hera gives them, why the detail's read failed, while it did, and
