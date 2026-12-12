@@ -1080,14 +1080,12 @@ def test_a_card_back_by_its_return_never_offers_its_sessions_chat_and_is_shaped_
         seen.append(card["escapes"])
     assert seen[-1] == shaped
 
-# The review of Task 30c: a page stored before `native.kind` takes, as the store opens at version 3, the kind that
-# version 2 read it as, so no tick stops on one; and an open item whose kind cannot be read all the same is passed over
-# by each step that reads it, as any item that no rule can read is, holding no session's place, while every other
-# item's registration and rules go on.
+# The review of Task 30c: an open item whose kind cannot be read is passed over by each step that reads it, as any item
+# that no rule can read is, holding no session's place, while every other item's registration and rules go on.
 
 from agent_inbox.engine import merge
 from agent_inbox.shape.pages import shape_page
-from tests.helpers import before_native_kind, version_2_store
+from tests.helpers import before_native_kind
 
 BROKEN = "page:" + "0" * 32  # a page in no pass, so that no pass shapes it again
 
@@ -1099,22 +1097,6 @@ def fixture_page(item_id, session=None):
 def failures_of(caplog, item_id):
     logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
     return {(e["event"], e["error"]) for e in logged if e.get("item") == item_id}
-
-def test_a_store_from_before_native_kind_withdraws_by_the_kinds_its_pages_take_at_version_3(tmp_path):
-    question = next(page.item_id for page in parse_pass(RAW, TZ).pages if page.where == "andoria-08/glm-5.2")
-    pages = [fixture_page(question), fixture_page(STALL, SESSIONS[ARES]), fixture_page(STALE), fixture_page(ERROR)]
-    version_2_store(tmp_path / "inbox.sqlite3", pages, T0 - 60)
-    ctx = make_ctx(tmp_path)  # the store opens at version 3
-    assert {item["id"]: item["native"]["kind"] for item in open_items(ctx.db)} == {
-        question: "question", STALL: "stall", STALE: "steward", ERROR: "error"}
-    engine = Engine(ctx, snap([ROW], changed=False))
-    run(engine.tick())
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}],
-                          raw={**RAW, **LATER, "errors": []}, now=T0 + 90)
-    run(engine.tick())  # a clean pass that no longer lists the error, whose page no pass shapes again
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "answered_on_discord"
-    page = get_item(ctx.db, ERROR)
-    assert (page["state"], page["reason"]["text"]) == ("cleared", "Running again 14:21")
 
 def test_an_open_item_whose_kind_cannot_be_read_stops_no_rule_of_another_item(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")

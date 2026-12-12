@@ -11,7 +11,6 @@ import base64
 import json
 import os
 import sqlite3
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,54 +29,51 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # gateway sets it, and a process that a test starts has it true.
 FULL_FSYNC = True
 
-# Version 12. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
-# shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
-# ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
-# indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
-# engine's listener looks up for each item it closes: the two indexes that version 3 adds (the coordinator's ruling on
-# Task 29), so that neither look reads the whole table, 30 days of holds (`prune`). Version 3's items also carry
-# `native.kind`, a page's kind as the scanner paged it (the coordinator's ruling on Task 26), which `_migrate_from_2`
-# gives the items of a version 2 store. Version 4 gives each hold its `note`, what the write itself carries that no
-# other column holds, the reason of a Mark read or the decision of a D-n undo, and its `prior_state`, the state and
-# the reason each of its items had when the hold took it, which an undo or a restart gives back; and each conductor
-# send its `hold_id` and `device_id`, so that the record of a send cut off names its hold after a restart too (the
-# coordinator's rulings on Tasks 32, 33 and 34): the four columns that version 4 adds to version 3. Version 5 gives each
-# device its `judged_build`, the build a sync last judged, null after pairing, so that the build a device paired with is
-# judged at its first sync; each conductor send its own stamp, `created_at`, by which prune ages a send whose hold is
-# gone; and the audit an index on its op, which the health's and the checks' reads of one kind of record take (the
-# coordinator's rulings on Tasks 36 and 37, in 40c): the two columns and the index that version 5 adds to version 4.
-# Version 6 gives each device, and each rekey's code, its `roster_guard`, what guards its roster key (C6.2, C6.5; null,
-# for a device or a rekey stored before it, read as `biometry`): the two columns that version 6 adds to version 5.
-# Version 7 adds the notifier's four tables (C7.5; the notifier plan's decisions 1 and 2): `ha_nonces`, the hash of each
-# nonce issued, with its two indexes, by tag and by item, for the voiding; `notifications`, what was sent under each
-# tag; `ha_queue`, the posts still owed to Home Assistant; and `ha_arrivals`, what the notifier keeps of each item it
-# has seen: the moment its debounce runs from, whether presence held it back, and how it last stood. Version 8 adds
-# `steward_lines`, the decision-89 signal's (C8.11; `agent_inbox.stewardlines`): one row for each line of a steward's
-# question that counts, by the steward, the q-id and the SHA-256 of the line, with when the gateway first read it, the
-# dedupe keys of its pages as a JSON list of at most 8, and whether it was judged missed. It holds no text, and
-# nothing prunes it: the report's days go back as far as John asks. Version 9 adds `declarations`, one row for each
-# declared question's record that the gateway has judged (C8.12; `agent_inbox.declared`), by the record's id: the
-# session it was bound to, the record's `at`, its `verdict`, `item`, `card`, `chat` or `dropped`, the `reason` of a
-# drop, the item it made or decorated, when it was judged, and for an accepted one the `record` itself as JSON, null
-# for a dropped one, whose row holds no text; then the columns that the later parts of that module fill for an
-# accepted one, null until then, `response`, `router_id`, `prior`, `winner` and `ended_at`, and `capped`, 0 unless
-# C8.12's cap took the declaration's time-sensitivity. Version 10 adds the name that `agent-inbox pair` gives a web
-# device (C6.2), kept with its pairing code as `pair_codes.name`, last in its table: null for a code issued without
-# one, and in every row of a version 9 store. Version 11 adds web push's three tables (C7.5; the web app's design,
-# 10.3), what a push device keeps for itself where Home Assistant has version 7's: `push_subscriptions`, one row for
-# each device whose browser has subscribed, with the push service's address for it, a bearer address that this column
-# alone holds, the browser's two keys, when the service last accepted a message for it, and the device's own outage;
-# `push_queue`, the messages still owed to each device, `ha_queue`'s columns from `tag` to `first_failed_at` with the
-# device before them and, after them, the number of the decision that made the row and whether its acceptance is to
-# count toward the day; and `push_cards`, what stands under each tag on each device, by the device and the tag. No
-# row of the three holds a word of an item. Version 12 adds the audit's `write_id`, last in its table: the id of the
-# device's making that a signed write names which is no answer and no message (C3.1), copied from the record's body as
-# its `answer_id` and `message_id` are, null in a record that names none and in every record of a version 11 store,
-# so that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal; and an
-# index on it, of the records that name one, by which a write's id is found spent (`audit.write_named`; C3.1). And it
-# adds two more indexes of the audit, of the records that name an `answer_id` and of those that name a `message_id`,
-# each led by the record's device, by which the first record that names an answer's or a message's id in a device's
-# name is found, the record that binds the id (`first_record_naming`; C3.1; the fix wave's Task 50).
+# The schema, at SCHEMA_VERSION: a new store is made from it whole, and a store of any other version is refused
+# (`open_store`). What a table or a column is for, where its name does not say:
+# - `pair_codes`: a used code keeps the comparison code its POST was shown, and `name` is the name that `agent-inbox
+#   pair` gives a web device (C6.2), null for a code issued without one. `rekey`, `roster_key` and `roster_guard` are
+#   null in every code that is issued, and a row that holds a `rekey` is no usable code (`pairing._usable_code`).
+# - `devices`: `roster_guard` is what guards the device's roster key (C6.2, C6.5): `none` for a web device, and null,
+#   in a row stored without one, reads as `biometry`. Nothing reads or writes `judged_build`.
+# - `items`: an item's data carries `native.kind`, a page's kind as the scanner paged it, which withdrawal reads.
+# - `holds`: `note` is what the write itself carries that no other column holds, the reason of a Mark read or the
+#   decision of a D-n undo, and `prior_state` the state and the reason each of its items had when the hold took it,
+#   which an undo or a restart gives back. The holds still pending are indexed by their due time, which the hold
+#   manager polls four times a second, and every hold by its item, which the engine's listener looks up for each item
+#   it closes, so that neither look reads the whole table, 30 days of holds (`prune`).
+# - `conductor_sends`: `hold_id` and `device_id` let the record of a send cut off name its hold after a restart too,
+#   and `created_at` is the send's own stamp, by which prune ages a send whose hold is gone.
+# - `audit`: its index on the op is the one that the health's and the checks' reads of one kind of record take.
+#   `write_id` is the id of the device's making that a signed write names which is no answer and no message (C3.1),
+#   copied from the record's body as its `answer_id` and `message_id` are and null in a record that names none, so
+#   that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal; its
+#   index, of the records that name one, is how a write's id is found spent (`audit.write_named`; C3.1). The two
+#   indexes of the records that name an `answer_id` and of those that name a `message_id`, each led by the record's
+#   device, find the first record that names an answer's or a message's id in a device's name, the record that binds
+#   the id (`first_record_naming`; C3.1).
+# - The notifier's four tables (C7.5): `ha_nonces`, the hash of each nonce issued, with its two indexes, by tag and
+#   by item, for the voiding; `notifications`, what was sent under each tag; `ha_queue`, the posts still owed to Home
+#   Assistant; and `ha_arrivals`, what the notifier keeps of each item it has seen: the moment its debounce runs from,
+#   whether presence held it back, and how it last stood.
+# - `steward_lines`, the decision-89 signal's (C8.11; `agent_inbox.stewardlines`): one row for each line of a
+#   steward's question that counts, by the steward, the q-id and the SHA-256 of the line, with when the gateway first
+#   read it, the dedupe keys of its pages as a JSON list of at most 8, and whether it was judged missed. It holds no
+#   text, and nothing prunes it: the report's days go back as far as John asks.
+# - `declarations`: one row for each declared question's record that the gateway has judged (C8.12;
+#   `agent_inbox.declared`), by the record's id: the session it was bound to, the record's `at`, its `verdict`,
+#   `item`, `card`, `chat` or `dropped`, the `reason` of a drop, the item it made or decorated, when it was judged,
+#   and for an accepted one the `record` itself as JSON, null for a dropped one, whose row holds no text; then the
+#   columns that the later parts of that module fill for an accepted one, null until then, `response`, `router_id`,
+#   `prior`, `winner` and `ended_at`, and `capped`, 0 unless C8.12's cap took the declaration's time-sensitivity.
+# - Web push's three tables (C7.5; the web app's design, 10.3), what a push device keeps for itself where Home
+#   Assistant has the notifier's: `push_subscriptions`, one row for each device whose browser has subscribed, with
+#   the push service's address for it, a bearer address that this column alone holds, the browser's two keys, when
+#   the service last accepted a message for it, and the device's own outage; `push_queue`, the messages still owed to
+#   each device, `ha_queue`'s columns from `tag` to `first_failed_at` with the device before them and, after them,
+#   the number of the decision that made the row and whether its acceptance is to count toward the day; and
+#   `push_cards`, what stands under each tag on each device, by the device and the tag. No row of the three holds a
+#   word of an item.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -151,55 +147,6 @@ CREATE TABLE push_cards (device_id TEXT NOT NULL, tag TEXT NOT NULL, item_id TEX
   first_at REAL, last_at REAL, count INTEGER NOT NULL, result TEXT NOT NULL, closed_at REAL,
   PRIMARY KEY (device_id, tag));
 """
-
-# What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
-# added them to version 1 in place, so a version 1 store made since has them already (the coordinator's ruling on
-# Task 10d).
-_ADDED_IN_2 = (("pair_codes", "comparison_code", "TEXT"), ("pair_codes", "roster_key", "BLOB"))
-# What version 3 adds to a version 2 store: the holds' two indexes, as SCHEMA declares them, and `native.kind` in
-# each item (`_kind_in_version_2`).
-_ADDED_IN_3 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX holds_" in statement)
-# What version 4 adds to a version 3 store: the holds' two columns and the conductor sends' two, as SCHEMA declares
-# them, last in their tables.
-_ADDED_IN_4 = (("holds", "note", "TEXT"), ("holds", "prior_state", "TEXT"), ("conductor_sends", "hold_id", "TEXT"),
-               ("conductor_sends", "device_id", "TEXT"))
-# What version 5 adds to a version 4 store: the devices' column and the sends' one, as SCHEMA declares them, last in
-# their tables, and the audit's index (`_migrate_from_4`).
-_ADDED_IN_5 = (("devices", "judged_build", "TEXT"), ("conductor_sends", "created_at", "REAL"))
-_INDEXED_IN_5 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX audit_op" in statement)
-# What version 6 adds to a version 5 store: the roster guard of the devices and of the rekeys' codes, as SCHEMA
-# declares them, last in their tables (`_migrate_from_5`).
-_ADDED_IN_6 = (("devices", "roster_guard", "TEXT"), ("pair_codes", "roster_guard", "TEXT"))
-# What version 7 adds to a version 6 store: the notifier's four tables and the nonces' two indexes, each statement as
-# SCHEMA declares it, taken by the name it makes and in SCHEMA's order, a table before its indexes
-# (`_migrate_from_6`).
-_MADE_IN_7 = frozenset({"ha_nonces", "ha_nonces_tag", "ha_nonces_item", "notifications", "ha_queue", "ha_arrivals"})
-_ADDED_IN_7 = tuple(statement.strip() for statement in SCHEMA.split(";")
-                    if statement.strip() and statement.split()[2] in _MADE_IN_7)
-# What version 8 adds to a version 7 store: the steward lines' table, as SCHEMA declares it (`_migrate_from_7`).
-_ADDED_IN_8 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE steward_lines" in statement)
-# What version 9 adds to a version 8 store: the declarations' table, as SCHEMA declares it (`_migrate_from_8`).
-_ADDED_IN_9 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE declarations" in statement)
-# What version 10 adds to a version 9 store: the name kept with a pairing code, as SCHEMA declares it, last in its
-# table (`_migrate_from_9`).
-_ADDED_IN_10 = (("pair_codes", "name", "TEXT"),)
-# What version 11 adds to a version 10 store: web push's three tables, each statement as SCHEMA declares it, taken by
-# the table it makes and in SCHEMA's order (`_migrate_from_10`).
-_ADDED_IN_11 = tuple(statement.strip() for statement in SCHEMA.split(";")
-                     if any(f"CREATE TABLE {table} (" in statement
-                            for table in ("push_subscriptions", "push_queue", "push_cards")))
-# What version 12 adds to a version 11 store: the audit's `write_id`, as SCHEMA declares it, last in its table, and
-# three indexes of the audit, that column's and the two of the ids that the first record binds, each statement as
-# SCHEMA declares it and in SCHEMA's order (`_migrate_from_11`).
-_ADDED_IN_12 = (("audit", "write_id", "TEXT"),)
-_INDEXED_IN_12 = tuple(statement.strip() for statement in SCHEMA.split(";")
-                       if any(f"CREATE INDEX {index} ON" in statement
-                              for index in ("audit_write", "audit_answer", "audit_message")))
-# How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
-# one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
-# here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
-_V2_STEWARD_WHERE = "steward"
-_V2_STALL_ASK = "No meaningful pane progress for the policy threshold."
 
 EVENT_TYPES = frozenset({"item", "message", "hold", "roster"})  # C2.1
 
@@ -293,14 +240,13 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
     commits and checkpoints with F_FULLFSYNC (while FULL_FSYNC is true, as it is but in a test). A new store
-    takes the schema and `meta.schema_version`; a store of an older version, 1 to 11, is brought to version 12 one step
-    after another (`_migrate_from_1` to `_migrate_from_11`), in the transaction that reads its version; a store of any
-    other version is refused with a RuntimeError.
+    takes the schema and `meta.schema_version`; a store of any other version than SCHEMA_VERSION is refused with a
+    RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
     review, ruled by the coordinator): a store whose `meta.env` names the other is refused before anything is
-    migrated or written, WrongEnvironment, so that the development gateway, whose devices hold software keys, never
+    written, WrongEnvironment, so that the development gateway, whose devices hold software keys, never
     pairs into or serves production's store, nor the reverse. An opener that names none checks nothing."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -322,35 +268,12 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
         made = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone() is not None
         kept = meta_get(db, "env") if made else None
         if env is not None and kept not in (None, env):
-            pass  # another environment's store: refused below, nothing migrated or written
+            pass  # another environment's store: refused below, nothing written
         elif not made:
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
             meta_set(db, "schema_version", SCHEMA_VERSION)
-        else:
-            if meta_get(db, "schema_version") == "1":
-                _migrate_from_1(db)
-            if meta_get(db, "schema_version") == "2":
-                _migrate_from_2(db)
-            if meta_get(db, "schema_version") == "3":
-                _migrate_from_3(db)
-            if meta_get(db, "schema_version") == "4":
-                _migrate_from_4(db, time.time())
-            if meta_get(db, "schema_version") == "5":
-                _migrate_from_5(db)
-            if meta_get(db, "schema_version") == "6":
-                _migrate_from_6(db)
-            if meta_get(db, "schema_version") == "7":
-                _migrate_from_7(db)
-            if meta_get(db, "schema_version") == "8":
-                _migrate_from_8(db)
-            if meta_get(db, "schema_version") == "9":
-                _migrate_from_9(db)
-            if meta_get(db, "schema_version") == "10":
-                _migrate_from_10(db)
-            if meta_get(db, "schema_version") == "11":
-                _migrate_from_11(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -362,150 +285,6 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
         db.close()
         raise RuntimeError(f"the store has schema version {version}; this gateway reads version {SCHEMA_VERSION}")
     return db
-
-
-def _migrate_from_1(db: sqlite3.Connection) -> None:
-    """Bring a version 1 store to version 2, inside the caller's transaction: add each column of `_ADDED_IN_2` that
-    its table lacks (`_add_columns`), then record version 2."""
-    _add_columns(db, _ADDED_IN_2)
-    meta_set(db, "schema_version", "2")
-
-
-def _add_columns(db: sqlite3.Connection, added: tuple[tuple[str, str, str], ...]) -> None:
-    """In the caller's transaction, each `(table, column, declared type)` of `added` that its table lacks, after the
-    columns it has, as SCHEMA places it. Its rows are kept, the new columns null in them."""
-    for table, column, declared in added:
-        if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
-            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declared}")
-
-
-def _migrate_from_2(db: sqlite3.Connection) -> None:
-    """Bring a version 2 store to version 3, inside the caller's transaction: make the holds' two indexes of
-    `_ADDED_IN_3`, as SCHEMA declares them, give each item that lacks it the `native.kind` of version 3
-    (`_kind_in_version_2`), then record version 3. Its rows are kept, each item with its `seq`, `rev`, digest and tag,
-    since the key is no part of what the digest covers (C5.1); and the log is kept as it was written, as every event
-    is, so an item's events carry the key from its next change on (the review of Task 30c)."""
-    for statement in _ADDED_IN_3:
-        db.execute(statement)
-    for row in db.execute("SELECT id, data FROM items").fetchall():
-        item = json.loads(row["data"])
-        if "kind" not in item["native"]:
-            item["native"]["kind"] = _kind_in_version_2(item)
-            db.execute("UPDATE items SET data = ? WHERE id = ?", (_json(item), row["id"]))
-    meta_set(db, "schema_version", "3")
-
-
-def _migrate_from_3(db: sqlite3.Connection) -> None:
-    """Bring a version 3 store to version 4, inside the caller's transaction: add each column of `_ADDED_IN_4` that its
-    table lacks (`_add_columns`), then record version 4. A hold or a send of version 3 keeps its row, its new columns
-    null: no note, no prior state, and no hold or device named."""
-    _add_columns(db, _ADDED_IN_4)
-    meta_set(db, "schema_version", "4")
-
-
-def _migrate_from_4(db: sqlite3.Connection, now: float) -> None:
-    """Bring a version 4 store to version 5, inside the caller's transaction: add each column of `_ADDED_IN_5` that its
-    table lacks (`_add_columns`) and make the audit's index, as SCHEMA declares them, then record version 5. A device
-    keeps its row, its `judged_build` the build that version 4 kept as checked last for it, by its id, in
-    `meta.build_checked`, which goes, and else null, so that its next sync judges the build it reports (the
-    coordinator's ruling on Task 37, in 40c); and each send takes its own stamp, `created_at`: its `sent_at`, else its
-    hold's `created_at`, else `now`, the migration's time, so that prune can age it once its hold is gone (the
-    coordinator's ruling on Task 36, in 40c)."""
-    _add_columns(db, _ADDED_IN_5)
-    for statement in _INDEXED_IN_5:
-        db.execute(statement)
-    db.execute("UPDATE devices SET judged_build = (SELECT checked.value FROM meta, json_each(CASE WHEN "
-               "json_valid(meta.value) AND json_type(meta.value) = 'object' THEN meta.value ELSE '{}' END) AS checked "
-               "WHERE meta.key = 'build_checked' AND checked.key = devices.device_id AND checked.type = 'object')")
-    db.execute("DELETE FROM meta WHERE key = 'build_checked'")
-    db.execute("UPDATE conductor_sends SET created_at = COALESCE(sent_at, (SELECT created_at FROM holds "
-               "WHERE holds.hold_id = conductor_sends.hold_id), ?) WHERE created_at IS NULL", (now,))
-    meta_set(db, "schema_version", "5")
-
-
-def _migrate_from_5(db: sqlite3.Connection) -> None:
-    """Bring a version 5 store to version 6, inside the caller's transaction: add each column of `_ADDED_IN_6` that its
-    table lacks (`_add_columns`), then record version 6. A device or a waiting rekey of version 5 keeps its row, its
-    `roster_guard` null, which reads as `biometry`, the guard of every device that version 5 paired (C6.2)."""
-    _add_columns(db, _ADDED_IN_6)
-    meta_set(db, "schema_version", "6")
-
-
-def _migrate_from_6(db: sqlite3.Connection) -> None:
-    """Bring a version 6 store to version 7, inside the caller's transaction: make the notifier's four tables and the
-    nonces' two indexes of `_ADDED_IN_7`, as SCHEMA declares them, then record version 7. Its rows are kept as they
-    were: no item of version 6 was notified, so each keeps its `notified` null, with its `seq` and `rev`."""
-    for statement in _ADDED_IN_7:
-        db.execute(statement)
-    meta_set(db, "schema_version", "7")
-
-
-def _migrate_from_7(db: sqlite3.Connection) -> None:
-    """Bring a version 7 store to version 8, inside the caller's transaction: make the steward lines' table of
-    `_ADDED_IN_8`, as SCHEMA declares it, then record version 8. The table begins empty: a line counts only from the
-    gateway's first read of it in a fresh record (C8.11), so that a store of version 7 has none to carry over. Its
-    other rows are kept as they were."""
-    for statement in _ADDED_IN_8:
-        db.execute(statement)
-    meta_set(db, "schema_version", "8")
-
-
-def _migrate_from_8(db: sqlite3.Connection) -> None:
-    """Bring a version 8 store to version 9, inside the caller's transaction: make the declarations' table of
-    `_ADDED_IN_9`, as SCHEMA declares it, then record version 9. The table begins empty: no record was judged before
-    the gateway read the spool (C8.12), so that a store of version 8 has none to carry over. Its other rows are kept
-    as they were."""
-    for statement in _ADDED_IN_9:
-        db.execute(statement)
-    meta_set(db, "schema_version", "9")
-
-
-def _migrate_from_9(db: sqlite3.Connection) -> None:
-    """Bring a version 9 store to version 10, inside the caller's transaction: add each column of `_ADDED_IN_10` that
-    its table lacks (`_add_columns`), then record version 10. A pairing code of version 9 keeps its row, its `name`
-    null, as a code issued without one has it (C6.2)."""
-    _add_columns(db, _ADDED_IN_10)
-    meta_set(db, "schema_version", "10")
-
-
-def _migrate_from_10(db: sqlite3.Connection) -> None:
-    """Bring a version 10 store to version 11, inside the caller's transaction: make web push's three tables of
-    `_ADDED_IN_11`, as SCHEMA declares them, then record version 11. Each begins empty: no browser subscribed before
-    the gateway served the calls that subscribe one (C7.10), so that a store of version 10 has no subscription, nothing
-    queued and no card to carry over. Its other rows are kept as they were."""
-    for statement in _ADDED_IN_11:
-        db.execute(statement)
-    meta_set(db, "schema_version", "11")
-
-
-def _migrate_from_11(db: sqlite3.Connection) -> None:
-    """Bring a version 11 store to version 12, inside the caller's transaction: add each column of `_ADDED_IN_12` that
-    its table lacks (`_add_columns`) and make each index of `_INDEXED_IN_12`, as SCHEMA declares it, where the store
-    lacks it as well, then record version 12. An audit record of version 11 keeps its row, its body, its digest and
-    its hash, so that the chain links as it did and a device's checkpoint stands; its `write_id` is null, as its body
-    names none, which is what the verify holds the column to (`audit_record_whole`), so that column's index holds
-    none of them, and the two of `answer_id` and `message_id` take each record that names one, as it stands."""
-    _add_columns(db, _ADDED_IN_12)
-    made = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
-    for statement in _INDEXED_IN_12:
-        if statement.split()[2] not in made:  # CREATE INDEX <name>: as a column is added only where it is lacking
-            db.execute(statement)
-    meta_set(db, "schema_version", "12")
-
-
-def _kind_in_version_2(item: dict) -> str | None:
-    """The `native.kind` of an item that a version 2 store holds: for a `page:` item the kind that version 2's
-    withdrawal read back from what the page was shaped as, `question` for one shaped as a question or as a notice that
-    needs the pane, `steward` for a notice at the scanner's `steward`, `stall` for one whose ask is the scanner's line
-    for a stall, and `error` for any other notice; so that the item is read as version 2 read it, an error whose text is
-    that line reading as a stall, as it did there. Any other item takes null, as version 3's shapers leave it."""
-    if not item["id"].startswith("page:"):
-        return None
-    if item["kind"] != "notice" or item["marks"]["needs_pane"] is not None:
-        return "question"
-    if item["native"]["location"] == _V2_STEWARD_WHERE:
-        return "steward"
-    return "stall" if item["ask"] == _V2_STALL_ASK else "error"
 
 
 @contextmanager

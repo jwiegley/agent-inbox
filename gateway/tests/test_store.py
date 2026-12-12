@@ -7,8 +7,6 @@ from agent_inbox.store import (open_store, put_item, get_item, events_after, com
                                prune, meta_get, head_seq)
 import pytest
 from agent_inbox.clock import ts
-from agent_inbox.pairing import roster
-from tests.helpers import point_of
 from agent_inbox.model import blank_item, blank_message, snapshot
 from agent_inbox.store import (append_event, due_returns, get_messages, items_by_ids, meta_set, open_items,
                                put_message, return_at, set_return_at, txn)
@@ -119,92 +117,6 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
         meta_set(db, "schema_version", "13")
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
         open_store(path)
-
-
-# The coordinator's ruling on Task 10d: version 1 was amended in place when the rekey's two columns joined pair_codes,
-# so a version 1 store made before that lacks them and one made since has them; schema version 2 brings both to one.
-
-# Version 1 as Task 5 committed it (734d2b4), verbatim, before Task 10d.
-SCHEMA_V1 = """
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
-  source TEXT NOT NULL, state TEXT NOT NULL, stream TEXT, since TEXT NOT NULL, host TEXT NOT NULL,
-  session_id TEXT, positron INTEGER NOT NULL, tag TEXT NOT NULL UNIQUE, display_digest TEXT NOT NULL,
-  closed_at REAL, return_at REAL, data TEXT NOT NULL);
-CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, type TEXT NOT NULL,
-  target TEXT, data TEXT NOT NULL);
-CREATE INDEX events_target ON events (target, seq);
-CREATE TABLE messages (chat_id TEXT NOT NULL, message_id TEXT NOT NULL, source_key TEXT UNIQUE,
-  seq INTEGER NOT NULL, rev INTEGER NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL,
-  PRIMARY KEY (chat_id, message_id));
-CREATE TABLE answers (device_id TEXT NOT NULL, answer_id TEXT NOT NULL, op TEXT NOT NULL,
-  target TEXT NOT NULL, binding_sha256 TEXT NOT NULL, hold_id TEXT, state TEXT NOT NULL,
-  receipt TEXT NOT NULL, payload TEXT NOT NULL, signature TEXT, created_at REAL NOT NULL,
-  PRIMARY KEY (device_id, answer_id));
-CREATE TABLE holds (hold_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, op TEXT NOT NULL,
-  target TEXT NOT NULL, targets TEXT, state TEXT NOT NULL, due_at REAL NOT NULL,
-  answer_id TEXT, reason TEXT, created_at REAL NOT NULL);
-CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
-  key_storage TEXT NOT NULL, state TEXT NOT NULL, awaiting TEXT NOT NULL, sig_key BLOB NOT NULL,
-  roster_key BLOB NOT NULL, comparison_code TEXT, created_at REAL NOT NULL, paired_at REAL,
-  revoked_at REAL, approved_by TEXT, build TEXT);
-CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
-CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
-  device_id TEXT);
-CREATE TABLE seen_nonces (keyid TEXT NOT NULL, nonce TEXT NOT NULL, seen_at REAL NOT NULL,
-  PRIMARY KEY (keyid, nonce));
-CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEGER NOT NULL,
-  opened_at REAL, cleared_at REAL);
-CREATE TABLE noise (item_id TEXT NOT NULL, dedupe_key TEXT, location TEXT, device_id TEXT NOT NULL, at REAL NOT NULL);
-CREATE TABLE conductor_sends (send_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, chat_id TEXT NOT NULL,
-  message_id TEXT, item_id TEXT, op TEXT NOT NULL, prompt TEXT NOT NULL, baseline TEXT,
-  sent_at REAL, state TEXT NOT NULL, reply_message_id TEXT);
-CREATE TABLE refresh_requests (request_id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
-  requested_at REAL NOT NULL, state TEXT NOT NULL);
-CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL, device_id TEXT,
-  answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
-"""
-# And as Task 10d left it (995cfd7), still numbered 1.
-SCHEMA_V1_AMENDED = SCHEMA_V1.replace("  device_id TEXT);", "  device_id TEXT, comparison_code TEXT, roster_key BLOB);")
-
-
-def columns(db):
-    """Every table's columns as SQLite reports them (position, name, type, not null, default, key), table by table."""
-    tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
-                                           "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-    return {table: [tuple(row) for row in db.execute(f"PRAGMA table_info({table})")] for table in tables}
-
-
-@pytest.mark.parametrize("ddl", [SCHEMA_V1, SCHEMA_V1_AMENDED], ids=["made before Task 10d", "made since"])
-def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_rows(tmp_path, ddl):
-    # Amended for the coordinator's rulings on Task 29 (in 30c), on Tasks 32 to 34 (in 35c) and on Tasks 36 and 37 (in
-    # 40c): it opens at version 5, by way of versions 2, 3 and 4; amended for work/mac: at version 6, by way of 5.
-    assert SCHEMA_V1_AMENDED.count("roster_key BLOB);") == 1
-    path = tmp_path / "inbox.sqlite3"
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(ddl)
-        db.execute("INSERT INTO meta VALUES ('schema_version', '1')")
-        db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey) VALUES (?, ?, ?)", ("ab" * 32, T0, DEVICE))
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made_at_2 = (meta_get(new, "schema_version"), columns(new))
-    # amended for work/mac: version 6 adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines
-    # amended for phase 2D: version 9 adds declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
-    assert made_at_2[0] == "12"
-    with closing(open_store(path)) as db:
-        # the same columns, in the same order, as a store made at this version, and the rows it had
-        assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
-        assert [dict(row) for row in db.execute("SELECT * FROM pair_codes")] == [{
-            "code_sha256": "ab" * 32, "expires_at": T0, "rekey": DEVICE, "used_at": None, "device_id": None,
-            "comparison_code": None, "roster_key": None,
-            "roster_guard": None,  # amended for work/mac: version 6 adds roster_guard
-            "name": None}]  # amended for the web plan: version 10 adds pair_codes.name
-    with closing(open_store(path)) as db:  # opened again, at version 2 now, it is left as it is
-        assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
 
 
 def test_txn_commits_whole_or_rolls_back_whole(store):
@@ -424,41 +336,6 @@ def test_a_positron_message_event_is_withheld_and_the_store_keeps_the_text(store
 
 # The coordinator's rulings on Tasks 25c and 29 (applied in Task 30c): schema version 3 indexes the holds that the hold
 # manager polls and the ones the engine's listener looks up by item, and a marked-read item's return is read back.
-
-SCHEMA_V2 = SCHEMA_V1_AMENDED  # version 2 is version 1 as Task 10d left it, numbered 2
-
-
-def indexes(db):
-    return sorted((row[0], row[1]) for row in db.execute(
-        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'holds' AND sql IS NOT NULL"))
-
-
-def test_a_version_2_store_opens_as_version_3_with_the_holds_indexes_and_its_rows(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(SCHEMA_V2)
-        db.execute("INSERT INTO meta VALUES ('schema_version', '2')")
-        db.execute("INSERT INTO holds VALUES ('h1', ?, 'answer', 'qna:2b3b5c56de32', NULL, 'held', ?, NULL, NULL, ?)",
-                   (DEVICE, T0 + 3, T0))
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made = (meta_get(new, "schema_version"), columns(new), indexes(new))
-    # amended for the rulings on Tasks 32 to 34 (in 35c) and on Tasks 36 and 37 (in 40c): it opens at version 5, by
-    # way of versions 3 and 4; amended for work/mac: at version 6, by way of 5
-    # amended for work/mac: version 6 adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines
-    # amended for phase 2D: version 9 adds declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
-    assert made[0] == "12" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
-    for _ in range(2):  # and opened again, at version 12 now (amended for W7's Task 8), it is left as it is
-        with closing(open_store(path)) as db:
-            assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
-            assert [tuple(row) for row in db.execute("SELECT hold_id, state, due_at FROM holds")] == [
-                ("h1", "held", T0 + 3)]
-
-
 @pytest.mark.parametrize("query,index", [
     ("SELECT hold_id FROM holds WHERE state = 'held' AND due_at <= ? ORDER BY due_at, rowid", "holds_held_due"),
     ("SELECT hold_id FROM holds WHERE state = 'held' AND target = ? ORDER BY due_at, rowid", "holds_target"),
@@ -478,71 +355,11 @@ def test_return_at_reads_back_the_return_set_on_an_item(store):
     assert return_at(store, a["id"]) is None
 
 
-# The review of Task 30c: version 3 keeps a page's kind in `native.kind`, which withdrawal reads, so a store of
-# version 2 gives each item it holds the key as it opens: a page the kind that version 2 read back from what the page
-# was shaped as, and any other item null, as the shapers of version 3 leave it.
-
-from agent_inbox.readers.scanstate import Page, host_of
-from agent_inbox.shape.pages import shape_pipe, shape_page
-from tests.helpers import version_2_store
-
-ARES = "0a1b2c3d-1794000000"
-ITEM_COLUMNS = "SELECT id, seq, rev, tag, display_digest, closed_at FROM items ORDER BY id"
-
-
-def page_item(n, kind, where, detail, session_id=""):
-    """The item `shape_page` makes of a page of `kind` that the catalog has no session for, keyed by `n`."""
-    key = f"{n:x}" * 64
-    page = Page(key, "page:" + key[:32], where, host_of(where), kind, detail, session_id, None, None)
-    return shape_page(page, session=None, positron_hosts=(), first_seen=T0)
-
-
-def test_a_version_2_store_gives_each_item_the_native_kind_of_version_3_and_changes_nothing_else(tmp_path):
-    pages = [
-        page_item(1, "question", "local/ares-pipeline", "Shall I go on?", ARES),  # prose: a chat
-        page_item(2, "question", "local/ares-pipeline", "Bash command\n\n  make deploy\n\nDo you want to proceed?",
-                  ARES),  # a permission dialog
-        page_item(3, "question", "clio/list", "Which one?"),  # no session to name: a notice that needs the pane
-        page_item(4, "stall", "local/ares-pipeline", "No meaningful pane progress for the policy threshold.", ARES),
-        page_item(5, "steward", "steward",
-                  "conductor-nix-steward STATUS unchanged since 20261107T120000Z (tick 15m, 1 open)"),
-        page_item(6, "error", "clio/fallback/~/.local/bin/agent-deck", "ssh: timed out"),
-    ]
-    assert [page["kind"] for page in pages] == ["chat", "yesno", "notice", "notice", "notice", "notice"]
-    items = [*pages, poll(1), shape_pipe("router-changed", 1, "The router changed.", T0, "hera")]
-    kinds = ["question", "question", "question", "stall", "steward", "error", None, None]
-    path = version_2_store(tmp_path / "inbox.sqlite3", items, T0)
-    with closing(sqlite3.connect(path)) as db:
-        db.row_factory = sqlite3.Row
-        before = [get_item(db, item["id"]) for item in items]
-        events = events_after(db, 0, 100)
-        kept = [tuple(row) for row in db.execute(ITEM_COLUMNS)]
-    assert not any("kind" in item["native"] for item in before) and len(events) == len(items)
-    for _ in range(2):  # and opened again, at version 12 now (amended for W7's Task 8), left as it is
-        with closing(open_store(path)) as db:
-            # amended for work/mac: version 6 adds roster_guard
-            # amended for phase 2C: version 7 adds the notifier's tables
-            # amended for phase 2D: version 8 adds steward_lines
-            # amended for phase 2D: version 9 adds declarations
-            # amended for the web plan: version 10 adds pair_codes.name
-            # amended for web push: version 11 adds the three push tables
-            # amended for the parity pass's Task 8: version 12 adds audit.write_id
-            assert meta_get(db, "schema_version") == "12"
-            assert [get_item(db, item["id"]) for item in items] == [
-                {**item, "native": {**item["native"], "kind": kind}} for item, kind in zip(before, kinds)]
-            assert events_after(db, 0, 100) == events and head_seq(db) == len(items)  # the log as it was written
-            assert [tuple(row) for row in db.execute(ITEM_COLUMNS)] == kept
-
-
 # The coordinator's rulings on Tasks 32, 33 and 34 (applied in Task 35c): schema version 4 gives each hold its `note`, the
 # Mark read's reason or the D-n undo's decision, and its `prior_state`, the state its items had when it held them, and
 # each conductor send its `hold_id` and `device_id`, so that a send's record names its hold after a restart too.
 
 ADDED_IN_4 = {"holds": ["note", "prior_state"], "conductor_sends": ["hold_id", "device_id"]}
-SCHEMA_V3 = SCHEMA_V2 + """
-CREATE INDEX holds_held_due ON holds (due_at) WHERE state = 'held';
-CREATE INDEX holds_target ON holds (target);
-"""
 
 
 def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_last(store):
@@ -561,34 +378,6 @@ def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_
         names = names[:-1] if table == "conductor_sends" else names
         assert names[-2:] == added and all(row[2] == "TEXT" for row in store.execute(f"PRAGMA table_info({table})")
                                            if row[1] in added)
-
-
-def test_a_version_3_store_opens_as_version_4_with_the_new_columns_and_its_rows(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(SCHEMA_V3)
-        db.execute("INSERT INTO meta VALUES ('schema_version', '3')")
-        db.execute("INSERT INTO holds VALUES ('h1', ?, 'read', 'qna:2b3b5c56de32', NULL, 'held', ?, NULL, NULL, ?)",
-                   (DEVICE, T0 + 3, T0))
-        db.execute("INSERT INTO conductor_sends VALUES ('s1', 'sid', 'chat:sid', NULL, NULL, 'digest', 'digest', "
-                   "NULL, NULL, 'sending', NULL)")
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made = (meta_get(new, "schema_version"), columns(new), indexes(new))
-    # amended for work/mac: version 6 adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines
-    # amended for phase 2D: version 9 adds declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
-    assert made[0] == "12"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
-    for _ in range(2):  # and opened again, at version 12 now (amended for W7's Task 8), it is left as it is
-        with closing(open_store(path)) as db:
-            assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
-            assert [tuple(row) for row in db.execute("SELECT hold_id, state, note, prior_state FROM holds")] == [
-                ("h1", "held", None, None)]
-            assert [tuple(row) for row in db.execute("SELECT send_id, state, hold_id, device_id FROM "
-                                                     "conductor_sends")] == [("s1", "sending", None, None)]
 
 
 # Task 36: what prune keeps besides the items, the audit and the nonces (the coordinator's rulings on Tasks 29 and 34,
@@ -798,16 +587,8 @@ def test_a_build_that_is_no_json_fails_no_prune_on_a_chain_that_links(store):
 
 # Task 40c: schema version 5 (the coordinator's rulings on Tasks 36 and 37): each device keeps the build last judged,
 # `judged_build`, null after pairing; the audit is indexed by its op, so that the health's and the checks' reads of one
-# kind of record read the index; and each conductor send keeps its own stamp, `created_at`, which a send of version 4
-# takes from its `sent_at`, else from its hold's `created_at`, else from the migration's time.
+# kind of record read the index; and each conductor send keeps its own stamp, `created_at`.
 
-import time as time_module
-
-SCHEMA_V4 = (SCHEMA_V3
-             .replace("answer_id TEXT, reason TEXT, created_at REAL NOT NULL);",
-                      "answer_id TEXT, reason TEXT, created_at REAL NOT NULL, note TEXT, prior_state TEXT);")
-             .replace("sent_at REAL, state TEXT NOT NULL, reply_message_id TEXT);",
-                      "sent_at REAL, state TEXT NOT NULL, reply_message_id TEXT, hold_id TEXT, device_id TEXT);"))
 APPROVALS = "SELECT body FROM audit WHERE op = ? ORDER BY seq"  # `audit.approvals`' query
 
 
@@ -846,79 +627,8 @@ def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_
     assert "USING INDEX audit_op" in plan and "TEMP B-TREE" not in plan
 
 
-def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_stamp(tmp_path):
-    assert SCHEMA_V4 != SCHEMA_V3 and SCHEMA_V4.count("note TEXT, prior_state TEXT);") == 1
-    path = tmp_path / "inbox.sqlite3"
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(SCHEMA_V4)
-        db.execute("INSERT INTO meta VALUES ('schema_version', '4')")
-        db.execute("INSERT INTO holds VALUES ('h1', ?, 'message', ?, NULL, 'applied', ?, NULL, NULL, ?, NULL, NULL)",
-                   (DEVICE, CHAT, T0 + 3, T0))
-        for send_id, sent_at, hold_id in (("sent", T0 + 9, "h1"), ("held", None, "h1"), ("gone", None, "h2"),
-                                          ("none", None, None)):
-            db.execute("INSERT INTO conductor_sends VALUES (?, 'sid', ?, NULL, NULL, 'digest', 'digest', NULL, ?, "
-                       "'refused', NULL, ?, ?)", (send_id, CHAT, sent_at, hold_id, DEVICE))
-        db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
-                   "created_at, build) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', X'01', X'02', ?, "
-                   "?)", (DEVICE, T0, json.dumps({"commit": "dev", "profile_expires_at": None})))
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made = (meta_get(new, "schema_version"), columns(new), audit_indexes(new))
-    before = time_module.time()
-    with closing(open_store(path)) as db:
-        after = time_module.time()
-        assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
-        stamps = dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall())
-        assert (stamps["sent"], stamps["held"]) == (T0 + 9, T0)  # its own sent_at, else its hold's
-        assert before <= stamps["gone"] <= after and before <= stamps["none"] <= after  # else the migration's time
-        assert db.execute("SELECT judged_build FROM devices").fetchone()[0] is None  # judged at its next sync
-    with closing(open_store(path)) as db:  # opened again, at version 12 now (amended for W7's Task 8), left as it is
-        assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
-        assert dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall()) == stamps
-
-
 # work/mac (C6.2, C6.5): version 6 gives each device, and each rekey waiting in its code's row, its roster_guard, last
 # in their tables; a device stored before it reads as biometry.
-# amended for phase 2C: version 7 adds the notifier's tables
-# amended for phase 2D: version 8 adds steward_lines; the name keeps the version it was written at, and the assertions follow the current one
-def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(open_store(path)) as db, db:
-        db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
-                   "created_at) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', ?, ?, ?)",
-                   (DEVICE, point_of(1), point_of(2), T0))
-        # A rekey's code of the retired native app, in the store across the upgrade: its row has no guard.
-        db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey, used_at, device_id, comparison_code, "
-                   "roster_key) VALUES ('c0de', ?, ?, ?, ?, '239620', ?)", (T0 + 300, DEVICE, T0, DEVICE, point_of(3)))
-        db.execute("ALTER TABLE devices DROP COLUMN roster_guard")
-        db.execute("ALTER TABLE pair_codes DROP COLUMN roster_guard")
-        # amended for phase 2C: version 7 adds the notifier's tables, which a version 5 store has none of
-        # amended for phase 2D: version 8 adds steward_lines, which it has not either, nor version 9's declarations
-        # amended for web push: version 11 adds the three push tables, which it has not either
-        for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals", "steward_lines", "declarations",
-                      "push_subscriptions", "push_queue", "push_cards"):
-            db.execute(f"DROP TABLE {table}")
-        meta_set(db, "schema_version", "5")
-    with closing(open_store(path)) as db:
-        # amended for phase 2C: version 7 adds the notifier's tables
-        # amended for phase 2D: version 8 adds steward_lines
-        # amended for phase 2D: version 9 adds declarations
-        # amended for the web plan: version 10 adds pair_codes.name
-        # amended for web push: version 11 adds the three push tables
-        # amended for the parity pass's Task 8: version 12 adds audit.write_id
-        assert meta_get(db, "schema_version") == "12"
-        assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(devices)")}
-        assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(pair_codes)")}
-        assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
-        made = columns(db)
-    with closing(open_store(path)) as db:  # opened again, at version 12 now (amended for W7's Task 8), left as it is
-        # amended for phase 2C: version 7 adds the notifier's tables
-        # amended for phase 2D: version 8 adds steward_lines
-        # amended for phase 2D: version 9 adds declarations
-        # amended for the web plan: version 10 adds pair_codes.name
-        # amended for web push: version 11 adds the three push tables
-        # amended for the parity pass's Task 8: version 12 adds audit.write_id
-        assert meta_get(db, "schema_version") == "12" and columns(db) == made
-        assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
 
 
 # Task 40c, the prune (the coordinator's rulings on Task 36): a conductor send whose hold is gone is aged by its own
@@ -979,23 +689,6 @@ def test_a_kept_kind_rewritten_in_the_run_to_be_cut_stops_the_audits_prune_and_n
             if r.name == "agent_inbox"] == [("audit.chain_broken", 2)]
 
 
-def test_a_version_4_stores_builds_checked_become_its_devices_judged_builds(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    build = {"commit": "a" * 40, "profile_expires_at": None}
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(SCHEMA_V4)
-        db.execute("INSERT INTO meta VALUES ('schema_version', '4')")
-        db.execute("INSERT INTO meta VALUES ('build_checked', ?)", (json.dumps({DEVICE: build, "ffffffffffff": build}),))
-        for device_id in (DEVICE, "eeeeeeeeeeee"):
-            db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, "
-                       "roster_key, created_at, build) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', "
-                       "?, ?, ?, ?)", (device_id, device_id.encode(), device_id.encode(), T0, json.dumps(build)))
-    with closing(open_store(path)) as db:
-        judged = dict(db.execute("SELECT device_id, judged_build FROM devices ORDER BY device_id").fetchall())
-        assert (json.loads(judged[DEVICE]), judged["eeeeeeeeeeee"]) == (build, None)  # checked, and never checked
-        assert meta_get(db, "build_checked") is None
-
-
 # M45 of the whole-branch review (the coordinator's ruling): on macOS fsync does not flush the drive's cache, so a
 # commit made before an act (a hold, an outcome, a call record) is made durable with F_FULLFSYNC, the WAL's checkpoints
 # too.
@@ -1031,50 +724,8 @@ def test_the_full_sync_is_on_as_shipped_and_only_a_test_turns_it_off(tmp_path, m
 # Phase 2C, the notifier's store (C7.5; the plan's decisions 1 and 2): version 7 adds the nonces' table with its two
 # indexes, the notifications', the queue's and the arrivals'; a notification's row is written with its item's
 # `notified`; and prune takes a nonce 30 days after its expiry and the notifier's rows of an item that is gone.
-from agent_inbox.store import SCHEMA_VERSION, notification, set_notified
+from agent_inbox.store import notification, set_notified
 
-
-def every_index(db):
-    return sorted((row[0], row[1]) for row in db.execute(
-        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"))
-
-
-# The plan's test, amended in the build: each connection is closed, since one left open fails whichever test runs when
-# the garbage collector meets it, under `-W error`; and the store is compared whole with one made at version 7, and
-# opened a second time, as the migrations' tests above do.
-# amended for phase 2D: version 8 adds steward_lines, which a version 6 store has not either: it opens at version 8, by way of 7
-# amended for phase 2D: version 9 adds declarations, which it has not either: it opens at version 9, by way of 7 and 8
-# amended for web push: version 11 adds the three push tables, which it has not either: it opens at version 11
-def test_a_version_6_store_gains_the_notifiers_four_tables(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made = (columns(new), every_index(new))
-    with closing(open_store(path)) as db:
-        with txn(db):
-            item = put_item(db, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0,
-                            bytes(range(32)))
-            for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals", "steward_lines", "declarations",
-                          "push_subscriptions", "push_queue", "push_cards"):
-                db.execute(f"DROP TABLE {table}")
-            meta_set(db, "schema_version", "6")
-    for _ in range(2):  # and opened again, at version 12 now (amended for W7's Task 8), it is left as it is
-        with closing(open_store(path)) as db:
-            # amended for the web plan: version 10 adds pair_codes.name
-            # amended for web push: version 11 adds the three push tables
-            # amended for the parity pass's Task 8: version 12 adds audit.write_id
-            assert meta_get(db, "schema_version") == "12" == SCHEMA_VERSION
-            tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-            assert {"ha_nonces", "notifications", "ha_queue", "ha_arrivals"} <= tables
-            names = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
-            assert {"ha_nonces_tag", "ha_nonces_item"} <= names
-            kept = get_item(db, "qna:2b3b5c56de32")
-            assert (kept["seq"], kept["rev"], kept["tag"], kept["notified"]) == (item["seq"], item["rev"], item["tag"],
-                                                                                 None)
-            assert [row["name"] for row in db.execute("PRAGMA table_info(notifications)")] == [
-                "tag", "item_id", "level", "buttons", "first_at", "last_at", "count", "result", "cleared_at",
-                "display_digest"]
-            # every table's columns and every index as a store made at this version has them
-            assert (columns(db), every_index(db)) == made
 
 def test_set_notified_writes_the_row_and_the_items_seven_fields(store):
     key = bytes(range(32))
@@ -1179,38 +830,6 @@ def test_prune_drops_the_notifiers_rows_of_an_item_the_store_no_longer_holds(sto
 
 # Phase 2D, the decision-89 signal's store (C8.11; the plan's Task 5): version 8 adds `steward_lines`, one row for each
 # line that counts, by its steward, its q-id and the SHA-256 of the line, with no column that could hold the line.
-# amended for Task 6: version 9 adds declarations, which a version 7 store has not either: it opens at version 9, by
-# way of 8
-# amended for web push: version 11 adds the three push tables, which it has not either: it opens at version 11
-def test_a_version_7_store_gains_the_steward_lines_table_empty(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made = (columns(new), every_index(new))
-    with closing(open_store(path)) as db:
-        with txn(db):
-            item = put_item(db, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0,
-                            bytes(range(32)))
-            db.execute("DROP TABLE steward_lines")
-            db.execute("DROP TABLE declarations")
-            for table in ("push_subscriptions", "push_queue", "push_cards"):
-                db.execute(f"DROP TABLE {table}")
-            meta_set(db, "schema_version", "7")
-    for _ in range(2):  # and opened again, at version 12 now (amended for W7's Task 8), it is left as it is
-        with closing(open_store(path)) as db:
-            # amended for the web plan: version 10 adds pair_codes.name
-            # amended for web push: version 11 adds the three push tables
-            # amended for the parity pass's Task 8: version 12 adds audit.write_id
-            assert meta_get(db, "schema_version") == "12" == SCHEMA_VERSION
-            # each column as SQLite reports it: its name, its type, NOT NULL, and its place in the primary key
-            assert [(row["name"], row["type"], row["notnull"], row["pk"])
-                    for row in db.execute("PRAGMA table_info(steward_lines)")] == [
-                ("steward", "TEXT", 1, 1), ("q", "TEXT", 1, 2), ("line_sha256", "TEXT", 1, 3),
-                ("first_read", "REAL", 1, 0), ("keys", "TEXT", 1, 0), ("missed", "INTEGER", 1, 0)]
-            assert db.execute("SELECT COUNT(*) FROM steward_lines").fetchone()[0] == 0
-            kept = get_item(db, "qna:2b3b5c56de32")
-            assert (kept["seq"], kept["rev"], kept["tag"]) == (item["seq"], item["rev"], item["tag"])
-            # every table's columns and every index as a store made at this version has them
-            assert (columns(db), every_index(db)) == made
 
 
 def test_a_line_has_one_row_by_its_steward_its_question_and_its_hash(store):
@@ -1225,44 +844,6 @@ def test_a_line_has_one_row_by_its_steward_its_question_and_its_hash(store):
 
 # Phase 2D, the declared questions' store (C8.12; the plan's Task 6): version 9 adds `declarations`, one row for each
 # record judged, by the record's id. `tests/test_declarations_read.py` holds what writes the rows and what prunes them.
-# Each column as SQLite reports it: its name, its type, NOT NULL, its default, and its place in the primary key.
-DECLARATION_COLUMNS = [
-    ("id", "TEXT", 0, None, 1), ("session_id", "TEXT", 0, None, 0), ("at", "REAL", 1, None, 0),
-    ("verdict", "TEXT", 1, None, 0), ("reason", "TEXT", 0, None, 0), ("item_id", "TEXT", 0, None, 0),
-    ("judged_at", "REAL", 1, None, 0), ("record", "TEXT", 0, None, 0), ("response", "TEXT", 0, None, 0),
-    ("router_id", "TEXT", 0, None, 0), ("capped", "INTEGER", 1, "0", 0), ("prior", "TEXT", 0, None, 0),
-    ("winner", "TEXT", 0, None, 0), ("ended_at", "REAL", 0, None, 0)]
-
-
-# amended for web push: version 11 adds the three push tables, which a version 8 store has not either: it opens at
-# version 11
-def test_a_version_8_store_gains_the_declarations_table_empty(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
-        made = (columns(new), every_index(new))
-    with closing(open_store(path)) as db:
-        with txn(db):
-            item = put_item(db, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0,
-                            bytes(range(32)))
-            db.execute("INSERT INTO steward_lines VALUES ('nix-steward', 'nix-4', ?, 1.0, '[]', 0)", ("a" * 64,))
-            db.execute("DROP TABLE declarations")
-            for table in ("push_subscriptions", "push_queue", "push_cards"):
-                db.execute(f"DROP TABLE {table}")
-            meta_set(db, "schema_version", "8")
-    for _ in range(2):  # and opened again, at version 12 now (amended for W7's Task 8), it is left as it is
-        with closing(open_store(path)) as db:
-            # amended for the web plan: version 10 adds pair_codes.name
-            # amended for web push: version 11 adds the three push tables
-            # amended for the parity pass's Task 8: version 12 adds audit.write_id
-            assert meta_get(db, "schema_version") == "12" == SCHEMA_VERSION
-            assert [(row["name"], row["type"], row["notnull"], row["dflt_value"], row["pk"])
-                    for row in db.execute("PRAGMA table_info(declarations)")] == DECLARATION_COLUMNS
-            assert db.execute("SELECT COUNT(*) FROM declarations").fetchone()[0] == 0
-            kept = get_item(db, "qna:2b3b5c56de32")
-            assert (kept["seq"], kept["rev"], kept["tag"]) == (item["seq"], item["rev"], item["tag"])
-            assert db.execute("SELECT COUNT(*) FROM steward_lines").fetchone()[0] == 1  # version 8's rows as they were
-            # every table's columns and every index as a store made at this version has them
-            assert (columns(db), every_index(db)) == made
 
 
 def test_a_record_judged_has_one_row_by_its_id_and_is_capped_only_when_it_is_written_so(store):
@@ -1276,58 +857,9 @@ def test_a_record_judged_has_one_row_by_its_id_and_is_capped_only_when_it_is_wri
         (record_id, None, 1.0, "dropped", "expired", None, 2.0, None, None, None, 0, None, None, None)]
 
 
-# The web plan, the name kept with a pairing code (C6.2; the plan's Task 8): version 10 adds `pair_codes.name`, last in
-# its table, null for a code issued without one and in every row of a version 9 store.
-# amended for web push: version 11 adds the three push tables, which a version 9 store has not either: it opens at
-# version 11, by way of 10; the name keeps the version it was written at
-def test_a_version_9_store_gains_the_pair_codes_name_at_version_10(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(open_store(path)) as new:
-        made = (meta_get(new, "schema_version"), columns(new))
-        with txn(new):                                       # a version 9 store: the column gone, a code in it
-            new.execute("ALTER TABLE pair_codes DROP COLUMN name")
-            new.execute("INSERT INTO pair_codes (code_sha256, expires_at) VALUES ('c0de', 1.0)")
-            for table in ("push_subscriptions", "push_queue", "push_cards"):
-                new.execute(f"DROP TABLE {table}")
-            meta_set(new, "schema_version", "9")
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
-    assert made[0] == "12"
-    with closing(open_store(path)) as db:
-        assert (meta_get(db, "schema_version"), columns(db)) == made
-        assert db.execute("SELECT name FROM pair_codes WHERE code_sha256 = 'c0de'").fetchone()["name"] is None
-
-
 # Web push, the store of the second carrier (C7.5; the web app's design, 10.3, "The store, to the column"; the push
-# plan's Task 5): version 11 adds `push_subscriptions`, `push_queue` and `push_cards`, last in SCHEMA, each empty in a
-# version 10 store, and prune takes a card whose item is gone and the rows of a device that has no subscription.
-PUSH_TABLES = {
-    "push_subscriptions": ["device_id", "endpoint", "p256dh", "auth", "created_at", "last_ok_at", "state",
-                           "outage_open", "failed_at", "ended_at"],
-    "push_queue": ["id", "device_id", "tag", "what", "level", "line", "wanted_at", "attempts", "next_at",
-                   "first_failed_at", "decision", "counts"],
-    "push_cards": ["device_id", "tag", "item_id", "level", "first_at", "last_at", "count", "result", "closed_at"]}
-
-
-def push_columns(db):
-    return {table: [row["name"] for row in db.execute(f"PRAGMA table_info({table})")] for table in PUSH_TABLES}
-
-
-def test_a_version_10_store_gains_the_three_push_tables_at_version_11(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    with closing(open_store(path)) as new:
-        # amended for the parity pass's Task 8: version 12 adds audit.write_id
-        assert meta_get(new, "schema_version") == "12" and push_columns(new) == PUSH_TABLES
-        assert [row["name"] for row in new.execute("PRAGMA table_info(push_cards)") if row["pk"]] == [
-            "device_id", "tag"]
-        with txn(new):                                       # a version 10 store: the three gone
-            for table in PUSH_TABLES:
-                new.execute(f"DROP TABLE {table}")
-            meta_set(new, "schema_version", "10")
-    with closing(open_store(path)) as db:
-        # amended for the parity pass's Task 8: version 12 adds audit.write_id
-        assert meta_get(db, "schema_version") == "12" and push_columns(db) == PUSH_TABLES
-        assert all(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0 for table in PUSH_TABLES)
+# plan's Task 5): version 11 adds `push_subscriptions`, `push_queue` and `push_cards`, last in SCHEMA, and prune takes a
+# card whose item is gone and the rows of a device that has no subscription.
 
 
 def test_prune_drops_a_push_card_whose_item_is_gone_and_the_rows_of_a_device_with_no_subscription(tmp_path,
@@ -1346,37 +878,3 @@ def test_prune_drops_a_push_card_whose_item_is_gone_and_the_rows_of_a_device_wit
     assert [tuple(row) for row in store.execute("SELECT device_id, tag FROM push_cards")] == [
         ("aaaaaaaaaaaa", "0123456789abcdef")]                # the summary's row, which names no item, stays
     assert [row["device_id"] for row in store.execute("SELECT device_id FROM push_queue")] == ["aaaaaaaaaaaa"]
-
-
-# The parity pass's Task 8 (John's J54; C2.4, C3.1): version 12 adds `audit.write_id`, last in its table, the id of
-# the device's making that a signed write names which is no answer and no message. A record of a version 11 store
-# keeps its row, its body and its hash, its `write_id` null as its body names none, so that the chain a device has
-# verified links on as it did; and prune keeps a kept record's column as it finds it.
-def test_a_version_11_store_gains_the_audits_write_id_at_version_12(tmp_path):
-    path = tmp_path / "inbox.sqlite3"
-    device, answer = "7c1e2b9a40d3", "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
-    with closing(open_store(path)) as new:
-        made = (meta_get(new, "schema_version"), columns(new), audit_indexes(new))
-        assert made[0] == "12" == SCHEMA_VERSION
-        # the column's index, by which a write's id is found spent (`audit.write_named`; C3.1), and, since the fix
-        # wave's Task 50, the two by which an id's first record is found (`first_record_naming`)
-        assert made[2][-3:] == AUDIT_INDEXES_OF_12
-        assert [row["name"] for row in new.execute("PRAGMA table_info(audit)")] == [
-            "seq", "at", "op", "device_id", "answer_id", "message_id", "body", "body_sha256", "hash", "write_id"]
-        append_audit(new, audit_body("pair-confirm", 1.0, device_id=device), 1.0)
-        append_audit(new, audit_body("answer", 2.0, device_id=device, answer_id=answer, verdict="accepted"), 2.0)
-        kept = [tuple(row) for row in new.execute("SELECT seq, at, op, device_id, answer_id, message_id, body, "
-                                                  "body_sha256, hash FROM audit ORDER BY seq")]
-        with txn(new):                                       # a version 11 store: the column gone, two records in it
-            for name, _ in AUDIT_INDEXES_OF_12:              # with version 12's indexes, the column's gone first
-                new.execute(f"DROP INDEX {name}")
-            new.execute("ALTER TABLE audit DROP COLUMN write_id")
-            meta_set(new, "schema_version", "11")
-    for _ in range(2):                                       # and opened again, at version 12 now, left as it is
-        with closing(open_store(path)) as db:
-            assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
-            assert [tuple(row) for row in db.execute("SELECT seq, at, op, device_id, answer_id, message_id, body, "
-                                                     "body_sha256, hash FROM audit ORDER BY seq")] == kept
-            assert [row["write_id"] for row in db.execute("SELECT write_id FROM audit ORDER BY seq")] == [None, None]
-            assert verify_chain(db) == (True, None, 2)
-            assert [record["write_id"] for record in audit_summaries(db, after=0)["records"]] == [None, None]
