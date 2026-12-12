@@ -1577,7 +1577,7 @@ export class ChatModel {
   async #keep(message: Outgoing, holdMs: number, tried: boolean): Promise<boolean> {
     if (this.#takeSnapshot()) void this.#fetch();
     const chat = this.#chat;
-    const personal = !chat.positron && this.#deps.stored(chat.id)?.positron !== true;
+    const personal = !this.#isPositrons();
     const confirmed = message.asCommand || message.confirm !== null;
     if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs, tried))) {
       if (this.#closed) return false;

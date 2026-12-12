@@ -33,7 +33,7 @@ export interface HistoryDay {
 // - markUnread: puts the item back in the unread stream.
 // - chat: Chat, to send a correction: an answered question cannot be unanswered.
 // - undoDecision: `D-n undo` of a steward's decision, which goes once John
-//   has confirmed it (`undoConfirmation`). `steward` is the steward's name
+//   has confirmed it (`confirmUndoDecision`). `steward` is the steward's name
 //   and `decision` its `D-n`.
 export type HistoryAction = { type: "markUnread" } | { type: "chat" } | { type: "undoDecision"; steward: string; decision: string };
 
@@ -266,7 +266,7 @@ export function todayLine(items: readonly Item[], answerDurationsMs: readonly nu
 //   form its call can be built for, `isDecision` and `isStewardName`: hera's
 //   `decision` is kept as any string, and `undoDecision` of net/endpoints.ts
 //   throws for another, so that an undo drawn for one could never be sent),
-//   `D-n undo`, which goes after `undoConfirmation`;
+//   `D-n undo`, which goes after `confirmUndoDecision`;
 // - any other state: nothing. A `cleared` notice resolved itself and C1.4
 //   gives it no way back to open; a state this build does not know is not
 //   guessed at.
@@ -285,9 +285,4 @@ export function historyActions(item: Item): HistoryAction[] {
 // `answered_chat`, in the history's order, with no limit of age.
 export function recentlyAnswered(items: readonly Item[]): Item[] {
   return newestFirst(items).map((left) => left.item).filter((item) => item.reason !== null && ANSWERED.has(item.reason.code) && !autoApproved(item));
-}
-
-// The question asked before `D-n undo` of a steward's decision goes (S5.4, C11.6): `Confirm: undo decision D-3.`
-export function undoConfirmation(decision: string): string {
-  return L.confirmUndoDecision(decision);
 }

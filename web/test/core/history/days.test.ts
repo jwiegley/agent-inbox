@@ -11,7 +11,7 @@
 // escape: the middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
-import { autoApproved, dayStartMs, historyActions, historyDays, medianSeconds, recentlyAnswered, todayLine, undoConfirmation } from "../../../src/core/history/days";
+import { autoApproved, dayStartMs, historyActions, historyDays, medianSeconds, recentlyAnswered, todayLine } from "../../../src/core/history/days";
 import type { HistoryAction, HistoryDay } from "../../../src/core/history/days";
 import { MOST_IN_A_BATCH, canBatch } from "../../../src/core/history/noticeActions";
 import { historyRow } from "../../../src/core/history/screen";
@@ -89,7 +89,7 @@ describe("HistoryTests.swift", () => {
     expect(historyActions(decided)).toEqual([undo("nix-steward", "D-3")]);
     decided.escapes.chat = VIA_CONDUCTOR;
     expect(historyActions(decided)).toEqual([CHAT, undo("nix-steward", "D-3")]);
-    expect(undoConfirmation("D-3")).toBe("Confirm: undo decision D-3.");
+    expect(L.confirmUndoDecision("D-3")).toBe("Confirm: undo decision D-3.");
   });
 
   it("batches", () => {
@@ -333,7 +333,6 @@ describe("HistoryContractTests.swift", () => {
     expect(L.confirmUndoDecision("D-12")).toBe("Confirm: undo decision D-12.");
     // C11.1's form with C11.6's effect, as hera gives it for a control sent as chat text.
     expect(L.confirmUndoDecision("D-3")).toBe(L.confirmControl("undo decision D-3"));
-    expect(undoConfirmation("D-12")).toBe("Confirm: undo decision D-12.");
   });
 
   // What each item offers
@@ -521,8 +520,8 @@ describe("HistoryContractTests.swift", () => {
     expect(L.recentlyAnswered).toBe("Recently Answered");
     expect(L.markUnread).toBe("Mark unread");
     expect(L.undoDecision("D-3")).toBe("Undo D-3");
-    // The confirmation that comes before it is the history's.
-    expect(undoConfirmation("D-3")).toBe("Confirm: undo decision D-3.");
+    // The confirmation that comes before it.
+    expect(L.confirmUndoDecision("D-3")).toBe("Confirm: undo decision D-3.");
   });
 
   // `history-actions`, the sample the history's tests of the screen run on: the answered poll of `stream-basic`, a steward's

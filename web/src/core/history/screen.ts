@@ -33,7 +33,7 @@ import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { formatWireTime } from "../wire/time";
-import { answerSaid, historyActions, undoConfirmation } from "./days";
+import { answerSaid, historyActions } from "./days";
 import type { HistoryAction } from "./days";
 import { HistoryRows } from "./model";
 import type { HistoryView } from "./model";
@@ -486,7 +486,7 @@ export class UndoAsked<O> {
     const drawn = this.#asked.drawn(hidden);
     if (drawn === null) return null;
     const { item, decision, opener } = drawn.what;
-    return { itemId: item.id, question: undoConfirmation(decision), action: L.undoDecision(decision), waits: drawn.waits, opener };
+    return { itemId: item.id, question: L.confirmUndoDecision(decision), action: L.undoDecision(decision), waits: drawn.waits, opener };
   }
 
   // John confirmed: the item whose decision is to be undone, as its row was
