@@ -700,11 +700,11 @@ describe("the question before `D-n undo`: the plan's own cases (the pre-flight's
   it("theUndoTakesNothingInsideTheSettleTimeOfItsOpening", () => {
     const { undo, clock } = asked();
     undo.ask(decision(), null);
-    expect([undo.waits(), undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([true, SETTLE_MS, null, true]);
+    expect([undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([SETTLE_MS, null, true]);
     clock.advance(SETTLE_MS - 1);
-    expect([undo.waits(), undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([true, 1, null, true]);
+    expect([undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([1, null, true]);
     clock.advance(1);
-    expect([undo.waits(), undo.waitsFor()]).toEqual([false, null]);
+    expect(undo.waitsFor()).toBeNull();
     // Taken once: the item as the row was drawn, and the question has gone.
     expect(undo.confirm()).toEqual(decision());
     expect([undo.covers(), undo.confirm(), undo.drawn(false)]).toEqual([false, null, null]);

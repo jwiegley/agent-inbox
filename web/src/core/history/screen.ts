@@ -475,11 +475,6 @@ export class UndoAsked<O> {
     return this.#asked.covers();
   }
 
-  // Whether the question's act waits now.
-  waits(): boolean {
-    return this.#asked.waits();
-  }
-
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
     return this.#asked.waitsFor();

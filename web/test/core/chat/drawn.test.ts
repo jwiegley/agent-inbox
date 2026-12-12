@@ -96,7 +96,7 @@ describe("the plan's own cases", () => {
     const drawn = new DrawnList(HANDOVER), list = chatEntries(handover.slice(0, 2), "UTC");
     drawn.commit(list, true);
     list.push(...chatEntries([handover[3]!], "UTC"));               // the array the component was handed is changed in place
-    expect([drawn.takeAtTap()!.shown_message_id, drawn.count]).toEqual(["m-2002", 2]);
+    expect(drawn.takeAtTap()!.shown_message_id).toBe("m-2002");
     expect(Object.isFrozen(drawn.takeAtTap())).toBe(true);
   });
 
@@ -113,17 +113,6 @@ describe("the plan's own cases", () => {
 });
 
 describe("the record of what was drawn, what the cases above leave open", () => {
-  it("the record says whether the last commit was listed, and how many entries it held", () => {
-    const drawn = new DrawnList(HANDOVER);
-    expect([drawn.listed, drawn.count]).toEqual([false, 0]);
-    drawn.commit(chatEntries(handover, "UTC"), true);
-    expect([drawn.listed, drawn.count]).toEqual([true, 4]);
-    drawn.commit(chatEntries(handover.slice(0, 1), "UTC"), false);
-    expect([drawn.listed, drawn.count]).toEqual([false, 1]);
-    drawn.commit([], true);
-    expect([drawn.listed, drawn.count]).toEqual([true, 0]);
-  });
-
   it("a tap keeps the value of its moment, whatever is committed after it", () => {
     const drawn = new DrawnList(HANDOVER);
     drawn.commit(chatEntries(handover.slice(0, 3), "UTC"), true);

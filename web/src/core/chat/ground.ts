@@ -174,8 +174,6 @@ export class BottomHeld<T> {
   readonly #acts = new Map<string, number>();
   // The parts he answered by, whose answer may be on its way still, each with whether the screen has said so of it yet.
   readonly #awaited = new Map<string, boolean>();
-  // The keys last drawn as they stood.
-  #inert: ReadonlySet<string> = NONE;
 
   // `now` is the page's clock, in milliseconds; `same` says whether two drawings of one part are the same to a press, the signature's where none is given.
   constructor(now: () => number, same: SamePart<T> = sameSig) {
@@ -213,11 +211,6 @@ export class BottomHeld<T> {
   // answer is on its way, or says so now, with the keys of `pending`.
   #his(key: string, pending: ReadonlySet<string>): boolean {
     return this.#fresh(key) || this.#awaited.get(key) === true || (this.#awaited.has(key) && pending.has(key));
-  }
-
-  // Whether the part `key` was last drawn as it stood, and so takes no press.
-  holds(key: string): boolean {
-    return this.#inert.has(key);
   }
 
   // What to draw of `wanted`, the parts as the chat has them now, with the
@@ -263,7 +256,6 @@ export class BottomHeld<T> {
       this.#shown = [...wanted];
       this.#held.clear();
       this.#trying = null;
-      this.#inert = NONE;
       return { parts: this.#shown, inert: NONE };
     }
     // What stands unchanged is drawn of its newest value.
@@ -282,8 +274,8 @@ export class BottomHeld<T> {
     const trying = new Set([...tried.values()].flat());
     const drawing = trying.size === 0 ? this.#shown : accepted(this.#shown, wanted, trying);
     this.#trying = trying.size === 0 ? null : { drawing, changed: tried };
-    this.#inert = new Set(drawing.filter((part) => stale.has(part.key) && !trying.has(part.key)).map((part) => part.key));
-    return { parts: drawing, inert: this.#inert };
+    const inert = new Set(drawing.filter((part) => stale.has(part.key) && !trying.has(part.key)).map((part) => part.key));
+    return { parts: drawing, inert };
   }
 
   // The drawing reached the page and was laid out as `laid`, before it is
