@@ -4,8 +4,8 @@
 One policy decides, once for an item, that a notification is due, of what kind and at what level (`policy`). Each
 carrier, Home Assistant and each device that holds a push subscription, delivers that decision by itself and keeps
 its own queue, its own card state and its own outage. The dispatcher's sender interface is Home Assistant's
-`Sender`'s own, every method and attribute of it read from and written to that sender and nothing added, because
-most of the policy's callers and the whole of the existing suite queue with it for Home Assistant alone: a clear, a
+`Sender`'s own, each method of it that sender's and nothing added, because most of the policy's callers queue with
+it for Home Assistant alone: a clear, a
 changed item's fresh card, an answer's line, the card behind a refused tap and what a turning on owes the iPhone
 are never another carrier's. The decisions, `unsent`, `card`, `follows`, `again`, `join` and `all_out`, are the only
 places where the policy reaches a second carrier through the dispatcher, and the pump the one place where its queue
@@ -58,23 +58,13 @@ OWN_NOTICES = {"ha": "pipe:ha-down:", "push": "pipe:push-down:"}
 _NO_HA_CARD = ("summarized", "pushed")
 
 
-def _of_ha(name: str) -> property:
-    """A property that is the attribute `name` of Home Assistant's sender: read from it, and assigned to it."""
-    return property(lambda self: getattr(self.ha, name), lambda self, value: setattr(self.ha, name, value))
-
-
 class Dispatcher:
     """The carriers of one notifier. `ha` is Home Assistant's `Sender`; `push` the push sender, None while there is
     none; `ha_on` says whether Home Assistant is a carrier that is on (`Notifier.ha_on`): a decision and the pump
     reach it only while it is, and a push device's acceptance counts toward the day while it is not.
 
-    Whoever holds the dispatcher as a sender reads and writes exactly what `Sender` does: `post`, `compose` and
-    `on_outage` are `ha`'s own attributes, and each method of the sender's interface below is `ha`'s, with its
-    signature and its rule; `pump` alone goes on, after `ha`'s, to the push devices' queues."""
-
-    post = _of_ha("post")
-    compose = _of_ha("compose")
-    on_outage = _of_ha("on_outage")
+    Each method of the sender's interface below is `ha`'s, with its signature and its rule; `pump` alone goes on,
+    after `ha`'s, to the push devices' queues."""
 
     def __init__(self, ctx: Context, ha: Sender, push: PushSender | None = None, *,
                  ha_on: Callable[[], bool]) -> None:
@@ -119,14 +109,6 @@ class Dispatcher:
     def mode(self, now: float) -> str:
         """`Sender.mode`: C7.8's mode at `now`, by that count."""
         return self.ha.mode(now)
-
-    def outage(self) -> bool:
-        """`Sender.outage`: whether Home Assistant's outage is open."""
-        return self.ha.outage()
-
-    def outage_ended_at(self) -> float | None:
-        """`Sender.outage_ended_at`: when Home Assistant's last outage ended."""
-        return self.ha.outage_ended_at()
 
     def note_failed_report(self, now: float) -> None:
         """`Sender.note_failed_report`: a report of Home Assistant's read as a failed notify."""

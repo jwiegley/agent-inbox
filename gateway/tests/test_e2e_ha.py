@@ -107,7 +107,7 @@ async def joined(ctx: Context):
                     raise NotAccepted("status")
 
             if ctx.notifier is not None:
-                ctx.notifier.sender.post = to_fake
+                ctx.notifier.ha.post = to_fake
             yield Joined(cfg, post, to_fake, posted, reports)
 
 
@@ -652,27 +652,27 @@ def test_stopping_the_fake_is_home_assistant_unreachable(tmp_path):
 
     async def go():
         async with joined(ctx) as j:
-            ctx.notifier.sender.post = refusing                             # the fake is stopped
+            ctx.notifier.ha.post = refusing                             # the fake is stopped
             await due(ctx)
             for dt in (5, 10, 20, 40, 45):
                 await step(ctx, dt)                                         # 120 s of unaccepted posts
             down = get_item(ctx.db, "pipe:ha-down:1")
             assert down["stream"] is not None                               # `ha-down`
             assert down["ask"] == "Notifications down: Home Assistant unreachable since 14:20"
-            assert ctx.notifier.health(ctx.clock.now())["state"] == "down" and ctx.notifier.sender.outage()
+            assert ctx.notifier.health(ctx.clock.now())["state"] == "down" and ctx.notifier.ha.outage()
             assert fakeha.calls(j.cfg) == [] and fakeha.standing(j.cfg) == {}   # nothing reached the phone
             await due(ctx)                                                  # `ha-down` has been open 20 s and more,
             # and is not queued, as a notice of any other check would be: it is never sent to Home Assistant (C7.8)
             assert [(row["what"], row["tag"]) for row in ctx.notifier.sender.queued()] == [("summary", summary)]
             assert get_item(ctx.db, item["id"])["notified"]["result"] == "summarized"
-            ctx.notifier.sender.post = j.to_fake                            # restored
+            ctx.notifier.ha.post = j.to_fake                            # restored
             await step(ctx, 60)
             (arrived,) = bodies(j.cfg)                                      # the summary arrives,
             assert (arrived["tag"], arrived["title"], arrived["body"], arrived["level"], names(arrived)) == (
                 summary, "Agent inbox", "1 blocking item from hera", "active", ["open"])
             assert fakeha.standing(j.cfg) == {summary: arrived}
             assert ctx.notifier.health(ctx.clock.now())["state"] == "ok"    # and `ha-down` clears
-            assert not ctx.notifier.sender.outage() and j.posted == [] and j.reports == []
+            assert not ctx.notifier.ha.outage() and j.posted == [] and j.reports == []
     run(go())
     down = get_item(ctx.db, "pipe:ha-down:1")
     assert (down["state"], down["stream"]) == ("cleared", None)

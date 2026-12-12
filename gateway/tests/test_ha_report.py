@@ -186,12 +186,12 @@ def down(tmp_path):
     """`ha_ctx` whose post is refused, with one poll due and unaccepted through 120 s: `pipe:ha-down:1` is open and
     the notifier's health says `down`. The context and its posts."""
     ctx, posts = ha_ctx(tmp_path)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     poll(ctx)
     ha_due(ctx)
     for dt in (5, 10, 20, 40, 45):
         ha_step(ctx, dt)                                                    # 120 s of unaccepted posts
-    assert get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None and ctx.notifier.sender.outage()
+    assert get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None and ctx.notifier.ha.outage()
     assert ctx.notifier.health(ctx.clock.now())["state"] == "down"
     return ctx, posts
 
@@ -204,11 +204,11 @@ def test_revoking_the_iphone_ends_an_open_ha_down(tmp_path):
     ha_step(ctx)                                                            # the notifier is now off
     notice = get_item(ctx.db, "pipe:ha-down:1")
     assert (notice["state"], notice["reason"]["text"]) == ("cleared", "Running again 14:22")
-    assert not sender.outage() and sender.down_since(ctx.clock.now()) is None
+    assert not ctx.notifier.ha.outage() and sender.down_since(ctx.clock.now()) is None
     health = ctx.notifier.health(ctx.clock.now())
     assert (health["state"], health["since"]) == ("off", None) and health == NOTIFIER_OFF
     # a later turning on starts clean: an item gets a card of its own at once, as after no outage at all
-    sender.post = accept_into(posts)
+    ctx.notifier.ha.post = accept_into(posts)
     with txn(ctx.db):
         ctx.db.execute("UPDATE devices SET state = 'active', revoked_at = NULL WHERE device_id = ?", (iphone,))
     ha_step(ctx, 1)
@@ -236,7 +236,7 @@ def test_revoking_the_iphone_ends_an_open_ha_down(tmp_path):
     ctx.clock.t = at + 600
     ha_step(ctx)
     assert get_item(ctx.db, "pipe:ha-down:1")["state"] == "cleared" and not episode(ctx, "ha-down")
-    assert not sender.outage() and sender.down_since(ctx.clock.now()) is None and posts == []
+    assert not ctx.notifier.ha.outage() and sender.down_since(ctx.clock.now()) is None and posts == []
 
     # With the configuration gone there is no Notifier to step, so that case is the startup's, and is shown through
     # `server.build_context` in tests/test_server.py (`test_a_start_without_the_keys_ends_what_the_notifier_left_open`;
@@ -319,7 +319,7 @@ def test_how_each_kind_is_read(tmp_path, kind, detail, raised):
     health = ctx.notifier.health(ctx.clock.now())
     if raised == "ha-down":
         assert (health["state"], health["since"]) == ("down", ts(arrived))
-        assert not ctx.notifier.sender.outage()                             # a report is no outage of C7.8's
+        assert not ctx.notifier.ha.outage()                             # a report is no outage of C7.8's
         ctx.clock.t = arrived + 599
         ha_step(ctx)
         assert ctx.notifier.health(ctx.clock.now())["state"] == "down"
@@ -433,7 +433,7 @@ def test_an_invalid_call_that_names_the_url_is_a_failed_notify_and_one_that_name
     assert open_of(ctx) == {"ha-down"}
     assert get_item(ctx.db, "pipe:ha-down:1")["ask"] == "Notifications down: Home Assistant unreachable since 14:20"
     health = ctx.notifier.health(ctx.clock.now())
-    assert (health["state"], health["since"]) == ("down", ts(arrived)) and not ctx.notifier.sender.outage()
+    assert (health["state"], health["since"]) == ("down", ts(arrived)) and not ctx.notifier.ha.outage()
     assert [notification(ctx.db, card["tag"])["result"] for card in cards] == ["failed"] * 3    # as any invalid call
     assert [r["kind"] for r in ha_reports(ctx)] == ["invalid_call"] * 6
     ctx.clock.t = arrived + 2 + 600                         # ten minutes after the last of them, and none since

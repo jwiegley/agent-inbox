@@ -116,16 +116,16 @@ def replay(tmp_path):
     step(3600)
     mark("the hour over: the owed summary")
     count(ctx, 0); step(200)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     ha_burst(ctx, 2, start=0x300); Notices(ctx).once("reconcile", ctx.clock.now(), n=3); step(); step(20)
     for dt in (5, 10, 20, 40, 60):
         step(dt)
     mark("an outage: the queued first cards join, the notice stays queued")
-    ctx.notifier.sender.post = accept_into(posts); step(60)
+    ctx.notifier.ha.post = accept_into(posts); step(60)
     mark("the return: one summary and the notice")
     step(14400); mark_still_open(ctx, burst[2]["id"]); step()
     mark("the steward's re-page")
-    ctx.notifier.sender.post = refuse; ha_burst(ctx, 1, start=0x400); step(); step(20)
+    ctx.notifier.ha.post = refuse; ha_burst(ctx, 1, start=0x400); step(); step(20)
     restart(ctx, posts); step()
     mark("a restart with a row queued")
     names[new_iphone(ctx)] = "<another iphone>"; step(); ha_burst(ctx, 1, start=0x500); step(); step(20)
