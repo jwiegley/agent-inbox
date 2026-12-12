@@ -446,7 +446,7 @@ def test_prune_drops_the_not_a_question_reports_thirty_days_old(store):
 # Task 36, its review: the rest of what the coordinator's ruling on Task 5 names (answers, refresh requests and expired
 # pairing codes), and the audit records that prune keeps whatever their age (the ruling on Task 10).
 
-from agent_inbox.audit import append_audit, approvals, audit_body, audit_summaries, verify_chain
+from agent_inbox.audit import append_audit, audit_body, audit_summaries, verify_chain
 from agent_inbox.store import audit_kept
 
 PHONE, PAD, GONE = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"
@@ -537,7 +537,6 @@ def test_prune_keeps_each_active_devices_newest_pair_confirm_and_newest_approval
     served = audit_summaries(store, after=0)  # a device verifies from the base and is never served one kept below it
     assert ([r["seq"] for r in served["records"]], served["base"], served["head"]) == ([10], {"seq": 9, "hash": base},
                                                                                        10)
-    assert [body["seq"] for body in approvals(store, "build-approve")] == [6]
     assert append_audit(store, {"op": "pair"}, T0)[0] == 11 and verify_chain(store) == (True, None, 5)
     prune(store, T0)  # the chain's run of old records is gone already: nothing changes
     assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 3, 6, 10, 11]
@@ -549,7 +548,7 @@ def test_prune_keeps_each_active_devices_newest_pair_confirm_and_newest_approval
     prune(store, T0)  # once no active device needs them, the next prune lets them go
     assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 10, 11]
     assert audit_kept(store) == {2: digests[2]}
-    assert verify_chain(store) == (True, None, 3) and approvals(store, "build-approve") == []
+    assert verify_chain(store) == (True, None, 3)
     assert append_audit(store, {"op": "pair"}, T0 + 1)[0] == 12 and verify_chain(store) == (True, None, 4)
 
 
@@ -589,7 +588,7 @@ def test_a_build_that_is_no_json_fails_no_prune_on_a_chain_that_links(store):
 # `judged_build`, null after pairing; the audit is indexed by its op, so that the health's and the checks' reads of one
 # kind of record read the index; and each conductor send keeps its own stamp, `created_at`.
 
-APPROVALS = "SELECT body FROM audit WHERE op = ? ORDER BY seq"  # `audit.approvals`' query
+APPROVALS = "SELECT body FROM audit WHERE op = ? ORDER BY seq"  # a read of one kind of record, oldest first
 
 
 def audit_indexes(db):

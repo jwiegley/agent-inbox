@@ -8,7 +8,7 @@ anything else is asked of it (§12.7 check 3). The review takes no HEAD, which w
 
 The record of an approval keeps the request's signature and names its verdict, `accepted`; the record of a refusal by
 the handler names `refused` and the refusal's code under the same op, as the roster calls' do
-(`api.app._refusal_recorded`), and `audit.approvals` leaves it out. An approval names no answer and no message, so its
+(`api.app._refusal_recorded`). An approval names no answer and no message, so its
 body names a `write_id` of the device's making (C3.1, C3.5; John's decision J54), and each of its records, accepted
 or refused, names the device that signed it and that id (`writes.signed_write`), so that a sync's summary serves both
 and the device holds an approval made in its name to its journal. An approval holds both store paths until the

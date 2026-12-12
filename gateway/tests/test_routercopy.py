@@ -5,7 +5,6 @@ from pathlib import Path
 import threading
 import pytest
 from agent_inbox.config import load_config
-from agent_inbox.audit import approvals
 from agent_inbox.routercopy import COPY_FILES, vendor, verify, schema_drift, router_status, approve
 from agent_inbox.vocab import RECEIPTS, GatewayError, error_body
 
@@ -134,6 +133,9 @@ def commit_file(repo, name, text, subject):
 
 def records(db, op):
     return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+def approvals(db, op):
+    return [body for body in records(db, op) if body.get("verdict") != "refused"]
 
 def drift_records(db):
     return [(body["path"], body["change"]) for body in records(db, "router-drift")]
