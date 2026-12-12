@@ -253,10 +253,9 @@ describe("the wire's primitives, as the plan gives them", () => {
     expect(newUuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
-  // The fleet's three lists (the fleet plan's row N2): a session's status in
-  // C3.8's order, which is the words' precedence, a session's role (C3.7) and
-  // who made a steward's decision (C3.7).
-  it("theFleetsListsAreC38sAndC37s", () => {
+  // The fleet's list (the fleet plan's row N2): a session's status in C3.8's
+  // order, which is the words' precedence.
+  it("theFleetsStatusesAreC38sInItsOrder", () => {
     expect([...KNOWN.fleetStatus]).toEqual(["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"]);
     expect(isKnown(KNOWN.fleetStatus, "napping")).toBe(false);
   });

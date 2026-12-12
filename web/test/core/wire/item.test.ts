@@ -374,7 +374,7 @@ describe("ItemContractTests.swift", () => {
     expect(withheldForm(withheldForm(full()))).toStrictEqual(withheldForm(full()));
   });
 
-  it("idFamiliesTellRouterCardsAndChatsApart", () => {
+  it("idFamiliesTellAChatFromEveryOther", () => {
     const i = decoded("c17-poll");
     const routerCards = ["qna:2b3b5c56de32"], chats = ["chat:48d63b54-1793914207"];
     const others = ["stq:nix-steward:nix-4", "page:4f1c0e9b8a7d6c5b4a3928170f6e5d4c", "menu:48d63b54-1793914207",

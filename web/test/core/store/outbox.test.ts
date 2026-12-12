@@ -443,7 +443,7 @@ describe("OutboxContractTests.swift", () => {
 
   // `remove` takes only the entry it names, of either kind, and an id not
   // kept changes nothing.
-  it("removeTakesOneAndEmptyTakesAll", async () => {
+  it("removeTakesTheOneEntryItNames", async () => {
     const answerId = await answer(sample(POLL), { at: ago(0) });
     const oldAnswer = await answer(sample(STEWARD), { key: "A", at: ago(900_000) });
     const messageId = await message("hi", { at: ago(0) });
