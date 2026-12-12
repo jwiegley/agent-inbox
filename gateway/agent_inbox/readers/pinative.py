@@ -2518,6 +2518,19 @@ class PiNative:
             self._goal_unread[session.id] = (call_id, self._ctx.clock.now(), session.host)
         return found
 
+    def _pane(self, session: Session) -> tuple[bool, str | None]:
+        """Whether the gateway may look at the pane of `session`, and the destination that it is looked at
+        through, None for a session of this host: its tmux session must bear a name that may be given to tmux
+        (TMUX_NAME), and a session of another host must have a destination in its form (DESTINATION)."""
+        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+            return False, None
+        if session.host == HERA:
+            return True, None
+        destination = self._ctx.catalog.destination(session.host)
+        if destination is None or DESTINATION.fullmatch(destination) is None:
+            return False, None
+        return True, destination
+
     async def _limit_on_screen(self, session: Session, reading: Reading, call_id: str) -> tuple[Reading, str | None]:
         """The reading that the session's pane gives now of the limit that `reading` witnesses
         (`_limit_screened`), and why it is no question, as the log says it, None where it is one."""
@@ -2525,13 +2538,9 @@ class PiNative:
         from agent_inbox.readers import claudenative
         limit = reading.limit
         unread = dataclasses.replace(unknown("screen-unread"), limit=limit)
-        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        seen, destination = self._pane(session)
+        if not seen:
             return unread, "no_terminal"
-        destination = None
-        if session.host != HERA:
-            destination = self._ctx.catalog.destination(session.host)
-            if destination is None or DESTINATION.fullmatch(destination) is None:
-                return unread, "no_terminal"
         screen = await native.Terminal(self._ctx, session, destination).look()
         why = native.unseen(screen)
         if why is not None:
@@ -2548,13 +2557,9 @@ class PiNative:
         """The reading that the session's pane gives of the pending goal draft `asked` now (`_goal_screened`),
         and why it is no question, as the log says it, None where it is one."""
         from agent_inbox.executors import goalbox, native  # which import this module
-        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        seen, destination = self._pane(session)
+        if not seen:
             return unknown("screen-unread"), "no_terminal"
-        destination = None
-        if session.host != HERA:
-            destination = self._ctx.catalog.destination(session.host)
-            if destination is None or DESTINATION.fullmatch(destination) is None:
-                return unknown("screen-unread"), "no_terminal"
         screen = await native.Terminal(self._ctx, session, destination).look()
         why = native.unseen(screen)
         if why is not None:
@@ -2589,13 +2594,9 @@ class PiNative:
         is none of one question with a typed answer's row that holds nothing (`_screened`). One command that
         sends no key."""
         from agent_inbox.executors import claudebox, native  # which import this module
-        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        seen, destination = self._pane(session)
+        if not seen:
             return None, unknown("screen-unread")
-        destination = None
-        if session.host != HERA:
-            destination = self._ctx.catalog.destination(session.host)
-            if destination is None or DESTINATION.fullmatch(destination) is None:
-                return None, unknown("screen-unread")
         screen = await native.Terminal(self._ctx, session, destination).look()
         box, why = native.box_on(screen, claudebox.read_box)
         if box is None and why != "no_box":

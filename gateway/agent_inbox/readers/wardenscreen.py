@@ -50,7 +50,6 @@ The log has one line when a session's waiting calls are first not seen as a ques
 import asyncio
 from typing import TYPE_CHECKING
 
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import goaldialogs
 from agent_inbox.readers.catalog import Session
@@ -194,14 +193,10 @@ async def _on_screen(reader: "PiNative", session: Session, reading: "Reading") -
     """What the session's pane gives now of the waiting calls of `reading` (`screened`): the reading to keep,
     None for the record's own, and why it is no question, None where it is one."""
     from agent_inbox.executors import native, wardenbox  # which import the reader's module
-    from agent_inbox.readers.pinative import DESTINATION, Reading, unknown
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+    from agent_inbox.readers.pinative import Reading, unknown
+    seen, destination = reader._pane(session)
+    if not seen:
         return unknown("screen-unread"), "no_terminal"
-    destination = None
-    if session.host != HERA:
-        destination = reader._ctx.catalog.destination(session.host)
-        if destination is None or DESTINATION.fullmatch(destination) is None:
-            return unknown("screen-unread"), "no_terminal"
     screen = await native.Terminal(reader._ctx, session, destination).look()
     why = native.unseen(screen)
     if why is not None:
