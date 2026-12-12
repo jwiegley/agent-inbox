@@ -70,10 +70,6 @@ class Box:
     answers: tuple[str, ...] = ()
     ready: bool = False
 
-    def highlighted(self) -> int | None:
-        """The row that the pointer is on, as every box of the native executors says it."""
-        return self.pointer
-
 
 def squeezed(text: str) -> str:
     """`text` with every white space taken out: what a wrapped line and its words have in common."""
@@ -168,9 +164,3 @@ def _select(body: list[str], tabs: tuple[bool, ...] | None) -> Box | str:
     if len(pointed) != 1:
         return "pointer"
     return Box(SELECT, tabs, tuple(body[:first - 1]), tuple(map(squeezed, rows)), pointed[0], starred)
-
-
-def read_box(lines: list[str]) -> Box | None:
-    """The dialog that `lines` show whole, for `executors.native.box_on`; None for none and for one not whole."""
-    found = read(lines)
-    return found if isinstance(found, Box) else None
