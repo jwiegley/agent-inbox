@@ -526,30 +526,49 @@ test("row13AConductorThatIsNeithersIsASessionWithItsMark", async ({ page, profil
 
 // Row 8's clause that the dashboard's specs left to the chat's (the parity pass's Task 39): the message and its
 // reply. On a device of the test's own, under no hold: the Fleet, dev-prose's row, its detail and Chat are the three
-// taps to the composer; the message is taken, the strip names the session, the message reads one of hera's lines
-// for a message on its way, and the session's reply joins after it, as row 7 of the chat's own specs waits for it.
+// taps to the composer; the message is taken, and the strip names the session. Since J210 a chat opened so stands
+// in the pass as one opened from its row does (src/core/chat/goOn.ts, `repliesPark`): the message says `park`, and
+// the pane goes on from the chat once hera took it. The chat is reached again by the same three taps: it holds the
+// message, under which every line read is one of hera's for a message on its way, until the session's reply stands
+// after it, as row 7 of the chat's own specs waits for it; a message that has its reply reads no line (C11.4), and
+// hera may have the reply before the chat is on screen again.
 test("aMessageToASessionAndItsReplyShowInItsChat", async ({ fresh }) => {
   test.setTimeout(CHAT_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
-  await chatFromTheFleet(page, PROSE);
-  const lines = await recordLines(page);
+  const session = await chatFromTheFleet(page, PROSE);
+  const atTheSend = await recordLines(page);
 
   const id = await said(page, seen, ROW8_TEXT);
   await expect.poll(() => answered(seen), { message: "hera took the message", timeout: WRITE_WAIT_MS }).toEqual([202]);
-  await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Message to " + PROSE);
-  await expect.poll(() => lines.delivery(id), { message: "the lines under the message", timeout: REPLY_WAIT_MS }).toContainEqual(expect.stringMatching(ON_ITS_WAY));
+  await expect.poll(async () => (await atTheSend.strip()).map(([line]) => line), "the strip's lines").toContain("Message to " + PROSE);
+  expect(member(seen.bodies("POST", "/messages")[0], "park"), "the message parks its chat").toBe(true);
+  await expect(page.locator('[data-testid="chat"][data-item="chat:' + session + '"]'), "the pane went on from the chat once hera took the message").toHaveCount(0);
+
+  // The chat again, by the Fleet: the page is loaded on the way, so the lines under the message are recorded anew.
+  await chatFromTheFleet(page, PROSE);
+  const lines = await recordLines(page);
+  await expect(message(page, id).getByTestId("message-text"), "the chat holds the message").toHaveText(ROW8_TEXT);
+  await expect.poll(async () => {
+    const read = await lines.delivery(id);
+    if (read.some((line) => ON_ITS_WAY.test(line))) return "on its way";
+    return (await message(page, id).getByTestId("delivery-line").count()) === 0 && (await agentsAfter(page, id)) > 0 ? "replied" : "read so far: " + read.join(", ");
+  }, { message: "the message reads one of hera's lines for a message on its way, or has its reply", timeout: REPLY_WAIT_MS }).toMatch(/^(?:on its way|replied)$/);
   await expect.poll(() => agentsAfter(page, id), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
+  const read = await lines.delivery(id);
+  expect(read, "every line read under the message is hera's for a message on its way").toEqual(read.map(() => expect.stringMatching(ON_ITS_WAY)));
   expect(seen.bodies("POST", "/messages"), "one message was posted").toHaveLength(1);
 });
 
 // Row 13's clause, a message to a conductor that the fleet only lists (the parity pass's Task 39). The native run's
 // row read a held message: the fleet's stand-in for agent-deck refuses a session with no pane, and hera holds the
 // message with nothing sent. On a device of the test's own, under no hold: conductor-dev-ops's chat, opened as row
-// 13 opens it; a message, which hera takes; and the message comes to offer Send again. The page is then loaded
-// again, so that it reads the chat's messages from hera, and the line that hera served for that message is the one
-// the page draws, letter for letter, which is hera's line for a send that it held with nothing sent. The chat is
-// left out of the stream: the message brought it in where no project before had left it for now, and Done for now
-// takes it out again, so that no later spec finds a row more in its stream.
+// 13 opens it; a message, which hera takes. Since J210 the message says `park` and the pane goes on from the chat
+// once hera took it (src/core/chat/goOn.ts, `repliesPark`). The Inbox lists no row of a conductor's chat
+// (src/core/stream/model.ts, J131), so the chat is reached again as it was reached, by the Fleet: there the
+// message has come to offer Send again. The page is then loaded again, so that it reads the chat's messages from
+// hera, and the line that hera served for that message is the one the page draws, letter for letter, which is
+// hera's line for a send that it held with nothing sent. The chat is left out of the stream: the held message
+// brought it in, and Done for now takes it out again, so that no later spec finds a row more in its stream.
 test("aMessageToAConductorWithNoPaneIsHeldAndSaysSo", async ({ fresh }) => {
   test.setTimeout(CHAT_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
@@ -557,6 +576,10 @@ test("aMessageToAConductorWithNoPaneIsHeldAndSaysSo", async ({ fresh }) => {
 
   const id = await said(page, seen, ROW13_TEXT);
   await expect.poll(() => answered(seen), { message: "hera took the message", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(member(seen.bodies("POST", "/messages")[0], "park"), "the message parks its chat").toBe(true);
+  await expect(listedChat(page, session), "the pane went on from the chat once hera took the message").toHaveCount(0);
+  // The chat again, by the Fleet: the message that hera held offers Send again.
+  await chatFromTheFleet(page, OPS);
   const drawn = message(page, id).getByTestId("delivery-line"), again = message(page, id).getByTestId("send-again");
   await expect(again, "the held message offers Send again").toHaveText(SEND_AGAIN, { timeout: RECORDED_WAIT_MS });
 
