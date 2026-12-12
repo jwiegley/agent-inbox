@@ -139,7 +139,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
-import type { HistoryState, Route } from "../../core/app/routes";
+import type { HistoryState } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
 import { BottomWrites } from "../../core/chat/bottom";
 import { DrawnList } from "../../core/chat/drawn";
@@ -202,8 +202,6 @@ export interface ChatScreenProps {
   timeZone: string;
   // The size of type the page is read at, which the pinned questions' panels are laid out for.
   size: TypeSize;
-  // Pushes another item's screen.
-  push: (route: Route, state: JsonValue) => void;
   // Pushes a screen over this one, at this route's own path.
   over: (state: JsonValue) => void;
   // The way back: the browser's own Back, or the stream where this entry is the page's first.

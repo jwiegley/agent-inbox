@@ -2120,7 +2120,7 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     // The button reaches the item's bar, and a chat's through its screen and its region; and beside it, by the same way, the freshness line's dot and word, which the
     // page draws in one column (J116), where it offers no inspector.
     expect(itemScreen).toContain("busy={holds} onAct={act} inspector={props.inspector} status={props.status} />");
-    expect(itemScreen).toContain("push={props.push} over={props.over} inspector={props.inspector} status={props.status}\n");
+    expect(itemScreen).toContain("      over={props.over} inspector={props.inspector} status={props.status}\n");
     expect(chatScreen).toContain("onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} pinned={props.pinned}");
     expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} "
       + "menuOpen={props.menuOpen}\n        onMenu={props.onMenu}");

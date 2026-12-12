@@ -795,7 +795,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // model shows it, in the pass this screen walks.
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
-      push={props.push} over={props.over} inspector={props.inspector} status={props.status}
+      over={props.over} inspector={props.inspector} status={props.status}
       onBack={back} onNext={(late) => current?.goOnFrom(screen.item.id, late === true)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
