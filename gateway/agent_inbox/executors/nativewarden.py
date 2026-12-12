@@ -2,7 +2,7 @@
 a held call that pi-warden asks about in its confirm mode, given in pi-warden's own dialog by the gateway itself,
 as a goal draft's dialog is answered (`executors.nativegoal`).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever: no Escape and no Ctrl-C, which the dialog takes for No; no letter and no digit, which it
 ignores; no text. One arrow is the most of one answer (ARROWS_MOST), and no key at all follows Enter.
 
@@ -51,7 +51,6 @@ from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardendialog import shape_warden_dialog
 
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 1  # the arrows of one answer at the most: the dialog has two rows
 TOWARD = {YES: "Up", NO: "Down"}  # the arrow that takes the pointer to a row from the other
 DONE = "dialog_closed"  # the receipt's code of an answer whose dialog was seen gone, its result not yet in the record

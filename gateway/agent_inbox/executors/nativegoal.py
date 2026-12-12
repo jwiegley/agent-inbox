@@ -2,7 +2,7 @@
 session's pending `propose_goal_draft` call, given in pi-goal-x's own dialog by the gateway itself, as a Pi
 session's own question is answered in its box and a Claude session's in its dialog (`executors.native`).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever: no Escape, which cancels the draft; no `a`, which toggles the auditor, so the gateway never
 changes it; no digit and no text. ARROWS_MOST arrows are the most of one answer.
 
@@ -49,7 +49,6 @@ from agent_inbox.readers.pinative import GoalAsked
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.piask import native_id
 
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 6  # the arrows of one answer at the most (the coordinator's ruling of 2026-12-04)
 # What the record says came of each row, where it is that row's own outcome, and the receipt's code for it
 # (`vocab.RECEIPTS`, `recorded`): a Confirm makes a goal, or for a tweak changes one.

@@ -2,7 +2,7 @@
 answer to the item of the menu that Claude Code opens when a session has hit its usage limit, given in that menu
 by the gateway itself, as a session's own question is answered in its dialog (`executors.native`).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever: no digit, which in this menu takes its row AND confirms at once; no Escape, which cancels the
 menu; no text. ARROWS_MOST arrows are the most of one answer.
 
@@ -61,7 +61,6 @@ from agent_inbox.readers.claudenative import LIMIT_CALL, Limit, LimitAsked
 from agent_inbox.shape.limitmenu import aside, shape_limit_menu, typed, way
 from agent_inbox.shape.piask import native_id
 
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 12  # the arrows of one answer at the most: a menu of `limitbox.ROWS_MOST` rows, crossed once
 DONE = "menu_closed"  # the receipt's code of an answer whose menu was seen gone after Enter (`vocab.RECEIPTS`, `sent`)
 

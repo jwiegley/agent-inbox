@@ -2,7 +2,7 @@
 `request_user_input` call, given in the call's own dialog by the gateway itself, as a Claude session's dialog is
 answered (`executors.native`, C8.16).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever. No digit: in this dialog a digit takes its row and submits it at once, with no look between
 (seen on Codex CLI 0.172.0). No Escape, which interrupts the session's turn; no Tab, which opens the dialog's
 notes; no letter and no text. No key at all follows Enter.
@@ -73,8 +73,6 @@ from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexAsked
 from agent_inbox.shape import codexask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
 from agent_inbox.shape.piask import native_id
-
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 
 
 async def _gate(ctx: Context, item: dict, session: Session, destination: str | None) -> CodexAsked:

@@ -2,7 +2,7 @@
 John's answer to the item of a tab of the one, or of the other, given in pi-goal-x's own dialog by the gateway
 itself, as pi-warden's dialog is answered (`executors.nativewarden`).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever: no Escape, which cancels either dialog; no Tab and no arrow between tabs; no letter, no digit
 and no text, so the row of his own answer and its editor are never entered. ARROWS_MOST arrows are the most of
 one answer, and no key at all follows Enter.
@@ -125,7 +125,6 @@ from agent_inbox.readers.goaldialogs import NO_DIALOG, QuestAsked, ReviewAsked, 
 from agent_inbox.shape import goalask
 from agent_inbox.shape.piask import native_id
 
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 9  # the arrows of one answer at the most: an item's options are no more
 SET, KEPT = "Task list set and confirmed.", "Task list kept unchanged."  # the tool's own word of each choice
 ANSWER = "**A:** "  # what the questionnaire's result writes before each answer

@@ -161,10 +161,8 @@ def test_a_session_of_another_host_is_answered_by_one_ssh_command_a_step(tmp_pat
     assert reads[0] == 0 and reads[1] == 4 and len(reads) >= 3      # the record: first, before Enter, and after
 
 
-def test_no_key_but_down_up_and_enter_can_be_sent():
-    for key in ("Escape", "a", "1", "2", "3", "C-c", "q", "Tab", "Left"):
-        assert key not in nativegoal.KEYS
-    assert nativegoal.KEYS == ("Down", "Up", "Enter") and nativegoal.ARROWS_MOST == 6
+def test_six_arrows_are_the_most_of_one_answer():
+    assert nativegoal.ARROWS_MOST == 6
 
 
 # It goes by the pointer that it sees.
