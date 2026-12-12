@@ -637,6 +637,16 @@ class Health:
         else:
             self.notices.clear("scanner-silent", now)
 
+    def _makes_id(self, check: str, host: str) -> bool:
+        """Whether `check`, a check of the host `host`, makes an id of C0.5; a host whose check makes none is logged
+        once a process, as `health.host_unnamed`."""
+        if ITEM_ID.fullmatch(_item_id(check, 1)):
+            return True
+        if host not in self._unnamed:
+            self._unnamed.add(host)
+            log_event("health.host_unnamed", host=host)
+        return False
+
     def _unreachable_hosts(self, snap: Snapshot, now: float) -> None:
         """`host-<host>` once a host has been unreachable for 900 s with rows in the stream, its count kept up to date
         while the host stays unreachable, and cleared once a listing of it is got again or its rows of the stream reach
@@ -653,10 +663,7 @@ class Health:
                 continue
             if check not in raised and now - state.since < UNREACHABLE_AFTER_S:
                 continue
-            if not ITEM_ID.fullmatch(_item_id(check, 1)):
-                if host not in self._unnamed:
-                    self._unnamed.add(host)
-                    log_event("health.host_unnamed", host=host)
+            if not self._makes_id(check, host):
                 continue
             self.notices.open(check, now, host=host, n=n)
 
@@ -677,10 +684,7 @@ class Health:
             if now - since < UNREAD_AFTER_S:
                 continue
             check = PI_UNREAD + host
-            if not ITEM_ID.fullmatch(_item_id(check, 1)):
-                if host not in self._unnamed:
-                    self._unnamed.add(host)
-                    log_event("health.host_unnamed", host=host)
+            if not self._makes_id(check, host):
                 continue
             self.notices.open(check, now, host=host, time=ts(since))
 

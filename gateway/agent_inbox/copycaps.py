@@ -102,25 +102,27 @@ def recorded(caps: Capabilities | None) -> dict:
     return {"capabilities": NONE.as_json(), UNREAD: True} if caps is None else {"capabilities": caps.as_json()}
 
 
-def of(db: sqlite3.Connection) -> Capabilities:
-    """The approved copy's capabilities as `meta.router_copy` keeps them; NONE with no copy or no readable record."""
+def _record(db: sqlite3.Connection) -> dict | None:
+    """The approved copy's record as `meta.router_copy` keeps it; None with no copy or no readable record."""
     from agent_inbox.routercopy import COPY_KEY  # the router copy's module reads this one, so it comes in here
     try:
         record = json.loads(meta_get(db, COPY_KEY) or "null")
     except ValueError:
-        return NONE
-    return parse(record.get("capabilities")) if isinstance(record, dict) else NONE
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def of(db: sqlite3.Connection) -> Capabilities:
+    """The approved copy's capabilities as `meta.router_copy` keeps them; NONE with no copy or no readable record."""
+    record = _record(db)
+    return NONE if record is None else parse(record.get("capabilities"))
 
 
 def unread(db: sqlite3.Connection) -> bool:
     """Whether the approved copy's record is marked as one whose capabilities could not be read (`UNREAD`): by a read
     that failed at its approval, the phone's or the terminal's, at a start or at the engine's tick."""
-    from agent_inbox.routercopy import COPY_KEY  # the router copy's module reads this one, so it comes in here
-    try:
-        record = json.loads(meta_get(db, COPY_KEY) or "null")
-    except ValueError:
-        return False
-    return isinstance(record, dict) and record.get(UNREAD) is True
+    record = _record(db)
+    return record is not None and record.get(UNREAD) is True
 
 
 def pending(ctx: "Context") -> bool:

@@ -127,7 +127,7 @@ from dataclasses import dataclass
 
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.currency import stands_undelivered
+from agent_inbox.currency import _letters, stands_undelivered
 from agent_inbox.executors.conductor import (DECLARED_KEY, REPLY_KEY, _with_reply, empty, following, made_chat,
                                              reply_request, same_response)
 from agent_inbox.executors.discussion import stored_message
@@ -154,7 +154,6 @@ WAIT_S = 600.0  # a record waits this long from its `at` for its session to ask,
 WAITING_MOST = 4  # the records of one session that wait at once
 QUESTION_PACE_S = 10.0  # one `question` read of a session in this long, for its declarations
 _PROSE_KEY = "prose:"  # the source key of a prose question's page in its chat, before the page's key (`prose_message`)
-_DECLARED_KEY = DECLARED_KEY  # the source key of the response that a declaration made its chat's message, before its id
 _MENU, _PROSE_YESNO = "menu", "prose-yesno"  # the card sources (C1.3): what decides a record, what one wait supersedes
 _SUPERSEDED = ("open", "held")  # the states a prose yes/no card is closed from, with `refused` in its run, as rule 7's
 _ANSWERS = ("sending", "awaiting_confirmation")  # the states of an item that is its answer's: never closed here
@@ -532,11 +531,11 @@ def _said_more(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
     if newest is None:
         return False
     source_key, message = newest
-    declared = stored_message(db, f"{_DECLARED_KEY}{row['id']}")
+    declared = stored_message(db, f"{DECLARED_KEY}{row['id']}")
     if declared is None:
         return not (_page_came_first(newest, json.loads(row["response"])["timestamp"])
                     and parse_ts(message["at"]) <= row["judged_at"])
-    if source_key == f"{_DECLARED_KEY}{row['id']}" or _come_again(db, row, declared, source_key, message):
+    if source_key == f"{DECLARED_KEY}{row['id']}" or _come_again(db, row, declared, source_key, message):
         return False
     joined, since = _first_seq(message), _first_seq(declared)
     return joined is not None and since is not None and joined > since
@@ -853,7 +852,7 @@ class Declared:
               prior={key: chat[key] for key in PRIOR})
         written = self._store(chat, before, now)
         if message is not None:
-            put_message(db, message, now, f"{_DECLARED_KEY}{declaration.id}", written["positron"])
+            put_message(db, message, now, f"{DECLARED_KEY}{declaration.id}", written["positron"])
         if declaration.blocking or (declaration.time_sensitive and not capped_now):
             arrive_again(db, chat_id, now)
 
@@ -867,7 +866,7 @@ class Declared:
         for item in _session_items(self.ctx.db, "qna:", session_id):
             created = self._row_created.get(item["native"]["router_id"])
             if (item["source"] == _PROSE_YESNO and created is not None and created >= since
-                    and (item["state"] in _SUPERSEDED or (item["state"] == "refused" and item["stream"] is not None))):
+                    and _closable(item)):
                 self._close(item, "resolved_elsewhere", "superseded", now, None)
 
     def _supersede_chat(self, session_id: str, since: float, now: float) -> None:
@@ -1098,7 +1097,7 @@ class Declared:
         A page of anything else, the session's next question among them, which may be paged before the gateway
         has read the response that asks it, is no declared question's, and is folded as any prose question's.
         Either taking is written only when it changes. False for a session with no declared question."""
-        from agent_inbox.engine import _asks_again, _clean_passes, _letters  # the engine's, which imports this module
+        from agent_inbox.engine import _asks_again, _clean_passes  # the engine's, which imports this module
         db = self.ctx.db
         location, chat_id = sanitize(page.where), f"chat:{session_id}"
         clean_at = _clean_passes(db).get(location)
@@ -1117,7 +1116,7 @@ class Declared:
             if taker is None or stands is None:
                 return False
             if not _asks_again(taker, newest_message(db, chat_id, "agent"), paged["text"], clean_at,
-                               key=f"{_DECLARED_KEY}{stands['id']}"):
+                               key=f"{DECLARED_KEY}{stands['id']}"):
                 return False
         native = {**taker["native"], "location": location, "kind": "question", "dedupe_key": page.key}
         if native != taker["native"]:

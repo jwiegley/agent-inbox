@@ -304,6 +304,12 @@ def waits_on_held(db: sqlite3.Connection, chat: dict) -> bool:
     his = his_newest(db, chat["id"])
     if his is None or not str((his["delivery"] or {}).get("state")).startswith("held_"):
         return False
+    return _none_of_the_agents_after(db, chat, his)
+
+
+def _none_of_the_agents_after(db: sqlite3.Connection, chat: dict, his: dict) -> bool:
+    """Whether no message of the agent's own stands after `his`, a message of John's in `chat`, as the chat lists
+    them (`at`, then `seq`); a message that the director showed after a hold, a `shown:` row, is none."""
     after = db.execute(
         "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
         "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
@@ -342,11 +348,7 @@ def stands_undelivered(db: sqlite3.Connection, chat: dict) -> bool:
                      (writer_of(his), his["message_id"])).fetchone()
     if row is None or row["back"] != 1:
         return False
-    after = db.execute(
-        "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
-        "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
-        (chat["id"], _SHOWN, his["at"], his["at"], his["seq"])).fetchone()
-    return after is None
+    return _none_of_the_agents_after(db, chat, his)
 
 
 def johns_write(op: str, message_id: str | None) -> bool:

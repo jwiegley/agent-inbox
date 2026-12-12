@@ -89,7 +89,7 @@ from agent_inbox import copycaps, route, stewardlines
 from agent_inbox.executors import ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.currency import Currency, his_newest
+from agent_inbox.currency import Currency, _letters, his_newest
 from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
                                              following, made_chat, match_replies, readings_of, sent_again,
@@ -1621,12 +1621,6 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     newest = askings[-1] if askings else chat["chat"]["last_agent_at"] and parse_ts(chat["chat"]["last_agent_at"])
     clean_at = clean.get(sanitize(page.where))
     return clean_at is not None and newest is not None and clean_at > newest
-
-
-def _letters(text: str) -> str:
-    """The letters and digits of `text`, in order, case folded: what the pane keeps of a message whatever it wraps and
-    whatever markdown it renders."""
-    return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
 def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None, *,
