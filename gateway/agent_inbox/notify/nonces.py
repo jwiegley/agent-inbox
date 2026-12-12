@@ -9,11 +9,10 @@ import hashlib
 import sqlite3
 
 from agent_inbox.ids import new_token
-from agent_inbox.store import HA_NONCES_KEPT_S, txn
+from agent_inbox.store import txn
 from agent_inbox.vocab import GatewayError
 
 TTL_S = 86400.0  # C7.5: a nonce expires 24 hours after it was issued
-KEPT_S = HA_NONCES_KEPT_S  # C7.5: 2,592,000 s, the 30 days after its expiry for which the store's prune keeps its row
 
 
 def hash_of(nonce: str) -> str:
