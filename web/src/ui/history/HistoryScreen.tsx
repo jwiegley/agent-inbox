@@ -337,7 +337,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   // else. The item is the one the row was drawn from.
   const open = (id: string): void => {
     selection.select(id);
-    const item = writes.rows.item(id);
+    const item = writes.item(id);
     if (item !== null) push({ name: "item", tag: item.tag }, { v: 1, item_id: item.id });
   };
 

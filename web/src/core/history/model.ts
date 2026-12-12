@@ -106,8 +106,7 @@ import type { AnswerFlow, CallResult, FlowResult } from "../item/answerFlow";
 import * as L from "../lines";
 import { history } from "../net/endpoints";
 import { Cell } from "../observe";
-import { RowStillness } from "../stream/stillness";
-import type { PlacedRow, RowPress } from "../stream/stillness";
+import type { PlacedRow } from "../stream/stillness";
 import type { Health } from "../wire/health";
 import type { HistoryResponse } from "../wire/history";
 import { keptForm } from "../wire/item";
@@ -875,63 +874,4 @@ export function historyPlaces(view: HistoryView): { rows: PlacedRow[]; places: n
     }
   }
   return { rows, places: place };
-}
-
-// The rows of one History screen as it last drew them, and whether a press
-// on one is taken. The screen tells it of each drawing (`drew`) and of the
-// pointer over its list (`still.pointer`), draws a row's write controls
-// waiting while `waits` says so, again once the wait has had its time
-// (`still.waitsFor`), and makes a press only on the item `taken` hands it:
-// the item as the row was drawn, whatever the model holds by then.
-//
-// The items of the last drawing are held, as the drawing itself is, until
-// the next: after a purge the screen draws the model's empty view, and they
-// go.
-export class HistoryRows {
-  // The list's stillness, which the screen feeds the pointer's moves.
-  readonly still = new RowStillness();
-
-  readonly #now: () => number;
-  // Each item of the last drawing, by id.
-  #items: ReadonlyMap<string, Item> = new Map<string, Item>();
-
-  // `now` is the page's clock, in milliseconds since the epoch.
-  constructor(now: () => number) {
-    this.#now = now;
-  }
-
-  // The screen drew `view`, now.
-  drew(view: HistoryView): void {
-    const { rows, places } = historyPlaces(view);
-    this.#items = new Map(view.days.flatMap((day) => day.items).map((item) => [item.id, item]));
-    this.still.note(rows, this.#now(), places);
-  }
-
-  // The screen drew no row, now: the decision log stands in the rows' place
-  // (history/decisions.ts). No row has an item for a press, and the list's
-  // stillness holds none at any place: the rows he turns the log off to
-  // come to their places then, by his own press, and wait their settle
-  // time from it (J139), as the rows that Recently Answered brings back do.
-  drewNone(): void {
-    this.#items = new Map<string, Item>();
-    this.still.note([], this.#now(), 0);
-  }
-
-  // The item `id` as its row was last drawn; null for one that is not drawn.
-  item(id: string): Item | null {
-    return this.#items.get(id) ?? null;
-  }
-
-  // Whether the write controls of the row of the item `id` wait now, and are drawn so.
-  waits(id: string): boolean {
-    return this.still.waiting(id, this.#now());
-  }
-
-  // The item to act on for `press` on a write control of the row of the
-  // item `id`: the item as the row was drawn, when the list's stillness
-  // takes the press; null when it takes nothing.
-  taken(id: string, press: RowPress): Item | null {
-    const item = this.#items.get(id);
-    return item !== undefined && this.still.takes(id, press, this.#now()) ? item : null;
-  }
 }
