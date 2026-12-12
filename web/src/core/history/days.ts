@@ -99,22 +99,11 @@ function leftAtMs(item: Item): number | null {
   return item.reason === null ? null : parseWireTime(item.reason.at);
 }
 
-// The history's order of two items, of which `a` left at `aMs` and `b` at `bMs`.
-function order(a: Item, aMs: number | null, b: Item, bMs: number | null): number {
-  if (aMs !== bMs) {
-    if (aMs === null) return 1;
-    if (bMs === null) return -1;
-    return bMs - aMs;
-  }
-  return L.byCodeUnit(b.id, a.id);
-}
-
-// The history's order, as hera pages it (C3.2): the newest `reason.at`
-// first, and of two items that left at the same moment the one with the
-// greater id first. An item that has no moment comes after every item that
-// has one.
-export function historyOrder(a: Item, b: Item): number {
-  return order(a, leftAtMs(a), b, leftAtMs(b));
+// The history's order of two items, of which `a` left at `aMs` and `b` at
+// `bMs`, as hera pages it (C3.2): the newest `reason.at` first, and of two
+// items that left at the same moment the one with the greater id first.
+function order(a: Item, aMs: number, b: Item, bMs: number): number {
+  return aMs !== bMs ? bMs - aMs : L.byCodeUnit(b.id, a.id);
 }
 
 // The items that left the stream at a moment, each with it, in the history's order.
