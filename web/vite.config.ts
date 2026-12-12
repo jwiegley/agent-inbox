@@ -70,22 +70,10 @@ export default defineConfig(({ command, mode }) => {
       environment: "node",
       include: ["test/**/*.test.ts"],
       testTimeout: 20000,
-      // Eight workers, by the configuration and not by a flag. Ruling P4 of
-      // W4's fix wave set four: at Vitest's default count, one for each
-      // core, the suite failed by 20 s timeouts on a loaded machine, 1 to 7
-      // a run and different tests each time. What starved it was the tests'
-      // own `settle`, which turned the loop until the garbage collector ran
-      // after every signed request (test/support/clock.ts, fe41d50b). With
-      // that gone the suite passes whole at every count, measured on
-      // 2026-12-04 on hera's 32 cores at a load of 13 to 30, the other
-      // builders at work: 25 to 28 s at four workers, 14 to 26 s at eight,
-      // 17 to 19 s at one for each core. The time is each worker's reading
-      // of the sources now, not the tests: one for each core spends some
-      // six times the processor of eight for two seconds, and its slowest
-      // case, which runs the compiler, took 10 s of the 20. So eight: most
-      // of the gain, and the machine left to whoever else builds on it.
-      // The limit above is not raised to hide a starved test: one that
-      // times out is run again alone and named.
+      // Eight workers, by the configuration and not by a flag: most of the
+      // gain of one for each core, and the machine left to whoever else
+      // builds on it. The limit above is not raised to hide a starved test:
+      // one that times out is run again alone and named.
       maxWorkers: 8,
     },
   };

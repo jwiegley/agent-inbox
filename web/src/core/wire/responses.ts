@@ -1,6 +1,5 @@
-// The answers of the calls this plan makes besides the sync (C3): the open
-// items, read after a resync, and the pairing's 202. The answers of the other
-// calls join this file with the plans that build those calls.
+// The answers of two calls besides the sync (C3): the open items, read after
+// a resync, and the pairing's 202.
 import { asObject, eachOrNull, formed, nat, str, strOrNull } from "./decode";
 import { isDeviceId } from "./ids";
 import { decodeItem } from "./item";

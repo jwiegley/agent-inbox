@@ -1,7 +1,6 @@
 // The calls of C3.1 that the client makes, one constructor for each: what goes
 // to hera, which key id signs it, whether the journal records an id of its own
-// first, and how its answer is read. The calls of the later plans join this
-// file with those plans.
+// first, and how its answer is read.
 //
 // An id goes into a path or a query as it is, every id alphabet of C0.5 being
 // legal there, but only once it has passed the test of its form (ids.ts). An
@@ -33,8 +32,8 @@
 // caller's `() => Endpoint` does. There are sixteen: More, Drop, Mark
 // read with Not a question and Mark unread, the batch, the Undo of a hold,
 // Done for now, Digest, a decision's undo, the router's approval, web
-// push's subscription put, its removal and its test, and, since W7's Task
-// 50, a chat opened without a hold, from an item and by its session: it
+// push's subscription put, its removal and its test, and a chat opened
+// without a hold, from an item and by its session: it
 // types nothing and is not held, but hera records it in the device's name,
 // and a record that names no id is one the journal cannot be asked about.
 //

@@ -137,9 +137,7 @@ export type FaultSource = "sync" | "page";
 // may hold (C1.6).
 //
 // The report names the engine, `sync fault`, only where the engine is the
-// source. Until 2026-12-04 it named it for every fault: a push manager's
-// rejection read `sync fault (internal): AbortError`, and was looked for in
-// the engine's own aborts first.
+// source.
 export function faultReport(kind: FaultKind, error: unknown, source: FaultSource = "sync"): string {
   const what = error instanceof Error ? error.name : typeof error;
   const safe = error instanceof GatewayError || error instanceof DecodeError;
