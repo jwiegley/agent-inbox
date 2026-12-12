@@ -5,10 +5,6 @@
 // support/goalReview.ts). One Confirm of his has her turn every page at the
 // terminal, each checked against what the item showed.
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE (CC-176's five commits, to 4fb9fc23): on
-// a gateway without them `dev-fleet goal-tasks` is no command, and each case
-// fails at its first line.
-//
 // What it holds, in each engine:
 // - The item: a risky poll's row, `Task list confirmation`, with its two
 //   answers in the danger's outline; on its own screen the review in one

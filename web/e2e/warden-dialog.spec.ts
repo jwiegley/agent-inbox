@@ -10,11 +10,6 @@
 // executors/nativewarden.py). The page was not made for it: this spec
 // holds what the page draws of it and what comes of each answer.
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE, agent-inbox 04a6a619: the reader, the
-// shaper, the executor, the fixture `dev-fleet warden`, and the receipt's
-// own code for a dialog seen closed. On a gateway without the fixture that
-// is no command, and each case fails at its first line.
-//
 // The session is dev-warden. For the plain dialog and for two calls it is
 // the gateway's own fixture (`wardenDialog` of support/fleet.ts), whose
 // one command is short. For a long command and a wide one it is the

@@ -38,9 +38,9 @@
 // the answer of the page's own sync, as the last test's list is.
 //
 // The last test is of the sessions whose own questions hera cannot read
-// (C10.1 `unread_sessions`, the lead's brief of 2026-12-04), which the
-// gateway of this tree does not serve yet: the list is staged on the answer
-// of the page's own sync, with the page kept from its stream, whose first
+// (C10.1 `unread_sessions`, the lead's brief of 2026-12-04): the list is
+// staged on the answer of the page's own sync, with the page kept from its
+// stream, whose first
 // `health` frame would be the fixture gateway's and without the list. So
 // what is held here is the page from a snapshot that carries the list to
 // what John sees; that a `health` frame of the stream is read by the same

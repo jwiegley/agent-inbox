@@ -9,10 +9,6 @@
 // executors/wardensteer.py). The page was not made for it: this spec holds
 // what the page draws of it and what comes of each answer.
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE, agent-inbox a0550aa0: on a gateway
-// without the fixture `dev-fleet warden` is no command, and each case fails
-// at its first line.
-//
 // The session is dev-warden. For the plain hold it is the gateway's own
 // fixture (`wardenHeld` of support/fleet.ts; `dev-fleet warden --steer`),
 // whose session does after a reply what pi-warden would let it: it runs
