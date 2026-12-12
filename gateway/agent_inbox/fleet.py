@@ -234,9 +234,9 @@ class FleetCollector:
 
     async def snapshot(self, now: float) -> dict:
         """`refresh(now)`, for a read. Once a tick has fed the collector it serves the tick's stewards' files and
-        reads none. Before the first tick each call takes them anew, as slice 1's route did: read through the
-        engine's sources (`Sources.stewards`), off the event loop, as of `now`, while `conductor status` names a
-        steward and the context has sources; else none at all, as of no time, whatever an earlier call read."""
+        reads none. Before the first tick each call takes them anew: read through the engine's sources
+        (`Sources.stewards`), off the event loop, as of `now`, while `conductor status` names a steward and the
+        context has sources; else none at all, as of no time, whatever an earlier call read."""
         if not self._fed:
             catalog, sources = self._ctx.catalog, self._ctx.sources
             named = catalog is not None and any(STEWARD.fullmatch(name) for name in catalog.conductors())

@@ -62,8 +62,8 @@ def apply_hold(ctx: Context, hold: dict) -> Awaitable[NotSent | None]:
 
 def holds_target(op: str) -> bool:
     """Whether a hold of `op` may hold the items it names out of the stream while it waits (`Applier.holds_target`):
-    an op that no entry names is taken to, as every op was before the flag, since its hold is dropped when it falls due
-    and what it held must come back."""
+    an op that no entry names is taken to, since its hold is dropped when it falls due and what it held must come
+    back."""
     applier = HOLD_APPLIERS.get(op)
     return applier is None or applier.holds_target
 

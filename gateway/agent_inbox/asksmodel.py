@@ -73,8 +73,7 @@ AUTH_FILE = Path.home() / ".config" / "pi" / "agent" / "auth.json"  # Pi's own, 
 AUTH_ENTRY = "openrouter-j"  # John's word (2026-11-29): the login Pi holds under this name on hera
 USER_AGENT = "agent-inbox-asks/1"
 # meta's key: {<SHA-256 of a turn>: [<the model's probability that it needs a written answer>, <when, Unix seconds>,
-# "model"]}. The number is kept, not the verdict, so that the bar can move without a turn being read again. The key
-# is J93's own: what an earlier build kept under `asks_verdicts` answered another question, and is not read.
+# "model"]}. The number is kept, not the verdict, so that the bar can move without a turn being read again.
 VERDICTS = "asks_written"
 VERDICTS_KEPT_S = 30 * 86400.0  # a verdict is kept as long as an item's content is (design section 12.9)
 VERDICTS_MOST = 1000  # and no more of them than this: the oldest are dropped with a write

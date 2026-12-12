@@ -62,8 +62,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "resync": (410, "Too far behind: reloading."),
     "too_large": (413, "Request too large."),
     "idempotency_mismatch": (422, "That answer was already sent with different content."),
-    # What to do, and where (John's J99; until 2026-12-02 it read `The inbox cannot answer this yet: the director's
-    # router is not approved`, which named a thing he could not act on). `{where}` is the session and its host.
+    # What to do, and where (John's J99). `{where}` is the session and its host.
     "not_answerable": (422, "Answer at the terminal: {where}."),
     "needs_pane": (422, "Answer at the terminal."),
     # A message, or a Send again, to a session's chat that is marked as under a question of its session (C3.4;
@@ -113,8 +112,8 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
     "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
     "internal": (500, "Gateway error: nothing sent."),
-    # Rewritten for John's J99 of 2026-12-01: each says in plain words what happened and what he should do, and
-    # none names a refresh, a copy or a path. `router_drift` takes `path` as before, in its error's args alone.
+    # John's J99 of 2026-12-01: each says in plain words what happened and what he should do, and none names a
+    # refresh, a copy or a path. `router_drift` takes `path` in its error's args alone.
     "writes_disabled": (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox "
                              "enable."),
     "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it from a paired device's roster."),
@@ -275,7 +274,7 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("recorded", "draft_kept"): "✓ Draft kept for refining",
     ("recorded", "draft_discarded"): "✓ Draft discarded",
     # A steward's answer, delivered: its session's own record shows the line (C8.17; John's ruling of 2026-12-02).
-    # The item is answered with it. Until then this read `Sent · the steward applies it at its next turn`.
+    # The item is answered with it.
     ("sent", None): "Sent to {steward}",
     # one question of a session's own call of several, chosen in its dialog: the item is open again at the next (C8.18)
     ("sent", "chosen"): "✓ Chosen {n} of {m}",
@@ -464,8 +463,8 @@ VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
 NOTICE_ASKS: dict[str, str] = {
     "scanner-silent": "Scanner has not completed a pass for 5 min",
     "host": "{host} unreachable 15 min with {n} open items",
-    # What it is and what to do (John's J99; until 2026-12-02 `Router store changed: answers paused on {path} until
-    # you approve the refresh`). `{what}` names what is answered at the terminal meanwhile, by the paths paused.
+    # What it is and what to do (John's J99). `{what}` names what is answered at the terminal meanwhile, by the
+    # paths paused.
     "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
                      "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
