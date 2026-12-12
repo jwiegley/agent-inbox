@@ -25,8 +25,6 @@ export const KNOWN = {
   riskLevel: known("routine", "risky", "protected"),
   // How a context or a chat message's text is written: an item's context_format (C1.1) and a message's format (C2.2).
   contextFormat: known("markdown", "pane", "plain"),
-  // How an escape is carried out, escapes.<name>.via (C1.2).
-  escapeVia: known("router-text", "discussion", "steward-condition", "native-text", "router-chat", "conductor", "no-then-chat"),
   // Where a chat's messages go, chat.route (C1.2).
   chatRoute: known("discussion", "conductor", "pane"),
   // Whose turn it is in a chat, chat.turn (C1.2).
@@ -53,26 +51,8 @@ export const KNOWN = {
   answerPath: known("screen", "swipe", "keyboard", "text", "chat", "notification", "watch"),
   // An event's type (C2.1).
   eventType: known("item", "message", "hold", "roster"),
-  // A chat message's from (C2.2).
-  messageFrom: known("agent", "john", "other"),
-  // Where a sent message stands, delivery.state (C2.2).
-  deliveryState: known("in_hold", "saved", "waiting", "not_picked_up", "sending", "sent", "replied", "held_unsent", "held_uncertain",
-    "held_no_reply", "session_stopped", "refused", "cancelled"),
-  // A hold's state (C2.3).
-  holdState: known("held", "applied", "cancelled", "dropped"),
-  // The write a hold carries, a hold's op (C2.3).
-  holdOp: known("answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest",
-    "undo-decision"),
-  // A paired device's state (C6.5).
-  deviceState: known("pending", "active", "revoked"),
-  // Whether the proxies forward the client's address, health's proxy (C10.1).
-  proxyState: known("ok", "no_forwarded_address"),
   // A session's status, in the order of the words' precedence (C3.8).
   fleetStatus: known("unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"),
-  // What a session is to a conductor's name, a session's role (C3.7).
-  fleetRole: known("director", "steward", "conductor"),
-  // Who made a steward's decision, a decision's by (C3.7).
-  decisionBy: known("john", "default", "worker", "other"),
 } as const;
 
 // False for a value this build's contracts do not list.

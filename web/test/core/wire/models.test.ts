@@ -332,12 +332,8 @@ describe("WireModelsContractTests.swift", () => {
       .replace('"state": "sent"', '"state": "teleported"');
     const odd = decodeChatMessage(parseJson(text));
     expect([odd.from, odd.format, odd.delivery?.state]).toEqual(["robot", "html", "teleported"]);
-    expect(isKnown(KNOWN.messageFrom, odd.from)).toBe(false);
     expect(isKnown(KNOWN.contextFormat, odd.format)).toBe(false);
-    expect(isKnown(KNOWN.deliveryState, odd.delivery?.state ?? "")).toBe(false);
-    expect(isKnown(KNOWN.messageFrom, message().from)).toBe(true);
     expect(isKnown(KNOWN.contextFormat, message().format)).toBe(true);
-    expect(isKnown(KNOWN.deliveryState, delivery().state)).toBe(true);
   });
 
   it("aHoldKeepsEveryFieldAndABatchKeepsItsTargets", () => {
@@ -1222,7 +1218,6 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     // A value a later gateway adds is kept as the string it is (C0.2).
     expect(decodeHealth(parseJson('{"proxy": "zz-unknown"}')).proxy).toBe("zz-unknown");
     expect(refusal(() => decodeHealth(parseJson('{"proxy": true}'))).message).toBe("typeMismatch at proxy");
-    expect([...KNOWN.proxyState]).toEqual(["ok", "no_forwarded_address"]);
   });
 
   // W5's row N5 (C10.1 `notifier.push`, CC-90): web push as a carrier of its
