@@ -66,9 +66,9 @@ def raw(c, data):
 
 def tap(c, action, /, **over):
     """C7.3's body posted as the answer automation posts it, for a tap of the button `action`: its seven keys, the
-    `tag` of `action_data` the action's own, with `over` applied; with the secret header, or the headers given as
-    `headers=`."""
-    headers = over.pop("headers", {SECRET_HEADER: HA_SECRET})
+    `tag` of `action_data` the action's own, with `over` applied; with the secret header and the forwarded address
+    that hera's nginx hands on with a call of Home Assistant's host, or the headers given as `headers=`."""
+    headers = over.pop("headers", {SECRET_HEADER: HA_SECRET, **forwarded("127.0.0.1")})
     tag = action.split(":")[1] if ":" in action else None
     body = {"v": 1, "action": action, "reply_text": None, "action_data": {"tag": tag}, "user_id": "devuser",
             "source_device_id": "dev-iphone", "source_device_name": "Dev iPhone", **over}
@@ -106,7 +106,7 @@ def test_with_no_configuration_or_through_wireguard_it_is_404_before_the_body_is
             return await reply.json()
     body = run(go(plain, 404))
     assert body["error"]["code"] == "not_found" and "notified" not in body
-    ctx, _ = ha_ctx(tmp_path / "ha")
+    ctx, _ = ha_ctx(tmp_path / "ha", listen="addresses")
     served = ctx.cfg
     for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):   # the socket's address is WireGuard's
         ctx.cfg = replace(served, lan=lan, wg=wg)                             # listener's, and then no listener's
@@ -121,7 +121,7 @@ def test_with_no_configuration_or_through_wireguard_it_is_404_before_the_body_is
 def test_through_wireguard_a_body_past_its_cap_that_states_no_length_is_404_and_never_413(tmp_path):
     # CC-1's 404 is given before the body is read: a body sent in chunks states no length, so only its reading could
     # find it too large, and through a listener that is not the LAN's nothing of it is read.
-    ctx, _ = ha_ctx(tmp_path)
+    ctx, _ = ha_ctx(tmp_path, listen="addresses")
     served = ctx.cfg
 
     async def go(path):
@@ -369,7 +369,7 @@ def test_development_keeps_the_direct_way_in_to_the_intake_but_for_a_call_a_brow
 
 
 def test_in_the_addresses_mode_the_intake_asks_nothing_of_a_forwarded_address_or_of_sec_fetch_site(tmp_path):
-    ctx, _ = ha_ctx(tmp_path)
+    ctx, _ = ha_ctx(tmp_path, listen="addresses")
     async def go():
         async with client_for(build_app(ctx)) as c:
             for headers in ({}, PAGE, {**PAGE, FORWARDED: "192.168.1.77"}):  # H1 judges each, as it always did
@@ -409,7 +409,7 @@ def test_a_wrong_secret_is_logged_by_its_code_and_its_listener_alone(tmp_path, c
         run(go())
     lines = [json.loads(record.getMessage()) for record in caplog.records if '"ha.refused"' in record.getMessage()]
     assert [{key: line[key] for key in line if key != "at"} for line in lines] == [
-        {"event": "ha.refused", "code": "ha_secret", "listener": "lan"}]
+        {"event": "ha.refused", "code": "ha_secret", "listener": "loopback"}]
 
 
 def test_a_wrong_secret_from_a_wrong_host_is_the_secrets_refusal_and_is_not_audited(tmp_path):

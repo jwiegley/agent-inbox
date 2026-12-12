@@ -4,9 +4,8 @@ from agent_inbox.api.app import build_app
 from agent_inbox.ids import new_token
 from agent_inbox.limits import AddressLimiter, DeviceRequests
 from agent_inbox.vocab import GatewayError
-from tests.helpers import (CTX_NOW, as_loopback, b64url, client_for, enrol, forwarded, make_ctx, point_of, run,
-                           sign_headers)
-from tests.test_app import second_device
+from tests.helpers import (CTX_NOW, as_loopback, b64url, client_for, enrol, enrol_native, enrol_web, forwarded,
+                           make_ctx, point_of, run, sign_headers)
 
 D = "7c1e2b9a40d3"
 
@@ -35,7 +34,7 @@ def test_a_device_has_600_requests_a_minute_in_bursts_of_120():
 
 def test_the_device_limit_counts_verified_requests_whatever_address_each_came_by(tmp_path):
     ctx = make_ctx(tmp_path)
-    d, other = enrol(ctx), enrol(ctx, 4, 5)
+    d, other = enrol(ctx), enrol(ctx, 4)
     as_loopback(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -52,8 +51,8 @@ def test_the_device_limit_counts_verified_requests_whatever_address_each_came_by
 
 
 def test_the_addresses_mode_has_no_device_limit(tmp_path):
-    ctx = make_ctx(tmp_path)
-    d = enrol(ctx)
+    ctx = make_ctx(tmp_path, listen="addresses")
+    d = enrol_native(ctx)
     ctx.addresses = AddressLimiter(per_minute=6000, burst=6000)                 # the address limit out of the way
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -77,7 +76,7 @@ def test_a_pairings_own_key_is_no_devices_and_is_not_counted(tmp_path):
 def test_a_pending_devices_requests_are_counted_before_its_refusal(tmp_path):
     ctx = make_ctx(tmp_path)
     enrol(ctx)
-    pending = second_device(ctx)
+    pending = enrol_web(ctx, 4, "iPad", confirm=False)
     as_loopback(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:

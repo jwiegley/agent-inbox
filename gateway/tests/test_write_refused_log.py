@@ -181,17 +181,18 @@ def test_a_key_id_or_a_paths_id_out_of_its_form_is_written_by_its_hash_and_never
 def test_a_pairing_that_its_handler_refuses_keeps_its_one_line_and_one_refused_at_the_door_has_this_one(tmp_path, caplog):
     # A `pair:` key vouches for no one: its handler's refusal is logged once, as `pair.refused` with its code alone
     # (`tests.test_app`), and no second line stands beside that. One refused before its handler had none till now.
-    from tests.test_app import pair_body
+    from tests.test_web_pairing import web_body
     ctx, device = served(tmp_path)
     key = b64url(point_of(7))
+    body = json.dumps(web_body("A" * 22, key)).encode()
 
     async def go():
         async with client_for(build_app(ctx)) as client:
-            await signed(client, "POST", "/v1/pair", body=pair_body("A" * 22, 7, 8), keyid="pair:" + key, scalar=7,
-                         created=NOW, bare=True)
-            await client.post("/v1/pair", data=pair_body("A" * 22, 7, 8))
+            await signed(client, "POST", "/v1/pair", body=body, keyid="pair:" + key, scalar=7, created=NOW, bare=True)
+            await client.post("/v1/pair", data=body)
     run(go())
     lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+    lines = [line for line in lines if line["event"] != "proxy.no_forwarded_address"]   # the test's client is no proxy
     assert [{name: value for name, value in line.items() if name != "at"} for line in lines] == [
         {"event": "pair.refused", "code": "pair_code_invalid"},
         {"event": "api.write_refused", "op": "post.pair", "status": 401, "code": "signature_missing"}]
@@ -215,7 +216,7 @@ def test_an_accepted_write_and_a_refused_read_leave_no_line(tmp_path, caplog):
 
 def test_the_same_refusal_is_one_line_a_minute_with_the_count_of_those_between(tmp_path, caplog):
     ctx, device = served(tmp_path)
-    other = enrol(ctx, sig=3, roster=4)
+    other = enrol(ctx, sig=3)
     answer, reply = f"/v1/items/{ITEM}/answer", f"/v1/items/{ITEM}/reply"
 
     async def go():
@@ -248,7 +249,7 @@ def test_the_same_refusal_is_one_line_a_minute_with_the_count_of_those_between(t
 
 def test_a_device_that_proved_itself_has_its_own_minute_whatever_address_it_came_from(tmp_path, caplog):
     ctx, device = served(tmp_path)
-    other = enrol(ctx, sig=3, roster=4)
+    other = enrol(ctx, sig=3)
 
     async def go():
         async with client_for(build_app(ctx)) as client:

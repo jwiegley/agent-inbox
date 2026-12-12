@@ -66,6 +66,11 @@ def dev(tmp_path):
     return replace(make_ctx(tmp_path, "dev").cfg, origin=WEB_ORIGIN)
 
 
+def native_dev(tmp_path):
+    """`dev`, in the `addresses` mode: the fake then posts over TLS, by the development certificate."""
+    return replace(make_ctx(tmp_path, "dev", listen="addresses").cfg, origin=WEB_ORIGIN)
+
+
 def button(kind, name=None, title=None, **over):
     """A button of C7.2's seven keys: `kind`, the id that carries `name` (the kind's own name by default), `title`."""
     made = {"kind": kind, "id": f"AINBOX:{TAG}:{name or kind}:{(name or kind).ljust(22, 'x')}",
@@ -543,7 +548,7 @@ def test_the_packages_literal_is_the_production_link_and_the_fake_supplies_every
 
 
 def test_the_served_fake_reads_a_link_by_its_own_configurations_origin(tmp_path):
-    native = make_ctx(tmp_path / "native", "dev").cfg                       # no origin: the native app's links
+    native = make_ctx(tmp_path / "native", "dev", listen="addresses").cfg   # no origin: the native app's links
     staged = replace(make_ctx(tmp_path / "staged", "dev").cfg, origin="http://127.0.0.1:7444")
     assert fakeha.link_re(native) == hapackage.NATIVE_LINK_RE
     assert fakeha.link_re(staged) == hapackage.link_re_for("http://127.0.0.1:7444")
@@ -604,7 +609,7 @@ async def tls_gateway(cfg, gateway, tls_dir=None):
 
 
 def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_through_its_own_certificate(tmp_path, capsys):
-    cfg = dev(tmp_path)
+    cfg = native_dev(tmp_path)
     secret, _ = fakeha.prepare(cfg)
     with pytest.raises(FleetError, match="ca.pem"):                         # no certificate yet: no gateway has started
         run(fakeha.tap(cfg, "f" * 16, "1", action="AINBOX:x"))
@@ -669,7 +674,7 @@ def test_in_the_loopback_mode_the_fake_posts_plain_http_to_the_loopback_listener
 
 
 def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_has_a_certificate(tmp_path, monkeypatch):
-    cfg = replace(dev(tmp_path), port=free_port())                          # never the development gateway's 7444
+    cfg = replace(native_dev(tmp_path), port=free_port())                   # never the development gateway's 7444
     monkeypatch.setattr(fakeha, "PORT", free_port())                        # nor 7445, which a running fleet may hold
     secret, address = fakeha.prepare(cfg)
     assert address.startswith(f"http://127.0.0.1:{fakeha.PORT}/api/webhook/")
@@ -762,7 +767,7 @@ def test_the_served_fake_answers_before_its_report_goes_and_a_stop_waits_for_the
 def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tmp_path, monkeypatch):
     # C7.5, as production orders it: the gateway's own notifier posts through its sender, and the webhook's own
     # transport, to the served fake a body that the script refuses; the fake answers, the sender records the body as
-    # accepted, and the fake's report, taken by the gateway's own intake through its certificate, then turns the
+    # accepted, and the fake's report, taken by the gateway's own intake, then turns the
     # notification `failed`. A report that came before the answer would find nothing accepted and leave it `sent`.
     ctx, _ = ha_ctx(tmp_path)
     (ctx.cfg.state_dir / "ha-secret").write_text(HA_SECRET)                 # the secret whose hash `ha_ctx` configured
@@ -781,7 +786,7 @@ def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tm
 
     async def go():
         server = TestServer(build_app(ctx), host="127.0.0.1")               # the gateway, on a port of the test's own
-        await server.start_server(ssl=server_context(ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), CTX_NOW)))
+        await server.start_server()
         served = replace(ctx.cfg, port=server.port)
         serving = asyncio.create_task(fakeha.serve(served))
         try:

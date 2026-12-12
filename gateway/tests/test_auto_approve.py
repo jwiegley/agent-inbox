@@ -189,7 +189,7 @@ def test_a_set_sends_the_health_frame_to_every_open_stream_the_setting_devices_o
     from tests.test_sync import frames
     ctx = make_ctx(tmp_path, "dev")
     ctx.attach_health(Health(ctx))
-    ctx.device, other = enrol(ctx), enrol(ctx, 3, 4)
+    ctx.device, other = enrol(ctx), enrol(ctx, 3)
     ctx.keepalive_s = 3600.0                                         # only the bus wakes a stream within the test
     head = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
     body = json.dumps({"enabled": True, "write_id": str(uuid.uuid4())}).encode()

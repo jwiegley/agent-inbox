@@ -4,7 +4,11 @@ from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, compact
 from agent_inbox.pairing import revoke_device
 from agent_inbox.api.app import build_app
-from tests.helpers import run, client_for, signed, make_ctx, enrol
+import functools
+from tests import helpers
+from tests.helpers import run, client_for, signed, enrol_native as enrol
+
+make_ctx = functools.partial(helpers.make_ctx, listen="addresses")   # the native mode, and its device
 
 NOW = 1794090010
 

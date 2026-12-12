@@ -21,7 +21,7 @@ from agent_inbox.store import events_after
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 from agent_inbox.api.app import build_app
 from agent_inbox.store import txn
-from tests.helpers import HA_SECRET_SHA256, client_for, enrol, ha_ctx, ha_due, poll, run, signed
+from tests.helpers import HA_SECRET_SHA256, client_for, enrol, enrol_native, ha_ctx, ha_due, poll, run, signed
 
 
 # Every store a test opens is closed when it ends (conftest's `stores_closed`; the whole-branch review's M64).
@@ -1170,7 +1170,7 @@ def nonce_states(db):
 
 def test_revoking_the_iphone_voids_every_nonce_and_stops_the_notifier(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    ipad = enrol(ctx, 3, 4)
+    ipad = enrol(ctx, 3)
     item = poll(ctx); run(ctx.notifier.step()); ctx.clock.t += 20; run(ctx.notifier.step())
     with txn(ctx.db):
         ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="passive")
@@ -1209,8 +1209,8 @@ def test_a_revocation_that_names_no_iphone_and_one_that_fails_touch_no_nonce_and
 
 
 def test_the_api_and_the_cli_revoke_pass_the_iphone(tmp_path, capsys):
-    ctx, posts = ha_ctx(tmp_path / "api")
-    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3, 4)
+    ctx, posts = ha_ctx(tmp_path / "api", listen="addresses")
+    iphone, ipad = ctx.cfg.ha.iphone, enrol_native(ctx, 3, 4)
     poll(ctx); ha_due(ctx)                                                  # a card, whose buttons hold nonces
     assert nonce_states(ctx.db) == {"unused"}
 
@@ -1224,7 +1224,7 @@ def test_the_api_and_the_cli_revoke_pass_the_iphone(tmp_path, capsys):
 
     state = tmp_path / "cli"
     ctx, posts = ha_ctx(state)
-    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3, 4)
+    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3)
     poll(ctx); ha_due(ctx)
     with (state / "gateway.toml").open("a") as toml:                        # the five keys, as gateway.toml has them
         toml.write(f'ha_host = "127.0.0.1"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "devuser"\n'
@@ -1239,7 +1239,7 @@ def test_revoke_says_what_pairs_offer_says_when_the_device_is_the_one_ha_iphone_
     # M3 of the notifications' whole-branch review: one act, revoking the notifier's device at the terminal, had two
     # answers, `pair`'s offer saying that Home Assistant's path is off and `revoke` saying nothing.
     ctx, posts = ha_ctx(tmp_path)
-    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3, 4)
+    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3)
     with (tmp_path / "gateway.toml").open("a") as toml:                     # the five keys, as gateway.toml has them
         toml.write(f'ha_host = "127.0.0.1"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "devuser"\n'
                    f'ha_watch_id = "dev-watch"\nha_iphone = "{iphone}"\n')

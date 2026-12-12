@@ -12,8 +12,8 @@ from agent_inbox.pairing import (awaiting_terminal, begin_pairing, build_report,
                                  confirm_pairing, issue_pair_code, lookup_key, pair_url, pair_urls, roster)
 from agent_inbox.store import open_store
 from agent_inbox.vocab import GatewayError, pair_confirm_prompt
-from tests.helpers import (BUNDLE_ID, CTX_NOW, HA_SECRET_SHA256, WEB_ORIGIN, as_loopback, b64url, client_for, enrol,
-                           enrol_web, make_ctx, point_of, run, signed)
+from tests.helpers import (BUNDLE_ID, CTX_NOW, HA_SECRET_SHA256, WEB_ORIGIN, as_loopback, b64url, client_for,
+                           enrol_native, enrol_web, make_ctx, point_of, run, signed)
 from tests.test_pairing import PIN, ROSTER, SIG, T0, FakeFactor, at_hera, body, qrencode_on_path
 
 # Every store this module opens by its own `open_store` is closed when the test ends (conftest's `stores_closed`). A
@@ -56,7 +56,7 @@ def test_the_web_link_is_the_origin_then_pair_with_the_code_in_the_fragment(tmp_
     dev = staged(tmp_path / "dev")
     assert pair_urls(dev.cfg, CODE, None, 1794090300) == (f"{STAGING}/pair#{CODE}",
                                                           f"http://127.0.0.1:7444/pair#{CODE}")
-    native = make_ctx(tmp_path / "native")
+    native = make_ctx(tmp_path / "native", listen="addresses")
     assert pair_urls(native.cfg, CODE, PIN, 1794090300) == (pair_url(native.cfg, CODE, PIN, 1794090300),)
 
 
@@ -123,7 +123,7 @@ def test_a_web_body_that_carries_anything_of_a_native_device_or_another_origin_i
     {"platform": "web", "key_storage": "webcrypto", "roster_guard": "none", "roster_key": None, "name": None,
      "origin": WEB_ORIGIN, "build": None}])
 def test_the_addresses_mode_takes_nothing_of_a_web_device(tmp_path, change):                 # Review Focus 3
-    ctx = make_ctx(tmp_path)                                                   # the native mode
+    ctx = make_ctx(tmp_path, listen="addresses")                               # the native mode
     code = issue_pair_code(ctx.db, ctx.cfg, PIN, T0, name="Phone Safari").code
     with pytest.raises(GatewayError) as refusal:
         begin_pairing(ctx.db, ctx.cfg, body(code, **change), "pair:" + SIG, PIN, T0 + 10)
@@ -204,8 +204,8 @@ def test_a_web_device_refused_by_the_breaker_is_told_of_the_terminals_reset_and_
     ctx = as_loopback(make_ctx(tmp_path / "web"))
     assert run(refresh(ctx, enrol_web(ctx))) == (503, {"code": "breaker_tripped", "reason": web_line, "args": {},
                                                        "retry_after_s": None})
-    ctx = make_ctx(tmp_path / "native")
-    assert run(refresh(ctx, enrol(ctx))) == (503, {"code": "breaker_tripped", "reason": native_line, "args": {},
+    ctx = make_ctx(tmp_path / "native", listen="addresses")
+    assert run(refresh(ctx, enrol_native(ctx))) == (503, {"code": "breaker_tripped", "reason": native_line, "args": {},
                                                    "retry_after_s": None})
 
 

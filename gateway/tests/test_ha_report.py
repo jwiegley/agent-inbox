@@ -170,7 +170,7 @@ def test_with_no_configuration_or_through_wireguard_a_report_is_404_before_the_b
             return reply.status, await reply.json()
     status, body = run(go(plain))
     assert (status, body["error"]["code"]) == (404, "not_found") and "notified" not in body
-    ctx, _ = ha_ctx(tmp_path / "ha")
+    ctx, _ = ha_ctx(tmp_path / "ha", listen="addresses")
     served = ctx.cfg
     for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):   # the socket's address is WireGuard's
         ctx.cfg = replace(served, lan=lan, wg=wg)                             # listener's, and then no listener's

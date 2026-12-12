@@ -5,8 +5,8 @@ import re
 
 from agent_inbox.api.app import build_app
 from agent_inbox.limits import AddressLimiter
-from tests.helpers import (ASSET, CTX_NOW, FORWARDER, as_loopback, client_for, enrol, forwarded, fronted, make_ctx, run,
-                           signed)
+from tests.helpers import (ASSET, BUNDLE_ID, CTX_NOW, FORWARDER, as_loopback, client_for, enrol, enrol_native, enrol_web,
+                           forwarded, fronted, make_ctx, run, signed)
 from tests.test_app import with_routes
 
 EXPECTED = {
@@ -54,20 +54,21 @@ def test_every_route_answers_with_the_headers_signed_or_not(tmp_path):
 
 def test_each_refusal_status_carries_them_and_is_never_stored(tmp_path):
     ctx, d = web(tmp_path)
+    pending = enrol_web(ctx, 4, "iPad", confirm=False)
     async def boom(request):
         raise RuntimeError("a fault of the gateway's own")
-    def call(c, method, path, key="sig", scalar=1, **more):
-        return signed(c, method, path, keyid=f"{d}.{key}", scalar=scalar, created=NOW, **more)
+    def call(c, method, path, device=d, scalar=1, **more):
+        return signed(c, method, path, keyid=f"{device}.sig", scalar=scalar, created=NOW, **more)
     async def go():
         async with client_for(with_routes(ctx, ("GET", "/v1/boom", boom))) as c:
             answers = [await call(c, "GET", "/v1/items"),                                       # 400 malformed
                        await c.get("/v1/sync"),                                                 # 401
-                       await call(c, "POST", "/v1/breaker/reset", body=b"{}"),                  # 403 roster_required
+                       await call(c, "GET", "/v1/items", pending, 4),                           # 403 device_pending
                        await call(c, "GET", "/v1/nothing-here"),                                # 404
                        await c.get("/assets/none.js"),                                          # 404, a static route's
-                       await call(c, "POST", "/v1/breaker/reset", "roster", 2, body=b"{}"),     # 409
-                       await call(c, "GET", "/v1/sync", query="after=999999&limit=1&audit_after=0&build=dev"),   # 410
-                       await call(c, "POST", "/v1/breaker/reset", "roster", 2, body=b"x" * (64 * 1024 + 1)),     # 413
+                       await call(c, "GET", "/v1/push"),                                        # 409 push_off
+                       await call(c, "GET", "/v1/sync", query="after=999999&limit=1&audit_after=0&build=" + BUNDLE_ID),  # 410
+                       await call(c, "POST", "/v1/push/test", body=b"x" * (64 * 1024 + 1)),     # 413
                        await call(c, "GET", "/v1/boom"),                                        # 500
                        await c.post("/pair")]                                                   # 401: no such call
             assert [r.status for r in answers] == [400, 401, 403, 404, 404, 409, 410, 413, 500, 401]
@@ -124,8 +125,8 @@ def test_the_cache_rules(tmp_path):                        # 6.1's P6
 
 
 def test_the_addresses_mode_answers_as_it_did_with_none_of_them(tmp_path):
-    ctx = make_ctx(tmp_path)
-    d = enrol(ctx)
+    ctx = make_ctx(tmp_path, listen="addresses")
+    d = enrol_native(ctx)
     added = [*EXPECTED, "Strict-Transport-Security", "X-Accel-Buffering"]
     async def go():
         async with client_for(build_app(ctx)) as c:

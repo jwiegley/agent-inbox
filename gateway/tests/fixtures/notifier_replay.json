@@ -272,7 +272,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -280,7 +280,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -323,7 +323,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -331,7 +331,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -374,7 +374,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -382,7 +382,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -425,7 +425,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -433,7 +433,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -476,7 +476,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -484,7 +484,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -500,7 +500,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -508,7 +508,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -1012,7 +1012,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -1020,7 +1020,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -1063,7 +1063,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -1071,7 +1071,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -1114,7 +1114,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -1122,7 +1122,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -1165,7 +1165,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -1173,7 +1173,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -1216,7 +1216,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -1224,7 +1224,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -1240,7 +1240,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -1248,7 +1248,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -1273,7 +1273,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -1281,7 +1281,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -1295,7 +1295,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -1874,7 +1874,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -1882,7 +1882,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -1925,7 +1925,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -1933,7 +1933,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -1976,7 +1976,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -1984,7 +1984,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -2027,7 +2027,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -2035,7 +2035,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -2078,7 +2078,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -2086,7 +2086,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -2102,7 +2102,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -2110,7 +2110,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -2135,7 +2135,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -2143,7 +2143,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -2157,7 +2157,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -2210,7 +2210,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -2218,7 +2218,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    }
   ],
@@ -3044,7 +3044,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -3052,7 +3052,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -3095,7 +3095,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -3103,7 +3103,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -3146,7 +3146,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -3154,7 +3154,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -3197,7 +3197,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -3205,7 +3205,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -3248,7 +3248,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -3256,7 +3256,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -3272,7 +3272,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -3280,7 +3280,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -3305,7 +3305,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -3313,7 +3313,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -3327,7 +3327,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -3380,7 +3380,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -3388,7 +3388,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -3431,7 +3431,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -3439,7 +3439,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -3455,7 +3455,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -3463,7 +3463,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -3479,7 +3479,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -3487,7 +3487,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -3512,7 +3512,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/242c44e73480e7c3"
+      "uri": "http://127.0.0.1:7444/item/242c44e73480e7c3"
      }
     ],
     "group": "health",
@@ -3520,7 +3520,7 @@
     "op": "notify",
     "tag": "242c44e73480e7c3",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/242c44e73480e7c3",
+    "url": "http://127.0.0.1:7444/item/242c44e73480e7c3",
     "v": 1
    },
    {
@@ -3536,7 +3536,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -3544,7 +3544,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -3587,7 +3587,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -3595,7 +3595,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -3611,7 +3611,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -3619,7 +3619,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -4463,7 +4463,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -4471,7 +4471,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -4514,7 +4514,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -4522,7 +4522,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -4565,7 +4565,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -4573,7 +4573,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -4616,7 +4616,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -4624,7 +4624,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -4667,7 +4667,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -4675,7 +4675,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -4691,7 +4691,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -4699,7 +4699,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -4724,7 +4724,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -4732,7 +4732,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    }
   ],
@@ -5454,7 +5454,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -5462,7 +5462,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -5505,7 +5505,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -5513,7 +5513,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -5556,7 +5556,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -5564,7 +5564,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -5607,7 +5607,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -5615,7 +5615,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -5658,7 +5658,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -5666,7 +5666,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -5682,7 +5682,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -5690,7 +5690,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -5715,7 +5715,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -5723,7 +5723,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -5737,7 +5737,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -5790,7 +5790,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -5798,7 +5798,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -5841,7 +5841,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -5849,7 +5849,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -5865,7 +5865,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -5873,7 +5873,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -5889,7 +5889,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -5897,7 +5897,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -6910,7 +6910,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -6918,7 +6918,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -6961,7 +6961,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -6969,7 +6969,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -7012,7 +7012,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -7020,7 +7020,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -7063,7 +7063,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -7071,7 +7071,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -7114,7 +7114,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -7122,7 +7122,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -7138,7 +7138,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -7146,7 +7146,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -7171,7 +7171,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -7179,7 +7179,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -7193,7 +7193,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -7246,7 +7246,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -7254,7 +7254,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -7297,7 +7297,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -7305,7 +7305,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -7321,7 +7321,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -7329,7 +7329,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -7345,7 +7345,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -7353,7 +7353,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -7378,7 +7378,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/242c44e73480e7c3"
+      "uri": "http://127.0.0.1:7444/item/242c44e73480e7c3"
      }
     ],
     "group": "health",
@@ -7386,7 +7386,7 @@
     "op": "notify",
     "tag": "242c44e73480e7c3",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/242c44e73480e7c3",
+    "url": "http://127.0.0.1:7444/item/242c44e73480e7c3",
     "v": 1
    },
    {
@@ -7402,7 +7402,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -7410,7 +7410,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -7453,7 +7453,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -7461,7 +7461,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -7477,7 +7477,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -7485,7 +7485,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -7528,7 +7528,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/c7500ce53b22937a"
+      "uri": "http://127.0.0.1:7444/item/c7500ce53b22937a"
      }
     ],
     "group": "f10774211135067e",
@@ -7536,7 +7536,7 @@
     "op": "notify",
     "tag": "c7500ce53b22937a",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/c7500ce53b22937a",
+    "url": "http://127.0.0.1:7444/item/c7500ce53b22937a",
     "v": 1
    }
   ],
@@ -8509,7 +8509,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -8517,7 +8517,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -8560,7 +8560,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -8568,7 +8568,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -8611,7 +8611,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -8619,7 +8619,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -8662,7 +8662,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -8670,7 +8670,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -8713,7 +8713,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -8721,7 +8721,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -8737,7 +8737,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -8745,7 +8745,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -8770,7 +8770,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -8778,7 +8778,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -8792,7 +8792,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -8845,7 +8845,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -8853,7 +8853,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -8896,7 +8896,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -8904,7 +8904,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -8920,7 +8920,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -8928,7 +8928,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -8944,7 +8944,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -8952,7 +8952,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -9748,7 +9748,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -9756,7 +9756,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -9799,7 +9799,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -9807,7 +9807,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -9850,7 +9850,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -9858,7 +9858,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -9901,7 +9901,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -9909,7 +9909,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -9952,7 +9952,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -9960,7 +9960,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -9976,7 +9976,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -9984,7 +9984,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -10009,7 +10009,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -10017,7 +10017,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -10031,7 +10031,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -10084,7 +10084,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -10092,7 +10092,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -10135,7 +10135,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -10143,7 +10143,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -10159,7 +10159,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -10167,7 +10167,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -10931,7 +10931,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -10939,7 +10939,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -10982,7 +10982,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -10990,7 +10990,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -11033,7 +11033,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -11041,7 +11041,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -11084,7 +11084,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -11092,7 +11092,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -11135,7 +11135,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -11143,7 +11143,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -11159,7 +11159,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -11167,7 +11167,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -11192,7 +11192,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -11200,7 +11200,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -11214,7 +11214,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -11267,7 +11267,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -11275,7 +11275,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -11318,7 +11318,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -11326,7 +11326,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -11342,7 +11342,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -11350,7 +11350,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -12192,7 +12192,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -12200,7 +12200,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -12243,7 +12243,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -12251,7 +12251,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -12294,7 +12294,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -12302,7 +12302,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -12345,7 +12345,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -12353,7 +12353,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -12396,7 +12396,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -12404,7 +12404,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -12420,7 +12420,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -12428,7 +12428,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -12453,7 +12453,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -12461,7 +12461,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -12475,7 +12475,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -12528,7 +12528,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -12536,7 +12536,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -12579,7 +12579,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -12587,7 +12587,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -12603,7 +12603,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -12611,7 +12611,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -12627,7 +12627,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -12635,7 +12635,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -12660,7 +12660,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/242c44e73480e7c3"
+      "uri": "http://127.0.0.1:7444/item/242c44e73480e7c3"
      }
     ],
     "group": "health",
@@ -12668,7 +12668,7 @@
     "op": "notify",
     "tag": "242c44e73480e7c3",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/242c44e73480e7c3",
+    "url": "http://127.0.0.1:7444/item/242c44e73480e7c3",
     "v": 1
    },
    {
@@ -12684,7 +12684,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -12692,7 +12692,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    }
   ],
@@ -13697,7 +13697,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -13705,7 +13705,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -13748,7 +13748,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -13756,7 +13756,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -13799,7 +13799,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -13807,7 +13807,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -13850,7 +13850,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -13858,7 +13858,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -13901,7 +13901,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -13909,7 +13909,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -13925,7 +13925,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -13933,7 +13933,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -13958,7 +13958,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -13966,7 +13966,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -13980,7 +13980,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -14033,7 +14033,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -14041,7 +14041,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -14084,7 +14084,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/788fddf1b325bab6"
+      "uri": "http://127.0.0.1:7444/item/788fddf1b325bab6"
      }
     ],
     "group": "f10774211135067e",
@@ -14092,7 +14092,7 @@
     "op": "notify",
     "tag": "788fddf1b325bab6",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/788fddf1b325bab6",
+    "url": "http://127.0.0.1:7444/item/788fddf1b325bab6",
     "v": 1
    },
    {
@@ -14108,7 +14108,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -14116,7 +14116,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -14132,7 +14132,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -14140,7 +14140,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -14165,7 +14165,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/242c44e73480e7c3"
+      "uri": "http://127.0.0.1:7444/item/242c44e73480e7c3"
      }
     ],
     "group": "health",
@@ -14173,7 +14173,7 @@
     "op": "notify",
     "tag": "242c44e73480e7c3",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/242c44e73480e7c3",
+    "url": "http://127.0.0.1:7444/item/242c44e73480e7c3",
     "v": 1
    },
    {
@@ -14189,7 +14189,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -14197,7 +14197,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -14240,7 +14240,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -14248,7 +14248,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    }
   ],
@@ -15038,7 +15038,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/f44534f0ae535ac8"
+      "uri": "http://127.0.0.1:7444/item/f44534f0ae535ac8"
      }
     ],
     "group": "f10774211135067e",
@@ -15046,7 +15046,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {
@@ -15089,7 +15089,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/3312d6f7ee71f914"
+      "uri": "http://127.0.0.1:7444/item/3312d6f7ee71f914"
      }
     ],
     "group": "f10774211135067e",
@@ -15097,7 +15097,7 @@
     "op": "notify",
     "tag": "3312d6f7ee71f914",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/3312d6f7ee71f914",
+    "url": "http://127.0.0.1:7444/item/3312d6f7ee71f914",
     "v": 1
    },
    {
@@ -15140,7 +15140,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/ab5cc4318e7fa0c8"
+      "uri": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8"
      }
     ],
     "group": "f10774211135067e",
@@ -15148,7 +15148,7 @@
     "op": "notify",
     "tag": "ab5cc4318e7fa0c8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/ab5cc4318e7fa0c8",
+    "url": "http://127.0.0.1:7444/item/ab5cc4318e7fa0c8",
     "v": 1
    },
    {
@@ -15191,7 +15191,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/007ea4200244f44d"
+      "uri": "http://127.0.0.1:7444/item/007ea4200244f44d"
      }
     ],
     "group": "f10774211135067e",
@@ -15199,7 +15199,7 @@
     "op": "notify",
     "tag": "007ea4200244f44d",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/007ea4200244f44d",
+    "url": "http://127.0.0.1:7444/item/007ea4200244f44d",
     "v": 1
    },
    {
@@ -15242,7 +15242,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/cd46453508777fb3"
+      "uri": "http://127.0.0.1:7444/item/cd46453508777fb3"
      }
     ],
     "group": "f10774211135067e",
@@ -15250,7 +15250,7 @@
     "op": "notify",
     "tag": "cd46453508777fb3",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/cd46453508777fb3",
+    "url": "http://127.0.0.1:7444/item/cd46453508777fb3",
     "v": 1
    },
    {
@@ -15266,7 +15266,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://stream"
+      "uri": "http://127.0.0.1:7444/stream"
      }
     ],
     "group": "8db04248183744a8",
@@ -15274,7 +15274,7 @@
     "op": "notify",
     "tag": "52594a91128aeb51",
     "title": "Agent inbox",
-    "url": "agentinbox://stream",
+    "url": "http://127.0.0.1:7444/stream",
     "v": 1
    },
    {
@@ -15299,7 +15299,7 @@
       "kind": "open",
       "placeholder": null,
       "title": "Open",
-      "uri": "agentinbox://item/d59f0cecb1c7550e"
+      "uri": "http://127.0.0.1:7444/item/d59f0cecb1c7550e"
      }
     ],
     "group": "health",
@@ -15307,7 +15307,7 @@
     "op": "notify",
     "tag": "d59f0cecb1c7550e",
     "title": "NOTICE \u00b7 agent-inbox \u00b7 hera",
-    "url": "agentinbox://item/d59f0cecb1c7550e",
+    "url": "http://127.0.0.1:7444/item/d59f0cecb1c7550e",
     "v": 1
    },
    {
@@ -15321,7 +15321,7 @@
     "op": "notify",
     "tag": "f44534f0ae535ac8",
     "title": "POLL \u00b7 ares-pipeline \u00b7 hera",
-    "url": "agentinbox://item/f44534f0ae535ac8",
+    "url": "http://127.0.0.1:7444/item/f44534f0ae535ac8",
     "v": 1
    },
    {

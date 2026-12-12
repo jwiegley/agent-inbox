@@ -29,7 +29,7 @@ def setup(tmp_path, **changes):
     put_item(ctx.db, item, float(NOW), ctx.tag_key)
     ctx.calls = []
     ctx.run = fake_runner(RECORDED, ctx.calls)
-    return ctx, enrol(ctx), enrol(ctx, sig=4, roster=5)
+    return ctx, enrol(ctx), enrol(ctx, sig=4)
 
 def body(**kw):
     b = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1", "condition": None, "display_digest": D1,

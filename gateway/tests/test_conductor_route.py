@@ -867,7 +867,7 @@ def test_a_second_digest_while_one_is_held_places_no_second_hold(tmp_path):
 
 def test_a_second_devices_digest_is_answered_with_the_standing_hold(tmp_path):
     ctx, d = setup(tmp_path)
-    other = enrol(ctx, 3, 4)
+    other = enrol(ctx, 3)
     def asked(c):
         return signed(c, "POST", DIGEST, body=json.dumps({"hold_ms": 5000}).encode(), keyid=other + ".sig", scalar=3,
                       created=NOW)

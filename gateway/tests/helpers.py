@@ -464,7 +464,8 @@ def _test_director(cfg: Config, tmp_path: Path) -> Path:
     return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
 
 
-def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
+def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False,
+             listen: str = "loopback") -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
     attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
@@ -493,7 +494,10 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     runs an engine that does."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
-    settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    if listen == "loopback":
+        settings = web_toml(tmp_path, origin=env == "prod")
+    else:
+        settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
     if with_fixture_fleet:
         conductor = tmp_path / "conductor"
         shutil.copytree(FIXTURES / "conductor", conductor)
@@ -501,7 +505,8 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     (tmp_path / "gateway.toml").write_text(settings)
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)
-    ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
+    ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)),
+                  pin=None if listen == "loopback" else PIN,
                   switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []),
                   run_text=fake_text_runner({}, []))
     weakref.finalize(ctx, _close_store, db, threading.get_ident())
@@ -626,7 +631,14 @@ def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = N
     return catalog
 
 
-def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -> str:
+def enrol(ctx: Context, sig: int = 1) -> str:
+    """The suite's device: a browser paired as `enrol_web` pairs one and confirmed at the terminal, under the name
+    `iPhone`, or `iPad` while a device is active already. Its id."""
+    active = any(device["state"] == "active" for device in roster_of(ctx.db))
+    return enrol_web(ctx, sig, "iPad" if active else "iPhone")
+
+
+def enrol_native(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -> str:
     """Task 12's device, moved here from tests/test_app.py by Task 27: an iPhone paired with the keys whose private
     scalars are `sig` and `roster` and confirmed at the terminal, both at the context's clock, so that it is active.
     Its id. The store takes two `roster` events and two audit records. While a device is active already, the new one
@@ -677,6 +689,15 @@ def web_bundle(root: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     return root
+
+
+def web_toml(state_dir: Path, *, origin: bool = True) -> str:
+    """The web mode's keys (C0.7) as the gateway.toml of the state directory `state_dir` holds them: `listen`; the
+    fixture bundle, made under the directory's `dist` (`web_bundle`), as `web_root`; and, with `origin`, the two that
+    production requires, WEB_ORIGIN as `origin` and no forwarder, with which a file reads in production and in
+    development alike. Without `origin` the file is development's alone, whose origin is then its own loopback one."""
+    text = f'listen = "loopback"\nweb_root = {json.dumps(str(web_bundle(state_dir / "dist")))}\n'  # JSON is TOML here
+    return text + (f'origin = "{WEB_ORIGIN}"\nforwarders = []\n' if origin else "")
 
 
 def as_loopback(ctx: Context, **over: object) -> Context:
@@ -859,8 +880,7 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     if commit is None:
         commit = approved_copy().commit
     tmp_path.mkdir(parents=True, exist_ok=True)
-    # the Simulator's address for both, bound once (the coordinator's ruling on Task 39, in 40d)
-    settings = 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n'
+    settings = web_toml(tmp_path, origin=False)
     try:  # a JSON string is a TOML basic string
         settings += f"conductor_dir = {json.dumps(str(load_config('prod').conductor_dir))}\n"
     except OSError:  # no production gateway.toml: the conductor_dir that it would take, the default
@@ -877,7 +897,7 @@ def dev_state(tmp_path: Path) -> Config:
     """A development configuration over `tmp_path`, `lan` and `wg` both `127.0.0.1`, with the fixture fleet's files
     written (`fleet.write_fleet`), for the tests that read the fleet as its stand-ins answer from it (Task 12a of the
     dashboard plan): no tmux server, no approved copy and no store."""
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path, origin=False))
     cfg = load_config("dev", state_dir=tmp_path)
     fleet.write_fleet(cfg)
     return cfg
@@ -1065,7 +1085,8 @@ ARES = "0a1b2c3d-1794000000"
 NIX = "5e6f7a8b-1794003600"
 
 
-def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, list[dict]]:
+def ha_ctx(tmp_path: Path, env: str = "dev", *, listen: str = "loopback",
+           **over: object) -> tuple[Context, list[dict]]:
     """A context whose notifier is on, and the list its posts are recorded in: `make_ctx` in `env` with the fixture
     fleet; an enrolled iPhone (`enrol`); a configuration whose `ha` names it, with the test secret's hash, a webhook
     over plain http and `over` applied; the store's `ha_on_since` a second before CTX_NOW and its `ha_on_device` the
@@ -1079,9 +1100,10 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     there, the context's runner being `fake_runner`'s. A test on `ha_ctx` never calls `copycaps.refresh` and reads no
     transcript, the two launcher calls that take `run_json` itself: one that needs the copy's capabilities sets them
     (`set_capabilities`)."""
-    ctx = make_ctx(tmp_path, env, with_fixture_fleet=True)
+    ctx = make_ctx(tmp_path, env, with_fixture_fleet=True, listen=listen)
     ha = HaConfig(host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch",
-                  iphone=enrol(ctx), webhook_pin=None, webhook_http=True)
+                  iphone=enrol(ctx) if listen == "loopback" else enrol_native(ctx), webhook_pin=None,
+                  webhook_http=True)
     ctx.cfg = dataclasses.replace(ctx.cfg, ha=dataclasses.replace(ha, **over))
     with txn(ctx.db):
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))

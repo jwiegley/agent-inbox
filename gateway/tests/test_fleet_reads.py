@@ -107,7 +107,7 @@ def test_an_onscreen_query_out_of_form_is_malformed_and_spends_nothing(tmp_path,
     run(go())
 
 def test_each_read_has_its_own_budget_and_two_devices_cost_one_call_a_session(tmp_path):
-    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d1 = enrol(ctx); d2 = enrol(ctx, 3, 4); calls = []
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d1 = enrol(ctx); d2 = enrol(ctx, 3); calls = []
     ctx.addresses = AddressLimiter(burst=200)   # 104 requests from one address at a standing clock: its 60 at once are not what this test counts
     ctx.run = fake_runner({("session", "output"): {"content": SAID, "content_version": "v"}}, calls)
     async def go():
@@ -582,7 +582,7 @@ def test_a_steward_whose_files_cannot_be_read_is_served_with_nulls(tmp_path):   
 def test_the_detail_budget_is_the_session_details_too(tmp_path, monkeypatch):
     # thirty steward details, then a session detail of the same device: 429 `rate_limited`; and so is a steward's, which
     # then reads no DIGEST.md
-    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d1 = enrol(ctx); d2 = enrol(ctx, 3, 4); read = []
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d1 = enrol(ctx); d2 = enrol(ctx, 3); read = []
     ctx.run = fake_runner({OUT: {"content": SAID, "content_version": "v"}}, [])
     kept = collector.read_digest
     monkeypatch.setattr(collector, "read_digest", lambda steward_dir: read.append(steward_dir.name) or kept(steward_dir))

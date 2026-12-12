@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fleet, fake_cli
-from tests.helpers import approved_copy, dev_config
+from tests.helpers import WEB_ORIGIN, approved_copy, dev_config
 from tests.test_launcher import STUBS
 
 def dev(tmp_path):
@@ -4713,6 +4713,8 @@ def test_a_queue_is_a_panes_alone_takes_on_or_off_and_leaves_the_row_and_the_liv
     assert set_cli(tmp_path, capsys, "dev-prose", "queue=on")[0] == 0 and (queued / PROSE_ID).exists()
     fleet.write_fleet(cfg)
     assert list(queued.iterdir()) == []
+    with (tmp_path / "gateway.toml").open("a") as toml:      # the keys that production's file must hold
+        toml.write(f'origin = "{WEB_ORIGIN}"\nforwarders = []\n')
     with pytest.raises(fleet.FleetError, match="--env dev"):
         fleet.set_session(load_config("prod", state_dir=tmp_path), "dev-prose", {}, queue=True)
 

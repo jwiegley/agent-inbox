@@ -346,7 +346,7 @@ def test_in_development_the_names_own_origin_with_no_forwarded_address_turns_not
 
 
 def test_the_addresses_mode_never_reads_the_header(tmp_path):
-    ctx = make_ctx(tmp_path)
+    ctx = make_ctx(tmp_path, listen="addresses")
     ctx.addresses = AddressLimiter(per_minute=300, burst=2)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -535,7 +535,7 @@ def test_under_another_name_no_page_no_file_and_no_signed_call_is_reached_and_no
 
 
 def test_the_addresses_mode_asks_nothing_of_the_host(tmp_path):
-    ctx = make_ctx(tmp_path)
+    ctx = make_ctx(tmp_path, listen="addresses")
     async def go():
         async with client_for(build_app(ctx)) as c:
             for host in ("evil.example", "hera.lan:7443", f"127.0.0.1:{c.port}"):

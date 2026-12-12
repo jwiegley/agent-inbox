@@ -1379,8 +1379,10 @@ def new_iphone(ctx):
     old = ctx.cfg.ha.iphone
     revoke_device(ctx.db, old, "terminal", ctx.clock.now(), ha_iphone=old)
     ha_step(ctx)                                                            # the notifier is off
-    new = enrol(ctx, 3, 4)
-    assert new != old and ctx.db.execute("SELECT platform FROM devices WHERE device_id = ?", (new,)).fetchone()[0] == "ios"
+    new = enrol(ctx, 3)
+    with txn(ctx.db):                                                       # a native pairing's row, as a store may hold one
+        ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (new,))
+    assert new != old
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
     return new
 
@@ -1596,7 +1598,7 @@ def test_on_another_iphone_what_the_time_off_dropped_is_not_made_again(tmp_path)
     with txn(ctx.db):
         assert ctx.notifier.line_then_card(lined["tag"], "not_sent", ctx.clock.now()) is True
     assert [row[0] for row in queue(ctx)] == ["replacement", "clear", "replacement", "item"]
-    new = enrol(ctx, 3, 4)                                                  # gateway.toml names another, with no word:
+    new = enrol(ctx, 3)                                                     # gateway.toml names another, with no word:
     with txn(ctx.db):                                                       # the turning on's own drop of the queue
         ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (new,))
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
@@ -1654,7 +1656,7 @@ def test_on_another_iphone_every_standing_row_is_ended_with_no_body_sent(tmp_pat
     if revoked:
         new = new_iphone(ctx)                                               # the phone lost: revoked, and a new one named
     else:                                                                   # or gateway.toml names another, with no word
-        new = enrol(ctx, 3, 4)
+        new = enrol(ctx, 3)
         with txn(ctx.db):
             ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (new,))
         ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
@@ -1839,6 +1841,8 @@ def test_a_device_that_is_not_the_same_phone_paired_again_is_another_phone_as_it
     if other == "a native pairing":                         # the iPhone's own pairing revoked, as a lost phone's is
         ctx, posts = ha_ctx(tmp_path)
         phone = ctx.cfg.ha.iphone
+        with txn(ctx.db):                                   # a native pairing's row, as a store may hold one
+            ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (phone,))
         waits, closes = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
         ha_due(ctx)
         as_loopback(ctx)

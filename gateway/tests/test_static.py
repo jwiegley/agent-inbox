@@ -57,7 +57,7 @@ def test_the_static_routes_are_exactly_the_listed_ones_and_none_is_a_catch_all(t
     assert {route.resource.canonical for route in unsigned} == listed and len(unsigned) == 13
     assert all(route.method == "GET" for route in unsigned)
     assert all(canonical.startswith("/v1/") for canonical in {r.resource.canonical for r in routes} - listed)
-    native = build_app(make_ctx(tmp_path / "native")).router.routes()
+    native = build_app(make_ctx(tmp_path / "native", listen="addresses")).router.routes()
     assert not {route.resource.canonical for route in native} & listed                         # none in addresses mode
 
 

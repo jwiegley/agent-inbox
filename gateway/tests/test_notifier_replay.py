@@ -28,7 +28,13 @@ second test here and the one that reads the file in tests/test_carriers.py, and 
 That one change is then applied to `fixtures/notifier_replay_beyond.json` by hand, at each place the record stands,
 and the commit that does it says so and names the change; nothing else of the file is touched, and it is never
 written from a later tree's output. A difference in what the notifier itself logs, audits or writes is no such case:
-it is a change to Home Assistant's own behaviour, which this file is there to refuse."""
+it is a change to Home Assistant's own behaviour, which this file is there to refuse.
+
+Both files stand as recorded but for one change each, made by hand where `ha_ctx`'s context is the web mode's and
+its device a browser: in the first, each link's head is the context's origin, `http://127.0.0.1:7444/`, where the
+recording had the native app's `agentinbox://`; in the second, each `pair-begin` record is a browser's pairing,
+`platform` `web`, `key_storage` `webcrypto`, `roster_guard` `none` and `roster_key_sha256` null. A run then gave both
+files byte for byte, so nothing else of either differs from the recording."""
 import json
 import logging
 import os

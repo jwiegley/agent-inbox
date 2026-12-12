@@ -4,7 +4,11 @@ from pathlib import Path
 from agent_inbox.server import startup
 from agent_inbox.store import put_item, get_item
 from agent_inbox.readers.routerstore import RouterRow
-from tests.helpers import run, make_ctx, router_row
+import functools
+from tests import helpers
+from tests.helpers import run, router_row
+
+make_ctx = functools.partial(helpers.make_ctx, listen="addresses")   # the native mode, and its device
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -77,8 +81,9 @@ from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
 from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
-from tests.helpers import (CTX_NOW, b64url, enrol, fake_runner, fixture_sources, kept_as, make_router_db, point_of,
+from tests.helpers import (CTX_NOW, b64url, fake_runner, fixture_sources, kept_as, make_router_db, point_of,
                            router_store_of, sign_headers)
+from tests.helpers import enrol_native as enrol
 from tests.test_discussion_chat import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
 

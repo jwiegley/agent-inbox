@@ -963,7 +963,7 @@ def app_ctx(tmp_path, store):
                   switches=switches, addresses=AddressLimiter(), copy=copy)
     return ctx, a, b
 
-from tests.helpers import enrol  # its first device, the context's iPhone (the whole-branch review's M64)
+from tests.helpers import enrol_native as enrol  # its first device, the context's iPhone (the whole-branch review's M64)
 
 def test_the_review_and_an_approval_over_http(tmp_path, store):
     ctx, a, b = app_ctx(tmp_path, store)

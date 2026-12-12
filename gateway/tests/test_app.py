@@ -6,7 +6,7 @@ from agent_inbox.context import Context
 from agent_inbox.limits import Switches, AddressLimiter
 from agent_inbox.pairing import issue_pair_code, begin_pairing, confirm_pairing, revoke_device
 from agent_inbox.api.app import build_app
-from tests.helpers import run, client_for, signed, point_of, b64url, enrol
+from tests.helpers import run, client_for, signed, point_of, b64url, enrol_native as enrol
 import asyncio
 import dataclasses
 import errno

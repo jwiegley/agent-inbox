@@ -554,7 +554,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
                                                                         "handover": False}
     assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
     assert snap["reconciliation"] is None and floats(snap) == []
-    assert (snap["web"], snap["proxy"]) == (None, None)                 # the web mode's two keys, in `addresses` mode
+    assert (snap["web"], snap["proxy"]) == ({"bundle": None, "origin": WEB_ORIGIN}, "ok")   # before the app is built
 
 
 # The web mode's two keys (C10.1, C0.7), and the gateway's commit from its environment.
@@ -572,7 +572,7 @@ def test_the_snapshot_names_the_web_bundle_its_origin_and_the_proxys_state(tmp_p
     (dev.cfg.web_root / "build.json").unlink()
     build_app(dev)
     assert Health(dev).snapshot(T0)["web"] == {"bundle": None, "origin": "http://127.0.0.1:7444"}
-    native = Health(make_ctx(tmp_path / "native")).snapshot(T0)
+    native = Health(make_ctx(tmp_path / "native", listen="addresses")).snapshot(T0)
     assert (native["web"], native["proxy"]) == (None, None)
 
 
