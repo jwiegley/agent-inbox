@@ -956,11 +956,22 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         delivered answers, which follows in the same tick; an answer whose typed line its session's record does not
         show yet is left `sending` (John's ruling of 2026-12-02 on J99). One question that cannot be settled
         is logged, and keeps no other from its settle."""
+        self._settle_sending(lambda item: item["id"].startswith("stq:"),
+                             lambda item: settle_cut_off(self.ctx, item, stewards.get(item["native"]["steward"]), now),
+                             "steward.settle_failed", notice=True)
+
+    def _settle_sending(self, mine: Callable[[dict], bool], settle: Callable[[dict], object], failed: str, *,
+                        notice: bool = False) -> None:
+        """The loop of the three settles of cut-off answers: each open item that `mine` takes and that is still
+        `sending`, settled by `settle`, which gives None where it settled nothing. An item whose rev the settle moved
+        counts as updated in the tick's report; the listeners are told of one that left `sending`, with no winner;
+        and then, with `notice`, the settle's notice, its second member, is raised. One that cannot be settled is
+        logged as `failed`, and keeps no other from its settle."""
         for item in open_items(self.ctx.db):
-            if not item["id"].startswith("stq:") or item["state"] != "sending":
+            if not mine(item) or item["state"] != "sending":
                 continue
             try:
-                settled = settle_cut_off(self.ctx, item, stewards.get(item["native"]["steward"]), now)
+                settled = settle(item)
                 if settled is None:
                     continue
                 stored = get_item(self.ctx.db, item["id"])
@@ -968,9 +979,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._report["updated"] += 1
                 if stored["state"] != "sending":
                     self._tell(item["id"], None)
-                self._raise(settled[1])
+                if notice:
+                    self._raise(settled[1])
             except Exception as error:
-                log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
+                log_event(failed, item=item["id"], error=type(error).__name__.lower())
 
     def _settle_declared_answers(self, now: float) -> None:
         """Each declared poll's `ask:` item still `sending` whose answer no executor of this process holds any more,
@@ -980,19 +992,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         sent`, the item back `open` in its run, or `Uncertain: check the session`, never sent again; and the
         listeners told that it left `sending`, as the steward answers' settle tells them. One that cannot be
         settled is logged as `declared.settle_failed`, and keeps no other from its settle."""
-        for item in open_items(self.ctx.db):
-            if not item["id"].startswith("ask:") or item["state"] != "sending":
-                continue
-            try:
-                if settle_declared_cut_off(self.ctx, item, now) is None:
-                    continue
-                stored = get_item(self.ctx.db, item["id"])
-                if stored["rev"] != item["rev"]:
-                    self._report["updated"] += 1
-                if stored["state"] != "sending":
-                    self._tell(item["id"], None)
-            except Exception as error:
-                log_event("declared.settle_failed", item=item["id"], error=type(error).__name__.lower())
+        self._settle_sending(lambda item: item["id"].startswith("ask:"),
+                             lambda item: settle_declared_cut_off(self.ctx, item, now), "declared.settle_failed")
 
     def _settle_native_answers(self, now: float) -> None:
         """Each Pi call's own item still `sending` whose answer no executor of this process holds any more, settled
@@ -1000,19 +1001,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         in its run, where no key was sent, and `Uncertain: check the session` where one may have been; never sent
         again; and the listeners told that it left `sending`. One that
         cannot be settled is logged as `native.settle_failed`, and keeps no other from its settle."""
-        for item in open_items(self.ctx.db):
-            if not is_native(item) or item["state"] != "sending":
-                continue
-            try:
-                if settle_native_cut_off(self.ctx, item, now) is None:
-                    continue
-                stored = get_item(self.ctx.db, item["id"])
-                if stored["rev"] != item["rev"]:
-                    self._report["updated"] += 1
-                if stored["state"] != "sending":
-                    self._tell(item["id"], None)
-            except Exception as error:
-                log_event("native.settle_failed", item=item["id"], error=type(error).__name__.lower())
+        self._settle_sending(is_native, lambda item: settle_native_cut_off(self.ctx, item, now),
+                             "native.settle_failed")
 
     def _answer_typed(self, item: dict) -> bool:
         """Whether the app's answer that the steward question `item` holds in `sending` was typed already, its line
