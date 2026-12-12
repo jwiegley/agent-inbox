@@ -1417,7 +1417,7 @@ describe("HeraAsFixedContractTests.swift", () => {
     const b = await world(), flow = b.session.flow, poll = held(b, POLL);
     const escapes = (bar: AnswerBar): { reply: unknown; chat: unknown } => (bar.type === "options" ? { reply: bar.reply, chat: bar.chat } : { reply: null, chat: null });
     const enabled = escapes(barOf(b, held(b, POLL)));
-    expect(enabled).toEqual({ reply: { title: "Reply", enabled: true, reason: null }, chat: { title: "Chat", enabled: true, reason: null } });
+    expect(enabled).toEqual({ reply: { title: "Reply", enabled: true }, chat: { title: "Chat", enabled: true } });
     b.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
     expect(isHeld(await flow.write({ type: "read" }, show(held(b, POLL))))).toBe(true);
     await b.clock.advance(3000);
@@ -1434,7 +1434,7 @@ describe("HeraAsFixedContractTests.swift", () => {
     await sync(b, [reopened], { holds: [hold(H2, "unread", POLL, "applied")] });
     const back = held(b, POLL);
     expect([back.state, back.stream]).toEqual(["open", "blocking"]);
-    expect(escapes(barOf(b, back))).toEqual({ reply: { title: "Reply", enabled: false, reason: NEEDS_PANE }, chat: { title: "Chat", enabled: false, reason: NEEDS_PANE } });
+    expect(escapes(barOf(b, back))).toEqual({ reply: { title: "Reply", enabled: false }, chat: { title: "Chat", enabled: false } });
     expect([replyAction(back), chatAction(back)]).toEqual(["none", "none"]);
     // The device refuses at the tap what hera would refuse, with hera's reason, and keeps the text.
     expect(await flow.reply(show(back), "Both.")).toEqual(refusedWith(NEEDS_PANE));

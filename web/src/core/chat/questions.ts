@@ -195,8 +195,7 @@ export function offersOptions(questions: readonly { screen: { bar: Pick<AnswerBa
 //   and follows the connection alone.
 // - Of an options bar, and of a steward's that is not ready: each button's
 //   key, whether it is enabled, and the reason under a disabled one.
-// - Each escape the bar holds, Reply, Chat and More: whether it is enabled,
-//   and its reason.
+// - Each escape the bar holds, Reply, Chat and More: whether it is enabled.
 // - The reason of a bar that has one of its own.
 //
 // Not in it: an option's label and its detail, which the digest binds; an
@@ -205,7 +204,7 @@ export function offersOptions(questions: readonly { screen: { bar: Pick<AnswerBa
 // bar, which stand in the answers' place and carry an age, so that a drawing
 // that only reads the ages again moves nothing.
 export function barFace(bar: AnswerBar, offlineLine: string | null): string {
-  const escape = (button: EscapeButton | null): unknown => (button === null ? null : [button.enabled, button.reason]);
+  const escape = (button: EscapeButton | null): unknown => (button === null ? null : button.enabled);
   const buttons = (of: readonly OptionButton[]): unknown => of.map((button) => [button.key, button.enabled, button.disabledReason]);
   switch (bar.type) {
     case "options":

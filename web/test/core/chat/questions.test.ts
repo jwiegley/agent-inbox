@@ -575,7 +575,7 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
   it("theFaceOfABarIsWhatItDrawsBeyondItsDigest", () => {
     const button = (key: string, over: Partial<{ label: string; detail: string | null; enabled: boolean; disabledReason: string | null }> = {}) =>
       ({ key, label: "Label " + key, detail: null, recommended: false, enabled: true, disabledReason: null, ...over });
-    const escape = (over: Partial<{ title: string; enabled: boolean; reason: string | null }> = {}) => ({ title: "Reply", enabled: true, reason: null, ...over });
+    const escape = (over: Partial<{ title: string; enabled: boolean }> = {}) => ({ title: "Reply", enabled: true, ...over });
     const options = (over: Partial<Extract<AnswerBar, { type: "options" }>> = {}): AnswerBar =>
       ({ type: "options", buttons: [button("1"), button("2")], moreSheet: null, reply: escape(), chat: null, more: null, style: "stacked", armed: false, ...over });
     const face = barFace(options(), null);
@@ -587,7 +587,7 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
     const offline = barFace(options(), "Offline: sends within 10 min of reconnecting");
     expect(offline).not.toBe(face);
     expect(barFace(options(), "Offline: answer it when hera is reachable.")).not.toBe(offline);
-    // An option's enabled and its reason; an option more or fewer; an escape come, gone, disabled, or under a reason.
+    // An option's enabled and its reason; an option more or fewer; an escape come, gone or disabled.
     const others = [
       options({ buttons: [button("1", { enabled: false }), button("2")] }),
       options({ buttons: [button("1", { enabled: false, disabledReason: "Not offered now" }), button("2")] }),
@@ -595,7 +595,6 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
       options({ buttons: [button("2"), button("1")] }),
       options({ reply: null }),
       options({ reply: escape({ enabled: false }) }),
-      options({ reply: escape({ enabled: false, reason: "Reply in the pane." }) }),
       options({ chat: escape({ title: "Chat about this" }) }),
     ].map((bar) => barFace(bar, null));
     expect(new Set([face, ...others]).size).toBe(others.length + 1);
@@ -1169,12 +1168,12 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
     // In large type the item's own screen lays the options out at full width, behind a Context button: a chat shows no context, and the bar stands stacked.
     const large = shownScreenOf(card, "large");
     expect([large.bar.type === "options" && large.bar.style, pinnedBar({ screen: large })]).toEqual(["fullWidth", { ...large.bar, style: "stacked" }]);
-    // The plain menu: its Reply and its Chat need the pane. The disabled Reply keeps its reason; a Chat that is not held is not drawn.
+    // The plain menu: its Reply and its Chat need the pane. The Reply is disabled; a Chat that is not held is not drawn.
     await synced([chatItem(), poll()]);
     await drawn(chatItem());
     const menu = pinnedBar(only());
     if (menu.type !== "options") throw new Error("no options bar");
-    expect([menu.reply, menu.chat]).toEqual([{ title: "Reply", enabled: false, reason: "Needs the pane for now" }, null]);
+    expect([menu.reply, menu.chat]).toEqual([{ title: "Reply", enabled: false }, null]);
     // The permission dialog: No, then chat is held, and stays; the bar arms as on its own screen.
     await synced([chatItem(), permission()]);
     await drawn(chatItem());
@@ -1296,7 +1295,7 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       await settle();
       const question = only(), own = question.screen.bar, bar = pinnedBar(question);
       if (own.type !== "options" || bar.type !== "options") throw new Error("no options bar");
-      expect([bar.reply, bar.reply === own.reply]).toEqual([{ title: "Reply (letter, condition)", enabled: true, reason: null }, true]);
+      expect([bar.reply, bar.reply === own.reply]).toEqual([{ title: "Reply (letter, condition)", enabled: true }, true]);
       // Inside the wait the press opens nothing, and nothing is sent for a letter.
       const version = questions.version(STEWARD_QUESTION)!;
       expect([question.waits, questions.opens(STEWARD_QUESTION, "reply"), await questions.answerLetter(STEWARD_QUESTION, version, "A", CONDITION)]).toEqual([true, null, null]);
@@ -1347,7 +1346,7 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       const question = only(), own = question.screen.bar, bar = pinnedBar(question);
       if (own.type !== "options" || bar.type !== "options") throw new Error("no options bar");
       // hera enables the question's Drop and its More, and its own screen offers both: Drop in its menu, More on its bar.
-      expect([question.screen.item.escapes.drop?.enabled, own.more]).toEqual([true, { title: "More", enabled: true, reason: null }]);
+      expect([question.screen.item.escapes.drop?.enabled, own.more]).toEqual([true, { title: "More", enabled: true }]);
       // The pinned bar is the options, their sheet, the letter Reply and no other escape: no More, and nothing that drops.
       expect([bar.more, bar.chat, bar.reply?.title, Object.keys(bar).sort()]).toEqual([null, null, "Reply (letter, condition)",
         ["armed", "buttons", "chat", "more", "moreSheet", "reply", "style", "type"]]);
