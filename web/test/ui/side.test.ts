@@ -26,7 +26,6 @@ import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import type { Connection } from "../../src/core/net/sync";
 import { NoticeBoard } from "../../src/core/notice";
-import { Cell } from "../../src/core/observe";
 import { SETTLE_MS } from "../../src/core/settle";
 import { detailDoing, detailHeading, detailRow, footLine, lastResponseView, shownLine, stewardShown, topicShown } from "../../src/core/side/detailScreens";
 import type { StewardShown } from "../../src/core/side/detailScreens";

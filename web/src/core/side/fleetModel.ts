@@ -99,7 +99,6 @@
 import type { SessionChatOpened } from "../chat/sessionChat";
 import { failedLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
-import * as L from "../lines";
 import { fleet, sessionDetail, sessionsRead, stewardDetail } from "../net/endpoints";
 import type { Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
