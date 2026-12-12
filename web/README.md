@@ -1221,11 +1221,6 @@ and a request that one of them answers reaches hera in no form.
   was made, and `release()` lets it go on to hera as the page made it and
   ends the route. hera takes a signature made within 60 s of its own clock,
   so a request is held for seconds.
-- `answerFrom(page, method, pathEnds, body, status = 200)` answers with a
-  body of the test's, as JSON. It is honest where hera cannot be asked and
-  what it would say is in hand, as where a page's clock stands far from
-  hera's and what it signs is outside her 60 s (the parity plan's decision
-  12).
 
 Both engines write the browser's line for such an answer of 503 or 502 to
 the console, as an error, once for each (`Failed to load resource: the
@@ -1324,7 +1319,6 @@ product is changed by either.
 |---|---|
 | `aRefusalIsStagedAndThenLifted` | under `refuse`, the Fleet's read is answered 503 with hera's code and line as given, `retry_after_s` null; the route ended and the page loaded again, the read is 200 and the Fleet is drawn; the browser's lines for 503 are as many as the refusals |
 | `anAnswerIsHeldBackAndThenLetGo` | under `holdBack`, an option of `dev-menu`'s menu tapped: the request was made, and 1.5 s later it has no answer and the strip does not read `Recorded`; released, it is answered 202, the strip reads `Recorded` and the pane took the option |
-| `anAnswerIsServedByTheTest` | under `answerFrom` with a snapshot that hera served the page before, the page loaded anew at `/fleet` draws the Fleet; each read begun under the route was answered 200 with no header of hera's, and none with one |
 | `theFormAndTheSevenOpenAndSettleBack` | with `dev-menu`'s menu answered in its pane, `menuOf("form")`: the pane holds `Which lanes should the evaluation cover?`; `settleMenu()`: it holds `Which policy should be used for this`; the same for `menuOf("seven")` and `Which lane should the evaluation run first?` |
 | `thirtyRowsStandInTheList` | under `longStream(page, 30)` the list holds at least 30 rows, exactly 30 of them the long list's own by their ids, and the thirtieth row begins below the viewport |
 | `aSendIsLostAtTheProxyAndNotRefused` | under `lose`, an option of `dev-menu`'s menu tapped: the page received 502 and a body that is no JSON, the strip reads `Queued: sends when hera answers` (`queued` of `src/core/lines.ts`) and the outbox holds the answer; the route ended and the page synced anew, the answer goes again, hera takes it 202, the pane took the option and the outbox is empty |
