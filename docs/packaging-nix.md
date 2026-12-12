@@ -18,7 +18,7 @@ Placeholders, each written once here and used below as it stands. No address, se
 
 Eight things to know before the rest:
 
-- **One mode is packaged.** The gateway is packaged with `listen = "loopback"`: one plain HTTP listener on hera's loopback, behind one proxy, a vhost of hera's own nginx, serving the web client at `https://inbox.hera.lan`. The two TLS listeners of the native app, the gateway's own CA and the pin are no part of this packaging; they leave the repository with the native app's archive.
+- **One mode is packaged.** The gateway is packaged with `listen = "loopback"`: one plain HTTP listener on hera's loopback, behind one proxy, a vhost of hera's own nginx, serving the web client at `https://inbox.hera.lan`. The two TLS listeners of the native app, the gateway's own CA and the pin are no part of this packaging; they left the repository with the native app, which is kept at the tag `native-final`.
 - **Two derivations and a script.** The gateway's Python tree; the web client's bundle, built from `web/` by `buildNpmPackage`; and `tools/inbox-declare`.
 - **The repository is private** on GitHub. The input is an ordinary `github:` input fetched with a read-only token (section 7).
 - There is no `agent-inbox doctor` and no command that prints health. The checks that exist are in section 2.4.
@@ -208,7 +208,7 @@ The nix unit is a second rendering of these values with two differences: the wra
 
 ### 2.2 The listener
 
-`listen = "loopback"` in `gateway.toml` (section 3.2). `serve` binds `127.0.0.1` at `port`, in plain HTTP, and no other address; `lan` and `wg` are neither required nor read; no TLS identity is made or read and there is no `tls/` directory (`README`, "The web mode", "The listener"; `gw/config.py`, `load_config`). `gateway.toml` is read once, at the start. There is no command-line flag and no environment variable for the port or the mode.
+`listen = "loopback"` in `gateway.toml` (section 3.2). `serve` binds `127.0.0.1` at `port`, in plain HTTP, and no other address; `lan` and `wg` are no keys of the file, and each is refused as unlisted; no TLS identity is made or read and there is no `tls/` directory (`README`, "The web mode", "The listener"; `gw/config.py`, `load_config`). `gateway.toml` is read once, at the start. There is no command-line flag and no environment variable for the port or the mode.
 
 - The gateway serves a request only where its `Host` header is exactly `127.0.0.1:<port>` or `localhost:<port>`, and answers every other request 404 `not_found` before anything is counted, read or logged (`README`, "The listener's own name"). hera's vhost sets that header, to `127.0.0.1:<P_gw>`; this is why the port the vhost proxies to and `gateway.toml`'s `port` are one number, `<P_gw>`.
 - A start at which the port cannot be bound fails at once, with `server.failed` in the log and `hera's loopback address cannot be bound` on stderr, and launchd starts it again 10 s later. There is no retry of an address not yet held: loopback is always held.
@@ -265,7 +265,7 @@ The production state directory is `~/.local/share/agent-inbox`, mode 0700. The g
 | `gateway.log`, `gateway.log.1` to `.5` | the gateway's log, rotated at 10 MiB, ids and hashes only | the gateway | not set by the code |
 | `launchd.log` | the agent's stdout and stderr; rotated by nothing | launchd | not set by the code |
 
-Not made in the web mode: `tls/`. Of the native app, and leaving with its archive: `builds/` and `refresh/`. `gw/config.py` still names their paths (`StatePaths`); whether a gateway in the web mode ever makes either directory is **unchecked**, and neither is anything activation should make.
+Never made: `tls/`, `builds/` and `refresh/`. They were the native app's, `gw/config.py` names no path of theirs (`StatePaths`), and none is anything activation should make.
 
 Outside the state directory:
 
@@ -278,11 +278,11 @@ Outside the state directory:
 
 ### 3.2 `gateway.toml`, key by key, for production
 
-The file's keys are those of `KEYS` (`gw/config.py`); a key that is not listed is refused by its name, and so is a value of the wrong type. With `listen = "loopback"` in production, three keys are required, the first one missing named in the refusal: `origin`, `web_root`, `forwarders` (`gw/config.py`, `WEB_KEYS` and `_web_mode`). Every other key has a default or is optional.
+The file's keys are those of `KEYS` (`gw/config.py`); a key that is not listed is refused by its name, and so is a value of the wrong type. In production three keys are required, the first one missing named in the refusal: `origin`, `web_root`, `forwarders` (`gw/config.py`, `WEB_KEYS` and `_web_mode`). Every other key has a default or is optional.
 
 | Key | In production's web mode | Form | Value | Private |
 |---|---|---|---|---|
-| `listen` | written: the default is `"addresses"`, the native mode | one of two words | `"loopback"` | no |
+| `listen` | may be written or left out: `"loopback"` is the default and the one value there is | the one word; any other is refused, `gateway.toml: listen must be "loopback"` | `"loopback"` | no |
 | `origin` | required | `https://`, a host of lowercase labels, an optional port, nothing else; never `:443` | `"https://inbox.hera.lan"` | no |
 | `web_root` | required | an absolute path once a leading `~` is expanded | `"<bundle_dir>"` | no |
 | `forwarders` | required | a list of unicast IPv4 addresses, each in canonical spelling and named once: none to 4 of them from the commit 87e4207 (section 7.1); before it production asked 1 to 4 | `[]`, the empty list written on purpose: no proxy stands before hera's nginx | no |
@@ -298,8 +298,7 @@ The file's keys are those of `KEYS` (`gw/config.py`); a key that is not listed i
 | `asks_model` | default `"off"` | `"off"` or `"jev"` | John's choice (`README`, "State and `gateway.toml`") | no |
 | `pi_idle_send` | default `"send"` | `"send"` or `"hold"` | left out | no |
 | `address_per_minute` | refused in production: the development gateway's alone | | never written | |
-| `app_repo` | default `"/Users/<user>/src/sys/agent-inbox"` | a path | left out. It is read by the native app's build review alone (`gw/builds.py`; `gw/cli.py`, `approve-build`) and leaves with the archive | no |
-| `lan`, `wg` | neither required nor read in this mode | | left out | |
+| `app_repo`, `lan`, `wg` | no keys of the file: they were the native app's, and each is refused as unlisted | | never written | |
 | `ha_host` | one of the notifier's five, set together or not at all | one unicast IPv4 address | `"<HA_addr>"`: Home Assistant's address as hera's nginx sees it, the address the vhost's `/v1/ha/` location allows | an address |
 | `ha_secret_sha256` | of the five | 64 lowercase hex | the hash of Home Assistant's secret, made on Home Assistant's host | a hash; the secret is never hera's |
 | `ha_user_id` | of the five | 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_`, `-` | John's Home Assistant user id | an id |
@@ -307,7 +306,7 @@ The file's keys are those of `KEYS` (`gw/config.py`); a key that is not listed i
 | `ha_iphone` | of the five | a pairing's name as `agent-inbox pair --name` keeps it, or a device id of 12 lowercase hex | a name, for example `"phone"` | no |
 | `ha_webhook_pin` | optional, beside the five | 64 lowercase hex | John's choice of transport (`README`, "What John configures") | no |
 | `ha_webhook_http` | optional, beside the five | a boolean | John's choice of transport | no |
-| `push_contact` | optional; stands only with `listen = "loopback"` | `mailto:<name>@<host>` or an `https://` address, printable ASCII, at most 254 characters | `"mailto:<John's address>"`, by John's own hand | John's address |
+| `push_contact` | optional | `mailto:<name>@<host>` or an `https://` address, printable ASCII, at most 254 characters | `"mailto:<John's address>"`, by John's own hand | John's address |
 
 The smallest production file, as John first writes it:
 
@@ -411,9 +410,9 @@ Two more things are nix-config's and are recorded in the repository:
 
 **The store has one version, and nothing brings a store to it from another.** `inbox.sqlite3` records `meta.schema_version`; the code reads version 12 and no other (`gw/store.py`, `SCHEMA_VERSION`). Where no store stands, the first command that opens it read-write, `serve` among them and `report` and `noise` aside, which only read, makes it at that version, with web push's tables whether or not `gateway.toml` holds `push_contact`. A build whose version differs from the store's refuses it, whichever of the two is the later, and changes nothing of it: `the store has schema version N; this gateway reads version M` (`README`, "Rolling back").
 
-**Version 12 is the parity pass's** (its Task 8, John's decision J54 of 2026-11-23). It holds one column that the versions before it lacked, `audit.write_id`, with its index: the id that every signed write which is no answer and no message names, so that a browser's own check of the audit covers every write it signs. A generation of nix-config from before it refuses a store of version 12, so a copy that keeps a way back is made before such a switch (the bullets below, and the runbook's "After each later update"). And the gateway and the page change together: a page of the earlier bundle names no `write_id`, and the new gateway refuses each such write of it, 400 `malformed`, until that page has reloaded (the contracts' CC-96); the native app names none and is refused them outright.
+**Version 12 is the parity pass's** (its Task 8, John's decision J54 of 2026-11-23). It holds one column that the versions before it lacked, `audit.write_id`, with its index: the id that every signed write which is no answer and no message names, so that a browser's own check of the audit covers every write it signs. A generation of nix-config from before it refuses a store of version 12, so a copy that keeps a way back is made before such a switch (the bullets below, and the runbook's "After each later update"). And the gateway and the page change together: a page of the earlier bundle names no `write_id`, and the new gateway refuses each such write of it, 400 `malformed`, until that page has reloaded (the contracts' CC-96).
 
-**The pass's fix wave left the version at 12** (its Task 50, 2026-11-27; the contracts' CC-97). A store is made with two indexes of the audit, `audit_answer` and `audit_message`, each led by the record's device, by which the gateway finds the first record that names an answer's or a message's id. No version was raised for them, since no machine had been given a build that reads 12. A store of version 12 that a build of the pass from before its fix wave made, as a development store of those days may be, lacks the two indexes and is given them by nothing; the gateway reads such a store correctly, by a scan. Two things more bind the deploy, of the same kind as the pass's own. A page of an earlier bundle names no `write_id` for a chat that it opens without a hold, from the Fleet, a session's detail or an item, and the new gateway answers each such opening 400 `malformed` until that page has reloaded. And `POST /v1/builds/approve` is refused to a device of platform `web`, 403 `roster_required`, whatever it sends; from any other device it takes `{"commit", "write_id"}`, so the native app, which names no `write_id`, is refused it as it is refused the other writes. A build is approved for a web gateway at hera's terminal, `agent-inbox approve-build`.
+**The pass's fix wave left the version at 12** (its Task 50, 2026-11-27; the contracts' CC-97). A store is made with two indexes of the audit, `audit_answer` and `audit_message`, each led by the record's device, by which the gateway finds the first record that names an answer's or a message's id. No version was raised for them, since no machine had been given a build that reads 12. A store of version 12 that a build of the pass from before its fix wave made, as a development store of those days may be, lacks the two indexes and is given them by nothing; the gateway reads such a store correctly, by a scan. One thing more binds the deploy, of the same kind as the pass's own. A page of an earlier bundle names no `write_id` for a chat that it opens without a hold, from the Fleet, a session's detail or an item, and the new gateway answers each such opening 400 `malformed` until that page has reloaded.
 
 So:
 
