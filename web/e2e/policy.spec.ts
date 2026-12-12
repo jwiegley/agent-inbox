@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Request } from "@playwright/test";
-import { assignMarkup, expect, historyPaced, LIVE_WAIT_MS, paced, SINK_REFUSED, takeLines, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
+import { assignMarkup, expect, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, SINK_REFUSED, takeLines, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -20,9 +20,8 @@ import { cacheContents } from "./support/worker";
 // The item's route as these tests ask for it: under a tag in form that names no item. The page asks hera for the
 // item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
 const NO_SUCH_ITEM = "/item/0000000000000000";
-// The stream's line for a link that opens no item, and the browser's own line in the console for hera's 404.
+// The stream's line for a link that opens no item.
 const NO_ITEM_LINE = "No item for that link.";
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // The routes of the shell, each path with the name that the page gives it (`data-route`).
 const ROUTES: readonly (readonly [string, string])[] = [
   ["/stream", "stream"], ["/history", "history"], ["/fleet", "fleet"], ["/health", "health"], ["/settings", "settings"],

@@ -69,7 +69,7 @@ import { REST_MS } from "../src/core/stream/stillness";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support/appPage";
 import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, resent, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
@@ -332,7 +332,6 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
 // field, the field keeps the text, and since the pause does not end by itself the reason stands there with Send off,
 // in this chat and in the next one opened, before a word is typed.
 const DRIFT_REASON = "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.";
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 
 test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }) => {
   const { page, seen } = await ownDevice(fresh, 0);

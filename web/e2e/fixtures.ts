@@ -474,9 +474,13 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
 // the same in both engines: for 403, which is `device_pending` to each
 // question of a page that waits for the terminal, asked every 2 s, and
 // `device_revoked` to a device that was revoked; and for 401, which a pairing
-// code that hera does not know is answered with.
+// code that hera does not know is answered with. And for 404, 502 and 503,
+// each as a spec's own case has hera, or a route of the test's, answer.
 export const FORBIDDEN_LINE = "Failed to load resource: the server responded with a status of 403 (Forbidden)";
 export const UNAUTHORIZED_LINE = "Failed to load resource: the server responded with a status of 401 (Unauthorized)";
+export const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
+export const BAD_GATEWAY_LINE = "Failed to load resource: the server responded with a status of 502 (Bad Gateway)";
+export const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 
 // Every `line` that the guard's `console` holds is taken out of it, and their
 // number given back: for a test whose own doing made hera refuse, which

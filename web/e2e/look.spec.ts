@@ -38,7 +38,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
-import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -65,9 +65,8 @@ const HISTORY_ENTRY = "nav-history";
 // The item's route as this spec asks for it: under a tag in form that names no item. The page asks hera for the
 // item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
 const NO_SUCH_ITEM = "/item/0000000000000000";
-// The stream's line for a link that opens no item, and the browser's own line in the console for hera's 404.
+// The stream's line for a link that opens no item.
 const NO_ITEM_LINE = "No item for that link.";
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // The two routes that are no root's, each path with the name the page gives it (`data-route`).
 const OTHER_ROUTES: readonly (readonly [string, string])[] = [[NO_SUCH_ITEM, "item"], ["/pair", "pair"]];
 

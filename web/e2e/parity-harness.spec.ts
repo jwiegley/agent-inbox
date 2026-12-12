@@ -18,7 +18,7 @@
 // the file's last test holds the profile to that.
 import type { Page } from "@playwright/test";
 import { queued } from "../src/core/lines";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { BAD_GATEWAY_LINE, expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { syncNow } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, openForm, paneHolds, settleMenu, STRICT_TAKEN } from "./support/fleet";
@@ -33,9 +33,6 @@ import { armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedContr
 const FLEET_PATH = "/v1/fleet";
 // hera's line for a host it cannot reach (C11), with its code, as the staged refusal carries them.
 const UNREACHABLE = { code: "host_unreachable", reason: "hera unreachable: answer when it is back." };
-// The browser's own lines in the console for an answer of 503 and of 502.
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
-const BAD_GATEWAY_LINE = "Failed to load resource: the server responded with a status of 502 (Bad Gateway)";
 // hera's line for an answer that it recorded (C11).
 const RECORDED = "\u2713 Recorded";
 // For how long an answer is held back before the test looks at what the page shows of it.

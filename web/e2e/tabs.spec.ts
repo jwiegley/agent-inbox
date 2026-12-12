@@ -27,7 +27,7 @@
 // context's reports in their order (`watch`) and each page's own beside
 // them, and hera's 204 for each.
 import type { Page, Route } from "@playwright/test";
-import { expect, pairIn, takeLines, test as paired } from "./fixtures";
+import { BAD_GATEWAY_LINE, expect, pairIn, takeLines, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
@@ -82,8 +82,6 @@ const TWO_PAGES_MS = 240_000;
 // that waits for hera's word of an answer that hera may hold.
 const QUEUED = "Queued: sends when hera answers";
 const OFFLINE = "Offline";
-// The browser's own line in the console for an answer of 502, the same in both engines.
-const BAD_GATEWAY_LINE = "Failed to load resource: the server responded with a status of 502 (Bad Gateway)";
 // Every call of the client to hera, the sync and the stream among them.
 const HERAS_CALLS = "**/v1/**";
 // The routine poll that the case of the held flush declares for dev-prose, and what dev-prose's pane shows once it has taken its option A.

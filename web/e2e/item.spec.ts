@@ -39,7 +39,7 @@
 // reads one makes its own.
 import type { Page, Route } from "@playwright/test";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test } from "./fixtures";
 import { carriesNoThenChat } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
@@ -62,8 +62,6 @@ const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 // A tag in form that names no item.
 const NO_SUCH_TAG = "0000000000000000";
-// The browser's own line in the console for hera's 404, which a tag that names no item is answered with.
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
 // A test of the item's wait pairs a profile of its own, whose clock it stops, and waits for the fleet's questions.

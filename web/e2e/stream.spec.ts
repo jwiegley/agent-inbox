@@ -48,7 +48,7 @@
 import type { Locator, Page, Route } from "@playwright/test";
 import * as L from "../src/core/lines";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, fleet, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
@@ -113,10 +113,9 @@ const LEAST_WINDOW_PX = 240;
 // where it is after a turn to be read as still.
 const WHEEL_TURNS_MOST = 8;
 const WHEEL_STILL_MS = 250;
-// A tag that names no item, the line the page then shows, and the browser's own line for hera's 404.
+// A tag that names no item, and the line the page then shows.
 const NO_SUCH_TAG = "0000000000000000";
 const NO_ITEM_LINE = "No item for that link.";
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // How often the notice's case stages its link again where the fleet changed the list's rows while it measured.
 const NOTICE_TURNS = 3;
 // Every sync of the page, and every opening of its stream.
@@ -2760,10 +2759,8 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ fre
   await takeSelectReports(guard, browserName, 1);
 });
 
-// hera's line for a host it cannot reach (C11), with its code, as a staged refusal carries them, and the browser's
-// own line in the console for the status of that refusal.
+// hera's line for a host it cannot reach (C11), with its code, as a staged refusal carries them.
 const UNREACHABLE = { status: 503, code: "host_unreachable", reason: "hera unreachable: answer when it is back." };
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 // The writes that a declared, routine poll's row offers by its own buttons, in their order: its two answers, Mark read and Chat.
 const POLLS_WRITES: readonly string[] = ["answer:A", "answer:B", "read", "chat"];
 

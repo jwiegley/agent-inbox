@@ -31,7 +31,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { diffTruncated, done, hm, notificationsDown, notificationsLimited, select } from "../src/core/lines";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, VISIBILITY } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAVAILABLE_LINE, VISIBILITY } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { LIMITED, noticeRow, openHealth, openHistory, openSettings, takeSettingsReports } from "./support/appPage";
 import { openSessionChat } from "./support/chat";
@@ -110,7 +110,6 @@ const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a
 // The two refusals of a pane: a host that hera cannot reach, and hera pacing the reads, with the wait it names in seconds.
 const UNREACHABLE = { status: 503, code: "host_unreachable", line: "hera unreachable: answer when it is back." };
 const PACED = { status: 429, code: "rate_limited", line: "Too many requests: wait 2 s.", retry_after_s: 2 };
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 // How many reads of the pane are awaited under each refusal, and how long that may take: a read each 2 s.
 const REFUSED_READS = 3;
 const REFUSED_WAIT_MS = 20_000;
