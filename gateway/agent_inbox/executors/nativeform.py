@@ -549,7 +549,7 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                 await form.prove(terminal, asked, seen, progress)
                 await _still(ctx, session, destination, asked, terminal, form)
                 await terminal.enter()
-                outcome = await native._confirmed(ctx, session, destination, asked, progress, form)
+                outcome = await native._confirmed(ctx, session, destination, asked, progress, form.said)
                 after = None
             else:
                 index = progress.step - 1

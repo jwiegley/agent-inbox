@@ -301,11 +301,6 @@ def _said(lines: list, asked: claudenative.Asked, answer: str) -> bool | None:
     return result["answers"] == {asked.questions[0].question: answer} and not result["error"]
 
 
-class _Witness:
-    """What `native._confirmed` asks of a way: what the record says came of the call."""
-    said = staticmethod(_said)
-
-
 async def send_choices(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                        destination: str | None) -> dict:
     """Carry `answer`, the options that John checked of the item `item`, whose question takes several (its
@@ -341,7 +336,7 @@ async def send_choices(ctx: Context, item: dict, answer: dict, session: Session,
             if await _reviewed(terminal, asked, said):
                 await still(ctx, session, destination, asked)
                 await terminal.enter()
-                outcome = await native._confirmed(ctx, session, destination, asked, said, _Witness)
+                outcome = await native._confirmed(ctx, session, destination, asked, said, _said)
     except _Stop as stop:
         why = stop.why  # after a key of the gateway's, every stop that sent nothing more is `boxes_left` or `box_unseen`
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,

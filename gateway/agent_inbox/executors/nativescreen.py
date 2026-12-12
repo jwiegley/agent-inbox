@@ -101,11 +101,6 @@ def _said(lines: list, asked: tuple, wanted: int) -> bool | None:
             and result["answers"] == {questions[0]: question.options[wanted - 1][0]})
 
 
-class _Witness:
-    """What `native._confirmed` asks of a way: what the record says came of the call."""
-    said = staticmethod(_said)
-
-
 async def _tied(ctx: Context, session: Session, destination: str | None, box: claudebox.Box) -> tuple:
     """What the session's transcript says now of the dialog `box`, whose call had no line when its item was made
     (the module's step 2 of such a question): the call that it shows pending, whose one question is the dialog's,
@@ -142,11 +137,6 @@ def _menu_said(lines: list, asked: tuple, wanted: int) -> bool | None:
         only = call.questions[0]
         return came["answers"] == {only.question: only.options[wanted - 1][0]} and not came["error"]
     return None
-
-
-class _MenuWitness:
-    """`_Witness`, for a question whose transcript line is late."""
-    said = staticmethod(_menu_said)
 
 
 async def send_menu(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
@@ -190,7 +180,7 @@ async def send_menu(ctx: Context, item: dict, answer: dict, session: Session, te
                 raise _Stop(_NOT_SENT, way.blind)
             await terminal.enter()
             outcome = await native._confirmed(ctx, session, destination, (again, answered, box), wanted,
-                                              _MenuWitness)
+                                              _menu_said)
     except _Stop as stop:
         why, pointer = stop.why, None
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in way.unnamed(stood, wanted):
@@ -241,7 +231,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if again != dispatch:
                 raise _Stop(_NOT_SENT, way.blind)
             await terminal.enter()
-            outcome = await native._confirmed(ctx, session, destination, (dispatch, question), wanted, _Witness)
+            outcome = await native._confirmed(ctx, session, destination, (dispatch, question), wanted, _said)
     except _Stop as stop:
         why, pointer = stop.why, None
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in way.unnamed(stood, wanted):

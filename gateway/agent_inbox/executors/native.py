@@ -842,7 +842,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
                 raise _Stop(_NOT_SENT, way.blind)
             await terminal.enter()
-            outcome = await _confirmed(ctx, session, destination, asked, wanted, way)
+            outcome = await _confirmed(ctx, session, destination, asked, wanted, way.said)
     except _Stop as stop:
         why, pointer = stop.why, None
         # A key that moved the pointer left it on another row than the one it stood on (and, in a Pi box, than
@@ -1032,10 +1032,11 @@ def _pi_fits(terminal: Terminal, box: pibox.Box, asked: Asked) -> bool:
 
 
 async def _confirmed(ctx: Context, session: Session, destination: str | None, asked: object, wanted: int,
-                     way: "_Way") -> str:
+                     says: Callable) -> str:
     """After Enter: `answered` once the session's record holds the call's result and it names the option `wanted`
-    (`way.said`); `uncertain` for a result that says anything else, and for none within CONFIRM_S, read every
-    CONFIRM_EVERY_S, CONFIRM_READS_MOST times at the most and twice at the least."""
+    (`says`, a way's `said`: what the record says came of the call); `uncertain` for a result that says anything
+    else, and for none within CONFIRM_S, read every CONFIRM_EVERY_S, CONFIRM_READS_MOST times at the most and
+    twice at the least."""
     loop = asyncio.get_running_loop()
     began = loop.time()
     for read in range(CONFIRM_READS_MOST):
@@ -1044,7 +1045,7 @@ async def _confirmed(ctx: Context, session: Session, destination: str | None, as
                 break
             await asyncio.sleep(CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)
-        said = way.said(lines, asked, wanted)
+        said = says(lines, asked, wanted)
         if said is not None:
             return _ANSWERED if said else _UNCERTAIN
     return _UNCERTAIN

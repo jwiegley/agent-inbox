@@ -454,7 +454,7 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                     raise _Stop(_NOT_SENT, "no_record")
                 raise _Stop(_GONE)  # no key but the text's own was sent, and it was seen taken out again
             await terminal.enter()
-            outcome = await native._confirmed(ctx, session, destination, asked, text, tool)
+            outcome = await native._confirmed(ctx, session, destination, asked, text, tool.said)
     except _Done as done:
         outcome = done.outcome
     except _Stop as stop:
