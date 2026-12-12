@@ -290,37 +290,22 @@ describe("FleetTableTests.swift", () => {
     expect([keyRowTarget(none, "next", null), keyRowTarget(none, "open", ARES)]).toEqual([null, null]);
   });
 
-  // C and P act on what the detail shows on top, a session's detail or a
-  // steward's, whatever row is selected; with neither there, on the selected
-  // row's session: a session's row, the director's among them, while the
-  // table draws it; a steward's row and a topic's name none. The plan's
-  // lines, then the Swift's.
+  // With no session's or steward's detail on top, C and P act on the
+  // selected row's session: a session's row, the director's among them,
+  // while the table draws it; a steward's row and a topic's name none. What
+  // the detail on top shows comes first, and is the keys' own to say
+  // (keys.test.ts).
   it("cAndPActOnWhatTheDetailShowsElseOnTheSelectedSessionsRow", () => {
     const rows = keyRows(makeSections(fleetFull()), "host", new Set());
-    expect(chatAndPane(rows, { type: "topic", channel: "fleet" }, { type: "steward", name: "nix-steward" })).toEqual({ type: "steward", name: "nix-steward" });
-    expect(chatAndPane(rows, { type: "session", id: IDS.andoria }, { type: "fleet" })).toEqual({ type: "session", id: IDS.andoria });
-    expect(chatAndPane(rows, { type: "session", id: IDS.andoria }, { type: "topic", channel: "fleet" })).toEqual({ type: "session", id: IDS.andoria });
+    expect(chatAndPane(rows, { type: "session", id: IDS.andoria })).toEqual({ type: "session", id: IDS.andoria });
     for (const selected of [{ type: "steward", name: "nix-steward" }, { type: "topic", channel: "fleet" }, null, { type: "session", id: "ffffffff-1794000000" }] as (FleetRowTarget | null)[])
-      expect(chatAndPane(rows, selected, null), JSON.stringify(selected)).toBeNull();
-
-    const shownSession: FleetShown = { type: "session", id: IDS.andoria }, shownSteward: FleetShown = { type: "steward", name: "nix-steward" };
-    // The detail's own, with the selection elsewhere: on another session's row, a steward's, a topic's and none.
-    for (const selected of [ARES, session(IDS.andoria), NIX, { type: "topic", channel: "fleet" }, null] as (FleetRowTarget | null)[]) {
-      expect(chatAndPane(rows, selected, shownSession), JSON.stringify(selected)).toEqual(shownSession);
-      expect(chatAndPane(rows, selected, shownSteward), JSON.stringify(selected)).toEqual(shownSteward);
-    }
-    // A session the table no longer draws is still the detail's.
-    expect(chatAndPane(rows, null, { type: "session", id: "gone" })).toEqual({ type: "session", id: "gone" });
-    // With no session's or steward's detail there, a topic, the Fleet's own or nothing, the selected session's row.
-    for (const shown of [{ type: "topic", channel: "fleet" }, { type: "fleet" }, null] as (FleetShown | null)[]) {
-      const at = JSON.stringify(shown);
-      expect(chatAndPane(rows, ARES, shown), at).toEqual({ type: "session", id: IDS.ares });
-      expect(chatAndPane(rows, session(IDS.director), shown), at).toEqual({ type: "session", id: IDS.director });
-      expect(chatAndPane(rows, NIX, shown), at).toBeNull();
-      expect(chatAndPane(rows, { type: "topic", channel: "fleet" }, shown), at).toBeNull();
-      expect(chatAndPane(rows, null, shown), at).toBeNull();
-      expect(chatAndPane(rows, session("gone"), shown), at).toBeNull();
-    }
+      expect(chatAndPane(rows, selected), JSON.stringify(selected)).toBeNull();
+    expect(chatAndPane(rows, ARES)).toEqual({ type: "session", id: IDS.ares });
+    expect(chatAndPane(rows, session(IDS.director))).toEqual({ type: "session", id: IDS.director });
+    expect(chatAndPane(rows, NIX)).toBeNull();
+    expect(chatAndPane(rows, { type: "topic", channel: "fleet" })).toBeNull();
+    expect(chatAndPane(rows, null)).toBeNull();
+    expect(chatAndPane(rows, session("gone"))).toBeNull();
   });
 });
 

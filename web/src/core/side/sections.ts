@@ -284,13 +284,12 @@ export function keyRowTarget(rows: readonly FleetRowTarget[], key: StreamKey, se
   return rows[place + STEPS[key]] ?? null;
 }
 
-// What C and P act on (S11): the session or the steward whose detail is
-// shown on top, `shown`, whatever row is selected, since the keys act on what
-// John reads there; and with neither there, the session whose row is
-// `selected`, a session's row or the director's, while the table draws it.
-// Null with neither: for a steward's row, a topic's, and with none selected.
-export function chatAndPane(rows: readonly FleetRowTarget[], selected: FleetRowTarget | null, shown: FleetShown | null): FleetShown | null {
-  if (shown !== null && (shown.type === "session" || shown.type === "steward")) return shown;
+// What C and P act on (S11) where no session's or steward's detail is shown
+// on top, which the keys would act on first (detailRead of keys.ts): the
+// session whose row is `selected`, a session's row or the director's, while
+// the table draws it. Null otherwise: for a steward's row, a topic's, and
+// with none selected.
+export function chatAndPane(rows: readonly FleetRowTarget[], selected: FleetRowTarget | null): FleetShown | null {
   if (selected === null || selected.type !== "session" || !rows.some((row) => sameTarget(row, selected))) return null;
   return { type: "session", id: selected.id };
 }
