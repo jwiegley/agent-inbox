@@ -4,10 +4,10 @@
 // questions, which have options to answer by; then the chats; then the
 // notices and every item of another kind; each newest first (J82, J94).
 //
-// The gateway decides which items are in the stream and every number shown
-// (C1.1, C2.5, C2.6). The model draws the rows from the items whose `stream`
-// is not null, takes the numbers from `counts`, and adds only the device's
-// own marks. Nothing is counted from rows but what the filter hides.
+// The gateway decides which items are in the stream (C1.1, C2.5). The model
+// draws the rows from the items whose `stream` is not null, adds only the
+// device's own marks, and counts every number shown from the rows the Inbox
+// lists (J126).
 //
 // What the stream's screen draws of these rows while it is shown is the
 // list's own (J91; stable.ts): the rows as they stood at its fresh open,
@@ -67,8 +67,8 @@ export interface StreamView {
   // How many of them the list shows, under the filter: `listed` less what the filter hides. It is what the page reads
   // to know that the list beside the pane shows nothing (App.tsx), where the title and the badge keep the whole number.
   showing: number | null;
-  // Each section's header, from the newest counts: the words alone before
-  // the first sync, and for a gateway that sends the section no number.
+  // Each section's header, with the number of the section's rows: the words
+  // alone before hera's first counts.
   headers: Record<Section, string>;
   // The filter on the stream, or null. A new model has none, so every load of the page clears it (S5.5).
   filter: StreamFilter | null;

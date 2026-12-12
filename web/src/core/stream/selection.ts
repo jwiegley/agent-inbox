@@ -56,8 +56,7 @@ export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "o
   | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | { type: "reply"; id: string } | null;
 
 // The rows the keys move through, in the order drawn: the list as it stands
-// while it is shown (StableStream); the model's own order serves where no
-// list is drawn.
+// while it is shown (StableStream).
 export interface KeyedRows {
   keyedIds: (openGroups: ReadonlySet<string>) => string[];
   keyTarget: (key: StreamKey, shown: string | null, openGroups: ReadonlySet<string>) => string | null;
@@ -144,9 +143,8 @@ export class StreamSelection {
   // showed, and clears it otherwise: when its item has left the rows shown,
   // when its unreachable host's group is shut, and when the row was drawn
   // anew for a version with another digest since it was last followed.
-  // `movesOf` gives how many times an item's version has moved, as the drawn
-  // stream counts them (digestMovesOf). The screen calls it after each
-  // drawing.
+  // `movesOf` gives how many times an item's version has moved, as the stable
+  // list counts them (nthOf). The screen calls it after each drawing.
   follow(model: KeyedRows, openGroups: ReadonlySet<string>, movesOf: (id: string) => number): void {
     const selected = this.selected.get(), before = this.#followed;
     this.#followed = null;

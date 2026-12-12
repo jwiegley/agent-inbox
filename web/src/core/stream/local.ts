@@ -6,8 +6,8 @@ import type { Item } from "../wire/item";
 
 // The two runs hera sorts the stream's items into, an item's `stream` (S5.1;
 // C1.1). The page is no longer laid out by them (J82): a row keeps its run
-// as a mark, the bar of a blocking one, and the pill, the filter's bar and
-// the outbox count by it.
+// as a mark, the bar of a blocking one, and the filter's bar and the outbox
+// count by it.
 export type Run = "blocking" | "rest";
 
 // The three sections of the Inbox page (J82), by what an item is: the

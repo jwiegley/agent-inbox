@@ -11,11 +11,11 @@
 //   turned it; stream/stable.ts): no row is sorted into the list or put
 //   above another while John looks at it; a row whose item he has dealt
 //   with, or that closed by another hand, is gone at once, and what is new
-//   comes at the end. The screen asks it for a fresh open at John's own
-//   Refresh, at a change of the filter, when the page is shown again after
-//   it was hidden, and at a purge; and takes of it again once a wait of its
-//   own has had its time. A page put away and shown again keeps its rows
-//   drawn through that fresh open;
+//   comes at the end. The screen asks it for a fresh open at a change of
+//   the filter alone, tells it of a purge, which takes the rows' text and
+//   leaves each row at its place, and takes of it again once a wait of its
+//   own has had its time. A page put away and shown again asks nothing of
+//   it;
 // - which unreachable hosts' groups John has opened, each shut at first;
 // - which pointers are down on the list (stream/pointers.ts), for the swipe
 //   and the list's stillness;
@@ -185,7 +185,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // The rows on screen: the observer, and the item each watched element is a row of.
   const watching = useRef<{ observer: IntersectionObserver; ids: Map<Element, string> } | null>(null);
   const openGroups = useSignal<ReadonlySet<string>>(new Set<string>());
-  // Moves on at John's own Refresh, which draws the screen again.
+  // Moves on at a sweep of the rows of what was, which draws the screen again.
   const refreshed = useSignal(0);
   const arrived = useSignal<string | null>(null);
   const at = useSignal(now());

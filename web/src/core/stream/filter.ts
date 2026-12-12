@@ -3,8 +3,8 @@
 // must match every part that is set. StreamFilter.swift, carried.
 //
 // A filter changes which rows show and nothing that is counted: the title,
-// the sections' headers and the badge come from the gateway's `counts` whatever it
-// hides, and the model's filter bar says how many rows it hides.
+// the sections' headers and the badge count the rows the Inbox lists whatever
+// it hides, and the model's filter bar says how many rows it hides.
 import { byCodeUnit, kindTag, riskyFilterWord, topicFilterWord } from "../lines";
 import type { Item } from "../wire/item";
 

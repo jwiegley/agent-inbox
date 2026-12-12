@@ -203,7 +203,7 @@ export function itemsCouldNotBeRead(n: number): string {
 // The stream (S5)
 
 // S5.3, C2.6. The list's heading: how many items it lists, then each unreachable host by its name with how many of them are its own, in code unit
-// order, and the word alone before the first sync. The numbers were the gateway's counts; since J126 the stream's model counts them from the list's rows.
+// order, and the word alone before the first sync. The stream's model counts the numbers from the list's rows (J126).
 export function inboxTitle(unread: number | null, unreachable: Readonly<Record<string, number>>): string {
   if (unread === null) return inbox;
   const hosts = Object.entries(unreachable).sort(([a], [b]) => byCodeUnit(a, b));
@@ -211,17 +211,17 @@ export function inboxTitle(unread: number | null, unreachable: Readonly<Record<s
   return hosts.reduce((title, [name, n]) => title + " \u00B7 " + n + " on " + name, unread === 0 ? inbox : inbox + " " + unread);
 }
 
-// J82, S5.1. The header of the page's first section, the questions. `n` is the gateway's `counts.questions`, and null leaves the number out: before the first sync, and for a gateway that sends none.
+// J82, S5.1. The header of the page's first section, the questions. `n` is the number of the section's rows, as the stream's model counts them, and null leaves the number out: before the first sync.
 export function questionsHeader(n: number | null): string {
   return n === null ? "QUESTIONS" : "QUESTIONS " + n;
 }
 
-// J82, S5.1. The header of the chats' section. `n` is the gateway's `counts.chats`, and null leaves the number out, as questionsHeader's.
+// J82, S5.1. The header of the chats' section. `n` is the number of the section's rows, and null leaves the number out, as questionsHeader's.
 export function chatsHeader(n: number | null): string {
   return n === null ? "CHATS" : "CHATS " + n;
 }
 
-// J82, S5.1. The header of the notices' section. `n` is the gateway's `counts.notices`, and null leaves the number out, as questionsHeader's.
+// J82, S5.1. The header of the notices' section. `n` is the number of the section's rows, and null leaves the number out, as questionsHeader's.
 export function noticesHeader(n: number | null): string {
   return n === null ? "NOTICES" : "NOTICES " + n;
 }

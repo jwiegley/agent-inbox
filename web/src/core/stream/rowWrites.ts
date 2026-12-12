@@ -14,7 +14,7 @@
 // session's store is not asked: nothing here can reach it.
 //
 // The list draws each row from the newest version of its item, anew when
-// that changed (drawn.ts), so no version is kept from one press to the next:
+// that changed (stable.ts), so no version is kept from one press to the next:
 // each press has copies of its own, which nothing keeps once the flow has
 // the version. A screen that kept them would hold a Positron row's fetched
 // title, ask and options through the cover and its purge (C1.6; the

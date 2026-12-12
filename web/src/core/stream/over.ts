@@ -103,8 +103,8 @@ export class StreamOver {
   }
 
   // A row's More, or the context menu on it: opens the menu of the row of
-  // the item `id`, whose version has moved `moves` times (the drawn stream's
-  // digestMovesOf), in place of whatever stands over the list, or shuts that
+  // the item `id`, whose version has moved `moves` times (the stable list's
+  // nthOf), in place of whatever stands over the list, or shuts that
   // row's menu where it stands. It says whether the menu is open afterwards.
   toggleMenu(id: string, moves: number): boolean {
     const open = this.#standing() !== id;
