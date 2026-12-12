@@ -1212,8 +1212,6 @@ async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
     return None if ctx.sources is None else (await ctx.sources.stewards()).get(name)
 
 
-
-
 # More and Drop (C3.3, §6.4), and the hold that every steward call places.
 
 async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:

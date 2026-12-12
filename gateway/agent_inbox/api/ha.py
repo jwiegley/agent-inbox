@@ -421,7 +421,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     context keeps until it ends (`_spawn`): as an executor takes a write, the pseudo device's, by its via, with the
     notification's signature for R1, which writes it to its task log (C8.2), and none for a steward's, which no
     request of a device's carried."""
-    db, cfg, item_id = ctx.db, ctx.cfg, item["id"]
+    db, item_id = ctx.db, item["id"]
     arrived = ctx.clock.now()
     row, files = await writes._evidence(ctx, item_id)
     now = ctx.clock.now()

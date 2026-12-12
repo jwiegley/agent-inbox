@@ -26,7 +26,6 @@ from pathlib import Path
 from aiohttp import web
 
 from agent_inbox.config import Config
-from agent_inbox.context import Context
 from agent_inbox.vocab import GatewayError
 
 INDEX = "index.html"
@@ -245,10 +244,10 @@ def _response(bundle: Bundle, rel: str) -> web.Response:
     return web.Response(body=data, headers={"Content-Type": TYPES[os.path.splitext(rel)[1]], "Cache-Control": cache})
 
 
-def routes(ctx: Context, bundle: Bundle) -> list[web.RouteDef]:
+def routes(bundle: Bundle) -> list[web.RouteDef]:
     """The thirteen static routes over `bundle`, each to GET alone, with no HEAD beside it: PAGES, each serving INDEX;
-    FILES, each its own file; DIRS, each the file named under its directory. `ctx` is taken as every group of calls
-    takes it; the bundle is the one that `api.app.build_app` gave it."""
+    FILES, each its own file; DIRS, each the file named under its directory. The bundle is the one that
+    `api.app.build_app` gave it."""
     def the_file(rel: str):
         async def handler(request: web.Request) -> web.Response:
             """The one file `rel`, whatever the request's path or query."""

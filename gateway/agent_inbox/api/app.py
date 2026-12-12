@@ -171,7 +171,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(settings_api.routes(ctx))
     if ctx.bundle is None:
         ctx.bundle = static.load_bundle(ctx.cfg)
-    app.add_routes(static.routes(ctx, ctx.bundle))
+    app.add_routes(static.routes(ctx.bundle))
     app.on_response_prepare.append(_headers(ctx))
     return app
 
@@ -224,11 +224,6 @@ class Listeners:
         self.missing: list[str] = [LISTEN]
         self._lock = asyncio.Lock()  # one try, or the cleanup, at a time
         self._closed = False
-
-    @property
-    def addresses(self) -> list:
-        """Each bound site's socket address, as `web.AppRunner.addresses` gives it."""
-        return self.runner.addresses
 
     async def retry(self) -> None:
         """Try the listener's address again, at `cfg.port`, while it is missing, logging the try."""
@@ -689,7 +684,7 @@ def _head_size(request: web.Request) -> int:
     return len(line.encode("utf-8", "surrogatepass")) + fields + 2
 
 
-async def _read_body(request: web.Request, cap: int, beside: dict | None = None) -> bytes:
+async def _read_body(request: web.Request, cap: int, beside: dict | None) -> bytes:
     """The request's body, read to its end, or `too_large`, with `beside` beside its error, as soon as it runs past
     `cap` bytes, whether or not it gave its length."""
     body = bytearray()

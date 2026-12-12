@@ -482,7 +482,7 @@ def test_the_listener_serves_plain_http_on_the_loopback_address_with_no_access_l
     async def go():
         listeners = await start_listeners(build_app(ctx), cfg)
         try:
-            ((address, port),) = listeners.addresses
+            ((address, port),) = listeners.runner.addresses
             async with aiohttp.ClientSession() as session:
                 async with session.post(f"http://127.0.0.1:{port}/v1/presence", data=b"{}") as r:
                     assert await refused(r) == (401, "signature_missing")
@@ -526,9 +526,9 @@ def test_a_loopback_listener_whose_port_is_held_is_logged_by_its_name_and_serves
         finally:
             other.close()  # the port free
         try:
-            assert (listeners.missing, listeners.addresses) == (["loopback"], [])
+            assert (listeners.missing, listeners.runner.addresses) == (["loopback"], [])
             await listeners.retry()
-            assert (listeners.missing, listeners.addresses) == ([], [("127.0.0.1", port)])
+            assert (listeners.missing, listeners.runner.addresses) == ([], [("127.0.0.1", port)])
             async with aiohttp.ClientSession() as session:
                 # The request as hera's nginx hands it on (C0.7, CC-77): one with no forwarded address would be logged
                 # too, as `proxy.no_forwarded_address`, this gateway being production's.
