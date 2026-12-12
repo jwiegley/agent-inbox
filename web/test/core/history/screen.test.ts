@@ -71,7 +71,7 @@ describe("a row of the history: the plan's own cases", () => {
     // hera's reason of his own answer, `Answered 2 \u00B7 9 s`, names the option by its label where the page holds it (below, "his own answer of an option").
     expect(sample("answered").reason?.text).toBe("Answered 2 \u00B7 9 s");
     expect(historyRow(sample("answered"), T0, LA)).toEqual({
-      id: ANSWERED, tag: "67c00ae649a44b04", kind: "poll", positron: false, kindLabel: "POLL", title: "mail-dev", host: "\u00B7 hera", reason: "Answered: Changed tests only \u00B7 9 s",
+      id: ANSWERED, kind: "poll", positron: false, kindLabel: "POLL", title: "mail-dev", host: "\u00B7 hera", reason: "Answered: Changed tests only \u00B7 9 s",
       actions: [],
     });
     const read = historyRow(sample("history-read"), T0, LA);
@@ -700,11 +700,11 @@ describe("the question before `D-n undo`: the plan's own cases (the pre-flight's
   it("theUndoTakesNothingInsideTheSettleTimeOfItsOpening", () => {
     const { undo, clock } = asked();
     undo.ask(decision(), null);
-    expect([undo.waits(), undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([true, SETTLE_MS, null, true]);
+    expect([undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([SETTLE_MS, null, true]);
     clock.advance(SETTLE_MS - 1);
-    expect([undo.waits(), undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([true, 1, null, true]);
+    expect([undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([1, null, true]);
     clock.advance(1);
-    expect([undo.waits(), undo.waitsFor()]).toEqual([false, null]);
+    expect(undo.waitsFor()).toBeNull();
     // Taken once: the item as the row was drawn, and the question has gone.
     expect(undo.confirm()).toEqual(decision());
     expect([undo.covers(), undo.confirm(), undo.drawn(false)]).toEqual([false, null, null]);

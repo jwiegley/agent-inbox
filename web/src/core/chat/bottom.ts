@@ -6,8 +6,8 @@
 //
 // The composer grows with its lines, from one row to six, by the field's
 // `rows`: no script sets a height (4.5). A line is what a line feed ends,
-// and since 2026-11-30 a row that a long line takes as it wraps counts as
-// one too: the screen measures how many rows the text takes in the field
+// and a row that a long line takes as it wraps counts as one too: the
+// screen measures how many rows the text takes in the field
 // (`wrappedRows`, of what ui/chat/composerFit.ts reads there), and the
 // field has the greater of the two counts, to the same six. Past them the
 // field scrolls in itself, as a text area does.

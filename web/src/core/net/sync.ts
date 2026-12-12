@@ -105,7 +105,7 @@ import { parseWireTime } from "../wire/time";
 import { GatewayError } from "./client";
 import type { GatewayClient } from "./client";
 import { openItems, sync } from "./endpoints";
-import { HerasClock } from "./herasClock";
+import type { HerasClock } from "./herasClock";
 import { ReconnectPolicy } from "./reconnect";
 import { decodeFrame, unreadItemOf } from "./sse";
 import type { SseMessage, SseOutput, StreamFrame } from "./sse";
@@ -137,9 +137,7 @@ export type FaultSource = "sync" | "page";
 // may hold (C1.6).
 //
 // The report names the engine, `sync fault`, only where the engine is the
-// source. Until 2026-12-04 it named it for every fault: a push manager's
-// rejection read `sync fault (internal): AbortError`, and was looked for in
-// the engine's own aborts first.
+// source.
 export function faultReport(kind: FaultKind, error: unknown, source: FaultSource = "sync"): string {
   const what = error instanceof Error ? error.name : typeof error;
   const safe = error instanceof GatewayError || error instanceof DecodeError;
@@ -251,8 +249,8 @@ export interface SyncDeps {
   // The measure of hera's clock against the device's that the engine keeps
   // (herasClock.ts): it measures at each sync page that reaches hera's head.
   // The owner hands in the one that the session it made before the engine
-  // reads through; left out, the engine keeps one of its own.
-  clock?: HerasClock;
+  // reads through.
+  clock: HerasClock;
   // Resolves once `ms` have passed; rejects, and leaves nothing behind, when `signal` aborts first.
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   // The stream's own timer, for its 45 s without a byte (stream.ts).
@@ -276,27 +274,25 @@ export interface SyncDeps {
   // nothing and asks hera nothing. What it rejects with is the `internal`
   // fault: no place is taken, and it is asked again after the delay. It is
   // asked too where the engine emptied the cache itself, for a record that
-  // could not be read. Nothing is asked when left out.
-  onMoved?: () => Promise<void>;
+  // could not be read.
+  onMoved: () => Promise<void>;
   // Told each fault once, when it is set and not while it stands, with the
-  // error that set it: for the page's console, through faultReport. Nothing
-  // is told when left out.
-  onFault?: (kind: FaultKind, error: unknown) => void;
+  // error that set it: for the page's console, through faultReport.
+  onFault: (kind: FaultKind, error: unknown) => void;
   // Where the device's check of the audit stands (AuditStand): its `seq` is
-  // what each page is asked from, 0 when this is left out. Where it is given,
-  // it is asked again after a page that reached head whose audit page says it
-  // has more (C2.4 serves at most 1,000 summaries a page). A check that
+  // what each page is asked from. It is asked again after a page that
+  // reached head whose audit page says it has more (C2.4 serves at most
+  // 1,000 summaries a page). A check that
   // verified none ends the sync as synced, and the stream opens; else a seq
   // above the one that page was asked with asks another page, once
   // AUDIT_PAGE_GAP_MS have passed, and one that is not ends the sync in the
   // delay. So what verifies a change's records has checked them before
   // onChange returns, or answers only once it has.
-  // Left out, the audit's `more` is not read.
-  auditAfter?: () => Promise<AuditStand>;
-  // Whether C5.1's check of the served digests is on (7.6 item 5): asked before each item; off when left out.
-  checkDigests?: () => boolean;
+  auditAfter: () => Promise<AuditStand>;
+  // Whether C5.1's check of the served digests is on (7.6 item 5): asked before each item.
+  checkDigests: () => boolean;
   // Told the id of each item whose served digest is not the one the page computes.
-  onDigestMismatch?: (itemId: string) => void;
+  onDigestMismatch: (itemId: string) => void;
 }
 
 // Where the device's own check of the audit stands, as the engine is told it
@@ -458,7 +454,7 @@ function seqOf(id: string | null): number | null {
 }
 
 // The functions of SyncDeps that the engine calls itself, each to be called with no receiver.
-type Functions = Required<Pick<SyncDeps, "now" | "sleep" | "onChange" | "onRevoked" | "onMoved" | "onFault" | "auditAfter" | "checkDigests" | "onDigestMismatch">>;
+type Functions = Pick<SyncDeps, "now" | "sleep" | "onChange" | "onRevoked" | "onMoved" | "onFault" | "auditAfter" | "checkDigests" | "onDigestMismatch">;
 
 // The page's own functions refuse to run as members of another object, the
 // one that holds them here included. So each function is taken out of `deps`
@@ -470,11 +466,11 @@ function detached(deps: SyncDeps): Functions {
     sleep: (ms, signal) => sleep(ms, signal),
     onChange: (change) => onChange(change),
     onRevoked: () => onRevoked(),
-    onMoved: async () => onMoved?.(),
-    onFault: (kind, error) => onFault?.(kind, error),
-    auditAfter: async () => (auditAfter === undefined ? { seq: 0, verified: true } : auditAfter()),
-    checkDigests: () => checkDigests !== undefined && checkDigests(),
-    onDigestMismatch: (itemId) => onDigestMismatch?.(itemId),
+    onMoved: async () => onMoved(),
+    onFault: (kind, error) => onFault(kind, error),
+    auditAfter: async () => auditAfter(),
+    checkDigests: () => checkDigests(),
+    onDigestMismatch: (itemId) => onDigestMismatch(itemId),
   };
 }
 
@@ -493,8 +489,6 @@ export class SyncEngine {
   readonly #cache: Cache;
   readonly #build: string;
   readonly #fn: Functions;
-  // Whether the engine was given the device's audit checkpoint to ask for: only then is a page's `audit.more` read.
-  readonly #readsAuditMore: boolean;
   readonly #streamDeps: StreamDeps;
   // The signal of the loop that runs while the page is visible; null while it is hidden.
   #visible: AbortController | null = null;
@@ -533,10 +527,9 @@ export class SyncEngine {
     this.#build = build;
     this.#at = deps.at ?? null;
     this.#fn = detached(deps);
-    this.#readsAuditMore = deps.auditAfter !== undefined;
     // stream.ts takes each of these out and calls it by its own name.
     this.#streamDeps = { client, now, setTimeout, clearTimeout };
-    this.clock = deps.clock ?? new HerasClock();
+    this.clock = deps.clock;
     this.connection = new Cell<Connection>({ lastHeardMs: null, lastSyncedMs, refusalLine: null, clockOff: false, fault: null });
   }
 
@@ -801,10 +794,9 @@ export class SyncEngine {
   // place, until one reaches hera's head. A page whose `next` neither reached
   // `head` nor moved past the place is not written, and ends the sync.
   //
-  // A page that reached head is the last unless its audit page has more and
-  // the engine was given the device's checkpoint (SyncDeps.auditAfter). Then,
-  // once the page is kept and reported, the device is asked again where its
-  // check stands, as the native engine reads what its own check verified.
+  // A page that reached head is the last unless its audit page has more.
+  // Then, once the page is kept and reported, the device is asked again
+  // where its check stands (SyncDeps.auditAfter), as the native engine reads what its own check verified.
   // The check verified none, since the chain broke or the audit ends before
   // the checkpoint: the sync ends as it did, with the device's alarm, and
   // the stream opens. It came to a checkpoint above the seq the page was
@@ -860,7 +852,7 @@ export class SyncEngine {
       await this.#checkDigests(items, signal);
       signal.throwIfAborted();
       if (!atHead) continue;
-      if (!this.#readsAuditMore || !page.audit.more) return;
+      if (!page.audit.more) return;
       const stands = await this.#fn.auditAfter();
       if (!stands.verified) return;
       if (stands.seq <= auditAfter) throw new AuditStalled();

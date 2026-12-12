@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { rowActions } from "../../../src/core/stream/rowActions";
 import type { RowActions } from "../../../src/core/stream/rowActions";
-import { SWIPE_BUTTON_PX, SWIPE_EDGE_PX, SWIPE_FULL_FRACTION, SWIPE_SLOP_PX, commitLabel, swipeEnd, swipePhase } from "../../../src/core/stream/swipe";
+import { SWIPE_BUTTON_PX, SWIPE_EDGE_PX, SWIPE_SLOP_PX, commitLabel, swipeEnd, swipePhase } from "../../../src/core/stream/swipe";
 import type { SwipePhase } from "../../../src/core/stream/swipe";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -63,7 +63,7 @@ describe("the swipe", () => {
   });
 
   it("the numbers are the plan's", () => {
-    expect([SWIPE_SLOP_PX, SWIPE_BUTTON_PX, SWIPE_FULL_FRACTION, SWIPE_EDGE_PX]).toEqual([10, 72, 0.6, 24]);
+    expect([SWIPE_SLOP_PX, SWIPE_BUTTON_PX, SWIPE_EDGE_PX]).toEqual([10, 72, 24]);
   });
 
   it("the slop is reached by either axis, and a tie is the browser's", () => {
@@ -110,7 +110,6 @@ describe("the swipe", () => {
     expect([fullAt(324, 375), fullAt(325, 375)]).toEqual([false, true]);
     expect([fullAt(291, 320), fullAt(292, 320)]).toEqual([false, true]);
     expect([fullAt(335, 393), fullAt(336, 393)]).toEqual([false, true]);
-    expect(SWIPE_FULL_FRACTION * 10).toBe(6);
   });
 
   // A row whose width was not measured commits nothing: six tenths of nothing is no distance to have gone.

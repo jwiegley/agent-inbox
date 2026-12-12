@@ -1,12 +1,10 @@
 // The chat's bottom under a resting pointer (the lead's word of 2026-12-04,
 // on John's own: "If there is a button under my cursor, there should never,
 // ever, be any way in which the content under that cursor can change without
-// me explicitly changing it"). The bottom stood by the settle time alone
-// (still.ts): what came there by hera's word came at once, under whatever
-// rested there, and took no press for 300 ms. It now takes the Inbox's rule
-// of the resting pointer besides (stream/stillness.ts; stream/tools.ts): a
-// part of the bottom comes, goes or changes only where no pointer rests on
-// the ground that it would take, cover or move.
+// me explicitly changing it"). Beside the settle time (still.ts) the bottom
+// takes the Inbox's rule of the resting pointer (stream/stillness.ts;
+// stream/tools.ts): a part of the bottom comes, goes or changes only where
+// no pointer rests on the ground that it would take, cover or move.
 //
 // The parts are what hera's word alone can change there: each question
 // pinned over the composer, the chat's own chips, John's own quick replies,
@@ -176,8 +174,6 @@ export class BottomHeld<T> {
   readonly #acts = new Map<string, number>();
   // The parts he answered by, whose answer may be on its way still, each with whether the screen has said so of it yet.
   readonly #awaited = new Map<string, boolean>();
-  // The keys last drawn as they stood.
-  #inert: ReadonlySet<string> = NONE;
 
   // `now` is the page's clock, in milliseconds; `same` says whether two drawings of one part are the same to a press, the signature's where none is given.
   constructor(now: () => number, same: SamePart<T> = sameSig) {
@@ -215,11 +211,6 @@ export class BottomHeld<T> {
   // answer is on its way, or says so now, with the keys of `pending`.
   #his(key: string, pending: ReadonlySet<string>): boolean {
     return this.#fresh(key) || this.#awaited.get(key) === true || (this.#awaited.has(key) && pending.has(key));
-  }
-
-  // Whether the part `key` was last drawn as it stood, and so takes no press.
-  holds(key: string): boolean {
-    return this.#inert.has(key);
   }
 
   // What to draw of `wanted`, the parts as the chat has them now, with the
@@ -265,7 +256,6 @@ export class BottomHeld<T> {
       this.#shown = [...wanted];
       this.#held.clear();
       this.#trying = null;
-      this.#inert = NONE;
       return { parts: this.#shown, inert: NONE };
     }
     // What stands unchanged is drawn of its newest value.
@@ -284,8 +274,8 @@ export class BottomHeld<T> {
     const trying = new Set([...tried.values()].flat());
     const drawing = trying.size === 0 ? this.#shown : accepted(this.#shown, wanted, trying);
     this.#trying = trying.size === 0 ? null : { drawing, changed: tried };
-    this.#inert = new Set(drawing.filter((part) => stale.has(part.key) && !trying.has(part.key)).map((part) => part.key));
-    return { parts: drawing, inert: this.#inert };
+    const inert = new Set(drawing.filter((part) => stale.has(part.key) && !trying.has(part.key)).map((part) => part.key));
+    return { parts: drawing, inert };
   }
 
   // The drawing reached the page and was laid out as `laid`, before it is

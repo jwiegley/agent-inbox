@@ -264,7 +264,7 @@ describe("the calls (C3.1, C2.4, C6.2)", () => {
     const page = await client.call(firstSync);
     expect([page.next, page.head, page.more, page.counts.badge, page.server_time]).toEqual([1042, 1042, false, 9, "2026-11-07T22:20:05.311Z"]);
     expect(await client.call(openItems())).toEqual({ items: [], head: 1042 });
-    expect(await client.call(pairing)).toEqual({ device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal"], comparison_code: "239620",
+    expect(await client.call(pairing)).toEqual({ device_id: "7c1e2b9a40d3", state: "pending", comparison_code: "239620",
       gateway: "hera", env: "prod" });
     expect(f.requests.map((r) => r.method + " " + r.path + "?" + r.query)).toEqual([
       "GET /v1/sync?after=0&limit=500&audit_after=0&build=" + BUNDLE, "GET /v1/items?state=open", "POST /v1/pair?",

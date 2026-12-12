@@ -80,7 +80,6 @@ const constants: [string, string][] = [
   ["more", "More"],
   ["done", "Done"],
   ["select", "Select"],
-  ["review", "Review"],
   ["undo", "Undo"],
   ["send", "Send"],
   ["discard", "Discard"],
@@ -393,7 +392,6 @@ describe("the lines this client composes", () => {
     expect([L.questionsHeader(12), L.chatsHeader(3), L.noticesHeader(32)]).toEqual(["QUESTIONS 12", "CHATS 3", "NOTICES 32"]);
     expect([L.questionsHeader(null), L.chatsHeader(null), L.noticesHeader(null)]).toEqual(["QUESTIONS", "CHATS", "NOTICES"]);
     expect([L.questionsHeader(0), L.chatsHeader(0), L.noticesHeader(0)]).toEqual(["QUESTIONS 0", "CHATS 0", "NOTICES 0"]);
-    expect([L.newBlocking(1), L.newArrivals(3)]).toEqual(["1 new blocking \u2191", "3 new \u2191"]);
     expect(L.filtered("andoria-08", 38, 2)).toBe("Filtered: andoria-08 \u00B7 38 hidden (2 blocking) \u00B7 Clear");
     expect(L.unreachableSince("clio", "13:02", 9)).toBe("clio unreachable since 13:02 \u00B7 9 items");
     expect(L.unreachableSince("clio", null, 1)).toBe("clio unreachable \u00B7 1 item");
@@ -714,7 +712,6 @@ describe("WirePrimitivesContractTests.swift", () => {
     expect(L.live(4)).toBe("Live \u00B7 synced 4 s ago");
     expect(L.streamClear("14:32:05")).toBe("Nothing waiting \u00B7 synced 14:32:05");
     expect(L.pairingCodesDiffer).toBe("Pairing failed: codes differ");
-    expect(L.newBlocking(3)).toBe("3 new blocking \u2191");
     const d = 1794090005000;   // 22:20:05Z
     expect(L.hm(d, "Asia/Kolkata")).toBe("03:50");   // the zone's half hour reaches the minutes
     expect(L.hms(d, "UTC")).toBe("22:20:05");

@@ -78,10 +78,9 @@ function withoutLoneSurrogates(value: JsonValue): JsonValue {
 // trims it (C0.4). This is how a body that is one object of the client's own
 // reading is read: a refusal, the pairing's answer.
 //
-// One answer is read with `options` (W7's Task 26): a pane's, whose text is
-// whatever a terminal held. hera's sanitizer serves no lone surrogate
-// (C0.4); a pane that held one all the same was refused whole at every
-// poll, and read as a hera that is not heard while hera was live. With
+// One answer is read with `options`: a pane's, whose text is whatever a
+// terminal held. hera's sanitizer serves no lone surrogate (C0.4), and a
+// pane that held one all the same would be refused whole at every poll. With
 // `loneSurrogates: "replace"` each lone surrogate of a string value is read
 // as U+FFFD, the mark a pane's drawing gives it anyway (paneDrawn of
 // side/pane.ts), and nothing else of any string is changed. Every other

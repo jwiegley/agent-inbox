@@ -10,7 +10,7 @@
 // is, and so is `host`, which is shown as it stands. The endpoint itself is
 // never served: it is a bearer address, and hera says of it only its host
 // and its SHA-256.
-import { DecodeError, asObject, hex64, partOrNull, str, time, timeOrNull, under } from "./decode";
+import { DecodeError, asObject, hex64, partOrNull, str, under } from "./decode";
 import type { JsonObject, JsonValue } from "./json";
 
 // The device's own subscription as hera holds it (C7.10 `subscription`).
@@ -19,10 +19,6 @@ export interface PushSubscriptionState {
   host: string;
   // The SHA-256 of the UTF-8 of the whole endpoint, 64 lowercase hex digits.
   endpoint_sha256: string;
-  // When it was made, a timestamp of C0.3.
-  created_at: string;
-  // When its push service last accepted a message for it; null until one is.
-  last_ok_at: string | null;
   // `ok`, `failing` while the device's outage is open, or `expired` once its push service has said it is gone; kept as sent.
   state: string;
 }
@@ -42,8 +38,6 @@ function decodeSubscription(raw: JsonObject, at: string): PushSubscriptionState 
   return {
     host: str(raw, "host", at),
     endpoint_sha256: hex64(raw, "endpoint_sha256", at),
-    created_at: time(raw, "created_at", at),
-    last_ok_at: timeOrNull(raw, "last_ok_at", at),
     state: str(raw, "state", at),
   };
 }

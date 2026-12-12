@@ -1,11 +1,11 @@
 // The pointers that are down on the stream's list (S5.7): while one is, the
-// list holds its arrivals and keeps a row whose item left where it was. The
-// screen tells this record of each pointer that comes down on the list and
-// of each lift it hears, wherever on the page that is.
+// screen sweeps no row of what was from the list. The screen tells this
+// record of each pointer that comes down on the list and of each lift it
+// hears, wherever on the page that is.
 //
 // A lift the page never hears must not leave the list holding (the screens'
-// review, N7): the pill would stand, and a finger would count as down, until
-// the screen was drawn anew. So, besides a lift and a cancel:
+// review, N7): a finger would count as down until the screen was drawn anew.
+// So, besides a lift and a cancel:
 //
 // - a primary pointer that comes down drops every other of its type: it is
 //   the only one of that type that touches, so any other the record still

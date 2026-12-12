@@ -188,8 +188,6 @@ export interface Command {
 export interface Native {
   // questions.id in the router's store; for a form, the current step's tab.
   router_id: string | null;
-  // questions.status as last read (C8.1).
-  router_status: string | null;
   // The question's 0-based index in its AskUserQuestion questions; the review
   // step's index is the number of questions; 0 for a router card that is no form.
   question_index: number | null;
@@ -201,10 +199,6 @@ export interface Native {
   q_id: string | null;
   // A chat's bindings, oldest first; [] otherwise.
   discussion_ids: string[];
-  // The discussion's native request.
-  request_id: string | null;
-  // The scanner's whole key, 64 hex, for a page.
-  dedupe_key: string | null;
   // The scanner's `where` (local/ares-pipeline). It holds the session's title, so it is null when withheld.
   location: string | null;
 }
@@ -367,14 +361,11 @@ const decodeCommand: Read<Command> = (raw, at) => ({
 
 const decodeNative: Read<Native> = (raw, at) => ({
   router_id: strOrNull(raw, "router_id", at),
-  router_status: strOrNull(raw, "router_status", at),
   question_index: intOrNull(raw, "question_index", at),
   tool_use_id: strOrNull(raw, "tool_use_id", at),
   steward: strOrNull(raw, "steward", at),
   q_id: strOrNull(raw, "q_id", at),
   discussion_ids: strArr(raw, "discussion_ids", at),
-  request_id: strOrNull(raw, "request_id", at),
-  dedupe_key: strOrNull(raw, "dedupe_key", at),
   location: strOrNull(raw, "location", at),
 });
 
@@ -533,14 +524,13 @@ function outside(list: ReadonlySet<string>, value: string | null): boolean {
 // A field that is null is not unknown: an item in the history has no stream,
 // and an escape may name no via.
 //
-// Three fields are open text and are not judged here, whatever they hold:
-// native.router_status, reason.code and answer.receipt.code. The contracts
-// give no closed list for any of the three: each carries a value of the
-// gateway's or of the router's own (C8.1, C1.5, C11.2), which a later
-// gateway may add to, and the words John reads beside it are served with it
-// (reason.text, receipt.text). So each is kept as the string it came as and
-// shown as served, a value this build has never met is no unknown value,
-// and no list of them is kept in enums.ts.
+// Two fields are open text and are not judged here, whatever they hold:
+// reason.code and answer.receipt.code. The contracts give no closed list for
+// either: each carries a value of the gateway's own (C1.5, C11.2), which a
+// later gateway may add to, and the words John reads beside it are served
+// with it (reason.text, receipt.text). So each is kept as the string it came
+// as and shown as served, a value this build has never met is no unknown
+// value, and no list of them is kept in enums.ts.
 //
 // True also for a kept snapshot that is `superseded`: hera holds a later
 // snapshot of the item, which this build could not read, so the one the page

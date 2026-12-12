@@ -25,7 +25,7 @@ import type { RowPresentation } from "./row";
 import type { RowActions } from "./rowActions";
 import type { ItemSlot, Slot, StableStream, Stale } from "./stable";
 
-// A row as the screen draws it. `key` is its identity in the list (drawn.ts).
+// A row as the screen draws it. `key` is its identity in the list (stable.ts).
 //
 // - item: an item's row. `state` is what a reader of the page hears after the
 //   row's label, why it is dimmed and `unopened`, or null for neither. `item`

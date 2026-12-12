@@ -33,7 +33,7 @@ export interface HistoryDay {
 // - markUnread: puts the item back in the unread stream.
 // - chat: Chat, to send a correction: an answered question cannot be unanswered.
 // - undoDecision: `D-n undo` of a steward's decision, which goes once John
-//   has confirmed it (`undoConfirmation`). `steward` is the steward's name
+//   has confirmed it (`confirmUndoDecision`). `steward` is the steward's name
 //   and `decision` its `D-n`.
 export type HistoryAction = { type: "markUnread" } | { type: "chat" } | { type: "undoDecision"; steward: string; decision: string };
 
@@ -99,22 +99,14 @@ function leftAtMs(item: Item): number | null {
   return item.reason === null ? null : parseWireTime(item.reason.at);
 }
 
-// The history's order of two items, of which `a` left at `aMs` and `b` at `bMs`.
-function order(a: Item, aMs: number | null, b: Item, bMs: number | null): number {
+// The history's order of two items, of which `a` left at `aMs` and `b` at
+// `bMs`, as hera pages it (C3.2): the newest `reason.at` first, and of two
+// items that left at the same moment the one with the greater id first.
+function order(a: Item, aMs: number, b: Item, bMs: number): number {
   if (aMs !== bMs) {
-    if (aMs === null) return 1;
-    if (bMs === null) return -1;
     return bMs - aMs;
   }
   return L.byCodeUnit(b.id, a.id);
-}
-
-// The history's order, as hera pages it (C3.2): the newest `reason.at`
-// first, and of two items that left at the same moment the one with the
-// greater id first. An item that has no moment comes after every item that
-// has one.
-export function historyOrder(a: Item, b: Item): number {
-  return order(a, leftAtMs(a), b, leftAtMs(b));
 }
 
 // The items that left the stream at a moment, each with it, in the history's order.
@@ -277,7 +269,7 @@ export function todayLine(items: readonly Item[], answerDurationsMs: readonly nu
 //   form its call can be built for, `isDecision` and `isStewardName`: hera's
 //   `decision` is kept as any string, and `undoDecision` of net/endpoints.ts
 //   throws for another, so that an undo drawn for one could never be sent),
-//   `D-n undo`, which goes after `undoConfirmation`;
+//   `D-n undo`, which goes after `confirmUndoDecision`;
 // - any other state: nothing. A `cleared` notice resolved itself and C1.4
 //   gives it no way back to open; a state this build does not know is not
 //   guessed at.
@@ -296,9 +288,4 @@ export function historyActions(item: Item): HistoryAction[] {
 // `answered_chat`, in the history's order, with no limit of age.
 export function recentlyAnswered(items: readonly Item[]): Item[] {
   return newestFirst(items).map((left) => left.item).filter((item) => item.reason !== null && ANSWERED.has(item.reason.code) && !autoApproved(item));
-}
-
-// The question asked before `D-n undo` of a steward's decision goes (S5.4, C11.6): `Confirm: undo decision D-3.`
-export function undoConfirmation(decision: string): string {
-  return L.confirmUndoDecision(decision);
 }

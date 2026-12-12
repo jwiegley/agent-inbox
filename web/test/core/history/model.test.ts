@@ -24,8 +24,9 @@
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, HistoryRows, historyPlaces } from "../../../src/core/history/model";
+import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, historyPlaces } from "../../../src/core/history/model";
 import type { HistoryView } from "../../../src/core/history/model";
+import { HistoryWrites } from "../../../src/core/history/screen";
 import { historyActions } from "../../../src/core/history/days";
 import { decisionDays } from "../../../src/core/history/decisions";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
@@ -1335,7 +1336,7 @@ describe("the stillness of the history's rows (the pre-flight's F12)", () => {
   });
 
   it("a row that comes up under the pointer takes no press until it has stood, and none of a pointer at rest until its rest time has passed", async () => {
-    const b = await shown(), rows = new HistoryRows(b.clock.now);
+    const b = await shown(), rows = new HistoryWrites(b.clock.now);
     rows.drew(view(b));
     expect([rows.waits(READ), rows.taken(READ, BUTTON)]).toEqual([true, null]);
     await b.clock.advance(LIST_SETTLE_MS);
@@ -1367,7 +1368,7 @@ describe("the stillness of the history's rows (the pre-flight's F12)", () => {
   });
 
   it("a press is made on the item of the last drawing, and on none that is drawn no more", async () => {
-    const b = await shown(), rows = new HistoryRows(b.clock.now);
+    const b = await shown(), rows = new HistoryWrites(b.clock.now);
     expect([rows.item(READ), rows.waits(READ), rows.taken(READ, { by: "key" })]).toEqual([null, true, null]);
     rows.drew(view(b));
     expect(rows.item(READ)).toBe(view(b).days[0]!.items[2]);

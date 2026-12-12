@@ -2,14 +2,16 @@
 // of 2026-12-02; the coordinator's word with it: the counts "change at the
 // tap, not after hera's 202 ... undone if the answer is refused").
 //
-// Every number shown is the gateway's (C2.6), and stays so: nothing here
-// counts rows. But hera's numbers follow John's press by a round trip, and
-// for that long the list, which lets go of the row at his press (the
-// `sending` mark, model.ts; an answer queued, stable.ts), and its headers
-// would disagree. So the session takes out of hera's numbers the items John
-// has dealt with on this device that those numbers still count, each by
-// exactly what hera counts it as (lifecycle.py's `counts`), and nothing
-// else:
+// hera's numbers are hera's (C2.6), and stay so: nothing here counts rows.
+// (The Inbox's title, its headers and its badge are counted from its rows,
+// model.ts; of the numbers made here the page reads the item bar's total
+// and the hosts out of reach.) But hera's numbers follow John's press by a
+// round trip, and for that long the list, which lets go of the row at his
+// press (the `sending` mark, model.ts; an answer queued, stable.ts), and
+// those numbers would disagree. So the session takes out of hera's numbers
+// the items John has dealt with on this device that those numbers still
+// count, each by exactly what hera counts it as (lifecycle.py's `counts`),
+// and nothing else:
 //
 // - An item is taken out at the press: when a write of this device's first
 //   has it, on its way or queued, while the item is in the stream.

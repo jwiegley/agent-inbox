@@ -4,10 +4,10 @@
 // questions, which have options to answer by; then the chats; then the
 // notices and every item of another kind; each newest first (J82, J94).
 //
-// The gateway decides which items are in the stream and every number shown
-// (C1.1, C2.5, C2.6). The model draws the rows from the items whose `stream`
-// is not null, takes the numbers from `counts`, and adds only the device's
-// own marks. Nothing is counted from rows but what the filter hides.
+// The gateway decides which items are in the stream (C1.1, C2.5). The model
+// draws the rows from the items whose `stream` is not null, adds only the
+// device's own marks, and counts every number shown from the rows the Inbox
+// lists (J126).
 //
 // What the stream's screen draws of these rows while it is shown is the
 // list's own (J91; stable.ts): the rows as they stood at its fresh open,
@@ -67,8 +67,8 @@ export interface StreamView {
   // How many of them the list shows, under the filter: `listed` less what the filter hides. It is what the page reads
   // to know that the list beside the pane shows nothing (App.tsx), where the title and the badge keep the whole number.
   showing: number | null;
-  // Each section's header, from the newest counts: the words alone before
-  // the first sync, and for a gateway that sends the section no number.
+  // Each section's header, with the number of the section's rows: the words
+  // alone before hera's first counts.
   headers: Record<Section, string>;
   // The filter on the stream, or null. A new model has none, so every load of the page clears it (S5.5).
   filter: StreamFilter | null;
@@ -90,7 +90,7 @@ export const DEPARTURES_KEPT = 100;
 
 // The director's fixed words for a Pi session's goal draft that it could not verify (the director's
 // monitor_sessions.py): an item that carries them asks nothing that can be answered here.
-export const LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified";
+const LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified";
 
 // What a key asks of the stream (section 8): J, K, and Return or O.
 export type StreamKey = "next" | "previous" | "open";
@@ -220,10 +220,12 @@ function eachSection(sections: Record<Section, readonly StreamRow[]>, each: (row
   return { questions: each(sections.questions), chats: each(sections.chats), notices: each(sections.notices) };
 }
 
-// The rows with only the items `keep` accepts: each group cut to the items it
-// accepts and dropped when none is left, and the outbox's rows, which are no
+// The rows `filter` leaves: the items it matches, each group cut to its items
+// that match and dropped when none does, and the outbox's rows, which are no
 // items.
-function keeping(rows: readonly StreamRow[], keep: (item: Item) => boolean): StreamRow[] {
+function under(filter: StreamFilter | null, rows: readonly StreamRow[]): StreamRow[] {
+  if (filter === null) return [...rows];
+  const keep = (item: Item): boolean => filterMatches(filter, item);
   const kept: StreamRow[] = [];
   for (const row of rows) {
     if (row.type === "notSent") kept.push(row);
@@ -235,12 +237,6 @@ function keeping(rows: readonly StreamRow[], keep: (item: Item) => boolean): Str
     }
   }
   return kept;
-}
-
-// The rows `filter` leaves: the items it matches, each group cut to its items
-// that match and dropped when none does, and the outbox's rows.
-function under(filter: StreamFilter | null, rows: readonly StreamRow[]): StreamRow[] {
-  return filter === null ? [...rows] : keeping(rows, (item) => filterMatches(filter, item));
 }
 
 
@@ -411,8 +407,8 @@ export class StreamModel {
     }
 
     // Every number is counted from the rows the Inbox lists (John's word of 2026-12-03: a badge of 1 stood over an
-    // empty list). Until then a section's number was the gateway's (C2.6), which counts items the Inbox no longer
-    // lists: one answered and held, one that can only be answered at its terminal, what a steward merely says.
+    // empty list). The gateway's numbers (C2.6) count items the Inbox does not list: one answered and held, one that
+    // can only be answered at its terminal, what a steward merely says.
     // And an item whose answer waits in the outbox is no row (J100; stable.ts draws none), so it is in no number: with
     // hera out of reach, the last question answered left `Inbox 1` and a badge of 1 over a list that read `Nothing
     // waiting`, and the pane was never cleared, for as long as she stayed away (the browser run of 2026-12-03).

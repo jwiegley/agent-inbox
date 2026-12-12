@@ -200,6 +200,42 @@ export function partsOrNull<T>(parent: JsonObject, key: string, path: string, re
   return optional(parent, key) === null ? null : parts(parent, key, path, read);
 }
 
+// The members of the array under a key that must hold one, each read on its
+// own under its place: one that cannot be read is null and the rest are
+// kept.
+export function eachOrNull<T>(parent: JsonObject, key: string, path: string, read: (member: JsonValue, at: string) => T): (T | null)[] {
+  const at = under(path, key);
+  return arr(parent, key, path).map((member, index) => {
+    try {
+      return read(member, at + "[" + index + "]");
+    } catch (error) {
+      if (error instanceof DecodeError) return null;
+      throw error;
+    }
+  });
+}
+
+// What `read` gives, and null where it met something it could not read: for
+// a part that is read as none when it is out of its form, and costs the
+// document nothing.
+export function orNone<T>(read: () => T | null): T | null {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof DecodeError) return null;
+    throw error;
+  }
+}
+
+// The string under `key`, which must pass `test`, the pattern of one of
+// C0.5's identifiers or of another fixed form: a value out of its form is
+// dataCorrupted at its place, and the error holds no word of it.
+export function formed(parent: JsonObject, key: string, path: string, test: (text: string) => boolean): string {
+  const text = str(parent, key, path);
+  if (!test(text)) throw new DecodeError("dataCorrupted", under(path, key));
+  return text;
+}
+
 // A dictionary: every member of `raw` read by `member`, one of the readers
 // above, under the key it came with. The keys are data (a host's name, a
 // source's), so they are kept as sent, and a name that every object inherits

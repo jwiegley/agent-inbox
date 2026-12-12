@@ -1721,8 +1721,6 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).not.toMatch(/under\.hidden/);
     expect(text.match(/stable\.reopen\(/g), "the one place a fresh open is asked for").toHaveLength(1);
     expect(text.match(/stable\.purged\(/g)).toHaveLength(1);
-    // Neither a row's menu nor the key selection is told of a page shown again: the list they are of stands as it was drawn.
-    expect(text).not.toMatch(/over\.reopened\(\)|selection\.reopened\(\)/);
     // There is no Refresh (J147, John's word of 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents of the Inbox pane
     // should always be current and always be actionable"). Until that day his own Refresh was the third place: it sorted the list anew and put it
     // at its top, and it was what a row of what was waited for.

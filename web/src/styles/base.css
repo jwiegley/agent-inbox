@@ -488,12 +488,11 @@ time {
    and what has gone amiss, which he is to read, keeps its words (John's
    word of 2026-12-03: with nine hosts lost every segment had been cut to its
    ellipsis; and with them counted in one, both segments still were). The
-   factor is a million, and not a hundred as it first was: a line shares
-   what it lacks among its segments by their factors, so at a hundred to
-   one the other segment still gave up a hundredth of it, a fifth of a
-   pixel, and for that a browser cut it to its ellipsis all the same
-   (`9 hosts unreachab...`, read in Chromium and in WebKit). At a million
-   to one its share is under what either engine lays out. */
+   factor is a million: a line shares what it lacks among its segments by
+   their factors, and at a million to one the other segment's share is
+   under what either engine lays out, where at a hundred to one it gives
+   up a fifth of a pixel and a browser cuts it to its ellipsis all the
+   same (`9 hosts unreachab...`, read in Chromium and in WebKit). */
 .col--list > .freshness > .freshness-dot + .freshness-seg {
   flex-shrink: 1000000;
 }
@@ -569,8 +568,7 @@ time {
    words or without. It stands directly before the scroller, and in a grid in
    the scroller's own cell, at its top. The line takes the pointer by its
    own box, on the pane's own ground and with a rule under it, so that it
-   reads whatever is under it; the part itself has no box to press. The
-   notice stood here until J95, and stands in the foot band now. */
+   reads whatever is under it; the part itself has no box to press. */
 .laid-over {
   flex: none;
   height: 0;
@@ -967,13 +965,12 @@ time {
   }
 }
 
-/* A button (4.1): every act. A fill, a boundary and a label, at least 2.75rem
-   each way; where it has an icon, the icon is before the label. A label
-   wraps and is never cut: nothing here holds one to a line. Since the Agenda
-   look the least side is --control-min, which follows the pointer, and the
-   padding is small enough that a button of one line is exactly that tall
-   with either pointer: a room kept for a control at --control-min must not
-   grow when a button comes into it. */
+/* A button (4.1): every act. A fill, a boundary and a label, at least
+   --control-min each way, which follows the pointer; where it has an icon,
+   the icon is before the label. A label wraps and is never cut: nothing
+   here holds one to a line. The padding is small enough that a button of
+   one line is exactly that tall with either pointer: a room kept for a
+   control at --control-min must not grow when a button comes into it. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1251,7 +1248,7 @@ time {
 }
 
 /* A chip (4.2): a short answer to tap. A button drawn as a pill, still
-   2.75rem tall, which keeps its width in its row. */
+   --control-min tall, which keeps its width in its row. */
 .chip {
   border-radius: var(--r-pill);
   padding: 0 var(--s-5);
@@ -1433,7 +1430,7 @@ time {
    A group of buttons joined under one edge, with a divider before each but
    the first. The pressed one has the soft fill and the ring of any pressed
    button and, alone of them, the heavier weight; the others are lighter than
-   a button is. Each is still 2.75rem tall. */
+   a button is. Each is still --control-min tall. */
 .seg {
   display: inline-flex;
   border: 1px solid var(--line-strong);
@@ -1509,11 +1506,6 @@ time {
 /* An id or a fingerprint in a card breaks where it must. */
 .card .mono {
   overflow-wrap: anywhere;
-}
-
-/* A card that is a pane's own content keeps off the pane's edges. */
-.scroll > .card {
-  margin: var(--s-5) var(--s-6);
 }
 
 /* A quote (4.4): text that is pinned, quoted or attributed. A bar at its
@@ -2202,7 +2194,7 @@ time {
 }
 
 /* A row (4.3): one thing in a list. A li whose main control is a row button;
-   at least 4rem tall, a rule under it and no frame. Its parts are these
+   at least --row-min tall, a rule under it and no frame. Its parts are these
    classes, and where each stands in the row is its screen's sheet's. A swipe
    across a row is the row's own, and a scroll along the list the browser's. */
 .row {
@@ -2407,7 +2399,7 @@ time {
 
 /* A table (4.8): a real table. As it stands its cells are laid one under
    another, a row of the table as a row of a list; from 700 it is a table,
-   its rows at least 2.75rem tall with a rule under each. */
+   its rows at least --control-min tall with a rule under each. */
 .table {
   display: block;
   width: 100%;
@@ -2615,9 +2607,9 @@ time {
   color: var(--working);
 }
 
-/* The working dot: a still mark in the working colour. It pulsed for as long
-   as a session worked, which was motion that no press of John's began and
-   that never ended while he read; the words beside it say what the session
+/* The working dot: a still mark in the working colour. A pulse for as long
+   as a session works would be motion that no press of John's began and
+   that never ends while he reads; the words beside it say what the session
    is doing, and the dot only marks the line. */
 .working-dot {
   display: inline-block;

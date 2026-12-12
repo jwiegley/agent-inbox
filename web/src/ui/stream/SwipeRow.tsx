@@ -53,12 +53,12 @@
 // starts from that offset, so that it holds still while the row moves.
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { startsWrite } from "../../core/stream/rowActions";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
 import { SwipeSession } from "../../core/stream/swipeSession";
 import { setSwipe } from "../viewport";
 import { Row } from "./Row";
 import type { RowControls, RowProps, RowSwipe } from "./Row";
-import { startsWrite } from "./RowMenu";
 
 // A sample of a pointer, as its event gives it: which pointer, of what type,
 // and where it is in CSS pixels of the viewport.

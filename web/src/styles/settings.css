@@ -7,7 +7,7 @@
    (.btn, .field) are base.css's too.
 
    The browser's own select has no class of the look: it is given here the
-   box a control must have, 2.75rem at the least each way, as layout, and
+   box a control must have, --control-min at the least each way, as layout, and
    nothing of how it is drawn. A checkbox is the look's own box (.check of
    base.css), and its label here is what a press lands on; the range's two
    parts are the look's own too (.range), and its room is given here.

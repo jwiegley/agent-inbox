@@ -24,8 +24,8 @@
 // the session's own lookup and draws no panel, and an item's id reaches an
 // entry through `cleanHistoryState` alone. So nothing out of form is sent or
 // kept, though not all of it is refused here.
-import { DecodeError, arr, asObject, bool, boolOrNull, int, intOrNull, objOrNull, part, partOrNull, str, strArr, strOrNull, time, timeOrNull, under }
-  from "./decode";
+import { DecodeError, arr, asObject, bool, boolOrNull, formed, int, intOrNull, objOrNull, orNone, part, partOrNull, str, strArr, strOrNull, time, timeOrNull,
+  under } from "./decode";
 import type { Read } from "./decode";
 import { KNOWN } from "./enums";
 import { isChannel, isSessionId, isStewardName } from "./ids";
@@ -314,17 +314,6 @@ export const STATUS_PRECEDENCE: readonly string[] = [...KNOWN.fleetStatus];
 // A Conductor's role whose name is C0.5's steward name.
 const STEWARD_ROLE = "steward";
 
-// What `read` gives, and null where it met something it could not read: for
-// a part that C3.7 has read as none when it is out of its form.
-function orNone<T>(read: () => T | null): T | null {
-  try {
-    return read();
-  } catch (error) {
-    if (error instanceof DecodeError) return null;
-    throw error;
-  }
-}
-
 // The rows of the array under a key that must hold one, each read on its own
 // under its place: a row that cannot be read is left out and the rest stand
 // (C3.7 "Values this build does not know").
@@ -340,15 +329,6 @@ function rows<T>(parent: JsonObject, key: string, path: string, read: Read<T>): 
     }
   });
   return kept;
-}
-
-// The string under `key`, which must pass `test`, the pattern of one of
-// C0.5's identifiers: a value out of its form is dataCorrupted at its place,
-// and the error holds no word of it.
-function formed(parent: JsonObject, key: string, path: string, test: (text: string) => boolean): string {
-  const text = str(parent, key, path);
-  if (!test(text)) throw new DecodeError("dataCorrupted", under(path, key));
-  return text;
 }
 
 const decodeFleetReason: Read<FleetReason> = (raw, at) => ({

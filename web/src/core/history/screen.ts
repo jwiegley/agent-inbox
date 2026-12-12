@@ -11,8 +11,8 @@
 // Nothing here is kept beyond the screen: the history is memory only (the
 // design, 7.3). A row's view and the screen's value are made anew of the
 // model's view at each drawing; the selection is an item's id; the rows'
-// writes hold the items of the last drawing, as the model's own record does
-// (HistoryRows of model.ts), which go with the next; and the question holds
+// writes hold the items of the last drawing, which go with the next; and
+// the question holds
 // the item it asks about only until it is answered, the root is covered or
 // the session purges.
 import type { KeyAction } from "../app/keyMap";
@@ -28,14 +28,15 @@ import { idleLine } from "../side/header";
 import type { KeyHolder } from "../side/keys";
 import { NO_MARKS } from "../stream/local";
 import { presentRow } from "../stream/row";
+import { RowStillness } from "../stream/stillness";
 import type { RowPress } from "../stream/stillness";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { formatWireTime } from "../wire/time";
-import { answerSaid, historyActions, undoConfirmation } from "./days";
+import { answerSaid, historyActions } from "./days";
 import type { HistoryAction } from "./days";
-import { HistoryRows } from "./model";
+import { historyPlaces } from "./model";
 import type { HistoryView } from "./model";
 import { hasNothing } from "./search";
 
@@ -48,9 +49,8 @@ export interface HistoryRowAction { code: "unread" | "chat" | "undo"; name: stri
 
 // One row of the history as it is drawn.
 export interface HistoryRowView {
-  // The item's id, its tag, by which its screen opens, its kind as hera sent it, and whether it is a Positron item.
+  // The item's id, its kind as hera sent it, and whether it is a Positron item.
   id: string;
-  tag: string;
   kind: string;
   positron: boolean;
   // The kind's tag: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does not know, uppercased.
@@ -99,7 +99,7 @@ function reasonOf(item: Item): string | null {
 export function historyRow(item: Item, nowMs: number, timeZone: string): HistoryRowView {
   const shown = presentRow(item, NO_MARKS, nowMs, timeZone);
   return {
-    id: item.id, tag: item.tag, kind: item.kind, positron: item.positron, kindLabel: shown.kindLabel, title: shown.title, host: L.rowHost(shown.host),
+    id: item.id, kind: item.kind, positron: item.positron, kindLabel: shown.kindLabel, title: shown.title, host: L.rowHost(shown.host),
     reason: reasonOf(item), actions: historyActions(item).map(rowAction),
   };
 }
@@ -251,10 +251,7 @@ export type HistoryKeyEffect = { type: "select"; id: string } | { type: "open"; 
 // - Escape with the focus in the search field empties and leaves it. With
 //   the focus elsewhere it comes to nothing: the key is not taken and stays
 //   the browser's, as on the Fleet's list and on the stream's root, the
-//   History being a root with nothing of its own to close. It used to go
-//   `back`, which, the History's entry carrying no sign of having been
-//   pushed, rewrote that entry to the stream: the browser's Forward was
-//   lost, and each use left a second entry of the stream behind. G then I,
+//   History being a root with nothing of its own to close. G then I,
 //   Cmd-1 and the navigation leave the History.
 //
 // Every other action comes to nothing: a row of the History has no answer
@@ -290,23 +287,27 @@ export interface PointerSeen { x: number; y: number; type: string; down: boolean
 // The writes the rows of one History screen start: Mark unread, Chat's
 // opening of a chat, and `D-n undo`, whose press asks first (UndoAsked). A
 // press is taken only where the list's stillness takes it, on the item as
-// its row was last drawn (HistoryRows of model.ts), and never on a row a
-// write of which is under way; a row's write controls are drawn waiting
-// while either holds them (`waits`). The screen tells this record of each
-// drawing (`drew`) and of the pointer over its list (`pointer`), and draws
-// again when `busy` changes and once the first wait that runs has had its
-// time (`waitsFor`). A write that rejects and a listener of `busy` that
+// its row was last drawn, and never on a row a write of which is under way;
+// a row's write controls are drawn waiting while either holds them
+// (`waits`). The screen tells this record of each drawing (`drew`) and of
+// the pointer over its list (`pointer`), and draws again when `busy`
+// changes and once the first wait that runs has had its time (`waitsFor`).
+// The items of the last drawing are held, as the drawing itself is, until
+// the next: after a purge the screen draws the model's empty view, and they
+// go. A write that rejects and a listener of `busy` that
 // throws stop nothing, as with the alarms' acknowledgements (AlarmAcks of
 // health/controls.ts): each is handed to `onFault`, the row's wait ends, and
 // no id is left in `busy` with no write begun.
 export class HistoryWrites {
-  // The rows as last drawn, and the list's stillness.
-  readonly rows: HistoryRows;
+  // The list's stillness, which the screen feeds the pointer's moves.
+  readonly still = new RowStillness();
   // The ids of the items a write of whose row is under way.
   readonly busy = new Cell<ReadonlySet<string>>(new Set<string>());
 
   readonly #now: () => number;
   readonly #onFault: ((error: unknown) => void) | undefined;
+  // Each item of the last drawing, by id.
+  #items: ReadonlyMap<string, Item> = new Map<string, Item>();
 
   // `now` is the page's clock, in milliseconds since the epoch; `onFault` is
   // handed what a row's write rejects with, or throws, and what a listener
@@ -314,17 +315,28 @@ export class HistoryWrites {
   constructor(now: () => number, onFault?: (error: unknown) => void) {
     this.#now = now;
     this.#onFault = onFault;
-    this.rows = new HistoryRows(now);
   }
 
   // The screen drew `view`, now.
   drew(view: HistoryView): void {
-    this.rows.drew(view);
+    const { rows, places } = historyPlaces(view);
+    this.#items = new Map(view.days.flatMap((day) => day.items).map((item) => [item.id, item]));
+    this.still.note(rows, this.#now(), places);
   }
 
-  // The screen drew no row, now: the decision log stands in their place (the rows' `drewNone`).
+  // The screen drew no row, now: the decision log stands in the rows' place
+  // (history/decisions.ts). No row has an item for a press, and the list's
+  // stillness holds none at any place: the rows he turns the log off to
+  // come to their places then, by his own press, and wait their settle
+  // time from it (J139), as the rows that Recently Answered brings back do.
   drewNone(): void {
-    this.rows.drewNone();
+    this.#items = new Map<string, Item>();
+    this.still.note([], this.#now(), 0);
+  }
+
+  // The item `id` as its row was last drawn; null for one that is not drawn.
+  item(id: string): Item | null {
+    return this.#items.get(id) ?? null;
   }
 
   // A pointer was seen over the list, moving or coming down, over the row
@@ -343,29 +355,31 @@ export class HistoryWrites {
   // itself. The settle time and the click's own count hold a hurried second
   // tap as they hold a second click.
   pointer(id: string | null, seen: PointerSeen): void {
-    if (seen.down && seen.type === "touch") this.rows.still.pointer(null, Number.NaN, Number.NaN);
-    this.rows.still.pointer(id, seen.x, seen.y);
+    if (seen.down && seen.type === "touch") this.still.pointer(null, Number.NaN, Number.NaN);
+    this.still.pointer(id, seen.x, seen.y);
   }
 
   // Whether the write controls of the row of the item `id` wait now, and are
   // drawn so: a write of the row is under way, or the row has just come to
   // its place or to another version of its item.
   waits(id: string): boolean {
-    return this.busy.get().has(id) || this.rows.waits(id);
+    return this.busy.get().has(id) || this.still.waiting(id, this.#now());
   }
 
   // Whether those controls wait for the list's settle time alone, with no
   // write of the row under way: they take no press, and are drawn as ready
   // (ui/look/Button.tsx).
   settles(id: string): boolean {
-    return !this.busy.get().has(id) && this.rows.waits(id);
+    return !this.busy.get().has(id) && this.still.waiting(id, this.#now());
   }
 
   // The item to act on for `press` on a write control of the row of the
   // item `id`: the item as the row was drawn, where no write of the row is
   // under way and the list's stillness takes the press; null otherwise.
   taken(id: string, press: RowPress): Item | null {
-    return this.busy.get().has(id) ? null : this.rows.taken(id, press);
+    if (this.busy.get().has(id)) return null;
+    const item = this.#items.get(id);
+    return item !== undefined && this.still.takes(id, press, this.#now()) ? item : null;
   }
 
   // A write the row of the item `id` starts by `press`: where the press is
@@ -399,7 +413,7 @@ export class HistoryWrites {
 
   // How long from now until the first of the rows' waits that run has had its time; null while no row waits.
   waitsFor(): number | null {
-    return this.rows.still.waitsFor(this.#now());
+    return this.still.waitsFor(this.#now());
   }
 
   // Sets `busy`. What a listener throws is handed on, and the press goes on:
@@ -478,11 +492,6 @@ export class UndoAsked<O> {
     return this.#asked.covers();
   }
 
-  // Whether the question's act waits now.
-  waits(): boolean {
-    return this.#asked.waits();
-  }
-
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
     return this.#asked.waitsFor();
@@ -495,7 +504,7 @@ export class UndoAsked<O> {
     const drawn = this.#asked.drawn(hidden);
     if (drawn === null) return null;
     const { item, decision, opener } = drawn.what;
-    return { itemId: item.id, question: undoConfirmation(decision), action: L.undoDecision(decision), waits: drawn.waits, opener };
+    return { itemId: item.id, question: L.confirmUndoDecision(decision), action: L.undoDecision(decision), waits: drawn.waits, opener };
   }
 
   // John confirmed: the item whose decision is to be undone, as its row was

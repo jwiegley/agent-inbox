@@ -106,9 +106,8 @@
 // draft one after the other, and neither alone is what it holds.
 //
 // And where John undoes, in another window, a message of this chat, that
-// window says so on the browser's channel (W7's decision 9, built by
-// default, pending John's Q31), with the words where its flow wrote them
-// to the stored draft, which only a personal chat's are, or where that
+// window says so on the browser's channel, with the words where its flow
+// wrote them to the stored draft, which only a personal chat's are, or where that
 // window's model of the chat, kept with no screen drawing it, took them
 // into its own composer and so into that draft (`undone`): the flow hands
 // the telling to this model (`undoneElsewhere`), and the words stand in
@@ -445,9 +444,8 @@ function controlOf(args: JsonValue | null): { name: string; effect: string } | n
 }
 
 // hera's refusals of a message, and of a Send again, for a chat that takes no text now (C11.1): `chat_under_question`,
-// the chat's session stands in a question and the chat is marked so, in the mark's own words with a period (CC-170;
-// since 566c8308, before which she said `needs_pane` for it); and `needs_pane`, the terminal's mark on a chat with
-// no text path. The page had not heard of the mark when it sent; once the mark has come the bottom says it, and the
+// the chat's session stands in a question and the chat is marked so, in the mark's own words with a period (CC-170);
+// and `needs_pane`, the terminal's mark on a chat with no text path. The page had not heard of the mark when it sent; once the mark has come the bottom says it, and the
 // refusal's line beside it would say the same again, so it is said no more (`#paneRefused`).
 const TAKES_NO_TEXT: ReadonlySet<string> = new Set(["chat_under_question", "needs_pane"]);
 
@@ -1326,11 +1324,9 @@ export class ChatModel {
   //   503, the signature's 401 and the rate's 429: its line shows, and it
   //   is no word on the message itself, under whose id an earlier send may
   //   be bound: the text is kept with its id, so that the same text goes
-  //   again under it, as a replay where hera holds the earlier send. Since
-  //   W7's Task 50 one of these that hera records, a switch's 503 among
-  //   them, binds the id to what was refused, as the bullet above says: the
-  //   same text goes again under the id, and another under it is
-  //   `idempotency_mismatch`.
+  //   again under it, as a replay where hera holds the earlier send. One
+  //   of these that hera records, a switch's 503 among them, binds the id
+  //   to what was refused, as the bullet above says.
   // - A refusal that is not hera's own, a proxy's that did not pass the
   //   request on: its line shows, nothing is asked and nothing queued, and
   //   nothing is concluded: the text is kept with its id.
@@ -1581,7 +1577,7 @@ export class ChatModel {
   async #keep(message: Outgoing, holdMs: number, tried: boolean): Promise<boolean> {
     if (this.#takeSnapshot()) void this.#fetch();
     const chat = this.#chat;
-    const personal = !chat.positron && this.#deps.stored(chat.id)?.positron !== true;
+    const personal = !this.#isPositrons();
     const confirmed = message.asCommand || message.confirm !== null;
     if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs, tried))) {
       if (this.#closed) return false;
@@ -1821,13 +1817,9 @@ export class ChatModel {
   // (`keepDraft`). What a move of the bottom is judged by is set again
   // from the emptied drawing, since it held hera's chips' words and the
   // newest agent message's id, and nothing sets it once the model is
-  // closed. No unit test reads that private text, and none is given a way
-  // to: it was read once in a scratch copy, through a getter added there.
-  // Without these lines it held the chips' words and the message's id
-  // after the close as before it; with them it holds neither. The view is
-  // then set once, to that drawing, with no wait; that is the last thing
-  // done, so a listener of the view that throws leaves the model closed
-  // and empty.
+  // closed. The view is then set once, to that drawing, with no wait; that
+  // is the last thing done, so a listener of the view that throws leaves
+  // the model closed and empty.
   close(): void {
     if (this.#closed) return;
     this.#closed = true;

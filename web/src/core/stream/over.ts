@@ -103,8 +103,8 @@ export class StreamOver {
   }
 
   // A row's More, or the context menu on it: opens the menu of the row of
-  // the item `id`, whose version has moved `moves` times (the drawn stream's
-  // digestMovesOf), in place of whatever stands over the list, or shuts that
+  // the item `id`, whose version has moved `moves` times (the stable list's
+  // nthOf), in place of whatever stands over the list, or shuts that
   // row's menu where it stands. It says whether the menu is open afterwards.
   toggleMenu(id: string, moves: number): boolean {
     const open = this.#standing() !== id;
@@ -119,16 +119,6 @@ export class StreamOver {
     this.#clear();
     this.#review = true;
     this.#moved();
-  }
-
-  // The list is opened anew while its rows stay drawn (stable.ts,
-  // `reopen(true)`): a row's menu is of the list as it was drawn before, and
-  // goes with it, as it went when a fresh open made every row anew. The
-  // filter and the review stay as they are. The screen calls it in the
-  // drawing that asks for that open, before it asks what stands (`drawn`),
-  // so no change is told.
-  reopened(): void {
-    this.#menu = null;
   }
 
   // Shuts what stands over the list, if anything is open.

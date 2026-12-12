@@ -111,12 +111,6 @@
    Lines only; nothing here takes a press. Each line is one line: the time
    and the mark keep their width, the title and the answer give way to a
    point, and the question takes what is left and is cut first. */
-.decision-lines {
-  list-style: none;
-  margin: 0;
-  padding: 0 var(--s-5);
-}
-
 .decision {
   display: flex;
   align-items: baseline;

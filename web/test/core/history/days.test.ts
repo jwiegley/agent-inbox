@@ -11,7 +11,7 @@
 // escape: the middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
-import { autoApproved, dayStartMs, historyActions, historyDays, historyOrder, medianSeconds, recentlyAnswered, todayLine, undoConfirmation } from "../../../src/core/history/days";
+import { autoApproved, dayStartMs, historyActions, historyDays, medianSeconds, recentlyAnswered, todayLine } from "../../../src/core/history/days";
 import type { HistoryAction, HistoryDay } from "../../../src/core/history/days";
 import { MOST_IN_A_BATCH, canBatch } from "../../../src/core/history/noticeActions";
 import { historyRow } from "../../../src/core/history/screen";
@@ -89,7 +89,7 @@ describe("HistoryTests.swift", () => {
     expect(historyActions(decided)).toEqual([undo("nix-steward", "D-3")]);
     decided.escapes.chat = VIA_CONDUCTOR;
     expect(historyActions(decided)).toEqual([CHAT, undo("nix-steward", "D-3")]);
-    expect(undoConfirmation("D-3")).toBe("Confirm: undo decision D-3.");
+    expect(L.confirmUndoDecision("D-3")).toBe("Confirm: undo decision D-3.");
   });
 
   it("batches", () => {
@@ -333,7 +333,6 @@ describe("HistoryContractTests.swift", () => {
     expect(L.confirmUndoDecision("D-12")).toBe("Confirm: undo decision D-12.");
     // C11.1's form with C11.6's effect, as hera gives it for a control sent as chat text.
     expect(L.confirmUndoDecision("D-3")).toBe(L.confirmControl("undo decision D-3"));
-    expect(undoConfirmation("D-12")).toBe("Confirm: undo decision D-12.");
   });
 
   // What each item offers
@@ -521,8 +520,8 @@ describe("HistoryContractTests.swift", () => {
     expect(L.recentlyAnswered).toBe("Recently Answered");
     expect(L.markUnread).toBe("Mark unread");
     expect(L.undoDecision("D-3")).toBe("Undo D-3");
-    // The confirmation that comes before it is the history's.
-    expect(undoConfirmation("D-3")).toBe("Confirm: undo decision D-3.");
+    // The confirmation that comes before it.
+    expect(L.confirmUndoDecision("D-3")).toBe("Confirm: undo decision D-3.");
   });
 
   // `history-actions`, the sample the history's tests of the screen run on: the answered poll of `stream-basic`, a steward's
@@ -563,22 +562,6 @@ describe("the history's order and a day's start", () => {
     const same = "2026-11-07T21:00:00.000Z";
     const days = historyDays([at("qna:00000000000a", "answered", same), at("qna:00000000000c", "answered", same), at("qna:00000000000b", "answered", same)], T0, LA);
     expect(days[0]!.items.map((i) => i.id)).toEqual(["qna:00000000000c", "qna:00000000000b", "qna:00000000000a"]);
-  });
-
-  it("theOrderIsNewestFirstThenTheGreaterIdAndAnItemWithNoMomentLast", () => {
-    const newer = left("answered", "2026-11-07T21:00:00.001Z", 1), older = left("answered", "2026-11-07T21:00:00.000Z", 2);
-    const twin = left("answered", "2026-11-07T21:00:00.000Z", 3);
-    expect(historyOrder(newer, older)).toBeLessThan(0);
-    expect(historyOrder(older, newer)).toBeGreaterThan(0);
-    expect(historyOrder(twin, older)).toBeLessThan(0);
-    expect(historyOrder(older, twin)).toBeGreaterThan(0);
-    expect(historyOrder(older, older)).toBe(0);
-    // An item that never left the stream, and one whose moment cannot be read, come after every item that has one.
-    const open = left("answered", LEFT_AT, 9, (one) => {
-      one.reason = null;
-    });
-    const spoiled = left("answered", "2026-02-30T00:00:00.000Z", 8);
-    expect([open, older, spoiled, newer, twin].sort(historyOrder).map((one) => one.id)).toEqual([id(1), id(3), id(2), id(9), id(8)]);
   });
 
   it("anItemWhoseMomentCannotBeReadHasNoDayAndIsCountedNowhere", () => {

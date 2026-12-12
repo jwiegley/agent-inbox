@@ -19,7 +19,7 @@
 //
 // An entry given within 600 s of now, either way, goes by itself once hera
 // answers (`due`). Past that, older or dated further ahead, an answer waits
-// for John's review (`review`, `notSentCounts`) and a message goes back to
+// for John's review (`review`, `reading`) and a message goes back to
 // its composer (`expiredMessages`): into the open composer by whoever holds
 // it (`takeMessage`), or into the chat's stored draft while no screen shows
 // the chat (`moveMessageToDraft`). An entry dated more than 600 s ahead was
@@ -502,12 +502,6 @@ export class Outbox {
   // which go back to their composer. Reading them removes none.
   async expiredMessages(nowMs: number): Promise<OutboxEntry[]> {
     return outsideTheWindow(await this.all(), "message", nowMs);
-  }
-
-  // The answers of `review`, counted by run, for the row that heads each
-  // run (`notSentOf`).
-  async notSentCounts(nowMs: number): Promise<{ blocking: number; rest: number }> {
-    return notSentOf(await this.all(), nowMs);
   }
 
   // Every entry of this device's, whatever its age; oldest first, then by

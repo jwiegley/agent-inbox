@@ -43,9 +43,9 @@
 //   last items, take it out at the press. Inside a group that he has open,
 //   the row of an item another hand takes stands as a row of what was too.
 // - `reopen` is the fresh open, and is made only where nothing of the list
-//   is painted: John's own Refresh, his own filter, and his return to the
-//   list from another screen, which makes this record anew. The next taking sorts the list, before the first frame that shows
-//   a row of it. A row is its item's, by the item's id, at every open: one
+//   is painted: at his own filter; his return to the list from another
+//   screen makes this record anew. The next taking sorts the list, before
+//   the first frame that shows a row of it. A row is its item's, by the item's id, at every open: one
 //   that still stands is the same row.
 //
 // The record presents each row too: in the words of this drawing, with the
@@ -59,16 +59,12 @@
 // from his phone: "If I see an option presented to me on the screen, what I
 // see should never ever change until I've answered or moved on. This means
 // that any new or changed items should always be inserted at the end, never
-// at the position I'm currently viewing"). Until that day the page shown
-// again after it was hidden owed the list a fresh open, which sorted what
-// had come meanwhile into its section: a question that arrived while his
-// phone was put away stood at the list's top a moment after he had the
-// list before him again, and every row under it a row's height lower, under
-// his finger. So a page put away and shown again asks nothing of this
-// record: the rows stand, in their order, and what came meanwhile is at the
-// end, as an arrival is. The purge of a page that is put away takes the
-// rows' text (`purged`) and nothing else: each row stands at its place, a
-// Positron row of its first line alone, and its text comes into it there.
+// at the position I'm currently viewing"). So a page put away and shown
+// again asks nothing of this record: the rows stand, in their order, and
+// what came meanwhile is at the end, as an arrival is. The purge of a page
+// that is put away takes the rows' text (`purged`) and nothing else: each
+// row stands at its place, a Positron row of its first line alone, and its
+// text comes into it there.
 //
 // Nor does a row that is painted go, or read another question, by anything
 // but his own press (the same word of his; the coordinator's default of
@@ -273,13 +269,12 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
 // of what was is one, with the rows inside it.
 export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } {
   if (rows.gathering) return { rows, gone: [] };
-  const was = isWas;
   const sections = rows.sections.map((one) => ({ section: one.section, slots: [...one.slots] })), appended = [...rows.appended];
   const gone: string[] = [];
   // From the list's end back: what came since first, then each section from the last.
   const parts = [appended, ...sections.map((one) => one.slots).reverse()];
   for (const part of parts) {
-    while (was(part.at(-1))) gone.push(part.pop()?.key ?? "");
+    while (isWas(part.at(-1))) gone.push(part.pop()?.key ?? "");
     if (part.length > 0) break;
   }
   return gone.length === 0 ? { rows, gone } : { rows: { gathering: false, sections: sections.filter((one) => one.slots.length > 0), appended }, gone };

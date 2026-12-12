@@ -25,10 +25,9 @@
 // (chat/standing.ts), which is no wait and ends by nothing he does in the
 // chat, neither strip is drawn: John's own and the chat's own (`ownReplies`,
 // `chipsDrawn`; J141 as the lead applied it on 2026-12-04: a control he
-// cannot use is not drawn). Until then both stood there disabled, beside a
-// Send that was off and the reason by the field. The reason's coming and
-// going is a move of the chat's bottom, which the model holds its controls
-// for (`ChatModel`'s face).
+// cannot use is not drawn). The reason's coming and going is a move of the
+// chat's bottom, which the model holds its controls for (`ChatModel`'s
+// face).
 //
 // The chat's own chips, hera's words, wait by the same rule where it bears
 // on them (`chipsWait`): while the bottom's controls wait, while a send is

@@ -45,10 +45,6 @@ export function actionCode(action: RowAction): string {
   }
 }
 
-// Whether an action starts a write to hera is core's to say (rowActions.ts),
-// since the list's stillness reads it too; the rows' drawings take it here.
-export { startsWrite };
-
 // The item of the menu of `actions` that takes the focus as the menu opens,
 // by its code: the first that starts no write, so that a key which reaches
 // the menu before John has looked at it, as a Return held on More would,

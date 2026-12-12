@@ -71,7 +71,7 @@
 // (selection.ts).
 //
 // And a row is drawn from the newest version of its item, anew when hera
-// served it with another digest (drawn.ts): a form's next step comes under
+// served it with another digest (stable.ts): a form's next step comes under
 // the same id and the same keys (the screens' review, U2 and U17). For
 // CHANGED_SETTLE_MS after such a change every way to a write of that row is
 // withheld, a key among them, by time alone: no move of the pointer and no
@@ -214,8 +214,8 @@ export const CHANGED_SETTLE_MS = 300;
 export type RowPress = { by: "button" | "menu" | "swipe"; clicks: number } | { by: "key" };
 
 // An item's row, the place it is drawn at, how many times its version has
-// moved, as the drawn stream counts the moves of its item's served digest
-// (DrawnStream's digestMovesOf), and the writes the row offers as it is
+// moved, as the stable list counts the shapes its row has been drawn in
+// (StableStream's nthOf), and the writes the row offers as it is
 // drawn, each by its word (rowActions.ts, offeredWrites). And, where the
 // list's rows are not all of one make, the blocks the row is drawn of
 // (blocksOf); a list that names none, as History's, has rows of one height

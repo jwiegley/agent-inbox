@@ -15,9 +15,7 @@
 // `ChatList` is the browser's rule around that one, and this client's own.
 // The native screen is told when John's finger moves the list or the list
 // still coasts from it; a browser tells of no such phases, only of scroll
-// events, which read alike whoever caused them. The native Mac build put a
-// scroll target back after a scroll by wheel, so that a click missed Send
-// again; `ChatList` is built against that. Every scroll event is John's
+// events, which read alike whoever caused them. Every scroll event is John's
 // unless the screen can prove it its own: its own move's, or the browser's
 // bound of the offset after a layout that left the list beyond its new end,
 // which that layout judged; a move that keeps the list at its end is
@@ -26,15 +24,6 @@
 // as a pointer is down on the list's own scroll bar: a drag of the bar may
 // begin long after the pointer came down, and a commit may read the offset
 // it left before its scroll event has come.
-//
-// Two places go beyond the chat plan's words, which are `every scroll event
-// the screen cannot prove its own is John's` and say nothing of an act of
-// his: the bound is a second kind of event the screen takes for its own, by
-// a proof of its own (`boundBy`), and John's own act ends his scroll
-// (`ChatList.act`). Both were made for what the chat's end-to-end cases
-// found after Send again, the list short of its end in both engines; each
-// is the coordinator's to reverse, and the port ledger's row of
-// ChatScrollTests.swift names both.
 //
 // The place kept (`anchorOf`, `keepPlace`) is for a list that does not stand
 // at its end when what lies above what John reads changes height.

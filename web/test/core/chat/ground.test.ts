@@ -191,7 +191,7 @@ describe("what is drawn of the bottom, drawing by drawing (BottomHeld)", () => {
     expect(held.committed(laid([["q:1", 40], ["chips", 50]], { leave: LEAVE_BOX }), ON_THE_PANEL)).toBe(true);
     const back = held.draw(resolved, ON_THE_PANEL);
     // The panel as it stood, inert; the chips, which did not change, of their newest value.
-    expect([values(back.parts), [...back.inert], held.holds("q:1"), held.holds("chips")]).toEqual([["q:1", "the chips anew"], ["q:1"], true, false]);
+    expect([values(back.parts), [...back.inert]]).toEqual([["q:1", "the chips anew"], ["q:1"]]);
     expect(held.committed(oneLaid, ON_THE_PANEL)).toBe(false);
     // It has gone altogether meanwhile: as it stood still, and inert.
     const gone = held.draw([part("chips")], ON_THE_PANEL);
@@ -199,7 +199,7 @@ describe("what is drawn of the bottom, drawing by drawing (BottomHeld)", () => {
     // The pointer leaves the pane: no pointer rests, and what the chat wants is drawn.
     expect(held.moved(null)).toBe(true);
     const free = held.draw([part("chips")], null);
-    expect([keys(free.parts), [...free.inert], held.holds("q:1")]).toEqual([["chips"], [], false]);
+    expect([keys(free.parts), [...free.inert]]).toEqual([["chips"], []]);
   });
 
   it("aChangeThatIsUndoneWhileItIsHeldLeavesNothingHeld", () => {
@@ -240,7 +240,7 @@ describe("what is drawn of the bottom, drawing by drawing (BottomHeld)", () => {
     onLeave.draw(next, ON_LEAVE);
     expect(onLeave.committed(oneLaid, ON_LEAVE)).toBe(true);
     const leaveHeld = onLeave.draw(next, ON_LEAVE);
-    expect([leaveHeld.parts.map((one) => one.sig), [...leaveHeld.inert], onLeave.holds(LEAVE)]).toEqual([["q:1", "other words", "doneForNow"], [LEAVE], true]);
+    expect([leaveHeld.parts.map((one) => one.sig), [...leaveHeld.inert]]).toEqual([["q:1", "other words", "doneForNow"], [LEAVE]]);
     expect(onLeave.committed(oneLaid, ON_LEAVE)).toBe(false);
     expect([onLeave.moved(ON_LEAVE), onLeave.moved(ON_THE_CHIPS)]).toEqual([false, true]);
   });
@@ -292,7 +292,7 @@ describe("what is drawn of the bottom, drawing by drawing (BottomHeld)", () => {
     pass(60_000);
     const resolved = [part("q:1", "resolved"), part("chips")];
     expect(sigs(held.draw(resolved, LOW_ON_THE_PANEL, off))).toEqual([["resolved", "chips"], []]);
-    expect([held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL), held.holds("q:1")]).toEqual([false, false]);
+    expect(held.committed(laid([["q:1", 30], ["chips", 50]], { leave: LEAVE_BOX }), LOW_ON_THE_PANEL)).toBe(false);
     // What the page draws of that end within the settle time is his still: the mark and the word come in two drawings.
     pass(HIS_MS - 1);
     expect(sigs(held.draw([part("q:1", "resolved again"), part("chips")], LOW_ON_THE_PANEL, off))).toEqual([["resolved again", "chips"], []]);

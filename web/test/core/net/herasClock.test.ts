@@ -103,7 +103,7 @@ describe("the measured difference has one reader", () => {
   it("isMeasuredByTheEngineAloneAndMadeByTheAppAlone", () => {
     expect(filesWith(/\bclock\.measured\(/g)).toEqual([["src/core/net/sync.ts", 1]]);
     expect(filesWith(/\bHerasClock\b/g).map(([file]) => file)).toEqual(["src/core/app/inboxApp.ts", "src/core/net/herasClock.ts", "src/core/net/sync.ts"]);
-    expect(filesWith(/new HerasClock\(/g)).toEqual([["src/core/app/inboxApp.ts", 1], ["src/core/net/sync.ts", 1]]);
+    expect(filesWith(/new HerasClock\(/g)).toEqual([["src/core/app/inboxApp.ts", 1]]);
   });
 
   // The helper is called where the app hands it to the session, and nowhere else by its clock; the flow and a chat's model call what they were handed.

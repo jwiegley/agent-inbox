@@ -130,6 +130,10 @@ function makeEngine(over: Partial<SyncDeps> = {}): SyncEngine {
     onChange: (change) => { changes.push(change); },
     onRevoked: async () => { wipes += 1; },
     onFault: (kind, error) => { faults.push([kind, faultReport(kind, error)]); },
+    // What the bench stands in for the owner's parts with: a clock of the engine's own, a cache that is still the key's,
+    // a check of the audit that verified none, and no check of the served digests.
+    clock: new HerasClock(), onMoved: async () => {}, auditAfter: async () => ({ seq: 0, verified: false }), checkDigests: () => false,
+    onDigestMismatch: () => {},
     ...over,
   });
   made.state.subscribe((state) => { states.push(state.name); });
@@ -721,16 +725,6 @@ describe("an audit that has more (C2.4)", () => {
     expect(f.requests.map((r) => r.path + "?" + (r.query.split("&")[2] ?? ""))).toEqual(["/v1/sync?audit_after=1000"]);
   });
 
-  it("withoutAnAuditAfterTheEngineDoesNotReadMore", async () => {
-    f.on("GET", "/v1/sync", auditPage({ next: 7, head: 7 }, { head: 2, more: true }));
-    engine.setVisible(true);
-    await settle();
-    // One sync, and then the stream: the state after `syncing` is `connecting`, which the bench's stream turns `live`.
-    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream"]);
-    expect(f.requests[0]?.query.split("&")[2]).toBe("audit_after=0");
-    expect(states).toEqual(["syncing", "connecting", "live"]);
-  });
-
   // `more` is the audit's alone to say, and only of a page that reached head: a page short of it is followed by the next page as ever.
   it("a page short of head whose audit has more is followed from its next, whatever the checkpoint does", async () => {
     f.on("GET", "/v1/sync", inTurn(auditPage({ next: 5, head: 9 }, { head: 2, more: true }), auditPage({ next: 9, head: 9 }, { head: 2 })));
@@ -1229,6 +1223,8 @@ describe("two tabs on one database (7.8)", () => {
       onChange: (reportedChange) => { reported.push(reportedChange); },
       onRevoked: async () => {},
       onFault: (kind, error) => { faults.push([kind, faultReport(kind, error)]); },
+      clock: new HerasClock(), onMoved: async () => {}, auditAfter: async () => ({ seq: 0, verified: false }), checkDigests: () => false,
+      onDigestMismatch: () => {},
     });
     const one: Tab = {
       f: own, cache: kept, engine: made, changes: reported, stream: () => body,
@@ -1538,7 +1534,9 @@ describe("two tabs on one database (7.8)", () => {
       client: new GatewayClient({ fetch: a.f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }),
       cache: new Emptied(db), build: BUILD, lastSyncedMs: null,
       now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
-      onChange: () => {}, onRevoked: async () => {},
+      onChange: () => {}, onRevoked: async () => {}, onFault: () => {},
+      clock: new HerasClock(), onMoved: async () => {}, auditAfter: async () => ({ seq: 0, verified: false }), checkDigests: () => false,
+      onDigestMismatch: () => {},
     });
     a.f.on("GET", "/v1/sync", page({ next: 5, head: 5 }));
     made.setVisible(true);
@@ -2723,10 +2721,6 @@ describe("the engine measures hera's clock at each page that reaches her head", 
     engine.setVisible(true);
     await settle();
     expect([engine.state.get().name, owners.onDevice(DUE)]).toEqual(["live", DUE]);
-    // An engine given none keeps one of its own.
-    await setUp();
-    expect(engine.clock).toBeInstanceOf(HerasClock);
-    expect(makeEngine().clock).not.toBe(owners);
   });
 
   // hera refuses the sync of a device more than a minute off (C4.3): no page comes, nothing is measured, and the connection says the clock differs,

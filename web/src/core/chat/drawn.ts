@@ -90,16 +90,6 @@ export class DrawnList {
     this.#chat = chat;
   }
 
-  // Whether the last commit was of a chat that was listed; false before any commit.
-  get listed(): boolean {
-    return this.#listed;
-  }
-
-  // How many entries the last commit held; 0 before any.
-  get count(): number {
-    return this.#entries.length;
-  }
-
   // Notes what was drawn. The list component calls it after each render of
   // it that reached the DOM, with the entries it drew and whether the chat
   // was listed. The record keeps a copy of the list, so that nothing that

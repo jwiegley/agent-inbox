@@ -121,13 +121,8 @@ export interface HistoryListProps {
 // the words (W5's fix wave, X16): they are the model's and the signed
 // request's query and nowhere else, and without `autocomplete="off"` an
 // engine may save a field's value with the entry it keeps for a tab's
-// restore, which no purge of the page reaches. This rests on the engines'
-// rule that a control whose autocomplete is off is left out of the saved
-// form state. It is measured for Playwright's headless Chromium alone (the
-// parity pass's Task 37, `noFieldsWordsAreKeptByTheBrowser` of
-// e2e/parity.spec.ts): a word typed into the field stood in no file of the
-// browser's own. What a desktop Chrome or a phone's browser keeps for its
-// tab restore is John's to see (his row JD.11 of README.md).
+// restore, which no purge of the page reaches. What that rests on, and how
+// far it is measured, is said at the chat's composer (ui/chat/Composer.tsx).
 export function HistoryList({ screen, selected, timeZone, waits, root, more, question, decisions = null, onTyped, onRecent, onLog, onMore, onOpen, onAct, onPointer, onFocusIn }: HistoryListProps): VNode {
   return (
     <div class="history" data-testid="history" data-searching={flag(screen.searching)} ref={root} onPointerDown={onPointer} onPointerMove={onPointer} onFocusIn={onFocusIn}>
@@ -266,7 +261,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   };
   writes.drew(view);
   // Under the decision log no row is drawn, whatever the view holds: the rows that come as he turns the log off wait their settle time from that
-  // press (the rows' `drewNone`). Until 2026-12-06 they were told of as drawn all the while, and took a press in the drawing that brought them.
+  // press (the rows' `drewNone`).
   if (log) writes.drewNone();
   // A row's write that begins or ends draws the screen again, as an open or a close of the question does.
   void signalOf(writes.busy).value;
@@ -342,7 +337,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   // else. The item is the one the row was drawn from.
   const open = (id: string): void => {
     selection.select(id);
-    const item = writes.rows.item(id);
+    const item = writes.item(id);
     if (item !== null) push({ name: "item", tag: item.tag }, { v: 1, item_id: item.id });
   };
 

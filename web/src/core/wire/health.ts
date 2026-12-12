@@ -4,7 +4,7 @@
 // gateway leaves out is null. The nested types follow C10.1's fields in its
 // order; their timestamps and causes may be null, since the gateway sends null
 // for a moment that has not happened and a fault that is not there.
-import { DecodeError, asObject, bool, boolOrNull, dict, int, intOrNull, json, part, partOrNull, parts, partsOrNull, str, strArr, strOrNull,
+import { DecodeError, asObject, bool, boolOrNull, dict, int, intOrNull, json, orNone, part, partOrNull, parts, partsOrNull, str, strArr, strOrNull,
   timeOrNull, under } from "./decode";
 import type { Read } from "./decode";
 import { isBundleId } from "./ids";
@@ -29,7 +29,6 @@ export interface Health {
   notifier: NotifierInfo | null;
   // The calls in flight on each path (`router`, `discussion`, `conductor`).
   executors: { [path: string]: number } | null;
-  builds: BuildHealth[] | null;
   reconciliation: Reconciliation | null;
   // Whether hera approves by herself a question that only asks for approval,
   // and who last said so (C10.1 `auto_approve`, C3.9, CC-120;
@@ -167,28 +166,6 @@ export interface PushCarrier {
   devices: number;
 }
 
-// The build one device runs and how its last refresh went (C10.1 `builds[]`).
-export interface BuildHealth {
-  device_id: string;
-  name: string;
-  // Null for a device that has reported no build.
-  commit: string | null;
-  profile_expires_at: string | null;
-  // Whether the commit is one the audit chain approved (C9.4).
-  approved: boolean;
-  // Null for a device the refresh script has not touched yet.
-  last_refresh: LastRefresh | null;
-}
-
-// How a device's last refresh ended (C10.1 `builds[].last_refresh`).
-export interface LastRefresh {
-  at: string | null;
-  // `ok`, `partial` or `failed`.
-  status: string;
-  // One of C9.3's causes when the refresh did not end well.
-  cause: string | null;
-}
-
 // The day's check of Discord pages against the inbox's items (C10.1 `reconciliation`), for the history's footer.
 export interface Reconciliation {
   // The local day, `2026-11-07`.
@@ -279,26 +256,14 @@ const decodePushCarrier: Read<PushCarrier> = (raw, at) => ({
   devices: int(raw, "devices", at),
 });
 
-// What `read` gives, or null where the value it reads is out of its form.
-// For the two keys of the notifier that a gateway may not send yet, and that
-// the page only shows: one that cannot be read costs the snapshot nothing.
-function orNull<T>(read: () => T | null): T | null {
-  try {
-    return read();
-  } catch (error) {
-    if (error instanceof DecodeError) return null;
-    throw error;
-  }
-}
-
 const decodeNotifier: Read<NotifierInfo> = (raw, at) => ({
   state: str(raw, "state", at),
   since: timeOrNull(raw, "since", at),
   sent_today: int(raw, "sent_today", at),
   limit: int(raw, "limit", at),
   mode: str(raw, "mode", at),
-  device: orNull(() => strOrNull(raw, "device", at)),
-  push: orNull(() => partOrNull(raw, "push", at, decodePushCarrier)),
+  device: orNone(() => strOrNull(raw, "device", at)),
+  push: orNone(() => partOrNull(raw, "push", at, decodePushCarrier)),
 });
 
 const decodeUnreadSession: Read<UnreadSession> = (raw, at) => ({
@@ -306,21 +271,6 @@ const decodeUnreadSession: Read<UnreadSession> = (raw, at) => ({
   host: str(raw, "host", at),
   cause: str(raw, "cause", at),
   since: timeOrNull(raw, "since", at),
-});
-
-const decodeLastRefresh: Read<LastRefresh> = (raw, at) => ({
-  at: timeOrNull(raw, "at", at),
-  status: str(raw, "status", at),
-  cause: strOrNull(raw, "cause", at),
-});
-
-const decodeBuild: Read<BuildHealth> = (raw, at) => ({
-  device_id: str(raw, "device_id", at),
-  name: str(raw, "name", at),
-  commit: strOrNull(raw, "commit", at),
-  profile_expires_at: timeOrNull(raw, "profile_expires_at", at),
-  approved: bool(raw, "approved", at),
-  last_refresh: partOrNull(raw, "last_refresh", at, decodeLastRefresh),
 });
 
 const decodeReconciliation: Read<Reconciliation> = (raw, at) => ({
@@ -356,12 +306,11 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     scanner: partOrNull(health, "scanner", path, decodeScanner),
     hosts: partsOrNull(health, "hosts", path, decodeHost),
     sources: partOrNull(health, "sources", path, (sources, at) => dict(sources, at, str)),
-    unread_sessions: orNull(() => partsOrNull(health, "unread_sessions", path, decodeUnreadSession)),
+    unread_sessions: orNone(() => partsOrNull(health, "unread_sessions", path, decodeUnreadSession)),
     writes: partOrNull(health, "writes", path, decodeWrites),
     router_copy: partOrNull(health, "router_copy", path, decodeRouterCopy),
     notifier: partOrNull(health, "notifier", path, decodeNotifier),
     executors: partOrNull(health, "executors", path, (executors, at) => dict(executors, at, int)),
-    builds: partsOrNull(health, "builds", path, decodeBuild),
     reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
     auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
     web: partOrNull(health, "web", path, decodeWeb),
