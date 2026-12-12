@@ -1765,7 +1765,7 @@ since; and `PROSE`, `LIMITED`, `STORAGE_LINES`, `HEX64` and `SYNCS` are the
 titles, the lines and the patterns that more than one of them reads.
 
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
-`e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
+`e2e/dialog.spec.ts`). The native app's runbook (its `README.md`, kept at the tag `native-final`: "Runbook"
 and "What fixture mode cannot run") was run by hand in the Simulator; here
 each row that concerns the stream and the item is a test named for it,
 against the fixture fleet, and skipped where the run has no fleet. A test
@@ -1970,7 +1970,7 @@ which git ignores and the next run clears.
 **The W3 runbook rows** (`e2e/chat.spec.ts`, `e2e/handover.spec.ts`,
 `e2e/zzz-handover-rows.spec.ts`). The rows of "Phase 2A's dialog run" that
 are the chat's own, 7 to 11, and the rows of "The handover's run" of both
-runbooks (`gateway/README.md`, rows 1 to 4, 6 and 7; `app/README.md`, rows
+runbooks (`gateway/README.md`, rows 1 to 4, 6 and 7; the native app's, rows
 1 to 6), each a test named for it against the fixture fleet, and beside
 them what a chat sends and keeps, and the proof, in every project, that
 what a request names is what the document listed at its click. Each test
@@ -2232,7 +2232,7 @@ What the handover's two files found, and what they leave:
   before them, those two run first: Playwright runs the files of one
   worker's options together, in the order of each group's first file.
 
-**Phase 2D's run, in the browser** (`e2e/phase2d.spec.ts`; `app/README.md`,
+**Phase 2D's run, in the browser** (`e2e/phase2d.spec.ts`; the native app's runbook,
 "Phase 2D's run"; the design, section 13's W5 row). The native app's fifteen
 rows were run by hand in the Simulator; here each is a test named for its
 row, against the fixture fleet, in the four projects, and skipped where the
@@ -9868,7 +9868,7 @@ that `positron` and `hostile` gained), with their tables below.
 e2e/pane.spec.ts e2e/fleet-wide.spec.ts` runs the three new files, in some
 six minutes for each project and eleven in `chromium-desktop`.
 
-The dashboard's run is the seventeen rows of `app/README.md` ("Phase 2B's
+The dashboard's run is the seventeen rows of the native app's runbook ("Phase 2B's
 dashboard run"), which was run by hand in the Simulator; here each row is a
 test named for it, in the four projects unless its line says otherwise.
 The rows read `Live` and `Offline` on the frame's freshness line and the
