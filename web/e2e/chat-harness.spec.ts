@@ -15,13 +15,14 @@
 //
 // The run has one fleet, which the four projects use one after another: the
 // one message this file sends, in each project, is typed into dev-prose's
-// pane, and the test that sends it ends once the pane holds it.
+// pane, and the test that sends it ends once the pane holds it and the chat,
+// which the message parked and the session's reply brought back, lists it.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, loopMustRun, test } from "./fixtures";
 import { leaveForAcceptance } from "./global-teardown";
 import {
-  agentIds, BEFORE_FROM, box, capabilities, chatRow, listTop, longChat, openChat, own, recordTaps, say, taps, touchScroll, wheel,
+  agentIds, BEFORE_FROM, box, capabilities, chatRow, listTop, longChat, openChat, own, recordTaps, reopened, REPLY_WAIT_MS, say, taps, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { loopState, pauseLoop, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
@@ -78,6 +79,7 @@ test("theTapsRecorderSeesTheDomAtTheClick", async ({ page, profile }, info) => {
   await recordTaps(profile.context);
   await openStream(page);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   expect(await taps(page), "no tap before the test's own").toEqual([]);
   const listed = await agentIds(page);
   expect(listed.length, "the chat lists a message of the agent's").toBeGreaterThan(0);
@@ -85,9 +87,15 @@ test("theTapsRecorderSeesTheDomAtTheClick", async ({ page, profile }, info) => {
   const text = "The harness asks nothing, " + info.project.name;
   await say(page, text);
   expect(await taps(page), "the one tap, and the newest agent message the document listed at it").toEqual([listed.at(-1)]);
-  await expect(own(page).getByTestId("message-text")).toHaveText(text, { timeout: ACT_WAIT_MS });
-  // The message is the test's one write: it ends once the session's pane holds it.
+  // Since J210 a Send from a chat that was opened from its row parks it, and the pane goes on once hera took the
+  // message (src/core/chat/goOn.ts, `repliesPark`): the record of the tap stands on the screen that follows.
+  await expect(page.locator('[data-testid="chat"][data-item="' + chat + '"]'), "the pane went on from the chat").toHaveCount(0, { timeout: ACT_WAIT_MS });
+  expect(await taps(page), "the record, read on the screen that follows").toEqual([listed.at(-1)]);
+  // The message is the test's one write: the session's pane holds it, and the session's reply brings the chat back
+  // as a row. Opened from it, John's newest message is the one that was sent.
   await typedOnce(PROSE, typed, "> " + text);
+  await reopened(page, chat, REPLY_WAIT_MS);
+  await expect(own(page).getByTestId("message-text")).toHaveText(text, { timeout: ACT_WAIT_MS });
 });
 
 // What this shows is what the two signals did to the loop's own process: stopped, by its state in `ps`, and then
