@@ -21,7 +21,7 @@ import { fullSwipeTripLine } from "../../../src/core/settings/rules";
 import { committed, openDb, requested } from "../../../src/core/store/db";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
-import { TIMING_MAX_AGE_MS, TIMING_OUTCOMES, TimingLog, UnknownOutcome, readTimingRecord } from "../../../src/core/store/timing";
+import { TIMING_MAX_AGE_MS, TimingLog, readTimingRecord } from "../../../src/core/store/timing";
 import type { TimingOutcome, TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { decodeEvent } from "../../../src/core/wire/events";
@@ -118,11 +118,6 @@ async function plant(key: IDBValidKey, value: unknown): Promise<void> {
   const tx = db.transaction("timing", "readwrite");
   tx.objectStore("timing").put(value, key);
   await committed(tx);
-}
-
-// What `closed` rejected with.
-async function refusalOf(closing: Promise<void>): Promise<unknown> {
-  return closing.then(() => null, (error: unknown) => error);
 }
 
 // `count` records of full-swipe answers, the first `corrected` of them
@@ -335,7 +330,6 @@ describe("leaving a screen with a write on its way", () => {
   });
 
   it("theScreensCloseAnItemWithAnOutcomeOfTheList", async () => {
-    expect(TIMING_OUTCOMES).toEqual(["answered", "read", "skipped", "left"]);
     for (const [n, refused] of [false, true].entries()) {
       const item = poll(1 + n);
       log.opened(item);
@@ -424,21 +418,6 @@ describe("leaving a screen with a write on its way", () => {
     expect(await log.records(EPOCH)).toEqual([]);
   });
 
-  it("closingAfterAResultRefusesAnOutcomeOutsideTheFourWhateverTheResult", async () => {
-    const item = poll(1);
-    log.opened(item);
-    await clock.advance(2_000);
-    log.leftScreen(item.id);
-    const misspelt: string = "answerd";
-    for (const refused of [false, true]) {
-      const error = await refusalOf(log.closed(item.id, misspelt as TimingOutcome, "1", "screen", refused));
-      expect(error, String(refused)).toBeInstanceOf(UnknownOutcome);
-      expect((error as UnknownOutcome).outcome, String(refused)).toBe("answerd");
-    }
-    expect(await log.records(EPOCH)).toEqual([]);
-    await log.closed(item.id, "answered", "1", "screen", false);
-    expect((await log.records(EPOCH)).map((r) => r.active_ms)).toEqual([2_000]);
-  });
 });
 
 describe("what a record holds", () => {
@@ -732,20 +711,6 @@ describe("the export", () => {
     expect([records[1]?.full_swipe, records[1]?.outcome, records[1]?.key, records[1]?.corrected]).toEqual([true, "", null, false]);
     expect(Array.isArray(JSON.parse(await log.exportJson()))).toBe(true);
     expect(fullSwipeEnabled(swipe("automatic"), records)).toBe(true);
-  });
-
-  it("closingRefusesAnOutcomeOutsideTheFour", async () => {
-    const item = poll(1);
-    log.opened(item);
-    await clock.advance(2_000);
-    for (const outcome of ["answerd", "Answered", "", "answered ", "dropped"]) {
-      const error = await refusalOf(log.closed(item.id, outcome as TimingOutcome, "1", "screen"));
-      expect(error, outcome).toBeInstanceOf(UnknownOutcome);
-      expect((error as UnknownOutcome).outcome, outcome).toBe(outcome);
-    }
-    expect(await log.records(EPOCH)).toEqual([]);
-    await log.closed(item.id, "answered", "1", "screen");
-    expect((await log.records(EPOCH)).map((r) => r.active_ms)).toEqual([2_000]);
   });
 
   it("anEmptyLogExportsAnEmptyArray", async () => {

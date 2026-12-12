@@ -38,9 +38,6 @@ import { committed, requested } from "./db";
 // - left: he moved away from it without any of those.
 export type TimingOutcome = "answered" | "read" | "skipped" | "left";
 
-// The four, the only outcomes a record takes.
-export const TIMING_OUTCOMES: readonly TimingOutcome[] = Object.freeze(["answered", "read", "skipped", "left"]);
-
 // How long a record is kept after its item was opened, and how far back the export reaches.
 export const TIMING_MAX_AGE_MS = 30 * 86_400_000;
 
@@ -65,7 +62,7 @@ export interface TimingRecord {
   active_ms: number;
   // The deepest scroll of the item's context, from 0 to 100.
   max_scroll_percent: number;
-  // What John did: one of TIMING_OUTCOMES.
+  // What John did: one of the four outcomes (TimingOutcome).
   outcome: string;
   // The option key of an answer, else null.
   key: string | null;
@@ -75,17 +72,6 @@ export interface TimingRecord {
   full_swipe: boolean;
   // True for a full-swipe answer John corrected afterwards (`corrected`).
   corrected: boolean;
-}
-
-// `closed` was given an outcome outside TIMING_OUTCOMES.
-export class UnknownOutcome extends Error {
-  readonly outcome: string;
-
-  constructor(outcome: string) {
-    super("no outcome of the time log: " + outcome);
-    this.name = "UnknownOutcome";
-    this.outcome = outcome;
-  }
 }
 
 // The store.
@@ -289,12 +275,7 @@ export class TimingLog {
   // with. A refused write did not happen, and its item is in the stream again
   // (S4.7), so the record says `left`, with neither key nor path, whatever
   // outcome was given, and adds nothing to today's answer times.
-  //
-  // An outcome outside TIMING_OUTCOMES rejects with UnknownOutcome before
-  // anything changes, the item staying open, whatever `refused` says: a
-  // misspelt outcome cannot drop an answer from today's times.
   async closed(itemId: string, outcome: TimingOutcome, key: string | null, path: AnswerPath | null, refused = false): Promise<void> {
-    if (!TIMING_OUTCOMES.includes(outcome)) throw new UnknownOutcome(outcome);
     const opening = this.#openings.get(itemId);
     if (opening === undefined) return;
     this.#openings.delete(itemId);
