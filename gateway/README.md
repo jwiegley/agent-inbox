@@ -16,7 +16,7 @@ Nothing else is installed, and the package is not installed either: pytest's `py
 
 | What | Run |
 |---|---|
-| Everything not marked `hera`. With tmux on the `PATH` that still brings the fixture fleet up, on a tmux server of the test's own, in thirty-four tests of `tests/test_devfleet.py`, eighteen held to tmux by `needs_tmux` and sixteen by the `fleet_up` fixture; with tmux off the `PATH` they skip | `.venv/bin/python -m pytest -W error -q -m 'not hera'` |
+| Everything not marked `hera`. With tmux on the `PATH` that still brings the fixture fleet up, on a tmux server of the test's own, in forty-one tests of `tests/test_devfleet.py`, twenty held to tmux by `needs_tmux` and twenty-one by the `fleet_up` fixture; with tmux off the `PATH` they skip | `.venv/bin/python -m pytest -W error -q -m 'not hera'` |
 | The fixture fleet's tests | `env -u TMUX .venv/bin/python -m pytest -W error -q -m hera` |
 | Every dialog path, the dashboard and the last phase's paths, end to end on the fixture fleet, on the director's commit `<id>` | `AGENT_INBOX_DIALOG_COMMIT=<id> env -u TMUX .venv/bin/python -m pytest -W error -m hera tests/test_e2e_dialog.py tests/test_e2e_fleet.py tests/test_e2e_2d.py` |
 | Every file that holds a hera-marked test, on the director's commit `<id>`: the handover's proof, run twice (below) | `AGENT_INBOX_DIALOG_COMMIT=<id> env -u TMUX .venv/bin/python -m pytest -W error -m hera tests/test_e2e_handover.py tests/test_e2e_dialog.py tests/test_director_line.py tests/test_devfleet.py tests/test_e2e.py tests/test_e2e_2d.py tests/test_e2e_fleet.py -q` |
