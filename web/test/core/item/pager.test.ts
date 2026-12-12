@@ -2,9 +2,8 @@
 // walks, without what is sending, queued or just answered on its screen; the
 // item that comes next, the one drawn ahead of time and the one before; the
 // moves the stream calls for, back to an undone item and on from a pass that
-// had ended when an item comes back or arrives; the moves asked for, at once
-// or after one update; and the line the pass ends on and when it shows.
-// Three groups of tests.
+// had ended when an item comes back or arrives; and the line the pass ends
+// on and when it shows. Three groups of tests.
 //
 // The first is ItemPagerContractTests.swift translated, each test under its
 // Swift name, but for the seven on what the pager keeps of the items it draws,
@@ -128,8 +127,8 @@ function skipping(ids: readonly string[]): Pass {
 }
 
 // What a pager shows of itself.
-function stateOf(pager: ItemPager): { current: string | null; pass: Pass; forward: boolean; waiting: { to: string | null; byJohn: boolean } | null } {
-  return { current: pager.current, pass: pager.pass, forward: pager.forward, waiting: pager.waiting };
+function stateOf(pager: ItemPager): { current: string | null; pass: Pass } {
+  return { current: pager.current, pass: pager.pass };
 }
 
 const back = (id: string): PagerMove => ({ type: "back", id });
@@ -437,55 +436,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(shown.due(walk(shown))).toBeNull();
   });
 
-  // The moves asked for
-
-  // A move in the direction last drawn goes at once; one that turns it waits
-  // one update for the screens to be drawn with it, and a turn reversed
-  // within that update keeps the second move, the last John asked for.
-  it("aTurnReversedWithinOneUpdateKeepsTheSecondMove", () => {
-    const pager = new ItemPager(positron);
-    expect(pager.go(yesno, true, true)).toEqual({ type: "now", id: yesno });
-    expect(pager.forward).toBe(true);
-    expect(pager.go(poll, false, true)).toEqual({ type: "waits" });
-    expect(pager.forward).toBe(false);
-    expect(pager.go(yesno, true, true)).toEqual({ type: "waits" });
-    expect(pager.forward).toBe(true);
-    const waited = pager.takeWaiting();
-    expect(waited).toEqual({ to: yesno, byJohn: true });
-    expect(pager.waiting).toBeNull();
-    expect(pager.takeWaiting()).toBeNull();
-  });
-
-  // A move the stream calls for never takes the place of John's while his
-  // waits for its direction, and his ends the wait for the undone item as he
-  // asks for it, so that the stream's move back to it cannot follow his.
-  it("aMoveTheStreamCallsForNeverTakesThePlaceOfOneJohnMade", () => {
-    const last = REACHABLE.at(-1) ?? null;
-    expect(last).toBe(pageChat);
-    // The pass has ended; John goes back with the up chevron, which turns the
-    // direction and waits, and an item arrives meanwhile.
-    const ended = skippedThrough();
-    expect(ended.go(last, false, true)).toEqual({ type: "waits" });
-    const arrival = item(yesno, { id: "qna:0a0a0a0a0a0a" });
-    expect(ended.due(walk(ended, { order: [arrival.id, ...ORDER], items: [...ITEMS, arrival] }))).toEqual(on(arrival.id));
-    expect(ended.go(arrival.id, true, false)).toEqual({ type: "passedOver" });
-    expect(ended.takeWaiting()?.to).toBe(last);
-
-    // An undone item comes back while John's move waits: the stream no longer calls for the move back to it.
-    const undone = new ItemPager(positron);
-    undone.returnTo(poll);
-    expect(undone.due(walk(undone))).toEqual(back(poll));
-    expect(undone.go(yesno, false, true)).toEqual({ type: "waits" });
-    expect(undone.due(walk(undone))).toBeNull();
-    expect(undone.takeWaiting()?.to).toBe(yesno);
-
-    // A move of the stream's that waits is one John's takes the place of.
-    const stream = new ItemPager(positron);
-    expect(stream.go(poll, false, false)).toEqual({ type: "waits" });
-    expect(stream.go(yesno, true, true)).toEqual({ type: "waits" });
-    expect(stream.takeWaiting()?.to).toBe(yesno);
-  });
-
   it("afterThePassEndedTheUndoneItemComesBeforeAnyOther", () => {
     // John skipped the top item and answered the last, and the pass ended.
     const pager = new ItemPager(poll);
@@ -653,7 +603,7 @@ describe("PassContractTests.swift", () => {
 describe("the pager, on what no Swift test holds", () => {
   it("a new pager goes forward with no move waiting, and its pass is its own", () => {
     const pager = new ItemPager(poll), other = new ItemPager(poll);
-    expect(stateOf(pager)).toEqual({ current: poll, pass: new Pass(), forward: true, waiting: null });
+    expect(stateOf(pager)).toEqual({ current: poll, pass: new Pass() });
     pager.skip();
     pager.noteMarkedRead(yesno);
     expect([pager.pass.skipped, pager.pass.markedRead]).toEqual([new Set([poll]), new Set([yesno])]);
@@ -675,21 +625,5 @@ describe("the pager, on what no Swift test holds", () => {
     expect([order, [...sending], [...queued]]).toEqual([[poll, positron], [positron], []]);
     // An id of the order that no item has is walked like any other (advanceNext).
     expect(pager.next(pager.walk(["qna:0a0a0a0a0a0a", poll], [first], queued, queued, {}))).toBe("qna:0a0a0a0a0a0a");
-  });
-
-  it("a move asked for while one waits takes its place, whatever its direction", () => {
-    const pager = new ItemPager(positron);
-    expect(pager.go(poll, false, true)).toEqual({ type: "waits" });
-    // The same direction as the one that waits: it waits too, in its place.
-    expect(pager.go(yesno, false, true)).toEqual({ type: "waits" });
-    expect(pager.waiting).toEqual({ to: yesno, byJohn: true });
-    expect(pager.forward).toBe(false);
-    expect(pager.takeWaiting()).toEqual({ to: yesno, byJohn: true });
-    // Nothing waits now, and the direction is the one drawn: the next move back goes at once, the end of the pass among them.
-    expect(pager.go(poll, false, true)).toEqual({ type: "now", id: poll });
-    expect(pager.go(null, false, false)).toEqual({ type: "now", id: null });
-    expect(pager.waiting).toBeNull();
-    // A move asked for changes nothing shown: only show does.
-    expect(pager.current).toBe(positron);
   });
 });

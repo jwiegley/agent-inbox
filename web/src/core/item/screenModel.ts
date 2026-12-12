@@ -94,8 +94,7 @@
 // A move the stream calls for is taken at each `refresh`: back to the item
 // whose write he undid, once the stream has it again (S6.6), and on to an
 // item that comes after the pass had ended (S5.7). The page draws no slide
-// between two items, so a move that turns the pager's direction is shown at
-// once.
+// between two items: every move is shown at once.
 //
 // The whole copies are memory's alone. Each item drawn that needs one is
 // read while hera is heard, once: a read that brought nothing is not asked
@@ -474,7 +473,7 @@ export class ItemScreenModel {
     // under (App.tsx), and an ended pass is no such screen.
     if (move !== null && (move.type === "back" || (this.#ended === null && move.id === this.#written))) {
       const left = this.#pager.current;
-      this.#go(move.id, move.type === "on", false);
+      this.#pager.show(move.id);
       if (move.type === "back") this.#close(left, "left");
     }
     // A write made elsewhere on the page has the item shown: the screen goes on from it, as from one he closed here.
@@ -894,7 +893,7 @@ export class ItemScreenModel {
     }
     if (this.#answered !== id) this.#close(id, "left");
     if (closing) this.#onward(this.#walk(), pressed);
-    else this.#go(this.#pager.next(this.#walk()), true, true);
+    else this.#pager.show(this.#pager.next(this.#walk()));
     this.refresh();
   }
 
@@ -905,7 +904,7 @@ export class ItemScreenModel {
   // after, nor a write made elsewhere on the page (`view.unasked`).
   #onward(walk: Walk, pressed: boolean = false): void {
     const to = this.#pager.next(walk);
-    this.#go(to, true, true);
+    this.#pager.show(to);
     if (this.#pager.current === null) {
       this.#closedOut = true;
       this.#pressed = pressed;
@@ -948,7 +947,7 @@ export class ItemScreenModel {
   #skip(id: string): void {
     this.#close(id, "skipped");
     this.#pager.skip();
-    this.#go(this.#pager.next(this.#walk()), true, true);
+    this.#pager.show(this.#pager.next(this.#walk()));
     this.refresh();
   }
 
@@ -957,7 +956,7 @@ export class ItemScreenModel {
     const target = this.#pager.previous(this.#walk());
     if (target === null) return;
     this.#close(this.#pager.current, "left");
-    this.#go(target, false, true);
+    this.#pager.show(target);
     this.refresh();
   }
 
@@ -1296,15 +1295,6 @@ export class ItemScreenModel {
     this.#copies.outdated(id);
   }
 
-  // Shows `to`, null for the end of the pass, by a move on through the
-  // stream or back, John's or the stream's. A move that turns the direction
-  // is shown at once too: no slide is drawn for it to wait on.
-  #go(to: string | null, forward: boolean, byJohn: boolean): void {
-    const step = this.#pager.go(to, forward, byJohn);
-    if (step.type === "now") this.#pager.show(step.id);
-    else if (step.type === "waits") this.#pager.show(this.#pager.takeWaiting()?.to ?? null);
-  }
-
   // Ends the timing of `id` with what John did. A log that cannot be
   // written, as once the pairing has ended, leaves no record. An item he
   // leaves while a write he made on it without leaving it is still out, a
@@ -1448,7 +1438,7 @@ export class ItemScreenModel {
     if (this.#answered === id) this.#answered = null;
     this.#pager.leave(id);
     this.#left.add(id);
-    this.#go(null, true, true);
+    this.#pager.show(null);
     if (this.#pager.current === null) {
       this.#closedOut = true;
       this.#ended = id;

@@ -22,9 +22,7 @@
 // among them (S4.7, S6.5). So the line the pass ends on shows only while
 // advanceNext has no item to give (`hasEnded`).
 //
-// Each move, John's or the stream's, is asked for with `go`, which says
-// whether it shows at once or waits one update for its direction to be drawn,
-// and never lets the stream's move take the place of John's.
+// Each move, John's or the stream's, is shown at once (`show`).
 import { Pass, advanceNext, advancePrevious, endLine, onwardFrom, unreachableHosts } from "../stream/pass";
 import type { Item } from "../wire/item";
 
@@ -58,21 +56,6 @@ export interface Walk {
 // - on: to the item the pass comes to, after it had ended (S5.7).
 export type PagerMove = { type: "back"; id: string } | { type: "on"; id: string };
 
-// What a move asked for comes to (`go`).
-//
-// - now: the move goes at once, in the direction last drawn: the caller shows
-//   its item (`show`), null for the end.
-// - waits: the move waits one update for its direction to be drawn
-//   (`waiting`); the caller takes it then (`takeWaiting`).
-// - passedOver: a move the stream called for while one of John's waits:
-//   passed over, so that his is the one shown.
-export type PagerStep = { type: "now"; id: string | null } | { type: "waits" } | { type: "passedOver" };
-
-// A move that waits one update for its direction to be drawn (`go`): where it
-// goes, an item or null for the end of the pass, and whether John made it,
-// which no move the stream calls for replaces.
-type Waiting = { to: string | null; byJohn: boolean };
-
 // The hosts the gateway counts items on as unreachable, as the pass has them (unreachableHosts).
 function downHosts(walk: Walk): Set<string> {
   return new Set(unreachableHosts(walk.unreachable).map(([host]) => host));
@@ -89,11 +72,6 @@ export class ItemPager {
   readonly #leaving = new Set<string>();
   // The item whose write John undid, which the pager goes back to once the stream has it again.
   #returning: string | null = null;
-  // Whether the last move asked for goes on through the stream, rather than
-  // back: a screen pushes in from the edge it comes from.
-  #forward = true;
-  // The move that waits for its direction to be drawn, null while none waits.
-  #waiting: Waiting | null = null;
   // The item shown, and what stood after it, as the last walk that had its
   // place had them: by these it keeps its place in a walk that has it no
   // more (`walk`).
@@ -110,14 +88,6 @@ export class ItemPager {
 
   get current(): string | null {
     return this.#current;
-  }
-
-  get forward(): boolean {
-    return this.#forward;
-  }
-
-  get waiting(): Waiting | null {
-    return this.#waiting;
   }
 
   // The walk
@@ -236,35 +206,6 @@ export class ItemPager {
   }
 
   // What John does, and the moves
-
-  // Asks for a move to `to`, null for the end of the pass, on through the
-  // stream when `forward`, else back: one John makes, or with `byJohn` false
-  // one the stream calls for (`due`).
-  //
-  // A move in the direction last drawn, while none waits, goes at once
-  // (`now`). One that turns the direction waits one update (`waits`), since a
-  // screen leaves the way its last drawing says, and a move asked for while
-  // one waits takes its place, so that the last one asked for is the one
-  // shown: a turn reversed within one update keeps the second move. A move
-  // the stream calls for never takes the place of John's (`passedOver`), and
-  // John's ends the wait for an undone item when he asks for it, not when it
-  // is shown, so that the stream's move back to that item cannot follow his.
-  go(to: string | null, forward: boolean, byJohn: boolean): PagerStep {
-    if (byJohn) this.#returning = null;
-    if (!byJohn && this.#waiting?.byJohn === true) return { type: "passedOver" };
-    if (forward === this.#forward && this.#waiting === null) return { type: "now", id: to };
-    this.#waiting = { to, byJohn };
-    this.#forward = forward;
-    return { type: "waits" };
-  }
-
-  // The move that waited, now that its direction has been drawn, which the
-  // caller shows (`show`); it waits no more. Null while none waits.
-  takeWaiting(): Waiting | null {
-    const waited = this.#waiting;
-    this.#waiting = null;
-    return waited;
-  }
 
   // Shows `id`, null for the end of the pass. Any move ends the wait for an
   // undone item, so that one John moves away from before it comes back stays
