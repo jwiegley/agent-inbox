@@ -1030,7 +1030,7 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     iPhone that the configuration names, so that the notifier was on, with that iPhone, before anything the test
     stores; and `ctx.notifier`, a Notifier whose `post` appends each body it is given,
     decoded, to the list and accepts it. Nothing is posted anywhere: a test that wants a failure gives
-    `ctx.notifier.sender.post` a coroutine of its own.
+    `ctx.notifier.ha.post` a coroutine of its own.
 
     In development `<tmp_path>/tmux` is made, a plain directory, since `launch.call_launcher` runs nothing in
     development while it is absent, and a test's fake launcher would then never be called; no tmux server is started
