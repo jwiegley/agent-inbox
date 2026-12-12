@@ -34,6 +34,7 @@ import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, live, middleOf, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
   rowButton, rowOf, setVisibility, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
+import { lastTyped } from "./support/typed";
 
 // How long the notice's `Copied` has to go by itself: a success lapses after four seconds (core/notice.ts).
 const NOTICE_GONE_MS = 10_000;
@@ -253,11 +254,6 @@ async function recordStrip(page: Page): Promise<() => Promise<string[]>> {
     const seen: unknown = Reflect.get(window, "e2eStripLines");
     return Array.isArray(seen) ? seen.map(String) : [];
   });
-}
-
-// The last line dev-prose's or dev-positron's pane was typed, among those that begin `> `.
-function lastTyped(pane: string): string | undefined {
-  return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
 }
 
 test.beforeEach(() => {

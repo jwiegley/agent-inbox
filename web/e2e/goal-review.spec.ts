@@ -42,7 +42,7 @@
 // would there: a session ended over an open review leaves its item for hera
 // to let go in her own time, a row that the cases after it would meet.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, pairIn, test } from "./fixtures";
+import { expect, measured, pairIn, test } from "./fixtures";
 import { openHistory, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { paneKeys, paneText } from "./support/fleet";
@@ -123,12 +123,6 @@ async function reviewScreen(page: Page, row: Locator, pages: number): Promise<st
   await expect.poll(() => answers.evaluateAll((all) => all.map((one) => [one.classList.contains("btn--danger"), one.getAttribute("data-key"), (one as HTMLButtonElement).disabled])),
     "the two answers, each of the danger's outline and his to press").toEqual([[true, "1", false], [true, "2", false]]);
   return id;
-}
-
-// What was measured, noted with the test and in the run's own output.
-function measured(what: string): void {
-  test.info().annotations.push({ type: "measured", description: what });
-  console.log("measured [" + test.info().project.name + "] " + what);
 }
 
 // The block `read` wraps inside its box and hangs: it is drawn a line an element and treats its white space as a block that wraps; neither it,

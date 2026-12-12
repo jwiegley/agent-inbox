@@ -27,13 +27,13 @@
 // test of C open, or open again, and write nothing into; the chat of
 // conductor-dev-ops, which the test of C opens as row 13 of fleet.spec.ts
 // does; and dev-menu's open menu.
-import type { Locator, Page, TestInfo } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { INSPECTOR_REST_MS } from "../src/core/side/inspector";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, isPhone, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
-import { lastFleet, noteFleet, openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
+import { lastFleet, noteFleet, openFleet, openSession, paneRequests, section, sessionRow, state } from "./support/fleetPage";
 import {
   ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
@@ -99,20 +99,6 @@ const MINUTE_MS = 60_000;
 const INSPECTED = "e2eInspectedSteps";
 // And the name under which it keeps what the inspector showed in the drawing that opened an item.
 const OPENED = "e2eInspectedAtTheOpen";
-
-function isPhone(info: TestInfo): boolean {
-  return info.project.name.endsWith("-phone");
-}
-
-// What the entry in front holds.
-function state(page: Page): Promise<unknown> {
-  return page.evaluate((): unknown => history.state);
-}
-
-// The section of the Fleet's list whose `data-section` is `key`, as `topics` or `host:hera`.
-function section(page: Page, key: string): Locator {
-  return page.locator('[data-testid="fleet-section"][data-section="' + key + '"]');
-}
 
 // The rows of the Fleet's list that open something, each of which names what it opens (`data-row`).
 function rowsDrawn(page: Page): Locator {

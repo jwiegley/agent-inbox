@@ -53,6 +53,7 @@ import {
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { refuse } from "./support/parity";
+import { lastTyped } from "./support/typed";
 
 // The question that each test declares for dev-positron, with its two options.
 const ASK = "Retry the fixture shard on lane seven?";
@@ -165,11 +166,6 @@ async function textHasCome(page: Page, row: Locator): Promise<void> {
 // the composer's frame.
 function linesOf(pane: string): string[] {
   return pane.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{Nd}]/u.test(line));
-}
-
-// The last line that a pane shows as typed into its session; undefined where it shows none.
-function lastTyped(pane: string): string | undefined {
-  return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
 }
 
 // Everything the page draws, as its document's markup: the text and every

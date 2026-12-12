@@ -135,6 +135,11 @@ export async function lastFleet(page: Page): Promise<{ sessions: ServedSession[]
   };
 }
 
+// What the entry in front holds, of the page's history.
+export function state(page: Page): Promise<unknown> {
+  return page.evaluate((): unknown => history.state);
+}
+
 // The Fleet, opened as John opens it: the page brought to the stream, live,
 // its actions given their time from then on (openStream), with `hold` the
 // hold of its writes set first where one is named, since the worker's page
@@ -158,6 +163,11 @@ export async function openFleet(page: Page, hold?: number): Promise<void> {
 export function sessionRow(page: Page, title: string): Locator {
   const named = page.getByTestId("session-title").and(page.getByText(title, { exact: true }));
   return page.getByTestId("session-row").filter({ has: named }).first();
+}
+
+// The section of the Fleet's list whose `data-section` is `key`, as `needs`, `topics` or `host:hera`.
+export function section(page: Page, key: string): Locator {
+  return page.locator('[data-testid="fleet-section"][data-section="' + key + '"]');
 }
 
 // The row of the conductor `name` under Stewards and conductors, as `director` or `dev-steward`.

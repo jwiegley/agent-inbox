@@ -14,11 +14,13 @@
 // and the worker's alike, and the alarm of a new device that stands on the
 // worker's profile, and no other alarm, is acknowledged before each test's
 // page runs the client. And the watch of the fixture fleet's loop: a test of
-// a run with a fleet begins only while the loop's process is there.
+// a run with a fleet begins only while the loop's process is there. And two
+// small things of a test itself: whether its project is a phone's, and a
+// measurement noted with it.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, ViewportSize } from "@playwright/test";
+import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, TestInfo, ViewportSize } from "@playwright/test";
 import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
 import { isLoop, revoke, startPair, uniqueName } from "./support/gateway";
@@ -741,3 +743,14 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive
 });
 
 export { expect };
+
+// Whether the test runs in one of the two projects with a phone's window and touch.
+export function isPhone(info: TestInfo): boolean {
+  return info.project.name.endsWith("-phone");
+}
+
+// What was measured, noted with the test and in the run's own output.
+export function measured(what: string): void {
+  test.info().annotations.push({ type: "measured", description: what });
+  console.log("measured [" + test.info().project.name + "] " + what);
+}

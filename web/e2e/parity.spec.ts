@@ -41,7 +41,7 @@ import { declare, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, setFleet, TOO_MANY_LINE } from "./support/fleetPage";
 import { revoke, uniqueName } from "./support/gateway";
 import { logEvents } from "./support/log";
-import { atRest, SCREENS, screensFor } from "./support/look";
+import { atRest, screen, screensFor } from "./support/look";
 import type { Screen } from "./support/look";
 import {
   ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, keysOf, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
@@ -159,13 +159,6 @@ const STORE_DIR = "IndexedDB";
 // Whether `project` is one of the two with a phone's window and touch.
 function phone(project: string): boolean {
   return project.endsWith("-phone");
-}
-
-// The row of SCREENS of that name.
-function screen(name: string): Screen {
-  const found = SCREENS.find((one) => one.name === name);
-  if (found === undefined) throw new Error("no screen is named " + name);
-  return found;
 }
 
 // The window of `page`, which a test that changes it gives back.

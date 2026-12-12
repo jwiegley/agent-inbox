@@ -44,7 +44,7 @@ import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { openHistory, openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
 import { digestOf, objectOf } from "./support/digest";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
-import { ratioOf } from "./support/look";
+import { coloursOf, ratioOf, tokenColour } from "./support/look";
 import { uniqueName } from "./support/gateway";
 import { alter, goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, setVisibility, takeCutLines, watch, WRITE_ID } from "./support/page";
 import type { Watched } from "./support/page";
@@ -813,32 +813,6 @@ test("theRowsThatComeAsTheDecisionLogIsTurnedOffTakeNoPressForTheirSettleTime", 
 // time and its question, were the muted colour on the tint, which in the dark scheme is 4.3 to 1 where a text needs 4.5 (the browser run of
 // 2026-12-06): on her line they are the text's own colour, and on his lines the muted one as before.
 const TEXT_FLOOR = 4.5, BOUNDARY_FLOOR = 3;
-
-// In the page: the computed colour of `text`, and the background it is drawn on, the nearest up from it that is not clear; both opaque.
-function coloursOf(text: Element): { colour: string; background: string } {
-  const CLEAR = "rgba(0, 0, 0, 0)";
-  const lets = (colour: string): boolean => colour.startsWith("rgba(") || colour.includes("/");
-  const colour = getComputedStyle(text).color;
-  if (lets(colour)) throw new Error("a text colour that lets what is under it through: " + colour);
-  for (let at: Element | null = text; at !== null; at = at.parentElement) {
-    const style = getComputedStyle(at);
-    if (style.backgroundImage !== "none") throw new Error("a background that is no plain colour: " + style.backgroundImage);
-    if (style.backgroundColor === CLEAR) continue;
-    if (lets(style.backgroundColor)) throw new Error("a background that lets what is under it through: " + style.backgroundColor);
-    return { colour, background: style.backgroundColor };
-  }
-  throw new Error("the text is drawn on no background");
-}
-
-// In the page: the computed value of the token `name` as a colour.
-function tokenColour(name: string): string {
-  const probe = document.createElement("span");
-  probe.style.color = "var(" + name + ")";
-  document.body.append(probe);
-  const colour = getComputedStyle(probe).color;
-  probe.remove();
-  return colour;
-}
 
 test("theLogsHeadCountsHerasApprovalsAndHerLineIsPlainInTheLightSchemeAndInTheDark", async ({ fresh, guard, browserName }, info) => {
   test.setTimeout(OWN_TEST_MS);

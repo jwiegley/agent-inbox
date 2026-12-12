@@ -22,7 +22,7 @@ import type { Page } from "@playwright/test";
 import { expect, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { GALLERY_PATH, galleryStates, openGallery } from "./support/gallery";
-import { BOUNDARY_FLOOR, contrast, focusKept, HOSTILE, leastTarget, literal, ratioOf, setTheme, SHOT_REFUSAL } from "./support/look";
+import { BOUNDARY_FLOOR, contrast, focusKept, HOSTILE, leastTarget, literal, phone, ratioOf, setTheme, SHOT_REFUSAL } from "./support/look";
 import type { Contrast } from "./support/look";
 import { readPng, rgbOf } from "./support/pixels";
 
@@ -45,10 +45,6 @@ const GRID = 24;
 // What a test plants on the window before the page's own code runs, so that
 // an alert of the hostile text, had one run, would be found there.
 const MARK = "inboxGalleryMark";
-
-function phone(project: string): boolean {
-  return project.endsWith("phone");
-}
 
 // The selector of what `rest` selects inside the section of the state `id`.
 function inState(id: string, rest: string): string {

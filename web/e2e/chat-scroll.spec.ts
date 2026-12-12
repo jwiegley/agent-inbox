@@ -61,7 +61,7 @@ import { OUTCOME_MS } from "../src/core/item/strip";
 import { seenKey } from "../src/core/store/marks";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, isPhone, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import {
   AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, said, touchScroll, wheel,
 } from "./support/chat";
@@ -182,10 +182,6 @@ const NOTICE_GONE_MS = 8_000;
 
 const DESKTOP_ONLY = "the desktop projects: a wheel, a mouse and a keyboard";
 const PHONE_ONLY = "the phone projects: a finger";
-
-function isPhone(info: TestInfo): boolean {
-  return info.project.name.endsWith("-phone");
-}
 
 // The seq of the mark of the last message seen that the page keeps of the chat `chatId`; null while it keeps none.
 async function seenMark(page: Page, chatId: string): Promise<number | null> {

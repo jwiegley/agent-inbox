@@ -44,7 +44,7 @@ import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
-import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
+import { conductorRow, lastFleet, openFleet, openSession, sessionRow, state, topicRow } from "./support/fleetPage";
 import {
   ACT_WAIT_MS, cancelled, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
   WRITE_WAIT_MS,
@@ -91,11 +91,6 @@ const NOTICE_GONE_MS = 8_000;
 const WRITING = '[data-testid="detail-panel"] [data-testid="option"], [data-testid="steward-digest"]';
 // A detail's scroller, by its class: it has no test id of its own.
 const DETAIL_SCROLLER = ".side-scroll";
-
-// What the entry in front holds.
-function state(page: Page): Promise<unknown> {
-  return page.evaluate((): unknown => history.state);
-}
 
 // The id that hera's answer to the context's `count`th write to a path that ends with `pathEnds` gives its hold, once that answer has come.
 async function holdOf(seen: Watched, pathEnds: string, count: number): Promise<string> {

@@ -46,10 +46,9 @@ import { unregistered } from "./support/bundle";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
-  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, ring, SCREENS, screensFor, setTheme, shoot,
+  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, phone, ring, screen, SCREENS, screensFor, setTheme, shoot,
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
-import type { Screen } from "./support/look";
 import { live, longStream, member, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
 import { armFaults, provokeFault } from "./support/parity";
 
@@ -121,17 +120,6 @@ const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
 // whose pages may register the worker, and a test of it that answers the
 // page's own requests loads the page with no worker over it first (loadedAnew).
 test.use({ pageWorker: "allow" });
-
-function phone(project: string): boolean {
-  return project.endsWith("phone");
-}
-
-// The row of SCREENS of that name.
-function screen(name: string): Screen {
-  const found = SCREENS.find((one) => one.name === name);
-  if (found === undefined) throw new Error("no screen is named " + name);
-  return found;
-}
 
 // The pairing screen: a new page of an unpaired profile, once it says that the browser is not paired.
 async function pairingScreen(fresh: BrowserContext): Promise<Page> {

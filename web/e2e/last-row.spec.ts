@@ -37,7 +37,7 @@
 // A case that leaves a poll of its own open answers it before it ends, so
 // that dev-prose asks nothing of a later case.
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, measured, pairIn, takeLines, test } from "./fixtures";
 import { answered, declaredPoll, KEEP, keepRecorded, PROSE } from "./support/appPage";
 import { CONFLICT_LINE } from "./support/digest";
 import { readEnv } from "./support/env";
@@ -101,12 +101,6 @@ async function watchPane(page: Page): Promise<() => Promise<Watched>> {
   await page.evaluate(begin, KEPT);
   await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
   return () => page.evaluate((name) => JSON.parse(JSON.stringify(Reflect.get(window, name))) as Watched, KEPT);
-}
-
-// What was measured, noted with the test and in the run's own output.
-function measured(what: string): void {
-  test.info().annotations.push({ type: "measured", description: what });
-  console.log("measured [" + test.info().project.name + "] " + what);
 }
 
 // Of what a watch kept: the pane was the stream's within AT_ONCE_MS of his press, and from then on no frame is on another route or draws an
