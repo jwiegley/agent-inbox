@@ -49,7 +49,7 @@ export function flowsNow(root: HTMLElement, scroller: HTMLElement, flowing: bool
   // What stands under the panel: nothing, where the item has no description.
   const under = head === null || last === null || last === panel || last === title ? 0 : last.getBoundingClientRect().bottom - head.getBoundingClientRect().top + padding;
   const content = question + under;
-  const above = [":scope > .bar", ":scope > .freshness-room"].reduce((sum, part) => sum + (root.querySelector<HTMLElement>(part)?.offsetHeight ?? 0), 0);
+  const above = root.querySelector<HTMLElement>(":scope > .bar")?.offsetHeight ?? 0;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const band = root.querySelector<HTMLElement>(":scope > .foot-band");
   const inset = band === null ? 0 : parseFloat(getComputedStyle(band).paddingBottom);
