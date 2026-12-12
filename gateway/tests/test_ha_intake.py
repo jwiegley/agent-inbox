@@ -3,7 +3,7 @@
 status, its code and its `notified`; what a call leaves in the audit; the `ha-refused` episode and the breaker's
 count of forged calls; and Mark read and Done for now from a card. Each test stands on `ha_ctx`, the app served
 through `client_for` on 127.0.0.1, which is the configuration's `ha_host` and the `lan` listener; time is the
-context's clock. The tests of the `loopback` mode (CC-82) turn their context to it (`as_loopback`): the one listener
+context's clock. The tests of the `loopback` mode (CC-82) turn their context to it (`with_config`): the one listener
 serves the intake, and H2 reads the client's address from the forwarded header's end, behind hera's nginx alone, as
 in production, and with a further proxy in front of it."""
 import json
@@ -25,7 +25,7 @@ from agent_inbox.notify import nonces
 from agent_inbox.proxy import FORWARDED
 from agent_inbox.store import get_item, meta_get, put_item, txn
 from agent_inbox.vocab import GatewayError
-from tests.helpers import (CONTRACTS, FORWARDER, SET_UPS, as_loopback, blocking_chat, client_for, contract_blocks,
+from tests.helpers import (CONTRACTS, FORWARDER, SET_UPS, with_config, blocking_chat, client_for, contract_blocks,
                            forwarded, fronted, ha_ctx, ha_due, ha_step, make_ctx, run)
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
@@ -97,7 +97,7 @@ def test_the_action_pattern_is_c7_3s_and_reads_c7_5s_vectors_as_the_automation_d
     assert ACTION.fullmatch(vectors[0][0] + "\n") is None                   # `fullmatch`: no line end after it
 
 
-def test_with_no_configuration_or_through_wireguard_it_is_404_before_the_body_is_read(tmp_path):
+def test_with_no_configuration_it_is_404_before_the_body_is_read(tmp_path):
     plain = make_ctx(tmp_path / "plain")
     async def go(ctx, expect):
         async with client_for(build_app(ctx)) as c:
@@ -106,25 +106,19 @@ def test_with_no_configuration_or_through_wireguard_it_is_404_before_the_body_is
             return await reply.json()
     body = run(go(plain, 404))
     assert body["error"]["code"] == "not_found" and "notified" not in body
-    ctx, _ = ha_ctx(tmp_path / "ha", listen="addresses")
-    served = ctx.cfg
-    for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):   # the socket's address is WireGuard's
-        ctx.cfg = replace(served, lan=lan, wg=wg)                             # listener's, and then no listener's
-        body = run(go(ctx, 404))
-        assert body["error"]["code"] == "not_found" and "notified" not in body
-    assert ctx.db.execute("SELECT COUNT(*) FROM audit WHERE op = 'ha-answer'").fetchone()[0] == 0
-    assert meta_get(ctx.db, "ha_refused") is None                           # no check of the intake's was reached
-    ctx.cfg = served                                                        # and through the LAN's, its checks begin
+    assert plain.db.execute("SELECT COUNT(*) FROM audit WHERE op = 'ha-answer'").fetchone()[0] == 0
+    assert meta_get(plain.db, "ha_refused") is None                         # no check of the intake's was reached
+    ctx, _ = ha_ctx(tmp_path / "ha")                                        # and with one, its checks begin
     assert run(go(ctx, 400))["error"]["code"] == "malformed"
 
 
-def test_through_wireguard_a_body_past_its_cap_that_states_no_length_is_404_and_never_413(tmp_path):
-    # CC-1's 404 is given before the body is read: a body sent in chunks states no length, so only its reading could
-    # find it too large, and through a listener that is not the LAN's nothing of it is read.
-    ctx, _ = ha_ctx(tmp_path, listen="addresses")
-    served = ctx.cfg
+def test_with_no_configuration_a_body_past_its_cap_that_states_no_length_is_404_and_never_413(tmp_path):
+    # The 404 is given before the body is read: a body sent in chunks states no length, so only its reading could
+    # find it too large, and with no configuration nothing of it is read.
+    plain = make_ctx(tmp_path / "plain")
+    ctx, _ = ha_ctx(tmp_path / "ha")
 
-    async def go(path):
+    async def go(ctx, path):
         async def chunked():
             yield b"x" * (64 * 1024)
             yield b"x"
@@ -132,16 +126,13 @@ def test_through_wireguard_a_body_past_its_cap_that_states_no_length_is_404_and_
             reply = await c.post(path, data=chunked(), headers={SECRET_HEADER: HA_SECRET})
             return reply.status, (await reply.json())["error"]["code"]
     for path in ("/v1/ha/answer", "/v1/ha/report"):
-        for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):
-            ctx.cfg = replace(served, lan=lan, wg=wg)
-            assert run(go(path)) == (404, "not_found"), (path, wg)
-        ctx.cfg = served
-        assert run(go(path)) == (413, "too_large")                          # through the LAN's, the body is read
+        assert run(go(plain, path)) == (404, "not_found"), path
+        assert run(go(ctx, path)) == (413, "too_large")                     # with one, the body is read
 
 
 def test_with_a_further_proxy_in_front_h2_reads_the_clients_address_and_no_forged_list_passes(tmp_path):
     ctx, posts, item, button = intake(tmp_path, host="192.168.1.9")          # Review Focus 2; as that proxy sees it
-    as_loopback(ctx, forwarders=(FORWARDER,))
+    with_config(ctx, forwarders=(FORWARDER,))
     def by(chain):
         return {SECRET_HEADER: HA_SECRET, FORWARDED: chain}
     async def go():
@@ -177,8 +168,7 @@ def one_proxy(tmp_path):
     """Production behind hera's nginx alone, the notifier on with `ha_host` HA_AT and one card standing: the context
     and the card's `read` button."""
     ctx, posts, item, button = intake(tmp_path, env="prod", host=HA_AT)
-    as_loopback(ctx)
-    assert (ctx.cfg.env, ctx.cfg.listen, ctx.cfg.forwarders, ctx.cfg.ha.host) == ("prod", "loopback", (), HA_AT)
+    assert (ctx.cfg.env, ctx.cfg.forwarders, ctx.cfg.ha.host) == ("prod", (), HA_AT)
     return ctx, button
 
 
@@ -240,12 +230,11 @@ def test_in_the_loopback_mode_the_intake_is_served_on_the_one_listener_and_404_o
             reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={SECRET_HEADER: secret})
             return reply.status, (await reply.json())["error"]["code"]
     ctx, _ = ha_ctx(tmp_path / "ha")                 # development, reached directly: the peer is 127.0.0.1, its ha_host
-    as_loopback(ctx)
     assert run(go(ctx)) == (400, "malformed")                                # its checks begin
     assert run(go(ctx, "wrong")) == (401, "ha_secret")
     refused = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
     assert [e["listener"] for e in refused if e["event"] == "ha.refused"] == ["loopback"]
-    assert run(go(as_loopback(make_ctx(tmp_path / "plain")))) == (404, "not_found")
+    assert run(go(make_ctx(tmp_path / "plain"))) == (404, "not_found")
 
 
 @pytest.mark.parametrize("forwarders,through", SET_UPS)
@@ -253,7 +242,7 @@ def test_in_the_loopback_mode_h2_takes_an_ipv6_address_whole_though_the_limit_co
                                                                                                through):
     # C0.7: the unsigned limit's bucket is an IPv6 client's /64; the address that H2 compares stays the whole one.
     ctx, posts, item, button = intake(tmp_path, host="2001:db8:1:2::9")
-    as_loopback(ctx, forwarders=forwarders)
+    with_config(ctx, forwarders=forwarders)
     def by(client):
         return {SECRET_HEADER: HA_SECRET, **through(client)}
     async def go():
@@ -283,7 +272,6 @@ def untouched(ctx):
 def test_in_production_loopback_mode_a_page_in_a_browser_on_hera_reaches_no_check_of_the_intake(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, _ = ha_ctx(tmp_path, "prod", host="192.168.1.9")
-    as_loopback(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert untouched(ctx) == (False, None, 0, False, "ok")
@@ -313,7 +301,7 @@ def test_a_rebinding_page_reaches_no_check_of_the_intake_though_it_writes_the_fo
     # above tells it. Its `Host` does, which is the page's name and never the listener's own authority (C0.7).
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, posts, item, button = intake(tmp_path, env=env, host="192.168.1.9")
-    as_loopback(ctx, forwarders=forwarders)
+    with_config(ctx, forwarders=forwarders)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert untouched(ctx) == (False, None, 0, False, "ok")
@@ -336,7 +324,7 @@ def test_a_rebinding_page_reaches_no_check_of_the_intake_though_it_writes_the_fo
 def test_in_production_loopback_mode_a_forwarded_call_from_home_assistants_address_passes_as_before(
         tmp_path, forwarders, through):
     ctx, posts, item, button = intake(tmp_path, env="prod", host="192.168.1.9")
-    as_loopback(ctx, forwarders=forwarders)
+    with_config(ctx, forwarders=forwarders)
     def by(client, secret=HA_SECRET):
         return {SECRET_HEADER: secret, **through(client)}
     async def go():
@@ -354,7 +342,6 @@ def test_in_production_loopback_mode_a_forwarded_call_from_home_assistants_addre
 
 def test_development_keeps_the_direct_way_in_to_the_intake_but_for_a_call_a_browser_made(tmp_path):
     ctx, _ = ha_ctx(tmp_path)                        # development, reached directly: the peer is 127.0.0.1, its ha_host
-    as_loopback(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for headers in (PAGE, {**PAGE, SECRET_HEADER: "wrong"}, {"Sec-Fetch-Site": "same-origin"}) * 2:
@@ -365,20 +352,6 @@ def test_development_keeps_the_direct_way_in_to_the_intake_but_for_a_call_a_brow
             assert (reply.status, (await reply.json())["error"]["code"]) == (400, "malformed")   # the fake's way in
             reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={SECRET_HEADER: "wrong"})
             assert (reply.status, (await reply.json())["error"]["code"]) == (401, "ha_secret")
-    run(go())
-
-
-def test_in_the_addresses_mode_the_intake_asks_nothing_of_a_forwarded_address_or_of_sec_fetch_site(tmp_path):
-    ctx, _ = ha_ctx(tmp_path, listen="addresses")
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            for headers in ({}, PAGE, {**PAGE, FORWARDED: "192.168.1.77"}):  # H1 judges each, as it always did
-                reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers=headers)
-                body = await reply.json()
-                assert (reply.status, body["error"]["code"], body["notified"]) == (401, "ha_secret", False)
-            assert ctx.switches.breaker()["cause"] == "ha-refused"           # three strikes, counted as before
-            reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={**PAGE, SECRET_HEADER: HA_SECRET})
-            assert (reply.status, (await reply.json())["error"]["code"]) == (400, "malformed")
     run(go())
 
 

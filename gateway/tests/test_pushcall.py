@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestServer
 from agent_inbox.devfleet import fakepush
 from agent_inbox.notify import pushcall, webpush
 from agent_inbox.notify.pushcall import Endpoint, check_host, parse_endpoint, usable
-from agent_inbox.tlsid import ensure_tls, server_context
+from tests.tlsid import ensure_tls, server_context
 from agent_inbox.vocab import GatewayError
 from tests.helpers import CTX_NOW, a_vapid, make_ctx, run
 

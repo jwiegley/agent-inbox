@@ -109,7 +109,7 @@ COMMIT_ENV = "AGENT_INBOX_COMMIT"
 
 @functools.cache
 def gateway_commit() -> str | None:
-    """The gateway's commit, read once a process (C10.1's `gateway.commit`, CC-81), in both modes and both
+    """The gateway's commit, read once a process (C10.1's `gateway.commit`, CC-81), in both
     environments: COMMIT_ENV's value where the variable is set and is exactly 40 lowercase hex characters
     (`ids.COMMIT`, whole), and git is then not asked at all; otherwise the commit that the gateway's code is checked
     out at, None when git cannot tell. A value that is set and is anything else, the empty text included, is ignored
@@ -492,23 +492,18 @@ def _executors(db: sqlite3.Connection) -> dict:
     return {"router": router, "discussion": discussion, "conductor": conductor}
 
 
-def _web(ctx: Context) -> dict | None:
-    """C10.1's `web`: None in `addresses` mode, which serves no page; in `loopback` mode (C0.7) the id of the bundle
+def _web(ctx: Context) -> dict:
+    """C10.1's `web` (C0.7): the id of the bundle
     that the gateway serves, as its `build.json` names it (`Bundle.bundle_id`), None where the context has no bundle
     yet or the bundle no id, and `origin`, gateway.toml's, where the page is reached. A page learns of an update from
     a `bundle` that is not its own. Production's id is the one read at the start; development's costs one `stat` of
     `build.json` at each read."""
-    if ctx.cfg.listen != "loopback":
-        return None
     return {"bundle": None if ctx.bundle is None else ctx.bundle.bundle_id(), "origin": ctx.cfg.origin}
 
 
-def _proxy(ctx: Context) -> str | None:
-    """C10.1's `proxy`: None in `addresses` mode, which reads no forwarded header; in `loopback` mode
-    `no_forwarded_address` once a production request has come without the header that hera's nginx always sends (C0.7,
-    CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
-    if ctx.cfg.listen != "loopback":
-        return None
+def _proxy(ctx: Context) -> str:
+    """C10.1's `proxy`: `no_forwarded_address` once a production request has come without the header that hera's
+    nginx always sends (C0.7, CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
     return "no_forwarded_address" if ctx.unforwarded else "ok"
 
 
@@ -594,7 +589,7 @@ class Health:
         null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), one read by
         the store's key, so that every page hears a change of it by its next health frame; and, last, the web
         mode's two, `web`, the bundle served and its origin (`_web`), and
-        `proxy`, whether every request came with its forwarded address (`_proxy`), both null in `addresses` mode.
+        `proxy`, whether every request came with its forwarded address (`_proxy`).
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed
         or served from the engine's last tick: the hosts' rows and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and

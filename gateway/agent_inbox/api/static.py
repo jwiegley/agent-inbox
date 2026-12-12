@@ -1,5 +1,5 @@
 """The static routes of the web mode (C0.7, CC-78; the web app's design, 5.6 rows 3 and 4, and 12.2): the web client's
-bundle, served unsigned under the API's own origin, in `loopback` mode alone.
+bundle, served unsigned under the API's own origin.
 
 The routes are thirteen and each is explicit: the eight pages of the client (PAGES), which all serve `index.html`,
 the three files at the bundle's root that a browser asks for by name (FILES), and one name's depth under `assets/`

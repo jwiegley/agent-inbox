@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.config import load_config
 from agent_inbox.launch import launcher_argv, data_dir
 from agent_inbox.readers.transcripts import Transcripts, expected_identity
-from tests.helpers import run, fake_runner, router_row
+from tests.helpers import REQUIRED_KEYS, run, fake_runner, router_row
 
 LAUNCHER = Path(__file__).parents[1] / "launcher.py"
 STUBS = {
@@ -44,7 +44,7 @@ def test_transcript_and_schema(tmp_path):
     assert list(data.iterdir()) == []
 
 def test_argv_and_identity(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     cfg = load_config("prod", state_dir=tmp_path)
     assert launcher_argv(cfg, tmp_path / "router/abc", "router") == [  # -B: the coordinator's ruling on Tasks 17, 18
         str(cfg.conductor_python), "-I", "-B", str(LAUNCHER), "--code", str(tmp_path / "router/abc/director"),
@@ -66,7 +66,7 @@ import pytest
 from agent_inbox.launch import call_launcher, development_env
 from agent_inbox.readers.run import RunResult
 
-TOML = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+TOML = REQUIRED_KEYS
 # A gateway started from an agent session inherits that session's TMUX, which tmux dials before TMUX_TMPDIR (the
 # coordinator's ruling on Task 17): a development call must clear it.
 DECOY_TMUX = "/tmp/decoy,1,0"

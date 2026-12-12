@@ -1,7 +1,7 @@
 """The client's address behind hera's nginx (C0.7, CC-77; the web app's design, sections 4 and 5.6 row 6), what the
 limits count it by (`limit_key`), and whether a request names the loopback listener itself (`own_authority`).
 
-In `loopback` mode every request reaches the gateway from hera's own nginx, so its peer is 127.0.0.1 and says nothing
+Every request reaches the gateway from hera's own nginx, so its peer is 127.0.0.1 and says nothing
 of who asked. The address is read from the `X-Forwarded-For` header instead, and from its end, because hera's nginx
 writes the end: it appends its own peer's address to what it was handed (`$proxy_add_x_forwarded_for`), or sets the
 header to that address alone (`$remote_addr`), and either way the last entry is its word on who connected to it, which
@@ -25,7 +25,7 @@ as that machine's proxy does, hera's nginx appends the forwarder's address to th
 that, its own text, is read as the client. The limits and the intake's source check that are by this address stop
 the machines other than hera and the forwarders, not a process on either. With one proxy the same holds of the
 machine the address names: every process on a machine comes from that machine's address, so the intake's source
-check, `ha_host`, is passed by any process on Home Assistant's machine, as it is in `addresses` mode.
+check, `ha_host`, is passed by any process on Home Assistant's machine.
 """
 import ipaddress
 import re

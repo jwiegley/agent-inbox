@@ -15,7 +15,7 @@ from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import NONE, Reading
 from agent_inbox.readers.run import RunResult, TextResult
-from tests.helpers import client_for, fake_runner, make_ctx, run
+from tests.helpers import REQUIRED_KEYS, client_for, fake_runner, make_ctx, run
 from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
 from tests.test_claudenative import write as write_transcript
 from tests.test_conductor_route import (MID, NOW, OUTPUT, SENT, SID, STEWARD_CHAT, chat_message, launched, messages,
@@ -472,7 +472,7 @@ def test_the_idle_dialog_is_read_only_in_its_own_two_lines_as_the_last_thing_on_
 
 def test_pi_idle_send_is_send_unless_gateway_toml_says_hold(tmp_path):
     from agent_inbox.config import KEYS, load_config
-    base = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    base = REQUIRED_KEYS
     (tmp_path / "gateway.toml").write_text(base)
     assert "pi_idle_send" in KEYS and load_config("prod", state_dir=tmp_path).pi_idle_send == "send"
     (tmp_path / "gateway.toml").write_text(base + 'pi_idle_send = "hold"\n')

@@ -10,7 +10,7 @@ from yarl import URL
 
 from agent_inbox.api import static
 from agent_inbox.api.app import build_app
-from tests.helpers import ASSET, BUNDLE_ID, as_loopback, client_for, make_ctx, run
+from tests.helpers import ASSET, BUNDLE_ID, client_for, make_ctx, run
 
 PAGES = ["/", "/stream", "/item/0123456789abcdef", "/history", "/fleet", "/health", "/settings", "/pair", "/pair?x=1"]
 FILES = [("/assets/" + ASSET, "assets/" + ASSET, "text/javascript; charset=utf-8", static.IMMUTABLE),
@@ -28,7 +28,7 @@ OUTSIDE = ["/assets/%2e%2e%2Fbuild.json", "/assets/%2e%2e/build.json", "/assets/
 
 
 def served(tmp_path, env="prod"):
-    return as_loopback(make_ctx(tmp_path, env))
+    return make_ctx(tmp_path, env)
 
 
 def test_each_static_route_serves_its_file_unsigned_with_its_type(tmp_path):
@@ -57,8 +57,6 @@ def test_the_static_routes_are_exactly_the_listed_ones_and_none_is_a_catch_all(t
     assert {route.resource.canonical for route in unsigned} == listed and len(unsigned) == 13
     assert all(route.method == "GET" for route in unsigned)
     assert all(canonical.startswith("/v1/") for canonical in {r.resource.canonical for r in routes} - listed)
-    native = build_app(make_ctx(tmp_path / "native", listen="addresses")).router.routes()
-    assert not {route.resource.canonical for route in native} & listed                         # none in addresses mode
 
 
 @pytest.mark.parametrize("env", ["prod", "dev"])

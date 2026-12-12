@@ -1,5 +1,5 @@
 """A browser's calls for its own push subscription (C7.10, "The calls"; CC-89; the design of 2026-11-16, 10.2). Each
-is signed with the device's `sig` key, as any call is, in both listener modes, and each reads, changes or tries the
+is signed with the device's `sig` key, as any call is, and each reads, changes or tries the
 signing device's subscription and no other's. The three that write name a `write_id` of the device's making (C3.1;
 John's decision J54), the `PUT` and the test in their bodies and the `DELETE` in its query, and one that names none in
 its form, or one that a record of the device's names already, is 400 `malformed`, the first of its refusals; each

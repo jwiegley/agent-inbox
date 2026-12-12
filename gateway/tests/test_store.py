@@ -7,7 +7,7 @@ from agent_inbox.store import (open_store, put_item, get_item, events_after, com
                                prune, meta_get, head_seq)
 import pytest
 from agent_inbox.clock import ts
-from agent_inbox.pairing import confirm_pairing, roster
+from agent_inbox.pairing import roster
 from tests.helpers import point_of
 from agent_inbox.model import blank_item, blank_message, snapshot
 from agent_inbox.store import (append_event, due_returns, get_messages, items_by_ids, meta_set, open_items,
@@ -886,7 +886,7 @@ def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(t
         db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
                    "created_at) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', ?, ?, ?)",
                    (DEVICE, point_of(1), point_of(2), T0))
-        # A rekey of the device that waits for the terminal across the upgrade: its code's row has no guard.
+        # A rekey's code of the retired native app, in the store across the upgrade: its row has no guard.
         db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey, used_at, device_id, comparison_code, "
                    "roster_key) VALUES ('c0de', ?, ?, ?, ?, '239620', ?)", (T0 + 300, DEVICE, T0, DEVICE, point_of(3)))
         db.execute("ALTER TABLE devices DROP COLUMN roster_guard")
@@ -910,11 +910,6 @@ def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(t
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(pair_codes)")}
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
         made = columns(db)
-        # The waiting rekey, its guard null, is confirmed as biometry, and the record names it so.
-        confirm_pairing(db, DEVICE, T0 + 1)
-        assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
-        confirmed = json.loads(db.execute("SELECT body FROM audit WHERE op = 'pair-confirm'").fetchone()[0])
-        assert confirmed["roster_guard"] == "biometry"
     with closing(open_store(path)) as db:  # opened again, at version 12 now (amended for W7's Task 8), left as it is
         # amended for phase 2C: version 7 adds the notifier's tables
         # amended for phase 2D: version 8 adds steward_lines

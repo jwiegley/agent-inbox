@@ -4,11 +4,7 @@ from pathlib import Path
 from agent_inbox.server import startup
 from agent_inbox.store import put_item, get_item
 from agent_inbox.readers.routerstore import RouterRow
-import functools
-from tests import helpers
-from tests.helpers import run, router_row
-
-make_ctx = functools.partial(helpers.make_ctx, listen="addresses")   # the native mode, and its device
+from tests.helpers import run, make_ctx, router_row
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -55,7 +51,7 @@ def test_plist():
 # The row of 000000000002 above carries the choice that R1 keyed when it recorded the answer (`submissions`, C8.2), the
 # one change to the brief's test: its item holds no answer, so without it C1.5's `Answered {key} · {secs} s` has no key.
 
-import asyncio, dataclasses, logging, os, signal, socket, sqlite3, ssl, sys, time
+import asyncio, dataclasses, logging, os, signal, socket, sqlite3, sys, time
 import aiohttp
 import pytest
 from aiohttp import web
@@ -72,7 +68,6 @@ from agent_inbox.health import Health
 from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
-from agent_inbox.pairing import begin_pairing, issue_pair_code
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn, find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable, read_row
@@ -80,10 +75,8 @@ from agent_inbox.receipts import line_receipt
 from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
-from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
-from tests.helpers import (CTX_NOW, b64url, fake_runner, fixture_sources, kept_as, make_router_db, point_of,
-                           router_store_of, sign_headers)
-from tests.helpers import enrol_native as enrol
+from tests.helpers import (CTX_NOW, enrol, enrol_web, fake_runner, fixture_sources, kept_as, make_router_db,
+                           router_store_of, sign_headers, web_toml)
 from tests.test_discussion_chat import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
 
@@ -462,14 +455,10 @@ def test_a_broken_audit_chain_is_logged_with_its_seq_and_the_start_goes_on(tmp_p
     assert report["holds_dropped"] == 1
     assert [line["seq"] for line in logged(tmp_path, "audit.broken")] == [1]
 
-def test_startup_drops_the_devices_and_rekeys_still_pending_after_ten_minutes(tmp_path):
+def test_startup_drops_the_devices_still_pending_after_ten_minutes(tmp_path):
     ctx = make_ctx(tmp_path)
-    early = T0 - 601
-    s = b64url(point_of(1))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, early).code, "name": "iPhone", "platform": "ios",
-            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
-            "roster_key": b64url(point_of(2)), "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
-    begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, early)
+    enrol_web(ctx, confirm=False)
+    ctx.clock.advance(601)
     assert run(startup(ctx))["pending_expired"] == 1
 
 def test_startup_checks_the_copys_files_then_its_stores_once_what_was_in_flight_is_settled(tmp_path):
@@ -491,7 +480,7 @@ def test_startup_checks_the_copys_files_then_its_stores_once_what_was_in_flight_
 # The context (design §12.2), in development, which reads no keychain.
 
 def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_and_holds(tmp_path):
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "{tmp_path / "c"}"\n')
+    (tmp_path / "gateway.toml").write_text(f'conductor_dir = "{tmp_path / "c"}"\n')
     cfg = load_config("dev", state_dir=tmp_path)
     ctx = server.build_context(cfg)
     try:
@@ -499,7 +488,6 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
         assert (isinstance(ctx.copy, CopyGuard), isinstance(ctx.catalog, Catalog),
                 isinstance(ctx.health_checks, Health), ctx.health()["gateway"]["env"]) == (True, True, True, "dev")
         assert ctx.tag_key == (tmp_path / "tag.key").read_bytes() and len(ctx.tag_key) == 32  # the development key
-        assert ctx.pin == leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), time.time()))
         director = tmp_path / "fleet/director"  # the development fleet's stores, never the live conductor's
         assert (ctx.read_row.func, ctx.read_row.args) == (read_row, (director / "discord-qna.sqlite3",))
         assert (ctx.find_turn.func, ctx.find_turn.args) == (find_turn, (director / "direct-threads.sqlite3",))
@@ -513,16 +501,16 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
     assert (tmp_path.stat().st_mode & 0o777, cfg.store_path.stat().st_mode & 0o777) == (0o700, 0o600)
 
 
-# Serving (§12.1, §12.2): one app on both listeners, the loops, and the stop.
+# Serving (§12.1, §12.2): one app on its listener, the loops, and the stop.
 
-from tests.helpers import CHANNELS_TEXT, fake_text_runner, recording_sites, until  # the whole-branch review's M64
+from tests.helpers import CHANNELS_TEXT, fake_text_runner, until  # the whole-branch review's M64
 
 def serving_ctx(tmp_path, monkeypatch):
     """A context as build_context makes one, over the fixture fleet, whose every program is refused but agent-mail,
-    a stand-in that answers its two calls: its engine, holds, health and catalog, and both listeners on 127.0.0.1,
-    each on a free port. The runner that the serving starts is kept in `ctx.runners`."""
+    a stand-in that answers its two calls: its engine, holds, health and catalog, and its listener on 127.0.0.1,
+    on a free port. The runner that the serving starts is kept in `ctx.runners`."""
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
-    ctx.cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)
+    ctx.cfg = dataclasses.replace(ctx.cfg, port=0)
     ctx.run = refusing()
     # the dashboard's Task 9: the fleet's loop reads agent-mail's two calls, which here answer, so that no serving
     # test's log gains a failed round
@@ -532,36 +520,29 @@ def serving_ctx(tmp_path, monkeypatch):
     ctx.attach_health(Health(ctx))
     ctx.runners = []
     listen = server.start_listeners
-    async def listening(app, cfg, ssl_ctx):
-        ctx.runners.append(await listen(app, cfg, ssl_ctx))
+    async def listening(app, cfg):
+        ctx.runners.append(await listen(app, cfg))
         return ctx.runners[-1]
     monkeypatch.setattr(server, "start_listeners", listening)
     setup_logging(tmp_path / "gateway.log")
     return ctx
 
-def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sigterm(tmp_path, monkeypatch):
-    # Amended for M33 of the whole-branch review: both listeners, production's two addresses, the LAN's and
-    # WireGuard's, each served on this host's loopback address on a port of its own (`recording_sites`).
+def test_serving_recovers_first_then_one_app_answers_on_its_listener_until_sigterm(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
-    ctx.cfg = dataclasses.replace(ctx.cfg, wg="10.6.0.1")
-    named = recording_sites(monkeypatch)
     device = enrol(ctx)
     d1(ctx, "qna:000000000001", "000000000001", "held")
     pending = ctx.holds.place(device, "answer", "qna:000000000001", 0, T0)  # due already: dropped, never applied
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        serving = asyncio.create_task(server.serve_context(ctx))
         await until(lambda: ctx.runners, timeout=10.0)
-        ports = [address[1] for address in ctx.runners[0].addresses]
-        assert len(set(ports)) == 2 and named == ["127.0.0.1", "10.6.0.1"]
-        trust = ssl.create_default_context(cafile=paths.ca)
+        ((address, port),) = ctx.runners[0].addresses
+        assert address == "127.0.0.1"
         async with aiohttp.ClientSession() as session:
-            for port in ports:
-                async with session.get(f"https://127.0.0.1:{port}/v1/sync", ssl=trust) as r:
-                    assert (r.status, (await r.json())["error"]["code"]) == (401, "signature_missing")
+            async with session.get(f"http://127.0.0.1:{port}/v1/sync") as r:
+                assert (r.status, (await r.json())["error"]["code"]) == (401, "signature_missing")
             headers = sign_headers("GET", "/v1/stream", "after=0", b"", device + ".sig", 1, int(CTX_NOW), new_token())
-            url = URL(f"https://127.0.0.1:{ports[0]}/v1/stream?after=0", encoded=True)
-            async with session.get(url, headers=headers, ssl=trust) as stream:
+            url = URL(f"http://127.0.0.1:{port}/v1/stream?after=0", encoded=True)
+            async with session.get(url, headers=headers) as stream:
                 assert stream.status == 200 and (await stream.content.readline()).startswith(b"id: ")
                 assert signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None)  # the serving's own handler
                 os.kill(os.getpid(), signal.SIGTERM)
@@ -569,38 +550,40 @@ def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sig
                     await stream.content.read()
         async with asyncio.timeout(server.WIND_DOWN_S + 5):
             await serving
-        with pytest.raises(OSError):  # the listeners are closed
-            await asyncio.open_connection("127.0.0.1", ports[0])
+        with pytest.raises(OSError):  # the listener is closed
+            await asyncio.open_connection("127.0.0.1", port)
     run(go())
     row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (pending["hold_id"],)).fetchone()
     assert (row["state"], json.loads(row["reason"])["code"]) == ("dropped", "restart")
-    # amended for M25 and M69 of the whole-branch review: each listener says that it is bound
+    # amended for M25 and M69 of the whole-branch review: the listener says that it is bound
     served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
-    assert served == [("server.recovered", None), ("server.listening", "lan"), ("server.listening", "wg"),
-                      ("server.started", None), ("server.stopped", None)]
+    assert served == [("server.recovered", None), ("server.listening", "loopback"), ("server.started", None),
+                      ("server.stopped", None)]
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # put back
 
-# M25, M69 and M33 of the whole-branch review (the coordinator's ruling): before its recovery the start checks that a
-# listener can be bound, and fails at once when none can; a stop heard during the startup serves nothing; and while it
-# serves, a listener whose address could not be bound is tried again every LISTEN_RETRY_S, each try logged, until it
-# binds.
+# M25, M69 and M33 of the whole-branch review (the coordinator's ruling): before its recovery the start checks that
+# its listener can be bound, and fails at once when it cannot; a stop heard during the startup serves nothing; and
+# while it serves, a listener whose address could not be bound is tried again every LISTEN_RETRY_S, each try logged,
+# until it binds.
 
-def test_a_start_at_which_no_address_can_be_bound_fails_before_its_recovery(tmp_path, monkeypatch):
+def test_a_start_at_which_the_address_cannot_be_bound_fails_before_its_recovery(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
-    ctx.cfg = dataclasses.replace(ctx.cfg, lan="192.0.2.1", wg="198.51.100.1")  # TEST-NET-1 and -2: no host holds them
     recovered = []
     async def startup(ctx):
         recovered.append(True)
         return {}
     monkeypatch.setattr(server, "startup", startup)
-    paths = ensure_tls(ctx.cfg.tls_dir, ("127.0.0.1", "10.6.0.1"), T0)
     # amended for the residual round's ruling on the re-review of slice D: bounded, so that a precheck that regressed
     # fails within seconds rather than serving with no listener until a stop; and the OSError is the precheck's own,
     # never the bound's TimeoutError, which is an OSError too
-    with pytest.raises(OSError) as refused:
-        run(asyncio.wait_for(server.serve_context(ctx, server_context(paths)), 10))
+    with socket.socket() as other:  # another process's listener, on the port the gateway is configured to take
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        ctx.cfg = dataclasses.replace(ctx.cfg, port=other.getsockname()[1])
+        with pytest.raises(OSError) as refused:
+            run(asyncio.wait_for(server.serve_context(ctx), 10))
     assert not isinstance(refused.value, TimeoutError)
-    assert str(refused.value.strerror).startswith("neither of hera's addresses can be bound")
+    assert str(refused.value.strerror).startswith("hera's loopback address cannot be bound")
     assert (recovered, ctx.runners, logged(tmp_path)) == ([], [], [])
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
@@ -612,32 +595,38 @@ def test_a_stop_heard_during_the_startup_serves_nothing(tmp_path, monkeypatch):
         await asyncio.sleep(0.05)
         return {"holds_dropped": 0, "sends_settled": 0, "pending_expired": 0}
     monkeypatch.setattr(server, "startup", startup)
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
-    run(server.serve_context(ctx, server_context(paths)))
+    run(server.serve_context(ctx))
     assert ctx.runners == [] and [line["event"] for line in logged(tmp_path)] == []  # no listener, no server.started
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
 
 def test_serving_binds_a_listener_it_could_not_once_its_address_can_be_trying_again_each_period(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
-    ctx.cfg = dataclasses.replace(ctx.cfg, wg="192.0.2.1")  # WireGuard's address, down at the start
+    other = socket.socket()  # another process's listener, which took the port after the start's check of it
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    port = other.getsockname()[1]
+    ctx.cfg = dataclasses.replace(ctx.cfg, port=port)
+    monkeypatch.setattr(server, "check_bindable", lambda cfg: None)
     monkeypatch.setattr(server, "LISTEN_RETRY_S", 0.05)
-    paths = ensure_tls(ctx.cfg.tls_dir, ("127.0.0.1", "10.6.0.1"), T0)
     def tries():
         return [(line["event"], line["listener"]) for line in logged(tmp_path) if "listener" in line]
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
-        await until(lambda: ctx.runners and tries().count(("server.listener_failed", "wg")) >= 3, timeout=10.0)
-        assert len(ctx.runners[0].addresses) == 1  # the LAN listener serves meanwhile
-        named = recording_sites(monkeypatch)  # the tunnel up: its address held, on this host the loopback's
-        await until(lambda: ("server.listening", "wg") in tries(), timeout=10.0)
-        assert named == ["192.0.2.1"] and len(ctx.runners[0].addresses) == 2
+        serving = asyncio.create_task(server.serve_context(ctx))
+        try:
+            await until(lambda: ctx.runners and tries().count(("server.listener_failed", "loopback")) >= 3,
+                        timeout=10.0)
+            assert ctx.runners[0].addresses == []
+        finally:
+            other.close()  # the port free
+        await until(lambda: ("server.listening", "loopback") in tries(), timeout=10.0)
+        assert ctx.runners[0].addresses == [("127.0.0.1", port)]
         os.kill(os.getpid(), signal.SIGTERM)
         await serving
     run(go())
-    assert tries()[0] == ("server.listening", "lan") and tries()[-1] == ("server.listening", "wg")
-    assert [line["error"] for line in logged(tmp_path, "server.listener_failed")][0] == "eaddrnotavail"
-    assert ctx.runners[0].addresses == []  # both closed at the stop
+    assert tries()[-1] == ("server.listening", "loopback")
+    assert [line["error"] for line in logged(tmp_path, "server.listener_failed")][0] == "eaddrinuse"
+    assert ctx.runners[0].addresses == []  # closed at the stop
 
 
 # M24 and M71 of the whole-branch review: the start reads hera's sessions and the conductors once, each within the
@@ -674,9 +663,8 @@ def test_the_first_tick_after_a_start_follows_the_first_listing_and_writes_no_it
                 "SELECT type, target FROM events WHERE seq > ?", (head,))])
         return report
     ctx.engine.tick = noted
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        serving = asyncio.create_task(server.serve_context(ctx))
         await until(lambda: first, timeout=10.0)
         os.kill(os.getpid(), signal.SIGTERM)
         await serving
@@ -688,17 +676,12 @@ def test_serving_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path
     ctx = serving_ctx(tmp_path, monkeypatch)
     monkeypatch.setattr(server, "RESULTS_S", 0.05)
     monkeypatch.setattr(server, "MAINTENANCE_S", 0.05)
-    s = b64url(point_of(1))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, T0).code, "name": "iPhone", "platform": "ios",
-            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
-            "roster_key": b64url(point_of(2)), "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
-    begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, T0)  # pending, and not yet 10 minutes old at the start
+    enrol_web(ctx, confirm=False)  # pending, and not yet 10 minutes old at the start
     ctx.db.execute("INSERT INTO seen_nonces VALUES ('k', 'n', ?)", (T0 + 1,))
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     def pending():
         return ctx.db.execute("SELECT COUNT(*) FROM devices WHERE state = 'pending'").fetchone()[0]
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        serving = asyncio.create_task(server.serve_context(ctx))
         await until(lambda: ctx.runners, timeout=10.0)
         assert pending() == 1
         ctx.clock.advance(700)  # the device's 10 minutes and the nonce's are past
@@ -708,60 +691,12 @@ def test_serving_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path
         await serving
     run(go())
 
-def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_path, monkeypatch):
+def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_path, monkeypatch):   # Focus 5
     # `serve` whole, as `agent-inbox --env dev serve` runs it, its conductor this test's own, and its agent-deck the
     # development fleet's stand-in, which refuses every call while this state has no fleet, so that no call reaches the
-    # live fleet. Its two addresses are one, 127.0.0.1, which it binds once (the coordinator's ruling on Task 39, in
-    # 40d), on a free port in place of 7444.
+    # live fleet: one plain HTTP listener on 127.0.0.1 (C0.1, CC-76), on a free port in place of 7444.
     conductor = tmp_path / "conductor"
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nconductor_dir = "{conductor}"\n')
-    cfg = load_config("dev", state_dir=tmp_path)
-    # the R2 round's ruling on the re-review of slice R: no bind of this test's is to a fixed port, the start's
-    # precheck's included, so that nothing holding 127.0.0.1:7444 can fail it
-    bound, bind = [], socket.socket.bind
-    def tracing(sock, address):
-        bound.append(address)
-        return bind(sock, address)
-    monkeypatch.setattr(socket.socket, "bind", tracing)
-    runners = []
-    listen = server.start_listeners
-    async def listening(app, cfg, ssl_ctx):
-        runners.append(await listen(app, dataclasses.replace(cfg, port=0), ssl_ctx))
-        return runners[-1]
-    monkeypatch.setattr(server, "start_listeners", listening)
-    async def probe():
-        try:
-            await until(lambda: runners, timeout=10.0)
-            trust = ssl.create_default_context(cafile=cfg.tls_dir / "ca.pem")
-            async with aiohttp.ClientSession() as session:
-                for _, port in runners[0].addresses:
-                    async with session.get(f"https://127.0.0.1:{port}/v1/sync", ssl=trust) as r:
-                        assert (r.status, (await r.json())["error"]["code"]) == (401, "signature_missing")
-        finally:
-            if signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None):  # still serving: stop it
-                os.kill(os.getpid(), signal.SIGTERM)
-    async def main():
-        probing = asyncio.create_task(probe())
-        # the main task, as under the command: what it leaves at work it cancels; on a free port, its precheck too
-        await server.serve(dataclasses.replace(cfg, port=0))
-        probing.result()
-    run(main())
-    # amended for M25 and M69 of the whole-branch review: the one listener says that it is bound
-    served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
-    assert served == [("server.recovered", None), ("server.listening", "lan"), ("server.started", None),
-                      ("server.stopped", None)]
-    assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tls", "tag.key", "inbox.sqlite3")) == [
-        "inbox.sqlite3", "tag.key", "tls"]
-    assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
-    assert bound and all(address[1] == 0 for address in bound), bound
-
-
-def test_serve_in_the_loopback_mode_makes_no_tls_directory_and_binds_127_0_0_1_alone(tmp_path, monkeypatch):   # Focus 5
-    # `serve` whole in the web mode (C0.1, CC-76), as the development gateway's test above has it in the addresses
-    # mode: one plain HTTP listener on 127.0.0.1, whatever gateway.toml holds for `lan`, and no TLS identity.
-    conductor = tmp_path / "conductor"
-    (tmp_path / "gateway.toml").write_text(
-        f'listen = "loopback"\nlan = "192.168.1.20"\nconductor_dir = "{conductor}"\n')
+    (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{conductor}"\n')
     cfg = load_config("dev", state_dir=tmp_path)
     bound, bind = [], socket.socket.bind
     def tracing(sock, address):
@@ -770,9 +705,8 @@ def test_serve_in_the_loopback_mode_makes_no_tls_directory_and_binds_127_0_0_1_a
     monkeypatch.setattr(socket.socket, "bind", tracing)
     runners, sites = [], []
     listen = server.start_listeners
-    async def listening(app, cfg, ssl_ctx):
-        assert ssl_ctx is None
-        runners.append(await listen(app, dataclasses.replace(cfg, port=0), ssl_ctx))
+    async def listening(app, cfg):
+        runners.append(await listen(app, dataclasses.replace(cfg, port=0)))
         return runners[-1]
     monkeypatch.setattr(server, "start_listeners", listening)
     async def probe():
@@ -795,7 +729,7 @@ def test_serve_in_the_loopback_mode_makes_no_tls_directory_and_binds_127_0_0_1_a
     served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
     assert served == [("server.recovered", None), ("server.listening", "loopback"), ("server.started", None),
                       ("server.stopped", None)]
-    assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tls", "tag.key", "inbox.sqlite3")) == [
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tag.key", "inbox.sqlite3")) == [
         "inbox.sqlite3", "tag.key"]
     assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
     assert bound and all(address == ("127.0.0.1", 0) for address in bound), bound
@@ -803,21 +737,21 @@ def test_serve_in_the_loopback_mode_makes_no_tls_directory_and_binds_127_0_0_1_a
 
 
 from agent_inbox.api import static
-from tests.helpers import as_loopback, web_bundle
+from tests.helpers import with_config, web_bundle
 
 def test_a_production_start_without_a_whole_bundle_fails_before_anything_is_recovered(tmp_path, monkeypatch):
     # C0.7, CC-78: production's bundle is read when the app is built, the first thing a start does
-    ctx = as_loopback(serving_ctx(tmp_path, monkeypatch), port=0)
+    ctx = with_config(serving_ctx(tmp_path, monkeypatch), port=0)
     (ctx.cfg.web_root / "index.html").unlink()
     with pytest.raises(static.BundleError):
-        run(server.serve_context(ctx, None))
+        run(server.serve_context(ctx))
     assert logged(tmp_path, "server.recovered") == []
     assert ctx.runners == [] and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL     # nothing bound, nothing left
     # Beyond the brief, the positive beside that negative: with the bundle whole again the same start recovers, in
     # the same log, and serves the page.
     web_bundle(ctx.cfg.web_root)
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, None))
+        serving = asyncio.create_task(server.serve_context(ctx))
         try:
             await until(lambda: ctx.runners, timeout=20.0)
             (_, port), = ctx.runners[0].addresses
@@ -832,33 +766,17 @@ def test_a_production_start_without_a_whole_bundle_fails_before_anything_is_reco
     assert len(logged(tmp_path, "server.recovered")) == 1
 
 
-def test_build_context_in_the_loopback_mode_has_no_pin_and_makes_no_tls_identity(tmp_path):
-    (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{tmp_path / "conductor"}"\n')
-    cfg = load_config("dev", state_dir=tmp_path)
-    ctx = server.build_context(cfg)
-    try:
-        assert ctx.pin is None and server.pin_of(cfg, T0) is None and not (tmp_path / "tls").exists()
-    finally:
-        ctx.db.close()
-
-
-def test_the_addresses_modes_pin_is_its_leafs(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
-    cfg = load_config("dev", state_dir=tmp_path)
-    assert server.pin_of(cfg, T0) == leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), T0))
-
 def test_a_loop_that_fails_ends_the_serving_so_that_launchd_starts_it_again(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
     class Broken:
         async def run(self, stop):
             raise ValueError("a fault")
     ctx.engine = Broken()
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     with pytest.raises(RuntimeError):
-        run(server.serve_context(ctx, server_context(paths)))
+        run(server.serve_context(ctx))
     failed = [(line["loop"], line["error"]) for line in logged(tmp_path, "server.loop_failed")]
     assert failed == [("engine", "valueerror")]
-    assert ctx.runners[0].addresses == []  # the listeners were closed before the fault was raised
+    assert ctx.runners[0].addresses == []  # the listener was closed before the fault was raised
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
 def test_a_stream_that_the_bus_cannot_end_is_cancelled_at_shutdown_within_its_bound(tmp_path):
@@ -890,7 +808,7 @@ def test_a_stream_that_the_bus_cannot_end_is_cancelled_at_shutdown_within_its_bo
 
 def test_the_command_serves_the_environment_it_is_given_and_reports_a_fault_by_its_class(tmp_path, monkeypatch,
                                                                                           capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path))
     served = []
     async def serve(cfg):
         served.append(cfg)
@@ -924,8 +842,8 @@ def test_the_plist_has_task_38s_values_and_nothing_else():
 
 # Task 40c: the coordinator's rulings on Task 38. One `serve` a state directory; an item `held` that no hold held or
 # applied names is `uncertain`, and a message `in_hold` whose hold is not held is Not sent; a cut-off call that has its
-# own record takes no second; the wind-down outlives a cleanup that fails; no launcher runs before the first approval;
-# and a start makes its state directory and its TLS identity once.
+# own record takes no second; the wind-down outlives a cleanup that fails;
+# and no launcher runs before the first approval.
 
 import fcntl, functools
 from agent_inbox.audit import append_audit, audit_body
@@ -937,8 +855,8 @@ from agent_inbox.routercopy import COPY_KEY
 
 def test_a_second_serve_on_a_locked_state_directory_exits_1_with_one_line_naming_the_lock(tmp_path, monkeypatch,
                                                                                          capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
-    async def serving(ctx, ssl_ctx):
+    (tmp_path / "gateway.toml").write_text('listen = "loopback"\n')
+    async def serving(ctx):
         raise AssertionError("a second serve reached its serving")  # and never binds a port
     monkeypatch.setattr(server, "serve_context", serving)
     lock = tmp_path / "serve.lock"
@@ -1074,9 +992,8 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
         await cleanup(runner)
         raise RuntimeError("an on_shutdown hook failed")
     monkeypatch.setattr(web.AppRunner, "cleanup", fails)
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        serving = asyncio.create_task(server.serve_context(ctx))
         await until(lambda: ctx.runners, timeout=10.0)
         os.kill(os.getpid(), signal.SIGTERM)
         with pytest.raises(RuntimeError):
@@ -1129,13 +1046,12 @@ def test_the_wind_down_waits_for_the_tasks_that_carry_accepted_answers_and_cuts_
 
 def test_a_stop_waits_for_the_task_of_an_accepted_answer_before_the_serving_ends(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     wrote = []
     async def carrying():                                                   # as R1 at work for a card's answer
         await asyncio.sleep(0.5)
         wrote.append(ctx.db.execute("SELECT COUNT(*) FROM items").fetchone()[0])   # the store is still open
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        serving = asyncio.create_task(server.serve_context(ctx))
         await until(lambda: ctx.runners, timeout=10.0)
         task = ctx.ha_tasks[CARRIED[0]] = asyncio.create_task(carrying())
         os.kill(os.getpid(), signal.SIGTERM)
@@ -1150,9 +1066,8 @@ def test_the_serving_runs_the_fleets_loop_which_reads_agent_mails_two_calls_unti
     # the dashboard's Task 9: the collector's loop is one of the serving's, and health's sources follow its reads
     ctx = serving_ctx(tmp_path, monkeypatch); calls = []
     ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
-    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     async def go():
-        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        serving = asyncio.create_task(server.serve_context(ctx))
         await until(lambda: ctx.runners and len(calls) == 2 and ctx.fleet.mail.paused() is False, timeout=60)
         sources = ctx.health()["sources"]
         assert (sources["channels"], sources["mail_doctor"], sources["session_output"]) == ("ok", "ok", "ok")
@@ -1172,20 +1087,6 @@ def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launche
     transcripts = Transcripts(ctx.cfg, functools.partial(server._approved_copy_dir, ctx), run=fake_runner({}, calls))
     assert run(transcripts.question({"tmux_session": "s", "tool": "claude"}, "claude")) == LAUNCHER_FAILED
     assert calls == []
-
-
-def test_a_start_makes_its_state_directory_and_its_tls_identity_once(tmp_path, monkeypatch):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
-    cfg = load_config("dev", state_dir=tmp_path)
-    made = []
-    for name in ("ensure_state_dir", "tls_identity"):
-        real = getattr(server, name)
-        monkeypatch.setattr(server, name, lambda *args, real=real, name=name: made.append(name) or real(*args))
-    async def serving(ctx, ssl_ctx):
-        made.append("served")
-    monkeypatch.setattr(server, "serve_context", serving)
-    run(server.serve(cfg))
-    assert made == ["ensure_state_dir", "tls_identity", "served"]
 
 
 # Task 40c, the discussion settle's bound (the coordinator's ruling on Task 38, option B): outside launchd a stopped
@@ -1311,7 +1212,7 @@ def test_setup_logging_gives_the_root_logger_its_one_handler_at_warning_and_move
 
 
 def test_a_fault_before_serve_sets_its_log_up_is_logged_there_before_its_line_on_stderr(tmp_path, monkeypatch):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path))
     async def fails(cfg):  # as ensure_state_dir's or the lock's own fault, before `serve` reaches setup_logging
         raise PermissionError(13, "Permission denied")
     monkeypatch.setattr(cli, "serve", fails)
@@ -1328,7 +1229,7 @@ def test_a_fault_before_serve_sets_its_log_up_is_logged_there_before_its_line_on
 
 
 def test_a_fault_that_leaves_no_log_to_write_is_its_line_on_stderr_alone(tmp_path, monkeypatch, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path))
     (tmp_path / "gateway.log").mkdir()  # a log that cannot be opened
     async def fails(cfg):
         raise PermissionError(13, "Permission denied")
@@ -1340,8 +1241,7 @@ def test_a_fault_that_leaves_no_log_to_write_is_its_line_on_stderr_alone(tmp_pat
 
 def test_the_runner_gives_a_request_still_at_work_its_shutdown_timeout_and_then_cancels_it(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "SHUTDOWN_TIMEOUT_S", 0.5)  # 5 s in the gateway; aiohttp's own is a minute
-    cfg = dataclasses.replace(make_ctx(tmp_path).cfg, wg="127.0.0.1", port=0)
-    paths = ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), T0)
+    cfg = dataclasses.replace(make_ctx(tmp_path).cfg, port=0)
     ended = []
     async def go():
         began = asyncio.Event()
@@ -1354,13 +1254,12 @@ def test_the_runner_gives_a_request_still_at_work_its_shutdown_timeout_and_then_
                 raise
         app = web.Application()
         app.router.add_get("/v1/at-work", at_work)
-        runner = await app_module.start_listeners(app, cfg, server_context(paths))
+        runner = await app_module.start_listeners(app, cfg)
         port = runner.addresses[0][1]
-        trust = ssl.create_default_context(cafile=paths.ca)
         async with aiohttp.ClientSession() as session:
             async def ask():
                 with contextlib.suppress(aiohttp.ClientError):  # the connection closes under it
-                    async with session.get(f"https://127.0.0.1:{port}/v1/at-work", ssl=trust) as r:
+                    async with session.get(f"http://127.0.0.1:{port}/v1/at-work") as r:
                         await r.read()
             asking = asyncio.create_task(ask())
             await began.wait()
@@ -1508,7 +1407,7 @@ HA_TOML = ('ha_host = "127.0.0.1"\nha_secret_sha256 = "fc696bf8d3c0708a7d7081b21
 def dev_cfg(tmp_path, extra=""):
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "gateway.toml").write_text(
-        f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = {json.dumps(str(tmp_path / "c"))}\n' + extra)
+        f'conductor_dir = {json.dumps(str(tmp_path / "c"))}\n' + extra)
     return load_config("dev", state_dir=tmp_path)
 
 def loop_names(ctx):
@@ -1759,7 +1658,7 @@ def test_a_gateway_with_neither_has_no_notifier_and_one_whose_key_cannot_be_read
 from agent_inbox.devfleet import fakepush
 from agent_inbox.notify.pushcall import Answer, usable
 from agent_inbox.notify.webpush import unb64u
-from tests.helpers import enrol_web, push_ctx
+from tests.helpers import push_ctx
 
 
 def carriers_toml(tmp_path, *, push_on, iphone=None):

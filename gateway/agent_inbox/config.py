@@ -1,4 +1,4 @@
-"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the listener mode and the web mode's
+"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the web mode's
 keys (C0.7), the tag key, the notifier's configuration with its webhook's address (C7.6), web push's, `push_contact`
 with the VAPID key (C7.10), and the limit by address, which development's file alone may set (C3.1, C4.6)."""
 import base64
@@ -57,10 +57,10 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 # Where plain http may go (C7.6): a private address of the home LAN, and for the development gateway hera's loopback.
 _PRIVATE_LAN = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
-# The listener mode (C0.1, C0.7): `addresses`, the default, is the two TLS listeners on `lan` and `wg`; `loopback` is
-# one plain HTTP listener on LOOPBACK at `port`, behind hera's own nginx, and the only mode that takes WEB_KEYS.
-LISTEN_MODES = ("addresses", "loopback")
-# The web mode's three keys, in the order in which a missing one is named: each stands only with `listen = "loopback"`.
+# The listener (C0.1, C0.7): one plain HTTP listener on LOOPBACK at `port`, behind hera's own nginx. `listen` names
+# it, and has the one value.
+LISTEN = "loopback"
+# The web mode's three keys, in the order in which a missing one is named.
 WEB_KEYS = ("origin", "web_root", "forwarders")
 LOOPBACK = "127.0.0.1"
 HTTPS_PORT, HTTP_PORT = 443, 80  # each scheme's own port, which a browser's origin never spells (`origin`)
@@ -91,7 +91,7 @@ ADDRESS_PER_MINUTE_RANGE = (60, 6000)
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
-KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
+KEYS = frozenset({"name", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
                   "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
                   "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model", "pi_idle_send"})
 # `asks_model`'s values (the contracts' C1.8, rule 11): `off`, the fixed rule alone, and `jev`, a model's reading
@@ -133,10 +133,6 @@ class StatePaths:
     @property
     def store_path(self) -> Path:
         return self.state_dir / "inbox.sqlite3"
-
-    @property
-    def tls_dir(self) -> Path:
-        return self.state_dir / "tls"
 
     @property
     def kill_switch_path(self) -> Path:
@@ -203,8 +199,6 @@ class Webhook:
 @dataclass(frozen=True)
 class Config(StatePaths):
     name: str
-    lan: str
-    wg: str
     port: int
     conductor_dir: Path
     conductor_python: Path
@@ -217,10 +211,9 @@ class Config(StatePaths):
     tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
     remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
     ha: HaConfig | None  # the notifier's configuration, whole; None with none of the seven keys: the notifier is off
-    listen: str  # the listener mode, one of LISTEN_MODES; in `loopback` mode `lan` and `wg` are both LOOPBACK
-    origin: str | None  # where printed links point (C0.7); None in `addresses` mode
-    origins: tuple[str, ...]  # the origins a pairing may name, `origin` first; () in `addresses` mode
-    web_root: Path | None  # the directory that holds the web client's bundle; None in `addresses` mode
+    origin: str  # where printed links point (C0.7)
+    origins: tuple[str, ...]  # the origins a pairing may name, `origin` first
+    web_root: Path  # the directory that holds the web client's bundle
     forwarders: tuple[str, ...]  # the proxies before hera's nginx whose word on a client is taken; () with none
     push_contact: str | None  # the VAPID `sub` (C7.10); None while web push is off
     address_per_minute: int  # an address's requests a minute (C3.1): 1200, or development's own `address_per_minute`
@@ -238,21 +231,20 @@ def _setting(raw: dict, key: str, kind: type, default):
     return value
 
 
-def _unicast_ipv4(raw: dict, key: str, *, said: bool = True) -> str:
-    """The unicast IPv4 address that `key` holds. A refusal says the value written unless `said` is false, as it is
-    for `ha_host`: at setup the notifier's values are pasted side by side, and what stands in the host's place may
-    be Home Assistant's secret or the webhook's address, which no line on stderr or in a log may hold (the
-    whole-branch review's triage, ruled must-fix)."""
+def _unicast_ipv4(raw: dict, key: str) -> str:
+    """The unicast IPv4 address that `key` holds. A refusal never says the value written: at setup the notifier's
+    values are pasted side by side, and what stands in `ha_host`'s place may be Home Assistant's secret or the
+    webhook's address, which no line on stderr or in a log may hold (the whole-branch review's triage, ruled
+    must-fix)."""
     if key not in raw:
         raise ValueError(f"gateway.toml: {key} is required")
     value = _setting(raw, key, str, None)
-    written = f", not {value!r}" if said else ""
     try:
         address = ipaddress.IPv4Address(value)
     except ValueError:
-        raise ValueError(f"gateway.toml: {key} must be an IPv4 address{written}") from None
+        raise ValueError(f"gateway.toml: {key} must be an IPv4 address") from None
     if address.is_unspecified or address.is_multicast:
-        raise ValueError(f"gateway.toml: {key} must be a unicast address{written}")
+        raise ValueError(f"gateway.toml: {key} must be a unicast address")
     return str(address)
 
 
@@ -271,7 +263,7 @@ def _ha_config(raw: dict) -> HaConfig | None:
     for key in HA_KEYS:
         if key not in raw:
             raise ValueError(f"gateway.toml: {key} is required with the other ha_ keys")
-    host = _unicast_ipv4(raw, "ha_host", said=False)
+    host = _unicast_ipv4(raw, "ha_host")
     secret_sha256 = _sha256_hex(raw, "ha_secret_sha256")
     user_id = _setting(raw, "ha_user_id", str, None)
     if not _HA_USER_ID.fullmatch(user_id):  # the value is never said: what is out of form may be anything
@@ -361,17 +353,8 @@ def _forwarder(entry: object) -> bool:
         return False
 
 
-def _listen(raw: dict) -> str:
-    """The listener mode that gateway.toml names, `addresses` where it names none (C0.1): any other value than the two
-    of LISTEN_MODES, one of another type among them, is a ValueError."""
-    listen = raw.get("listen", LISTEN_MODES[0])
-    if not (isinstance(listen, str) and listen in LISTEN_MODES):
-        raise ValueError('gateway.toml: listen must be "addresses" or "loopback"')
-    return listen
-
-
 def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Path, tuple[str, ...]]:
-    """The web mode's `origin`, `origins`, `web_root` and `forwarders` (C0.7), read with `listen = "loopback"`.
+    """The web mode's `origin`, `origins`, `web_root` and `forwarders` (C0.7).
     Production requires each of WEB_KEYS, the first one missing named; development defaults `origin` to its own
     loopback origin, `web_root` to DEV_WEB_ROOT and `forwarders` to none. Each value is held to its form, and a
     ValueError says the form: an https origin, which in development may also be the gateway's own loopback origin,
@@ -405,15 +388,12 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
     return origin, origins, web_root, tuple(forwarders)
 
 
-def _push_contact(raw: dict, loopback: bool) -> str | None:
-    """Web push's `push_contact` (C7.10), None where gateway.toml holds none: web push is then off. The key stands only
-    with `listen = "loopback"`, as the web mode's keys do, since only a web device subscribes. Its value is a
+def _push_contact(raw: dict) -> str | None:
+    """Web push's `push_contact` (C7.10), None where gateway.toml holds none: web push is then off. Its value is a
     `mailto:` or an `https:` address in `_PUSH_CONTACT`'s form, PUSH_CONTACT_MOST characters at most; a ValueError
     says the form and never the value, which is an address of John's."""
     if "push_contact" not in raw:
         return None
-    if not loopback:
-        raise ValueError('gateway.toml: push_contact stands only with listen = "loopback"')
     contact = _setting(raw, "push_contact", str, None)
     if len(contact) > PUSH_CONTACT_MOST or not _PUSH_CONTACT.fullmatch(contact):
         raise ValueError("gateway.toml: push_contact must be a mailto: or an https: address of at most "
@@ -461,10 +441,9 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     as is a file that is not UTF-8 (`UnicodeDecodeError`) or not TOML (`tomllib.TOMLDecodeError`); a file that cannot
     be read is that OSError.
 
-    `listen` chooses the mode (C0.1): under `addresses`, the default, `lan` and `wg` are required and each of
-    WEB_KEYS is refused by its name; under `loopback` `lan` and `wg` are both LOOPBACK, whatever the file holds for
-    them, and the web mode's keys are read (`_web_mode`). `push_contact` is read after them, and stands under
-    `loopback` alone (`_push_contact`); `address_per_minute` after it, which development alone takes
+    `listen`, where the file holds it, must be `loopback`, the one listener there is (C0.1); any other value, one
+    of another type among them, is a ValueError. The web mode's keys are read after it (`_web_mode`); `push_contact`
+    after them (`_push_contact`); `address_per_minute` after it, which development alone takes
     (`_address_per_minute`); and `asks_model`, which development reads and never takes (`_asks_model`)."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
@@ -473,19 +452,13 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     unknown = sorted(set(raw) - KEYS)
     if unknown:
         raise ValueError(f"gateway.toml: {'keys' if len(unknown) > 1 else 'key'} not listed: {', '.join(unknown)}")
-    listen = _listen(raw)
-    loopback = listen == "loopback"
+    if raw.get("listen", LISTEN) != LISTEN:
+        raise ValueError(f'gateway.toml: listen must be "{LISTEN}"')
     port = _setting(raw, "port", int, PORTS[env])
     if not 1 <= port <= 65535:
         raise ValueError(f"gateway.toml: port must be between 1 and 65535, not {port}")
-    if loopback:
-        origin, origins, web_root, forwarders = _web_mode(raw, env, port)
-    else:
-        for key in WEB_KEYS:
-            if key in raw:
-                raise ValueError(f'gateway.toml: {key} stands only with listen = "loopback"')
-        origin, origins, web_root, forwarders = None, (), None, ()
-    push_contact = _push_contact(raw, loopback)
+    origin, origins, web_root, forwarders = _web_mode(raw, env, port)
+    push_contact = _push_contact(raw)
     address_per_minute = _address_per_minute(raw, env)
     asks_model = _asks_model(raw, env)
     hosts = raw.get("positron_hosts", [])
@@ -508,8 +481,6 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         env=env,
         state_dir=state_dir,
         name=_setting(raw, "name", str, "hera"),
-        lan=LOOPBACK if loopback else _unicast_ipv4(raw, "lan"),
-        wg=LOOPBACK if loopback else _unicast_ipv4(raw, "wg"),
         port=port,
         conductor_dir=conductor_dir,
         conductor_python=conductor_dir / "venv/bin/python3",
@@ -522,7 +493,6 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         tmux_tmpdir=tmux_tmpdir,
         remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
         ha=_ha_config(raw),
-        listen=listen,
         origin=origin,
         origins=origins,
         web_root=web_root,

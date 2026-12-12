@@ -23,7 +23,7 @@ from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.routercopy import CopyGuard, approve, current, repo_of, router_status
 from agent_inbox.vocab import GatewayError
 from tests.helpers import client_for, enrol, run, signed, web_toml
-from tests.test_routercopy import PIN, T0, commit_file, conductor, git
+from tests.test_routercopy import T0, commit_file, conductor, git
 
 LINE = "# dev-fleet review {n}: a line the development fleet added, for the review to show."
 SUBJECT = "dev-fleet: a change for the review to show ({n})"
@@ -114,7 +114,7 @@ def test_the_head_is_approved_as_a_device_approves_it_and_the_review_then_reads_
 
 def test_the_review_and_its_approval_over_http_as_the_page_makes_them(tmp_path, store):
     repo, b, cfg = approved(tmp_path, store)
-    ctx = Context(cfg=cfg, db=store, clock=FakeClock(T0), tag_key=bytes(range(32)), pin=PIN,
+    ctx = Context(cfg=cfg, db=store, clock=FakeClock(T0), tag_key=bytes(range(32)),
                   switches=Switches(store, cfg), addresses=AddressLimiter())
     device = enrol(ctx)
     made = review.change(cfg)

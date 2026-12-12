@@ -31,7 +31,7 @@ from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, co
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import DEV_REPO, _blob, _hashes, approve, repo_of, router_status
 from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
-from agent_inbox.server import AlreadyServing, pin_of, serve, serving
+from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
 from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
@@ -182,55 +182,36 @@ def factor_install(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("pair", "pair a device, or with --rekey register an enrolled device's new roster key; in the web mode, pair "
-         "a browser under --name",
-         (("--name",), {"required": True, "help": "the device, as hera's factor names it"}),
-         (("--rekey",), {"metavar": "DEVICE", "help": "the active device whose roster key is replaced (C6.4)"}))
+@command("pair", "pair a browser under --name",
+         (("--name",), {"required": True, "help": "the device, as hera's factor names it"}))
 def pair(args: argparse.Namespace, cfg: Config) -> int:
-    """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
-    the device's request until the code expires, then the comparison code, which John confirms at the terminal and
-    with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
-    factor is asked for when its device is not active, or is a web device, which has no roster key to replace
-    whatever mode the store is served in, and so is any pairing while no gateway serves the state
-    directory (`server.serving`), since the device's request reaches the store only through one. A factor helper
-    refused for its SHA-256 is recorded in the audit as `factor-mismatch`. A second device is confirmed here and
-    approved on an enrolled one within 10 minutes of its request (C6.4).
+    """Pair a browser (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for the
+    device's request until the code expires, then the comparison code, which John confirms at the terminal and with
+    the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. Any pairing is refused before the
+    factor is asked for while no gateway serves the state directory (`server.serving`), since the device's request
+    reaches the store only through one. A factor helper refused for its SHA-256 is recorded in the audit as
+    `factor-mismatch`.
 
-    In the web mode, `listen = "loopback"`, it pairs a browser (C6.1's web link): `--name` is the device's name, kept
-    as the sanitizer leaves it with each run of whitespace one space, and one that keeps nothing visible is refused
-    before the factor, as is one that is then longer than WEB_NAME_MOST characters, and as `--rekey` is, a web
-    device having no roster key. The link is the web link, a development
-    gateway's loopback link on the line after it where its origin is another, and no TLS identity is made
-    (`server.pin_of`). The terminal's confirmation makes the browser active, and then each older active web device of
+    `--name` is the device's name, kept as the sanitizer leaves it with each run of whitespace one space, and one
+    that keeps nothing visible is refused before the factor, as is one that is then longer than WEB_NAME_MOST
+    characters. The link is the web link (C6.1), a development gateway's loopback link on the line after it where its
+    origin is another. The terminal's confirmation makes the browser active, and then each older active web device of
     its name is offered for revocation (`_offer_older`), which changes no exit."""
     db = open_store(cfg.store_path, cfg.env)
     try:
-        return _pair(db, cfg, args.name, args.rekey)
+        return _pair(db, cfg, args.name)
     finally:
         db.close()
 
 
-def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
-    web = cfg.listen == "loopback"
-    if web:
-        name = pairing_name(name)  # the device's name, which the code's row keeps (C6.2)
-        if not name:
-            print("--name must hold something visible", file=sys.stderr)
-            return 1
-        if len(name) > WEB_NAME_MOST:
-            print(f"--name must be at most {WEB_NAME_MOST} characters", file=sys.stderr)
-            return 1
-        if rekey is not None:
-            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
-            return 1
-    if rekey is not None:
-        device = next((d for d in roster(db) if d["device_id"] == rekey and d["state"] == "active"), None)
-        if device is None:
-            print(f"no active device {rekey} to rekey", file=sys.stderr)
-            return 1
-        if device["platform"] == "web":  # one paired while this store served the web mode (C6.4)
-            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
-            return 1
+def _pair(db: sqlite3.Connection, cfg: Config, name: str) -> int:
+    name = pairing_name(name)  # the device's name, which the code's row keeps (C6.2)
+    if not name:
+        print("--name must hold something visible", file=sys.stderr)
+        return 1
+    if len(name) > WEB_NAME_MOST:
+        print(f"--name must be at most {WEB_NAME_MOST} characters", file=sys.stderr)
+        return 1
     # The device's request reaches the store only through a gateway that serves it: none asks nothing and issues no
     # code, rather than waiting the code out (F17 of the whole-branch review, ruled by the coordinator).
     try:
@@ -247,8 +228,7 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
     if not factor.confirm(reason):
         print("hera's factor was not given: nothing paired", file=sys.stderr)
         return 1
-    now = time.time()
-    ticket = issue_pair_code(db, cfg, pin_of(cfg, now), now, rekey=rekey, name=name if web else None)
+    ticket = issue_pair_code(db, cfg, time.time(), name=name)
     _show_links(ticket.urls)
     used = _wait_for_device(db, ticket)
     if used is None:
@@ -256,29 +236,22 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         return 1
     device_id, shown = used
     try:
-        answer = input(pair_confirm_prompt(shown, *awaiting_terminal(db, device_id)))
+        answer = input(pair_confirm_prompt(shown, awaiting_terminal(db, device_id)))
     except EOFError:
         answer = ""
-    # An unconfirmed rekey leaves its device active with the roster key it had (the coordinator's ruling on Task 10)
     if answer.strip().lower() not in CONFIRMATIONS:
-        left = "keeps its old roster key" if rekey is not None else "stays pending until it is dropped"
-        print(f"not confirmed: {device_id} {left}", file=sys.stderr)
+        print(f"not confirmed: {device_id} stays pending until it is dropped", file=sys.stderr)
         return 1
     if not factor.confirm(reason):
-        left = "keeps its old roster key" if rekey is not None else "stays pending"
-        print(f"hera's factor was not given: {device_id} {left}", file=sys.stderr)
+        print(f"hera's factor was not given: {device_id} stays pending", file=sys.stderr)
         return 1
     try:
         device = confirm_pairing(db, device_id, time.time())
     except GatewayError as err:  # the device was revoked, or dropped, while John looked
         print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
         return 1
-    if device["state"] == "active":
-        print(f"paired {device_id}")
-        if web:
-            _offer_older(db, cfg, device)
-    else:
-        print(f"confirmed {device_id}: approve it from an enrolled device within 10 minutes of its request")
+    print(f"paired {device_id}")
+    _offer_older(db, cfg, device)
     return 0
 
 
@@ -297,9 +270,9 @@ def _record_factor_mismatch(db: sqlite3.Connection, cfg: Config, found: str | No
 
 def _show_links(urls: tuple[str, ...]) -> None:
     """The first link as a QR code, when qrencode can draw it, then every link on its own line, in their order, in any
-    case (C6.1), for a device without a camera, such as the Simulator: the one link of `addresses` mode, or the web
-    link and, for a development gateway whose origin is another, its loopback link after it. All are flushed before
-    the wait that follows, as output to a pipe is otherwise held back."""
+    case (C6.1), for a device without a camera: the web link and, for a development gateway whose origin is another,
+    its loopback link after it. All are flushed before the wait that follows, as output to a pipe is otherwise held
+    back."""
     try:
         drawn = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", urls[0]], stdout=subprocess.PIPE,
                                encoding="utf-8", timeout=QRENCODE_TIMEOUT_S)
@@ -348,7 +321,7 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
         if answer.strip().lower() not in CONFIRMATIONS:
             continue
         named = phone_id(db, ha_iphone)
-        revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
+        revoke_device(db, older_id, time.time(), ha_iphone=ha_iphone)
         print(f"revoked {older_id}")
         _say_ha_iphone_revoked(cfg, older_id, named, phone_id(db, ha_iphone))
 
@@ -384,7 +357,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     try:
         named = phone_id(db, ha_iphone)
-        device = revoke_device(db, args.device, "terminal", time.time(), ha_iphone=ha_iphone)
+        device = revoke_device(db, args.device, time.time(), ha_iphone=ha_iphone)
         left = phone_id(db, ha_iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
@@ -507,8 +480,8 @@ def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
 
 @command("breaker reset", "clear the tripped breaker at hera, after hera's factor")
 def breaker_reset(args: argparse.Namespace, cfg: Config) -> int:
-    """Clear the tripped breaker as the terminal (C3.6, CC-83; the design of 2026-11-16, 16.3 item 1): the reset that
-    a web device's gateway has, since a web device has no roster key, and it stands in both listener modes. In this
+    """Clear the tripped breaker as the terminal (C3.6, CC-83; the design of 2026-11-16, 16.3 item 1): the one reset
+    there is, since no device clears the breaker. In this
     order: a breaker that is not tripped is said on stderr by its refusal's line, the factor not asked, and returns 1;
     hera's factor, without which the breaker stays tripped, 1; then the reset, recorded as the terminal's with no
     signature (`Switches.reset_breaker`), `breaker reset: tripped since <since> for <cause>` printed, and 0. It needs
@@ -724,7 +697,7 @@ def _days(text: str) -> int:
 @command("serve", "run the gateway: settle what a stop left in flight, then serve the app until SIGTERM")
 def serve_command(args: argparse.Namespace, cfg: Config) -> int:
     """Run the gateway (`server.serve`), as its LaunchAgent does: what a stop left in flight settled from its owners'
-    records, then the app on hera's two addresses from gateway.toml and the loops, until SIGTERM, or SIGINT at a
+    records, then the app on hera's loopback address and the loops, until SIGTERM, or SIGINT at a
     terminal; with `--env dev`, the development gateway, in its own state directory. Return 0 once it has stopped.
     A gateway that cannot start, or that stops on a fault, is logged as `server.failed` by the fault's class alone,
     through the one handler, which is set up on the state directory's log here when the fault came before `serve` set

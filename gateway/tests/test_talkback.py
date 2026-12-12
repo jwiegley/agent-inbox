@@ -28,7 +28,7 @@ DECISION = ("D-3 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (p
 
 
 def dev(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text('')
     cfg = load_config("dev", state_dir=tmp_path)
     fleet.write_fleet(cfg)
     return cfg

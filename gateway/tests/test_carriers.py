@@ -592,7 +592,7 @@ def test_a_change_between_the_iphone_and_push_is_a_turning_on(tmp_path, any_stat
     ha_due(ctx)                                             # the phone has it; the Mac's is queued, unaccepted
     assert ctx.notifier.push.queued(mac) != [] and ctx.notifier.on_device() == ctx.cfg.ha.iphone
     assert ctx.notifier.health(ctx.clock.now())["device"] == "The phone"
-    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
     fakepush.answer_with(ctx.cfg, 201)
     ha_step(ctx)
     assert ctx.notifier.on() and not ctx.notifier.ha_on() and meta_get(ctx.db, "ha_on_device") == "push"
@@ -655,7 +655,7 @@ def test_while_home_assistant_is_not_on_no_decision_and_no_pump_reaches_it(tmp_p
     ha_due(ctx)                                             # a card on the phone and one on the Mac
     with txn(ctx.db):                                       # as an outage that Home Assistant's posts left open
         meta_set(ctx.db, "ha_outage", json.dumps({"open": True, "failed_at": CTX_NOW - 130, "ended_at": None}))
-    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
     ha_step(ctx)                                            # the turning on, by push alone
     assert meta_get(ctx.db, "ha_outage") is None            # forgotten in a step that is on
     assert ctx.notifier.health(ctx.clock.now())["state"] == "off" and not ctx.notifier.sender.all_out(ctx.clock.now())
@@ -688,7 +688,7 @@ def test_a_turning_on_never_loses_a_close_whose_line_was_still_queued(tmp_path, 
     leave(ctx, item["id"]); ha_step(ctx)                    # the Mac's line is queued, and not accepted
     assert [row["what"] for row in ctx.notifier.push.queued(mac)] == ["replacement"]
     assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == ctx.clock.now()
-    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
     fakepush.answer_with(ctx.cfg, 201)
     ha_step(ctx, 5)                                         # the turning on, and the close taken again
     assert meta_get(ctx.db, "ha_on_device") == "push"
@@ -785,7 +785,7 @@ def test_a_turning_on_forgets_the_summaries_that_the_push_devices_were_owed(tmp_
     ha_burst(ctx, 1, start=0x100); ha_due(ctx)              # within its hour: owed, not queued
     assert json.loads(meta_get(ctx.db, "push_summary_owed")) == {mac: ctx.clock.now()}
     sent = len(pushes(ctx))
-    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
     ha_step(ctx)                                            # the turning on, by push alone
     assert meta_get(ctx.db, "ha_on_device") == "push" and meta_get(ctx.db, "push_summary_owed") is None
     day_count(ctx, 450)

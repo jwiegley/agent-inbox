@@ -4,19 +4,17 @@ which the package's script says that a notification did not go (`_report`, at th
 
 Home Assistant holds no key of the app's, so the intake is authenticated by what its call carries and where it
 comes from, and its checks run in C7.3's order, the first failure its refusal:
-- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 before the body is read: with
-  no configuration for the notifier, in either mode, and in `addresses` mode through any listener but the LAN's. In
-  the web mode the one listener serves the calls, and the 404 is for three things: no configuration; a `Host` that
-  is not the listener's own authority, as for every request of that mode, whatever it asks for (C0.7, CC-76); and a
+- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 before the body is read. The
+  one listener serves the calls, and the 404 is for three things: no configuration for the notifier; a `Host` that
+  is not the listener's own authority, as for every request, whatever it asks for (C0.7, CC-76); and a
   call that a page in a browser on hera could have made, which is one that carries a `Sec-Fetch-Site` header, in
   production and in development alike, or in production one that carries no `X-Forwarded-For`
   (`api.app._ha_served`; CC-1, CC-82). So a 404 to a call of Home Assistant's own may be a hop that changed `Host`
   or dropped `X-Forwarded-For`, and not only a configuration that is missing;
 - H1, the secret: exactly one `X-Agent-Inbox-Secret` header, whose value's SHA-256 is the one gateway.toml keeps,
   compared in constant time, `ha_secret`;
-- H2, the source: the client's address (`api.app.client_of`) is `ha_host`, `ha_source`. In `addresses` mode that
-  address is the peer's, and where `ha_host` is another machine's, as in production, the check cannot be passed from
-  hera itself, whose processes connect from hera's own address. In the web mode it is the one read from the end of
+- H2, the source: the client's address (`api.app.client_of`) is `ha_host`, `ha_source`. It is the one read from
+  the end of
   the forwarded header (`proxy`; C0.7, CC-77), Home Assistant's as hera's nginx saw it, production having that one
   proxy and no forwarder. Behind a loopback listener any process on hera is a loopback peer and can write that
   header, and where gateway.toml names a forwarder, a further proxy in front, a process on its machine reaches
@@ -95,9 +93,10 @@ from dataclasses import dataclass
 from aiohttp import web
 
 from agent_inbox.api import chats, writes
-from agent_inbox.api.app import client_of, json_body, json_response, listener_of
+from agent_inbox.api.app import client_of, json_body, json_response
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
+from agent_inbox.config import LISTEN
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor, declared, router
 from agent_inbox.executors.discussion import NOT_DIRECTORS, SENDING_LINE, delivery, ha_event, turn_key
@@ -200,15 +199,15 @@ def check_secret(ctx: Context, request: web.Request, now: float, *, strikes: boo
     digest = hashlib.sha256(offered[0].encode("utf-8", "surrogateescape")).hexdigest() if len(offered) == 1 else ""
     if hmac.compare_digest(digest, ctx.cfg.ha.secret_sha256):
         return
-    log_event("ha.refused", code="ha_secret", listener=listener_of(request))
+    log_event("ha.refused", code="ha_secret", listener=LISTEN)
     _forged(ctx, "secret", now, strikes)
     raise GatewayError("ha_secret")
 
 
 def check_source(ctx: Context, request: web.Request, now: float, *, strikes: bool) -> None:
     """H2: the client's address (`api.app.client_of`) is Home Assistant's, `ha_host` (C7.6); else `ha_source`,
-    which raises `ha-refused` with `host` and, with `strikes`, counts toward the breaker. In `addresses` mode the
-    client's address is the peer's; in `loopback` mode it is the one the caps read from the end of the forwarded
+    which raises `ha-refused` with `host` and, with `strikes`, counts toward the breaker. The
+    client's address is the one the caps read from the end of the forwarded
     header (C0.7, CC-77), so that a list a client wrote never reads as Home Assistant's host."""
     if client_of(request) == ctx.cfg.ha.host:
         return

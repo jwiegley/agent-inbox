@@ -717,7 +717,7 @@ def test_an_acceptance_that_arrives_after_its_subscription_ended_writes_no_card(
             push.subscribe(ctx.db, mac, push.pushcall.usable(made["endpoint"], "dev"),
                            push.webpush.unb64u(made["p256dh"]), push.webpush.unb64u(made["auth"]), ctx.clock.now())
         else:
-            revoke_device(ctx.db, mac, "terminal", ctx.clock.now())
+            revoke_device(ctx.db, mac, ctx.clock.now())
         return answer
 
     sender.post = post

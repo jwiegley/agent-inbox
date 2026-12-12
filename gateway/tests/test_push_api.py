@@ -18,7 +18,7 @@ from agent_inbox.notify.webpush import b64u
 from agent_inbox.pairing import revoke_device, roster
 from agent_inbox.store import meta_get, open_store, txn
 from agent_inbox.vocab import NOTIFICATION, GatewayError
-from tests.helpers import (CTX_NOW, a_vapid, as_loopback, client_for, enrol_web, ha_step, make_ctx, push_ctx, pushes,
+from tests.helpers import (CTX_NOW, a_vapid, client_for, enrol_web, ha_step, make_ctx, push_ctx, pushes,
                            run, signed)
 
 NOW = int(CTX_NOW)
@@ -35,7 +35,7 @@ def sub(endpoint=APPLE, **over):
 
 
 def rig(tmp_path, env="prod", on=True):
-    ctx = as_loopback(make_ctx(tmp_path, env))
+    ctx = make_ctx(tmp_path, env)
     device = enrol_web(ctx)
     if on:
         ctx.vapid = a_vapid()
@@ -275,7 +275,7 @@ def test_revoking_a_device_removes_its_subscription_its_queue_and_its_cards_with
     ctx, d = rig(tmp_path)
     other = enrol_web(ctx, 4, "Mac Chrome")
     subscribed(ctx, d); subscribed(ctx, other, MOZILLA)
-    revoke_device(ctx.db, d, "terminal", ctx.clock.now())
+    revoke_device(ctx.db, d, ctx.clock.now())
     assert rows_of(ctx, d) == (0, 0, 0) and rows_of(ctx, other) == (1, 1, 1)
     last = [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 2")]
     assert [(record["op"], record.get("why")) for record in reversed(last)] == [
@@ -284,7 +284,7 @@ def test_revoking_a_device_removes_its_subscription_its_queue_and_its_cards_with
         raise RuntimeError("the store would not take it")
     monkeypatch.setattr(push, "unsubscribe", failing)
     with pytest.raises(RuntimeError):
-        revoke_device(ctx.db, other, "terminal", ctx.clock.now())
+        revoke_device(ctx.db, other, ctx.clock.now())
     states = {device["device_id"]: device["state"] for device in roster(ctx.db)}
     assert states[other] == "active" and rows_of(ctx, other) == (1, 1, 1)                  # one transaction: neither
 
@@ -389,7 +389,7 @@ def test_a_revocation_between_a_puts_authentication_and_its_write_leaves_no_subs
     def revoked_meanwhile(endpoint, env):
         terminal = open_store(ctx.cfg.store_path, ctx.cfg.env)
         try:
-            revoke_device(terminal, d, "terminal", ctx.clock.now())
+            revoke_device(terminal, d, ctx.clock.now())
         finally:
             terminal.close()
         return host_rule(endpoint, env)
@@ -450,7 +450,7 @@ def test_push_unsubscribed_is_logged_only_for_a_removal_that_is_committed(tmp_pa
     with monkeypatch.context() as patched:                  # the step after the removal, in the revoking transaction
         patched.setattr("agent_inbox.notify.nonces.void_all", failing)
         with pytest.raises(RuntimeError):
-            revoke_device(ctx.db, d, "terminal", ctx.clock.now(), ha_iphone=d)
+            revoke_device(ctx.db, d, ctx.clock.now(), ha_iphone=d)
     assert rows_of(ctx, d) == (1, 1, 1) and [r["op"] for r in records(ctx)] == ["push-subscribe"] * 2
     assert lines() == made                                  # the subscription stands, and nothing says it went
     with monkeypatch.context() as patched:                  # the new key's own write, after both removals
@@ -459,7 +459,7 @@ def test_push_unsubscribed_is_logged_only_for_a_removal_that_is_committed(tmp_pa
             push.adopt_key(ctx.db, second, CTX_NOW + 1)
     assert rows_of(ctx, d) == rows_of(ctx, other) == (1, 1, 1) and meta_get(ctx.db, "push_vapid_public") == first
     assert lines() == made and len(records(ctx)) == 2
-    revoke_device(ctx.db, d, "terminal", ctx.clock.now(), ha_iphone=d)                     # committed: one line each
+    revoke_device(ctx.db, d, ctx.clock.now(), ha_iphone=d)                     # committed: one line each
     assert push.adopt_key(ctx.db, second, CTX_NOW + 2) == 1
     assert lines() == [*made, ("push.unsubscribed", d, "revoked"), ("push.unsubscribed", other, "key")]
     assert [(r["op"], r.get("why")) for r in records(ctx)][2:] == [("push-unsubscribe", "revoked"),

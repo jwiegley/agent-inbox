@@ -43,8 +43,7 @@ from yarl import URL
 from agent_inbox import copycaps, routercopy
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
-from agent_inbox.config import (LOOPBACK, Config, HaConfig, load_config, loopback_origin, new_vapid_key_text,
-                                parse_webhook, vapid_key_of)
+from agent_inbox.config import Config, HaConfig, load_config, new_vapid_key_text, parse_webhook, vapid_key_of
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fake_cli, fakepush, fleet
 from agent_inbox.executors.discussion import delivery, turn_key
@@ -60,8 +59,8 @@ from agent_inbox.notify import push
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.webpush import Vapid, unb64u
-from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
-from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
+from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
+from agent_inbox.pairing import roster as roster_of
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
@@ -86,7 +85,7 @@ def run(coro):
 
 
 # C12's test keys, the private scalars 1, 2 and 3, which must never be used for anything but tests. Scalar 1 signs
-# vector S1 and is P1's sig_key, 2 is P1's roster_key, and 3 is P1's leaf key.
+# vector S1 and is P2's sig_key.
 TEST_SCALARS = (1, 2, 3)
 
 
@@ -366,9 +365,8 @@ def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Calla
     return fake
 
 
-# What `make_ctx` gives Task 12's context: the leaf certificate's pin of C12's vector P1, as tests/test_app.py has it,
-# and a clock standing at 2026-11-07T22:20:10Z, the time the engine's tests stand at.
-PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+# What `make_ctx` gives Task 12's context: a clock standing at 2026-11-07T22:20:10Z, the time the engine's tests
+# stand at.
 CTX_NOW = 1794090010.0
 
 # The router copy that `make_ctx` records as approved (Task 30; the rulings S2130-05, self3140-16 and F-9): a commit of
@@ -464,10 +462,10 @@ def _test_director(cfg: Config, tmp_path: Path) -> Path:
     return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
 
 
-def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False,
-             listen: str = "loopback") -> Context:
+def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
-    with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
+    of the web mode's keys (`web_toml`), production's origin in production and development's own loopback origin in
+    development, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
     attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
     the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
     `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
@@ -494,10 +492,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     runs an engine that does."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
-    if listen == "loopback":
-        settings = web_toml(tmp_path, origin=env == "prod")
-    else:
-        settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    settings = web_toml(tmp_path, origin=env == "prod")
     if with_fixture_fleet:
         conductor = tmp_path / "conductor"
         shutil.copytree(FIXTURES / "conductor", conductor)
@@ -506,7 +501,6 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)),
-                  pin=None if listen == "loopback" else PIN,
                   switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []),
                   run_text=fake_text_runner({}, []))
     weakref.finalize(ctx, _close_store, db, threading.get_ident())
@@ -638,32 +632,14 @@ def enrol(ctx: Context, sig: int = 1) -> str:
     return enrol_web(ctx, sig, "iPad" if active else "iPhone")
 
 
-def enrol_native(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -> str:
-    """Task 12's device, moved here from tests/test_app.py by Task 27: an iPhone paired with the keys whose private
-    scalars are `sig` and `roster` and confirmed at the terminal, both at the context's clock, so that it is active.
-    Its id. The store takes two `roster` events and two audit records. While a device is active already, the new one
-    is a second device, an iPad, which the first active device then approves, as C6.4 requires, with one more of each
-    (Task 31). It pairs reporting the build `commit`, C9.4's, with no profile's expiry: by default `dev`, a Simulator's
-    or a development build's (Task 37)."""
-    now = ctx.clock.now()
-    approver = next((device["device_id"] for device in roster_of(ctx.db) if device["state"] == "active"), None)
-    name, platform, model = ("iPhone", "ios", "iPhone17,1") if approver is None else ("iPad", "ipados", "iPad16,3")
-    s, r = b64url(point_of(sig)), b64url(point_of(roster))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, now).code, "name": name, "platform": platform,
-            "model": model, "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
-            "roster_key": r, "build": {"commit": commit, "profile_expires_at": None}, "rekey": None}
-    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, now)["device_id"]
-    confirm_pairing(ctx.db, device, now)
-    if approver is not None:
-        approve_device(ctx.db, device, approver, now)
-    return device
-
-
 # The web mode (C0.7) as the tests have it: the origin that production's pages come by; the address, as hera sees it,
 # of a further proxy in front of hera's own nginx, which production has none of (John's decision of 2026-11-18) and
 # which a test names in `forwarders` itself; and the fixture bundle's id and its one script.
 WEB_ORIGIN = "https://inbox.hera.lan"
 FORWARDER = "192.168.1.2"
+# The web mode's three keys as production requires them (C0.7), for the gateway.toml of a test that reads the file
+# and serves no page: no bundle is at its `web_root`. A file that holds them reads in development too.
+REQUIRED_KEYS = f'origin = "{WEB_ORIGIN}"\nweb_root = "/srv/inbox-web"\nforwarders = []\n'
 BUNDLE_ID = "ab" * 32
 ASSET = "app-0a1b2c3d.js"
 
@@ -700,25 +676,15 @@ def web_toml(state_dir: Path, *, origin: bool = True) -> str:
     return text + (f'origin = "{WEB_ORIGIN}"\nforwarders = []\n' if origin else "")
 
 
-def as_loopback(ctx: Context, **over: object) -> Context:
-    """Turn the context `ctx` to the web mode in place, and return it: its configuration with `listen = "loopback"`,
-    `lan` and `wg` 127.0.0.1 and `web_root` the fixture bundle, made under the state directory's `dist`
-    (`web_bundle`); in production `origin` WEB_ORIGIN, the one origin a pairing may name; in development `origin` the
-    loopback origin of the context's port, the one origin likewise; in both no forwarder, hera's own nginx being the
-    one proxy, so that a test of a further proxy in front passes `forwarders=(FORWARDER,)`; then `over` applied to
-    the configuration. The context's pin is None, a loopback gateway having no TLS identity."""
-    cfg = ctx.cfg
-    origin = WEB_ORIGIN if cfg.env == "prod" else loopback_origin(cfg.port)
-    cfg = dataclasses.replace(cfg, listen="loopback", lan=LOOPBACK, wg=LOOPBACK,
-                              web_root=web_bundle(cfg.state_dir / "dist"), origin=origin, origins=(origin,),
-                              forwarders=())
-    ctx.cfg = dataclasses.replace(cfg, **over)
-    ctx.pin = None
+def with_config(ctx: Context, **over: object) -> Context:
+    """The context `ctx` with `over` applied to its configuration, in place, and returned: `forwarders=(FORWARDER,)`
+    for a further proxy in front of hera's nginx, another `origin`, a port."""
+    ctx.cfg = dataclasses.replace(ctx.cfg, **over)
     return ctx
 
 
 def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari", *, confirm: bool = True) -> str:
-    """A browser paired with the loopback context `ctx` (`as_loopback`) and confirmed at the terminal, both at the
+    """A browser paired with the context `ctx` and confirmed at the terminal, both at the
     context's clock, so that it is active whatever the roster holds (C6.4). Its id. It pairs with the one key whose
     private scalar is `sig`, by a code issued with `name`, the terminal's name for it, naming the context's `origin`
     as the page's and reporting no build. The store takes two `roster` events and two audit records. Without
@@ -726,10 +692,10 @@ def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari", *, confirm
     and one record, until a test calls `pairing.confirm_pairing` for it."""
     now = ctx.clock.now()
     s = b64url(point_of(sig))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, None, now, name=name).code, "name": None, "platform": "web",
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, now, name=name).code, "name": None, "platform": "web",
             "key_storage": "webcrypto", "roster_guard": "none", "sig_key": s, "roster_key": None,
             "origin": ctx.cfg.origin, "build": None, "rekey": None}
-    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, None, now)["device_id"]
+    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, now)["device_id"]
     if confirm:
         confirm_pairing(ctx.db, device, now)
     return device
@@ -1085,8 +1051,7 @@ ARES = "0a1b2c3d-1794000000"
 NIX = "5e6f7a8b-1794003600"
 
 
-def ha_ctx(tmp_path: Path, env: str = "dev", *, listen: str = "loopback",
-           **over: object) -> tuple[Context, list[dict]]:
+def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, list[dict]]:
     """A context whose notifier is on, and the list its posts are recorded in: `make_ctx` in `env` with the fixture
     fleet; an enrolled iPhone (`enrol`); a configuration whose `ha` names it, with the test secret's hash, a webhook
     over plain http and `over` applied; the store's `ha_on_since` a second before CTX_NOW and its `ha_on_device` the
@@ -1100,10 +1065,9 @@ def ha_ctx(tmp_path: Path, env: str = "dev", *, listen: str = "loopback",
     there, the context's runner being `fake_runner`'s. A test on `ha_ctx` never calls `copycaps.refresh` and reads no
     transcript, the two launcher calls that take `run_json` itself: one that needs the copy's capabilities sets them
     (`set_capabilities`)."""
-    ctx = make_ctx(tmp_path, env, with_fixture_fleet=True, listen=listen)
+    ctx = make_ctx(tmp_path, env, with_fixture_fleet=True)
     ha = HaConfig(host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch",
-                  iphone=enrol(ctx) if listen == "loopback" else enrol_native(ctx), webhook_pin=None,
-                  webhook_http=True)
+                  iphone=enrol(ctx), webhook_pin=None, webhook_http=True)
     ctx.cfg = dataclasses.replace(ctx.cfg, ha=dataclasses.replace(ha, **over))
     with txn(ctx.db):
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
@@ -1127,7 +1091,7 @@ PUSH_BROWSERS = ((1, "Mac Safari"), (4, "iPad Safari"), (5, "Mac Chrome"), (6, "
 def push_ctx(tmp_path: Path, *, ha: bool = False, browsers: int = 1) -> tuple[Context, list[dict], list[str]]:
     """A context whose notifier has the push carrier, the list that Home Assistant's posts are recorded in, and the
     ids of its subscribed browsers in the order made: a development context in the web mode with the fixture fleet
-    (`as_loopback` over `make_ctx`); `ctx.vapid`, a VAPID key made here (`a_vapid`); and `browsers` web devices, the
+    (`make_ctx`); `ctx.vapid`, a VAPID key made here (`a_vapid`); and `browsers` web devices, the
     first of PUSH_BROWSERS (`enrol_web`), each subscribed with a subscription of the fleet's fake push service
     (`fakepush.new_subscription`, `push.subscribe`), each a microsecond after the one before, which no timestamp
     shows, so that the order made is the order of age, the order in which the push sender takes its devices.
@@ -1143,7 +1107,7 @@ def push_ctx(tmp_path: Path, *, ha: bool = False, browsers: int = 1) -> tuple[Co
     a test makes it answer otherwise with `fakepush.answer_with`. No real push service is ever called."""
     if not 0 <= browsers <= len(PUSH_BROWSERS):
         raise ValueError(f"push_ctx has {len(PUSH_BROWSERS)} browsers at most")
-    ctx = as_loopback(make_ctx(tmp_path, "dev", with_fixture_fleet=True))
+    ctx = make_ctx(tmp_path, "dev", with_fixture_fleet=True)
     ctx.vapid = a_vapid()
     devices = []
     for n, (scalar, name) in enumerate(PUSH_BROWSERS[:browsers]):

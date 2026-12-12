@@ -13,7 +13,7 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.launch import data_dir
 from agent_inbox.clock import ts
 from agent_inbox.devfleet.talkback import scripted_reply
-from tests.helpers import run, client_for, signed, enrol, dev_config, nothing_posted, settled
+from tests.helpers import REQUIRED_KEYS, run, client_for, signed, enrol, dev_config, nothing_posted, settled
 from tests.helpers import DIALOG_COMMIT_ENV, copy_imports_outside_it
 # The live checks' own, below the brief's three tests
 import os, shutil
@@ -228,7 +228,7 @@ def production_config(state: Path, agent_deck: str) -> Config:
     """A production configuration whose state directory is the test's own `state`, naming `agent_deck` as gateway.toml
     names it, so that nothing of production's state directory is read or made."""
     state.mkdir(parents=True, exist_ok=True)
-    (state / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nagent_deck = {json.dumps(agent_deck)}\n')
+    (state / "gateway.toml").write_text(REQUIRED_KEYS + f'agent_deck = {json.dumps(agent_deck)}\n')
     return load_config("prod", state_dir=state)
 
 

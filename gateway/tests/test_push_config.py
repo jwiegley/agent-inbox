@@ -34,7 +34,7 @@ def keychain(text, returncode=0):
     return run
 
 
-def test_push_contact_is_a_mailto_or_an_https_address_and_stands_only_in_the_loopback_mode(tmp_path):
+def test_push_contact_is_a_mailto_or_an_https_address(tmp_path):
     assert "push_contact" in KEYS and cfg_of(tmp_path, DEV).push_contact is None
     assert cfg_of(tmp_path, DEV + CONTACT).push_contact == "mailto:push@example.invalid"
     assert cfg_of(tmp_path, PROD + 'push_contact = "https://example.invalid/contact"\n', "prod").push_contact == (
@@ -47,9 +47,6 @@ def test_push_contact_is_a_mailto_or_an_https_address_and_stands_only_in_the_loo
             "gateway.toml: push_contact must be a mailto: or an https: address of at most 254 characters")
     with pytest.raises(ValueError, match="^gateway.toml: push_contact must be of type str$"):
         cfg_of(tmp_path, DEV + "push_contact = 7\n")
-    with pytest.raises(ValueError) as refused:
-        cfg_of(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + CONTACT, "prod")
-    assert str(refused.value) == 'gateway.toml: push_contact stands only with listen = "loopback"'
 
 
 def test_push_contact_takes_254_characters_and_a_mailto_one_at_sign_with_something_on_each_side(tmp_path):

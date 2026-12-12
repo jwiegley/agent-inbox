@@ -44,7 +44,7 @@ def test_summaries_carry_answer_ids(tmp_path):
     assert approvals(db, "router-approve") == []
 
 def test_cli_audit_verify(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     db = open_store(tmp_path / "inbox.sqlite3"); append_audit(db, {"op": "pair"}, T0); db.close()
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "audit", "verify"]) == 0
     assert capsys.readouterr().out.strip() == "ok 1 records"
@@ -316,7 +316,7 @@ def test_a_change_and_its_audit_record_commit_or_roll_back_together(store):
 
 
 def test_cli_audit_verify_names_the_first_break(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     db = open_store(tmp_path / "inbox.sqlite3")
     three_records(db)
     db.execute("UPDATE audit SET body = replace(body, 'screen', 'swipe') WHERE seq = 2")
@@ -325,7 +325,7 @@ def test_cli_audit_verify_names_the_first_break(tmp_path, capsys):
 
 
 def test_cli_audit_verify_leaves_no_store_open(tmp_path, monkeypatch, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     db = open_store(tmp_path / "inbox.sqlite3")
     append_audit(db, {"op": "pair"}, T0)
     verified = []

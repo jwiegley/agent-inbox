@@ -86,7 +86,7 @@ from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.store import events_after, get_item, head_seq, history_page, put_message
 from tests.fakes import FIXTURES
-from tests.helpers import CTX_NOW, as_loopback, enrol_web, fixture_catalog, fixture_sources, session_item
+from tests.helpers import CTX_NOW, enrol_web, fixture_catalog, fixture_sources, session_item
 
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
 UNKNOWN_TAG = {"code": "unknown_tag", "reason": "No item for that notification.", "args": {}, "retry_after_s": None}
@@ -252,7 +252,7 @@ def test_a_read_by_tag_spends_an_item_read_and_a_malformed_one_none(tmp_path):
 
 
 def test_the_web_mode_serves_the_read_by_tag_to_a_browser_as_the_addresses_mode_does(tmp_path):
-    ctx = as_loopback(make_ctx(tmp_path)); d = enrol_web(ctx)                                # its one key signs it
+    ctx = make_ctx(tmp_path); d = enrol_web(ctx)                                # its one key signs it
     (made,) = keep(ctx, item(1, positron=True))
     async def go():
         async with client_for(build_app(ctx)) as c:

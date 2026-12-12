@@ -217,7 +217,9 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
 def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: int) -> dict:
     """C2.4's body for `device`, C6.5's Device as it reports itself, from the cursor `after`: at most `limit` events,
-    the audit's summaries after `audit_after`, the roster, the counts and the health. The device's `build` is kept on
+    the audit's summaries after `audit_after`, the roster, every device as C6.5 shows it, as every roster event
+    carries it too (`pairing.device_json`), so that a device can alarm on one it did not see approved (§13.3), the
+    counts and the health. The device's `build` is kept on
     its row, as the device last reported it (C6.5), so the roster shows it; a report is no change that C2.1 announces
     (pairing, approval, revocation), so no roster event is appended and no audit record (the coordinator's ruling on
     Task 27). What the store holds is read in one transaction, so that `head` is the head of the events served and
@@ -230,7 +232,7 @@ def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: i
         head = head_seq(ctx.db)
         events = _served(ctx.db, events_after(ctx.db, after, limit))
         audit = audit_summaries(ctx.db, audit_after)
-        devices = _roster(ctx.db)
+        devices = roster(ctx.db)
         tally = current_counts(ctx)
     last = events[-1]["seq"] if events else after
     return {"events": events, "next": last, "head": head, "more": last < head, "audit": audit, "roster": devices,
@@ -418,13 +420,6 @@ def _withheld_now(db: sqlite3.Connection, events: list[dict]) -> tuple[set[str],
     return {item_id for item_id, positron in stored.items() if positron}, named - stored.keys()
 
 
-def _roster(db: sqlite3.Connection) -> list[dict]:
-    """Every device as C6.5 shows it, `rekey_pending` included (the coordinator's ruling on Task 10d), as every roster
-    event carries it too (`pairing.device_json`): so that a device can alarm on one it did not see approved (§13.3),
-    and the app's rekey ends when its own entry's turns false."""
-    return roster(db)
-
-
 def _keep_build(db: sqlite3.Connection, device: dict) -> None:
     """Keep `device`'s `build` on its row, as `begin_pairing` writes it there, unless the row has it already."""
     build = None if device["build"] is None else json.dumps(device["build"])
@@ -459,13 +454,11 @@ def _count(request: web.Request, name: str, *, default: int | None = None, low: 
 
 
 def _reported_build(request: web.Request) -> dict:
-    """C6.5's `build` as the query reports it (C2.4), read as a pairing body's is (`pairing.build_report`): `build`,
-    the app's commit or `dev` (C9.4), and `profile_expires`, its profile's expiry, which the Simulator leaves out;
-    anything else, a missing `build` included, is `malformed`. A device of platform `web` reports its bundle's id, 64
-    hex, as `build` and no `profile_expires` (CC-80): for it a `profile_expires`, like a missing `build`, is
+    """C6.5's `build` as the query reports it (C2.4), read as a pairing body's is (`pairing.build_report`): a
+    device reports its bundle's id, 64
+    hex, as `build` and no `profile_expires` (CC-80): a `profile_expires`, like a missing `build`, is
     `malformed`."""
-    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")},
-                        web=request[DEVICE]["platform"] == "web")
+    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")})
 
 
 def _open_items_body(db: sqlite3.Connection) -> dict:

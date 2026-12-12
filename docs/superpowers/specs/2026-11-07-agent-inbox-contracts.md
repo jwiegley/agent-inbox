@@ -3901,13 +3901,8 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `signature_invalid` | 401 | `Request refused: bad signature.` |
 | `pair_code_invalid` | 401 | `Pairing code invalid or expired: run agent-inbox pair again.` |
 | `ha_secret` | 401 | `Notification answer refused: wrong secret.` |
-| `device_pending` | 403 | `Confirm the code on hera.`; while a device must approve: `Approve this device from an enrolled one.` |
+| `device_pending` | 403 | `Confirm the code on hera.` |
 | `device_revoked` | 403 | `This device was revoked.` |
-| `roster_required` | 403 | `This needs the roster key (Face ID, Touch ID, Apple Watch or the login password).` |
-| `sig_required` | 403 | `The roster key is only for approvals.` |
-| `software_key_refused` | 403 | `This gateway takes Secure Enclave keys only.` |
-| `simulator_refused` | 403 | `Pair the Simulator with the development gateway.` |
-| `self_revoke` | 403 | `Revoke this device from another one, or at hera.` |
 | `ha_source` | 403 | `Notification answer refused: not from Home Assistant's host.` |
 | `ha_user` | 403 | `Notification answer refused: not your Home Assistant user.` |
 | `ha_device` | 403 | `Notification answers are off: the iPhone is not an active device.` |
@@ -3972,7 +3967,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
 | `internal` | 500 | `Gateway error: nothing sent.` |
 | `writes_disabled` | 503 | `Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.` |
-| `breaker_tripped` | 503 | `Answers paused: too many in a short time. Clear it from a paired device's roster.`; from a gateway in the web mode (C0.7), where no device has a roster key: `Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.` |
+| `breaker_tripped` | 503 | `Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.` |
 | `router_drift` | 503 | `This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.` |
 | `target_paused` | 503 | `Answers to {title} are paused for ten minutes: three in a row were refused. Answer at its terminal.` |
 | `host_unreachable` | 503 | `{host} unreachable: answer when it is back.` |

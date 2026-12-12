@@ -6,7 +6,7 @@ import pytest
 from agent_inbox import cli
 from agent_inbox.cli import main
 from agent_inbox.shape.risk import ESCAPES, LEVELS, VOCAB, assess, find_action, is_escape, norm_label, risk_report
-from tests.helpers import make_router_db, router_row
+from tests.helpers import REQUIRED_KEYS, make_router_db, router_row
 
 def opts(*labels):
     return [{"key": str(i + 1), "label": l, "description": None} for i, l in enumerate(labels)]
@@ -345,8 +345,7 @@ def risk_cli(tmp_path, *rows, env="prod"):
     """The command-line arguments of `risk-report`, over a state directory whose `gateway.toml` names a conductor
     under `tmp_path`, and the path of the router's store that `launch.data_dir` names for `env`, made when `rows`."""
     conductor = tmp_path / "conductor"
-    (tmp_path / "gateway.toml").write_text(
-        f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{conductor}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{conductor}"\n')
     director = conductor / "director" if env == "prod" else tmp_path / "fleet" / "director"
     path = director / "discord-qna.sqlite3"
     if rows:

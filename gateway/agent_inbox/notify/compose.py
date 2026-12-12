@@ -1,7 +1,7 @@
 """The notification's composer (design §9.3; C7.1, C7.2, C11.5, C11.11): the bodies the gateway posts to Home
 Assistant's webhook, each made whole from an item as the store holds it, or from a count for the summary, its links
-pointing at the pages of the web client under the `origin` the caller passes, the gateway's own (C0.7), and with
-none at the native app (`item_url`, `stream_url`).
+pointing at the pages of the web client under the `origin` the caller passes, the gateway's own (C0.7) (`item_url`,
+`stream_url`).
 
 Every fixed word is a row of `vocab` (NOTIFICATION, KIND_LABELS, REPLACEMENTS). Nothing is ever truncated: an item
 whose text does not fit says so in one line and takes Later and Open (`fits`). This module reads no store, logs
@@ -82,7 +82,7 @@ def carries_nonce(buttons: list[str]) -> bool:
 
 
 def compose_item(item: dict, *, level: str, key: bytes, tz: str, issue: Issue,
-                 later: Callable[[], str] = ids.new_token, origin: str | None = None) -> dict:
+                 later: Callable[[], str] = ids.new_token, origin: str) -> dict:
     """C7.2's notify body for `item` as the store holds it, at `level`: its ten keys in the example's order, each
     button its seven. `key` is the tag key, for the group; `tz` hera's zone, for a deadline's time; `origin` where
     its link points (`item_url`), so that the measure below is taken with the link that is sent.
@@ -110,7 +110,7 @@ def compose_item(item: dict, *, level: str, key: bytes, tz: str, issue: Issue,
     return _notify(title, text, level, tag, group, url, buttons)
 
 
-def compose_replacement(item: dict, text: object, *, key: bytes, origin: str | None = None) -> dict:
+def compose_replacement(item: dict, text: object, *, key: bytes, origin: str) -> dict:
     """C7.2's replacement for `item`'s notification, with the line `text` (`replacement_text`, or a line C11.5 takes
     as it stands) as its body: the item's tag, group, link and title, the last empty for a Positron item, passive
     and with no buttons; the link is the one under `origin` (`item_url`). The line is held here too
@@ -119,7 +119,7 @@ def compose_replacement(item: dict, text: object, *, key: bytes, origin: str | N
     return _replacement(item, line_or_not_sent(item, text, origin), group_of(item["asker"]["session_id"], key), origin)
 
 
-def line_or_not_sent(item: dict, text: object, origin: str | None = None) -> str:
+def line_or_not_sent(item: dict, text: object, origin: str) -> str:
     """`text` where it can be the line of `item`'s replacement as it stands, else `Not sent` (C11.5): the one rule
     for a replacement's line, which `replacement_text` applies to the lines it makes and the notifier to the three
     it reads at the attempt, a receipt's text, a delivery's line and a winner's line. Nothing is cut and nothing is
@@ -128,7 +128,7 @@ def line_or_not_sent(item: dict, text: object, origin: str | None = None) -> str
     return text if isinstance(text, str) and _stands(item, text, origin) else REPLACEMENTS["not_sent"]
 
 
-def replacement_text(item: dict, code: str, tz: str, *, origin: str | None = None, **args: object) -> str:
+def replacement_text(item: dict, code: str, tz: str, *, origin: str, **args: object) -> str:
     """C11.5's line for `code`, a row of `vocab.REPLACEMENTS`, filled from `args` (`vocab.line`). `origin` is this
     function's own, where the replacement's link points, and never a value of the line. For `withdrawn`,
     the line of an item closed after its notification, it is the item's `reason.text` as it stands with ` · {time}`
@@ -151,7 +151,7 @@ def replacement_text(item: dict, code: str, tz: str, *, origin: str | None = Non
     return text if _stands(item, text, origin) else line_or_not_sent(item, _positron_form(item, tz), origin)
 
 
-def compose_summary(key: bytes, *, n: int, host: str | None, level: str, origin: str | None = None) -> dict:
+def compose_summary(key: bytes, *, n: int, host: str | None, level: str, origin: str) -> dict:
     """C7.2's summary of `n` blocking items, at `level`: the title `Agent inbox`, C11.11's line for the count as its
     body, naming `host` when the caller gives one (all its items on one host and none Positron's, C7.8), the
     summary's own tag and group (C7.1), the stream's link under `origin` (`stream_url`), and the one button Open,
@@ -183,17 +183,15 @@ def _button(tag: str, url: str, button: _Button, nonce: str | None) -> dict:
             "auth": auth, "destructive": destructive, "placeholder": None, "uri": url if kind == "open" else None}
 
 
-def item_url(tag: str, origin: str | None = None) -> str:
-    """C7.1: the link that opens the item under `tag`. Under `origin`, the gateway's own (C0.7), it is the web
-    client's page `<origin>/item/<tag>`; with none, as in `addresses` mode, the native app's
-    `agentinbox://item/<tag>`."""
-    return f"agentinbox://item/{tag}" if origin is None else f"{origin}/item/{tag}"
+def item_url(tag: str, origin: str) -> str:
+    """C7.1: the link that opens the item under `tag`: the web client's page `<origin>/item/<tag>`, under `origin`,
+    the gateway's own (C0.7)."""
+    return f"{origin}/item/{tag}"
 
 
-def stream_url(origin: str | None = None) -> str:
-    """C7.1: the summary's link, which opens the stream. Under `origin` it is the web client's page
-    `<origin>/stream`; with none the native app's `agentinbox://stream`."""
-    return "agentinbox://stream" if origin is None else f"{origin}/stream"
+def stream_url(origin: str) -> str:
+    """C7.1: the summary's link, which opens the stream: the web client's page `<origin>/stream`."""
+    return f"{origin}/stream"
 
 
 def _guarded(item: dict) -> bool:
@@ -321,22 +319,21 @@ def _answer_title(option: dict) -> str:
     return (bare_starred if starred else bare).format(key=key)
 
 
-def _replacement(item: dict, text: str, group: str, origin: str | None) -> dict:
+def _replacement(item: dict, text: str, group: str, origin: str) -> dict:
     """`item`'s replacement with the line `text` as its body, in `group`, its link under `origin` (`item_url`):
     C7.2's notify body, passive, no buttons."""
     tag = item["tag"]
     return _notify(_title(item), text, "passive", tag, group, item_url(tag, origin), [])
 
 
-def _stands(item: dict, text: str, origin: str | None) -> bool:
+def _stands(item: dict, text: str, origin: str) -> bool:
     """Whether the line `text` can be the body of `item`'s replacement as it stands (C7.2): one line, with no tab, of
     1 to 1,500 characters, in a webhook body of at most 3,000 bytes, which is C7.2's one measure (`fits`) taken of
     the replacement itself (M14 of the notifier's whole-branch review): a line within the characters may pass the
     bytes, as a default quoted in text of two bytes a character or more does, and Home Assistant's push then fails
     after the gateway has counted the body accepted. The group stands as 16 characters, or as `health` where the
     item has no session, which is how long the item's own is (`model.group_of`), so the measure needs no tag key.
-    The link is the one under `origin`, the one the replacement goes out with, which is longer or shorter than the
-    native one by the origin's own length."""
+    The link is the one under `origin`, the one the replacement goes out with."""
     group = _GROUP_STANDS if item["asker"]["session_id"] is not None else group_of(None, b"")
     return _CONTROL.search(text) is None and fits(_replacement(item, text, group, origin))
 

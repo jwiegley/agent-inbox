@@ -4,7 +4,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item
 from agent_inbox.cli import main
-from tests.helpers import run, client_for, signed, make_ctx, enrol
+from tests.helpers import REQUIRED_KEYS, run, client_for, signed, make_ctx, enrol
 
 NOW = 1794090010
 
@@ -892,7 +892,7 @@ def test_the_noise_command_lists_the_reports_in_time_order_since_a_time(tmp_path
     assert e.value.code == 2 and "--since: not a timestamp" in capsys.readouterr().err
 
 def test_the_noise_command_reads_only_and_makes_no_store(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "noise", "--json"]) == 1
     assert "cannot read" in capsys.readouterr().err and not (tmp_path / "inbox.sqlite3").exists()
 
@@ -1032,7 +1032,6 @@ from agent_inbox.store import open_store
 from tests.helpers import push_ctx
 from tests.test_conductor_route import setup as steward_ctx
 from tests.test_devfleet_review import approved
-from tests.test_routercopy import PIN
 
 WRITE = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"
 READ_ITEM = "qna:000000000002"
@@ -1064,7 +1063,7 @@ def staged(tmp_path, name):
     if rig == "review":
         store = open_store(tmp_path / "inbox.sqlite3")
         _, _, cfg = approved(tmp_path, store)
-        ctx = Context(cfg=cfg, db=store, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)), pin=PIN,
+        ctx = Context(cfg=cfg, db=store, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)),
                       switches=Switches(store, cfg), addresses=AddressLimiter())
         d = enrol(ctx)
         return ctx, d, ("POST", "/v1/router/approve", {"commit": review.change(cfg)["head"]})

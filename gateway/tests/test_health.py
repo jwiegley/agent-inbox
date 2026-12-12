@@ -7,7 +7,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item
 from agent_inbox.cli import main
 from tests.fakes import FakeSources
-from tests.helpers import run, make_ctx, router_row, open_ids
+from tests.helpers import REQUIRED_KEYS, run, make_ctx, router_row, open_ids
 
 T0 = 1794090010.0
 
@@ -84,7 +84,7 @@ from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
 from agent_inbox.store import meta_get, meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
-from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, as_loopback, contract_blocks, enrol,
+from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, contract_blocks, enrol,
                            fake_runner)
 
 TZ = "America/Los_Angeles"
@@ -560,7 +560,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
 # The web mode's two keys (C10.1, C0.7), and the gateway's commit from its environment.
 
 def test_the_snapshot_names_the_web_bundle_its_origin_and_the_proxys_state(tmp_path):
-    ctx = as_loopback(make_ctx(tmp_path / "web"))
+    ctx = make_ctx(tmp_path / "web")
     assert Health(ctx).snapshot(T0)["web"] == {"bundle": None, "origin": WEB_ORIGIN}     # before the app is built
     build_app(ctx)
     snap = Health(ctx).snapshot(T0)
@@ -568,12 +568,10 @@ def test_the_snapshot_names_the_web_bundle_its_origin_and_the_proxys_state(tmp_p
     assert (snap["web"], snap["proxy"]) == ({"bundle": BUNDLE_ID, "origin": WEB_ORIGIN}, "ok")
     ctx.unforwarded = True
     assert Health(ctx).snapshot(T0)["proxy"] == "no_forwarded_address"
-    dev = as_loopback(make_ctx(tmp_path / "dev", "dev"))
+    dev = make_ctx(tmp_path / "dev", "dev")
     (dev.cfg.web_root / "build.json").unlink()
     build_app(dev)
     assert Health(dev).snapshot(T0)["web"] == {"bundle": None, "origin": "http://127.0.0.1:7444"}
-    native = Health(make_ctx(tmp_path / "native", listen="addresses")).snapshot(T0)
-    assert (native["web"], native["proxy"]) == (None, None)
 
 
 def test_the_gateways_commit_is_its_environments_when_that_is_40_hex_and_gits_otherwise(monkeypatch, caplog):
@@ -937,7 +935,7 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
 
 
 def test_the_report_says_when_the_store_cannot_be_read_and_makes_none(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "report"]) == 1
     assert capsys.readouterr().err.startswith(f"cannot read {tmp_path / 'inbox.sqlite3'}: ")
     assert not (tmp_path / "inbox.sqlite3").exists()

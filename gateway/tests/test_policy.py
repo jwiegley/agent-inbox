@@ -27,7 +27,7 @@ from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
 from agent_inbox.vocab import REPLACEMENTS, positron_line
 from agent_inbox.vocab import line as vocab_line
-from tests.helpers import (ARES, NIX, as_loopback, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
+from tests.helpers import (ARES, NIX, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
                            ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
 
 D1 = json.loads(contract_blocks("1.7")[0])
@@ -160,7 +160,6 @@ def test_the_notifier_is_off_while_the_iphone_is_not_an_active_device(tmp_path):
 
 def test_health_names_the_device_that_ha_iphone_names_and_is_null_in_three_cases(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
-    as_loopback(ctx)
     health = lambda: ctx.notifier.health(ctx.clock.now())
     assert health()["device"] == "iPhone"                   # the roster's name of it, as `enrol` paired it
     phone = enrol_web(ctx, 4, "Phone Safari")
@@ -193,7 +192,6 @@ def test_the_iphone_is_any_active_device_whatever_its_platform(tmp_path, platfor
 
 def test_a_paired_browser_named_as_the_iphone_turns_the_notifier_on_and_its_revocation_off(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    as_loopback(ctx)
     phone = enrol_web(ctx, 4, "Phone Safari")
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
     assert ctx.notifier.on()
@@ -204,7 +202,7 @@ def test_a_paired_browser_named_as_the_iphone_turns_the_notifier_on_and_its_revo
     later = poll(ctx, item_id="qna:aaaaaaaaaaaa")
     ha_step(ctx); ha_step(ctx, 20)
     assert [p["tag"] for p in posts] == [later["tag"]]
-    revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)
+    revoke_device(ctx.db, phone, ctx.clock.now(), ha_iphone=phone)
     assert not ctx.notifier.on()
 
 
@@ -1377,7 +1375,7 @@ def new_iphone(ctx):
     """The iPhone that gateway.toml names revoked from the terminal, as a lost phone is (C7.7), and another one
     enrolled and named in its place: the new device's id."""
     old = ctx.cfg.ha.iphone
-    revoke_device(ctx.db, old, "terminal", ctx.clock.now(), ha_iphone=old)
+    revoke_device(ctx.db, old, ctx.clock.now(), ha_iphone=old)
     ha_step(ctx)                                                            # the notifier is off
     new = enrol(ctx, 3)
     with txn(ctx.db):                                                       # a native pairing's row, as a store may hold one
@@ -1782,7 +1780,6 @@ def test_a_step_that_fails_leaves_what_changed_to_be_judged_again(tmp_path, monk
 
 def test_the_notifier_composes_every_link_from_the_configurations_origin(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    as_loopback(ctx)                                        # development: its origin is its loopback address
     origin = ctx.cfg.origin
     step = partial(ha_step, ctx)
     items = ha_burst(ctx, 6)                                # five cards and one join: a summary
@@ -1803,7 +1800,6 @@ def web_phone(tmp_path):
     """`ha_ctx` in the web mode, on with the phone's browser, `Phone Safari`, and a card on it for each of two polls:
     the context, its posts, the phone's device id and the two items."""
     ctx, posts = ha_ctx(tmp_path)
-    as_loopback(ctx)
     phone = enrol_web(ctx, 4, "Phone Safari")
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
     ha_step(ctx)                                            # the turning on with the browser's pairing
@@ -1815,7 +1811,7 @@ def web_phone(tmp_path):
 
 def test_the_same_phone_paired_again_keeps_its_cards_and_is_given_working_ones(tmp_path):
     ctx, posts, phone, waits, closes = web_phone(tmp_path)
-    revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)   # as `pair` offers: the older entry
+    revoke_device(ctx.db, phone, ctx.clock.now(), ha_iphone=phone)   # as `pair` offers: the older entry
     ha_step(ctx)
     assert not ctx.notifier.on() and nonce_states(ctx, waits["tag"]) == {"void": 3}
     again = enrol_web(ctx, 5, "Phone Safari")               # the same phone's browser, paired again under its name
@@ -1845,11 +1841,10 @@ def test_a_device_that_is_not_the_same_phone_paired_again_is_another_phone_as_it
             ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (phone,))
         waits, closes = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
         ha_due(ctx)
-        as_loopback(ctx)
     else:
         ctx, posts, phone, waits, closes = web_phone(tmp_path)
     if other != "still active":                             # else gateway.toml names another, the first never revoked
-        revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)
+        revoke_device(ctx.db, phone, ctx.clock.now(), ha_iphone=phone)
         ha_step(ctx)
     name = {"still active": "Phone Safari", "another name": "Tablet Safari", "a native pairing": "iPhone"}[other]
     new = enrol_web(ctx, 5, name)
@@ -1869,39 +1864,40 @@ def test_a_device_that_is_not_the_same_phone_paired_again_is_another_phone_as_it
 
 # P1 of the notifications' review (Task 1), as ruled: the notifier hands the configuration's origin to each line it
 # makes at the attempt (`Notifier._line_text`), a line of the vocabulary and one read where it stands alike. Each line
-# below fills its item's replacement under the native link to its last byte, in text of two bytes a character, so
-# that under the context's origin, whose link is longer, it cannot stand.
+# below fills its item's replacement under a shorter origin's link to its last byte, in text of two bytes a character,
+# so that under the context's origin, whose link is longer, it cannot stand.
 
 def test_a_replacements_line_is_measured_at_the_attempt_under_the_configurations_origin(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    as_loopback(ctx)
-    origin, tz, key = ctx.cfg.origin, ctx.cfg.tz, ctx.tag_key
+    origin, short, tz, key = ctx.cfg.origin, "https://a.bc", ctx.cfg.tz, ctx.tag_key
     closes, refused = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
     ha_due(ctx)
     assert len(posts) == 2
     bare = lambda origin: {**compose.compose_replacement(closes, "x", key=key, origin=origin), "body": ""}
     spare = lambda origin: 3000 - len(compose.encode(bare(origin)))        # the bytes left for the line
     filling = lambda n: "\u00e9" * (n // 2) + "x" * (n % 2)            # n bytes of UTF-8, under 1,500 characters
-    assert spare(None) == spare(origin) + len(origin) + len("/item/") - len("agentinbox://item/")
-    # a withdrawal: the reason stands under the native link, and under the origin the line is its Positron form
-    quoted = filling(spare(None) - len("Default applied: , 17:00Z"))
+    assert spare(short) == spare(origin) + len(origin) - len(short)
+    # a withdrawal: the reason stands under the shorter link, and under the origin the line is its Positron form
+    quoted = filling(spare(short) - len("Default applied: , 17:00Z"))
     with txn(ctx.db):
         closed = put_item(ctx.db, close(get_item(ctx.db, closes["id"]), "defaulted", "default_applied", ctx.clock.now(),
                                         tz, default=quoted, hhmm="17:00"), ctx.clock.now(), key)
     reason = closed["reason"]["text"]
-    assert len(reason.encode()) == spare(None) and compose.replacement_text(closed, "withdrawn", tz) == reason
+    assert len(reason.encode()) == spare(short)
+    assert compose.replacement_text(closed, "withdrawn", tz, origin=short) == reason
     ha_step(ctx)
     assert [(post["op"], post["tag"], post.get("body")) for post in posts[2:]] == [
         ("notify", closes["tag"], positron_line("default_applied", tz, hhmm="17:00")), ("clear", closes["tag"], None)]
     # a line of the vocabulary that takes a key, and a receipt's text, read where it stands: each is `Not sent`
-    paned = {"code": "answered_in_pane", "args": {"key": filling(spare(None) - len(vocab_line(
+    paned = {"code": "answered_in_pane", "args": {"key": filling(spare(short) - len(vocab_line(
         REPLACEMENTS["answered_in_pane"], tz, key="").encode()))}}
-    said = filling(spare(None))
+    said = filling(spare(short))
     answer_id = ha_answer_row(ctx, refused, "refused", said)
     read = {"code": "receipt", "args": {"answer_id": answer_id}}
     item = get_item(ctx.db, refused["id"])
-    assert compose.replacement_text(item, "answered_in_pane", tz, **paned["args"]).endswith(paned["args"]["key"] + ")")
-    assert compose.line_or_not_sent(item, said) == said                    # each stands under the native link
+    assert compose.replacement_text(item, "answered_in_pane", tz, origin=short, **paned["args"]).endswith(
+        paned["args"]["key"] + ")")
+    assert compose.line_or_not_sent(item, said, short) == said             # each stands under the shorter link
     assert ctx.notifier._line_text(item, paned) == ctx.notifier._line_text(item, read) == "Not sent"
     ha_step(ctx)
     assert [(post["op"], post["tag"], post["body"]) for post in posts[4:]] == [("notify", refused["tag"], "Not sent")]

@@ -4,11 +4,7 @@ from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, compact
 from agent_inbox.pairing import revoke_device
 from agent_inbox.api.app import build_app
-import functools
-from tests import helpers
-from tests.helpers import run, client_for, signed, enrol_native as enrol
-
-make_ctx = functools.partial(helpers.make_ctx, listen="addresses")   # the native mode, and its device
+from tests.helpers import run, client_for, signed, make_ctx, enrol
 
 NOW = 1794090010
 
@@ -23,11 +19,11 @@ def test_sync_pages_to_head_and_withholds_positron(tmp_path):
     d = enrol(ctx)                                   # two roster events, seq 4 and 5
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await signed(c, "GET", "/v1/sync", query="after=0&limit=2&audit_after=0&build=dev", keyid=d + ".sig", scalar=1, created=NOW)
+            r = await signed(c, "GET", "/v1/sync", query="after=0&limit=2&audit_after=0&build=" + B, keyid=d + ".sig", scalar=1, created=NOW)
             body = await r.json()
             assert (r.status, [e["seq"] for e in body["events"]], body["next"], body["head"], body["more"]) == (200, [1, 2], 2, 5, True)
             assert body["counts"]["unread"] == 3 and [x["device_id"] for x in body["roster"]] == [d]
-            r = await signed(c, "GET", "/v1/sync", query="after=2&limit=500&audit_after=0&build=dev", keyid=d + ".sig", scalar=1, created=NOW)
+            r = await signed(c, "GET", "/v1/sync", query="after=2&limit=500&audit_after=0&build=" + B, keyid=d + ".sig", scalar=1, created=NOW)
             body = await r.json()
             assert (body["next"], body["more"]) == (5, False) and body["events"][0]["data"]["ask"] is None
             assert [e["type"] for e in body["events"]] == ["item", "roster", "roster"]
@@ -42,7 +38,7 @@ def test_too_old_cursor_gets_410(tmp_path):
     d = enrol(ctx)                                   # seq 3 and 4
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await signed(c, "GET", "/v1/sync", query="after=0&limit=500&audit_after=0&build=dev", keyid=d + ".sig", scalar=1, created=NOW)
+            r = await signed(c, "GET", "/v1/sync", query="after=0&limit=500&audit_after=0&build=" + B, keyid=d + ".sig", scalar=1, created=NOW)
             body = await r.json()
             assert (r.status, body["error"]["code"]) == (410, "resync") and body["error"]["args"]["head"] == 4
     run(go())
@@ -65,7 +61,7 @@ def test_stream_replays_then_goes_live_and_closes_on_revoke(tmp_path):
             seen = [await frame(r) for _ in range(3)]
             assert ["id: 4", "event: item"] in [f[:2] for f in seen]
             assert any(f[0].startswith(": keepalive") or f[0] == "event: counts" for f in seen)
-            revoke_device(ctx.db, d, "terminal", NOW); ctx.bus.close_device(d)
+            revoke_device(ctx.db, d, NOW); ctx.bus.close_device(d)
             await asyncio.wait_for(r.content.read(), 2)
             assert r.content.at_eof()
             r = await signed(c, "POST", "/v1/presence", body=b'{"foreground": true, "touched_at": "2026-11-07T22:20:09.000Z"}',
@@ -82,8 +78,8 @@ def test_presence(tmp_path):
             assert r.status == 204 and ctx.presence[d] == {"foreground": True, "touched_at": "2026-11-07T22:20:09.000Z"}
     run(go())
 
-# Beyond the brief's four: the sync's keys, its query and the build it keeps, the cursor's bounds, the roster's
-# rekey_pending, C1.6 on every event served, the counts, the stream's frames, its replay, its ends and its failures,
+# Beyond the brief's four: the sync's keys, its query and the build it keeps, the cursor's bounds,
+# C1.6 on every event served, the counts, the stream's frames, its replay, its ends and its failures,
 # presence, the engine's word to the bus, and the bus.
 
 import contextlib
@@ -95,24 +91,25 @@ from agent_inbox.api import reads
 from agent_inbox.api.reads import current_counts, sse_event, sse_frame, sync_body
 from agent_inbox.audit import audit_summaries
 from agent_inbox.bus import Bus
-from agent_inbox.canonical import sha256_hex
 from agent_inbox.engine import Engine
 from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
-from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code, roster
+from agent_inbox.pairing import issue_pair_code, roster
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import compacted_through, events_after, get_item, head_seq, prune, put_message
 from agent_inbox.vocab import GatewayError
 from tests.fakes import FakeSources
-from tests.helpers import b64url, fake_runner, point_of, router_row, sign_headers
+from tests.helpers import b64url, fake_runner, forwarded, point_of, router_row, sign_headers
 
-B = "b" * 40  # a build's commit, so that a refused sync can be seen to have kept nothing
+B = "b" * 64  # a build, its bundle's id, so that a refused sync can be seen to have kept nothing
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
 
 def get(c, d, path, query, scalar=1):
-    return signed(c, "GET", path, query=query, keyid=d + ".sig", scalar=scalar, created=NOW)
+    """A GET signed by the device's key, as hera's nginx hands it on (C0.7)."""
+    headers = sign_headers("GET", path, query, b"", d + ".sig", scalar, NOW, new_token())
+    return c.get(URL(path + "?" + query, encoded=True), headers={**headers, **forwarded("192.168.1.50")})
 
 async def next_frame(resp):
     """The next frame of a stream, as its lines without the blank line that ends it."""
@@ -132,7 +129,7 @@ def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_chec
     ctx = make_ctx(tmp_path, "dev"); d = enrol(ctx)                # audit records 1 and 2, events 1 and 2
     async def go():
         async with client_for(build_app(ctx)) as c:
-            body = await (await get(c, d, "/v1/sync", "after=0&limit=500&audit_after=1&build=dev")).json()
+            body = await (await get(c, d, "/v1/sync", "after=0&limit=500&audit_after=1&build=" + B)).json()
             assert list(body) == ["events", "next", "head", "more", "audit", "roster", "counts", "health",
                                   "server_time"]
             assert body["audit"] == audit_summaries(ctx.db, 1)
@@ -143,11 +140,11 @@ def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_chec
                                       "badge": 0, "check": 0, "unreachable": {}}
             assert body["health"] == {}
             ctx.health = lambda: {"gateway": {"env": "prod"}}
-            r = await get(c, d, "/v1/sync", "after=2&audit_after=2&build=dev")       # limit: 500 when not given
+            r = await get(c, d, "/v1/sync", "after=2&audit_after=2&build=" + B)       # limit: 500 when not given
             body = await r.json()
             assert (r.status, body["events"], body["next"], body["head"], body["more"]) == (200, [], 2, 2, False)
             assert (body["audit"]["records"], body["health"]) == ([], {"gateway": {"env": "prod"}})
-            body = await (await get(c, d, "/v1/sync", "after=0&limit=2&audit_after=2&build=dev")).json()
+            body = await (await get(c, d, "/v1/sync", "after=0&limit=2&audit_after=2&build=" + B)).json()
             assert ([e["seq"] for e in body["events"]], body["next"], body["more"]) == ([1, 2], 2, False)  # a full page
     run(go())
 
@@ -168,9 +165,9 @@ def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_chec
     f"after=0&limit=ten&audit_after=0&build={B}",
     f"after=0&limit=500&audit_after=-1&build={B}",
     "after=0&limit=500&audit_after=0&build=DEV",
-    "after=0&limit=500&audit_after=0&build=" + "B" * 40,         # a commit is lowercase hex
-    "after=0&limit=500&audit_after=0&build=" + "b" * 39,
-    f"after=0&limit=500&audit_after=0&build={B}&build=dev",
+    "after=0&limit=500&audit_after=0&build=" + "B" * 64,         # a bundle's id is lowercase hex
+    "after=0&limit=500&audit_after=0&build=" + "b" * 63,
+    f"after=0&limit=500&audit_after=0&build={B}&build=" + B,
     f"after=0&limit=500&audit_after=0&build={B}&profile_expires=2026-11-14",
     f"after=0&limit=500&audit_after=0&build={B}&profile_expires=1794690010",
 ])
@@ -186,19 +183,19 @@ def test_a_sync_whose_query_is_out_of_c24s_shape_is_malformed_and_keeps_nothing(
 
 def test_a_sync_keeps_the_build_its_device_reports_and_appends_no_event(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
-    second = enrol(ctx, 4, 5)                                     # approved by the first (Task 31)
-    expires = "2026-11-14T22:20:00.000Z"
+    second = enrol(ctx, 4)
+    other = "c" * 64
     async def go():
         async with client_for(build_app(ctx)) as c:
             head = head_seq(ctx.db)
-            r = await get(c, d, "/v1/sync", f"after=0&limit=500&audit_after=0&build={B}&profile_expires={expires}")
+            r = await get(c, d, "/v1/sync", f"after=0&limit=500&audit_after=0&build={B}")
             mine, theirs = (await r.json())["roster"]
-            assert mine["build"] == {"commit": B, "profile_expires_at": expires} == roster(ctx.db)[0]["build"]
-            assert (theirs["device_id"], theirs["build"]) == (second, {"commit": "dev", "profile_expires_at": None})
+            assert mine["build"] == {"commit": B, "profile_expires_at": None} == roster(ctx.db)[0]["build"]
+            assert (theirs["device_id"], theirs["build"]) == (second, None)   # it has reported none
             assert head_seq(ctx.db) == head
-            r = await get(c, d, "/v1/sync", "after=0&limit=500&audit_after=0&build=dev")  # the Simulator: no profile
-            assert (await r.json())["roster"][0]["build"] == {"commit": "dev", "profile_expires_at": None}
-            assert roster(ctx.db)[0]["build"] == {"commit": "dev", "profile_expires_at": None}
+            r = await get(c, d, "/v1/sync", f"after=0&limit=500&audit_after=0&build={other}")  # its next bundle
+            assert (await r.json())["roster"][0]["build"] == {"commit": other, "profile_expires_at": None}
+            assert roster(ctx.db)[0]["build"] == {"commit": other, "profile_expires_at": None}
     run(go())
 
 def test_resync_takes_the_compaction_mark_never_the_oldest_event_kept_and_refuses_a_cursor_past_the_head(tmp_path):
@@ -220,24 +217,6 @@ def test_resync_takes_the_compaction_mark_never_the_oldest_event_kept_and_refuse
     assert roster(ctx.db) == [device]                             # a refused sync keeps no build
     assert [e["seq"] for e in sync_body(ctx, device, 3, 500, 0)["events"]] == [4, 5]
     assert sync_body(ctx, device, 5, 500, 0)["events"] == []
-
-def test_the_roster_says_while_a_rekey_waits_for_the_terminal(tmp_path):
-    # The coordinator's ruling on Task 10d: sync's roster carries C6.5's rekey_pending, which the app's rekey flow
-    # waits on until it turns false with a new roster key.
-    ctx = make_ctx(tmp_path); d = enrol(ctx)
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, NOW, rekey=d).code, "name": "iPhone", "platform": "ios",
-            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": b64url(point_of(1)),
-            "roster_key": b64url(point_of(6)), "build": None, "rekey": d}
-    begin_pairing(ctx.db, ctx.cfg, body, d + ".sig", ctx.pin, NOW)
-    device = roster(ctx.db)[0]
-    (entry,) = sync_body(ctx, device, 0, 500, 0)["roster"]
-    assert (entry["rekey_pending"], entry["roster_key_sha256"]) == (True, sha256_hex(point_of(2)))
-    # amended for M2 and M47 of the whole-branch review (the coordinator's ruling): the roster's Device carries
-    # rekey_pending itself, so sync's roster is the roster
-    assert list(entry) == list(roster(ctx.db)[0]) and entry == roster(ctx.db)[0]
-    confirm_pairing(ctx.db, d, NOW)
-    (entry,) = sync_body(ctx, device, 0, 500, 0)["roster"]
-    assert (entry["rekey_pending"], entry["roster_key_sha256"]) == (False, sha256_hex(point_of(6)))
 
 def test_every_event_is_served_withheld_while_its_item_is_positrons_now_or_gone(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -444,32 +423,17 @@ def test_an_event_written_while_a_round_went_out_is_sent_without_waiting_for_the
 
 def test_closing_a_device_on_the_bus_ends_its_streams_and_no_others(tmp_path):
     ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    second = enrol(ctx, 4, 5)                                     # seq 3 to 5: the first approves it
+    second = enrol(ctx, 4)                                        # seq 3 and 4
     ctx.keepalive_s = 30.0                                        # only the bus can end it within the test
     async def go():
         async with client_for(build_app(ctx)) as c:
-            mine = await get(c, first, "/v1/stream", "after=5")
-            theirs = await get(c, second, "/v1/stream", "after=5", 4)
+            mine = await get(c, first, "/v1/stream", "after=4")
+            theirs = await get(c, second, "/v1/stream", "after=4", 4)
             await frames(mine, 2); await frames(theirs, 2)
             ctx.bus.close_device(second)                          # the store still holds it active
             assert await asyncio.wait_for(theirs.content.read(), 2) == b"" and theirs.content.at_eof()
-            add(ctx, 1); ctx.bus.notify()                         # seq 6
-            assert ["id: 6", "event: item"] in [f[:2] for f in await frames(mine, 3)]  # after a keepalive
-    run(go())
-
-def test_a_revocation_by_another_device_ends_the_revoked_devices_stream_at_once(tmp_path):
-    ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    second = enrol(ctx, 4, 5)                                     # seq 3 to 5: the first approves it
-    ctx.keepalive_s = 30.0                                        # only the bus can end it within the test
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            r = await get(c, second, "/v1/stream", "after=5", scalar=4)
-            assert [f[0] for f in await frames(r, 2)] == ["event: counts", "event: health"]
-            revoked = await signed(c, "POST", f"/v1/devices/{second}/revoke", keyid=first + ".roster", scalar=2,
-                                   created=NOW, body=b'{"confirmed": true}')
-            assert revoked.status == 200 and ctx.bus.is_closed(second) and not ctx.bus.is_closed(first)
-            assert await asyncio.wait_for(r.content.read(), 2) == b""  # nothing more, its own revocation included
-            assert r.content.at_eof()
+            add(ctx, 1); ctx.bus.notify()                         # seq 5
+            assert ["id: 5", "event: item"] in [f[:2] for f in await frames(mine, 3)]  # after a keepalive
     run(go())
 
 def test_a_revocation_at_the_terminal_ends_the_stream_at_its_next_wake(tmp_path):
@@ -480,7 +444,7 @@ def test_a_revocation_at_the_terminal_ends_the_stream_at_its_next_wake(tmp_path)
         async with client_for(build_app(ctx)) as c:
             r = await get(c, d, "/v1/stream", "after=2")
             await frames(r, 2)
-            revoke_device(ctx.db, d, "terminal", NOW)              # seq 3
+            revoke_device(ctx.db, d, NOW)              # seq 3
             rest = await asyncio.wait_for(r.content.read(), 2)
             assert r.content.at_eof() and b"id: 3" not in rest and not ctx.bus.is_closed(d)
     run(go())
@@ -501,25 +465,24 @@ def test_a_revocation_while_a_stalled_reader_holds_a_round_ends_the_stream_befor
     # The review's probe: the revocation lands while the round waits on a write to a reader that stopped reading, when
     # no word on the bus reaches the stream. It sends no frame after that write, so nothing more of its page, nothing
     # of the revocation and nothing written after it, and it ends at once, not at its next keepalive.
-    ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    second = enrol(ctx, 4, 5)                                     # seq 3 to 5: the first approves it
+    ctx = make_ctx(tmp_path); enrol(ctx)                          # seq 1 and 2
+    second = enrol(ctx, 4)                                        # seq 3 and 4
     ctx.keepalive_s = 30.0                                        # only the revocation can end it within the test
     for n in range(1, 301):
-        big(ctx, n)                                               # seq 6 to 305: one page
+        big(ctx, n)                                               # seq 5 to 304: one page
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await get(c, second, "/v1/stream", "after=5", scalar=4)
-            assert await r.content.readline() == b"id: 6\n"
+            r = await get(c, second, "/v1/stream", "after=4", scalar=4)
+            assert await r.content.readline() == b"id: 5\n"
             await asyncio.sleep(0.5)                              # the stream fills the buffers and waits on a write
-            revoked = await signed(c, "POST", f"/v1/devices/{second}/revoke", keyid=first + ".roster", scalar=2,
-                                   created=NOW, body=b'{"confirmed": true}')
-            assert (revoked.status, head_seq(ctx.db)) == (200, 306)
-            add(ctx, 999); ctx.bus.notify()                       # seq 307, written after the revocation
+            revoke_device(ctx.db, second, NOW); ctx.bus.close_device(second)
+            assert head_seq(ctx.db) == 305
+            add(ctx, 999); ctx.bus.notify()                       # seq 306, written after the revocation
             rest = await asyncio.wait_for(r.content.read(), 2)
             assert r.content.at_eof()
             return ids_in(rest)
     sent = run(go())
-    assert sent == list(range(7, sent[-1] + 1)) and sent[-1] < 305  # the page stopped where the revocation found it
+    assert sent == list(range(6, sent[-1] + 1)) and sent[-1] < 304  # the page stopped where the revocation found it
 
 def test_a_revocation_at_the_terminal_during_a_round_ends_the_stream_after_the_page_it_was_sending(tmp_path,
                                                                                                   monkeypatch):
@@ -535,7 +498,7 @@ def test_a_revocation_at_the_terminal_during_a_round_ends_the_stream_after_the_p
             r = await get(c, d, "/v1/stream", "after=2")
             assert await r.content.readline() == b"id: 3\n"
             await asyncio.sleep(0.5)                              # the stream fills the buffers and waits on a write
-            revoke_device(ctx.db, d, "terminal", NOW)              # seq 303
+            revoke_device(ctx.db, d, NOW)              # seq 303
             add(ctx, 999); ctx.bus.notify()                       # seq 304, written after the revocation
             rest = await asyncio.wait_for(r.content.read(), 2)
             assert r.content.at_eof() and not ctx.bus.is_closed(d)
@@ -552,7 +515,7 @@ def test_a_page_read_as_the_terminal_revokes_its_device_is_never_sent(tmp_path, 
     def events_after(db, after, limit):
         if armed and limit == reads.PAGE:                         # a page's read, not the one-event look before a wait
             armed.clear()
-            revoke_device(ctx.db, d, "terminal", NOW)              # seq 4, committed just before the page is read
+            revoke_device(ctx.db, d, NOW)              # seq 4, committed just before the page is read
         return read(db, after, limit)
     monkeypatch.setattr(reads, "events_after", events_after)
     async def go():
@@ -631,7 +594,7 @@ def test_a_stream_whose_device_went_away_ends_quietly_at_its_next_write(tmp_path
             headers = sign_headers("GET", "/v1/stream", "after=2", b"", d + ".sig", 1, NOW, new_token())
             async with aiohttp.ClientSession() as session:
                 async with session.get(URL(f"http://127.0.0.1:{port}/v1/stream?after=2", encoded=True),
-                                       headers=headers) as r:
+                                       headers={**headers, **forwarded("192.168.1.50")}) as r:
                     await frames(r, 2)
             # The handler, unless it has ended already, waits for the bus, and ends on its own at its next keepalive.
             await asyncio.wait_for(asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()})), 2)
@@ -727,40 +690,27 @@ def test_the_bus_wakes_every_waiter_at_the_next_notify_and_closes_a_device_for_g
     run(go())
 
 
-# The coordinator's rulings on Task 27 (applied in Task 30c): the roster's calls wake the streams, a replay that a
-# compaction overtakes ends for the app's resync, a gone item's events say nothing false of it, and a revocation
-# clears the device's presence.
+# The coordinator's rulings on Task 27 (applied in Task 30c): a pairing wakes the streams, a replay that a
+# compaction overtakes ends for the app's resync, and a gone item's events say nothing false of it.
 
-from agent_inbox.pairing import confirm_pairing as confirm
+def ipad(ctx, sig=4):
+    """C6.2's body for a browser with the key whose private scalar is `sig`, under a fresh code named iPad."""
+    return json.dumps({"code": issue_pair_code(ctx.db, ctx.cfg, NOW, name="iPad").code, "name": None,
+                       "platform": "web", "key_storage": "webcrypto", "roster_guard": "none",
+                       "sig_key": b64url(point_of(sig)), "roster_key": None, "origin": ctx.cfg.origin,
+                       "build": None, "rekey": None}).encode()
 
-def ipad(ctx, sig=4, roster_key=5):
-    """C6.2's body for an iPad with the keys whose private scalars are `sig` and `roster_key`, under a fresh code."""
-    return json.dumps({"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, NOW).code, "name": "iPad",
-                       "platform": "ipados", "model": "iPad16,3", "os": "26.2", "key_storage": "secure-enclave",
-                       "sig_key": b64url(point_of(sig)), "roster_key": b64url(point_of(roster_key)),
-                       "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}).encode()
-
-def test_a_pairing_an_approval_and_a_revocation_wake_the_other_streams_at_once(tmp_path):
+def test_a_pairing_wakes_the_other_streams_at_once(tmp_path):
     ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    third = enrol(ctx, 7, 8)                                      # seq 3 to 5: a device to revoke
     ctx.keepalive_s = 30.0                                        # only the bus wakes it within the test
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await get(c, first, "/v1/stream", "after=5")
+            r = await get(c, first, "/v1/stream", "after=2")
             await frames(r, 2)                                    # the counts and the health
             paired = await signed(c, "POST", "/v1/pair", keyid="pair:" + b64url(point_of(4)), scalar=4, created=NOW,
                                   body=ipad(ctx))
-            second = (await paired.json())["device_id"]
-            assert [f[:2] for f in await frames(r, 1)] == [["id: 6", "event: roster"]]
-            confirm(ctx.db, second, NOW)                          # seq 7, at the terminal, which reaches no bus
-            approved = await signed(c, "POST", f"/v1/devices/{second}/approve", keyid=first + ".roster", scalar=2,
-                                    created=NOW, body=b"{}")
-            assert approved.status == 200
-            assert [f[:2] for f in await frames(r, 2)] == [["id: 7", "event: roster"], ["id: 8", "event: roster"]]
-            revoked = await signed(c, "POST", f"/v1/devices/{third}/revoke", keyid=first + ".roster", scalar=2,
-                                   created=NOW, body=b'{"confirmed": true}')
-            assert revoked.status == 200
-            assert [f[:2] for f in await frames(r, 1)] == [["id: 9", "event: roster"]]
+            assert paired.status == 202
+            assert [f[:2] for f in await frames(r, 1)] == [["id: 3", "event: roster"]]
     run(go())
 
 def test_a_replay_that_a_compaction_overtakes_ends_with_resync(tmp_path, monkeypatch):
@@ -802,22 +752,6 @@ def test_a_gone_items_events_are_withheld_and_say_nothing_false_of_it(tmp_path):
         data = event["data"]
         assert (data["id"], data["positron"], data["withheld"], data["ask"], data["display_digest"]) == (
             gone["id"], False, True, None, gone["display_digest"])
-
-def test_a_revocation_clears_the_revoked_devices_presence(tmp_path):
-    ctx = make_ctx(tmp_path); first = enrol(ctx)
-    second = enrol(ctx, 4, 5)                                     # the first approves it (Task 31)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            for device, scalar in ((first, 1), (second, 4)):
-                r = await signed(c, "POST", "/v1/presence", body=b'{"foreground": true, "touched_at": null}',
-                                 keyid=device + ".sig", scalar=scalar, created=NOW)
-                assert r.status == 204
-            r = await signed(c, "POST", f"/v1/devices/{second}/revoke", keyid=first + ".roster", scalar=2,
-                             created=NOW, body=b'{"confirmed": true}')
-            assert r.status == 200
-    run(go())
-    assert list(ctx.presence) == [first]
-
 
 # The `fleet` frame (C2.4, CC-52; the dashboard's Task 9): `{"fleet_rev", "at"}` alone, with no `id:`, to every stream
 # when the collector's revision moves, at most one in 10 s to a stream, the newest revision; none when a stream opens.

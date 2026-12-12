@@ -16,8 +16,8 @@ Each value of a call's `data` is rendered and then typed as Home Assistant types
 `tests/test_fakeha.py`.
 
 The package's `link_re` holds production's origin as a literal (C7.2), so that the script refuses every address but
-a page of production's web client. The fleet's gateway has another origin, or none, and with none its links are the
-native app's (C7.1): the package's own pattern would refuse every notification it posts. So `problems` and
+a page of production's web client. The fleet's gateway has another origin: the package's own pattern would refuse
+every notification it posts. So `problems` and
 `refusal_payload` take a `link_re`, which stands in the place of the package's own among the script's variables, and
 `link_re_for` gives the one for an origin: the package's literal, character for character, where the origin is
 production's. Every other pattern, and the template, are the package's own whichever link pattern is used.
@@ -32,9 +32,6 @@ from pathlib import Path
 # The package, beside `gateway/` in the checkout this runs from.
 PACKAGE = Path(__file__).resolve().parents[3] / "homeassistant" / "packages" / "agent_inbox.yaml"
 
-# The pattern of the native app's links (C7.1), which a gateway with no origin, as one in `addresses` mode, composes.
-NATIVE_LINK_RE = r"^agentinbox://(?:item/[0-9a-f]{16}|stream)\Z"
-
 _IS_NUMERIC = re.compile(r"^[+-]?(?!0\d)\d*(?:\.\d*)?$")
 
 
@@ -42,13 +39,11 @@ class Unavailable(Exception):
     """The package cannot be rendered here: jinja2 or PyYAML is not installed, or the package file is not there."""
 
 
-def link_re_for(origin: str | None) -> str:
+def link_re_for(origin: str) -> str:
     """The pattern that takes the links a gateway of the origin `origin` composes (C7.1), and no other address:
     `<origin>/item/<tag>` and `<origin>/stream`, the origin escaped so that each of its characters stands for itself,
     in the form of the package's own `link_re`, which this is, character for character, for production's origin
-    (C7.2). With no origin, NATIVE_LINK_RE: the native app's links."""
-    if origin is None:
-        return NATIVE_LINK_RE
+    (C7.2)."""
     return "^" + re.escape(origin) + r"/(?:item/[0-9a-f]{16}|stream)\Z"
 
 

@@ -410,7 +410,7 @@ def test_a_revoked_devices_hold_is_void_and_never_applied(tmp_path, monkeypatch)
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
     d = enrol(ctx)
     hold = answer_held(ctx, device=d)
-    revoke_device(ctx.db, d, "terminal", T0 + 1)
+    revoke_device(ctx.db, d, T0 + 1)
     assert run(ctx.holds.tick(T0 + 3)) == [] and calls == []
     reason = {"code": "revoked", "text": "Not sent", "at": ts(T0 + 3)}
     assert hold_events(ctx)[-1] == {**hold, "state": "dropped", "reason": reason}
