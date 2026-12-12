@@ -4744,17 +4744,19 @@ with W5 in it").
 | 49 | An item's menu open, the page hidden or the pane pushed, then shown: no menu is open and a digit answers | Built, by W7's Task 31: `anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers` (item), in the two desktop projects; with the menu kept under a cover (`drawn` of `src/core/item/over.ts`) it fails after the hidden page, and with a pushed screen's cover kept from that record (`src/ui/item/ItemScreen.tsx`) after the pane |
 
 **The gateway's limit by address.** Every test of a run comes from one
-address. A gateway gives an address 300 requests a minute with bursts of 60
-(`gateway/README.md`, "Limits"); a request beyond them is answered 429, and a
+address. A gateway gives an address 1,200 requests a minute with bursts of
+240 (`ADDRESS_PER_MINUTE` of `gateway/agent_inbox/config.py`; the contracts'
+C3.1); a request beyond them is answered 429, and a
 page that was loaded then is hera's refusal as text and no page of the client.
-**The run's own gateway is given ten times that**: the setup writes
+**The run's own gateway is given more**: the setup writes
 `address_per_minute = 3000` into its `gateway.toml`, a key that the
 development gateway alone reads, a whole number from 60 to 6,000 with bursts
 of a fifth of it, here 600, and that production's configuration refuses by
-its name (the contracts' C3.1 and C4.6). At 300 the loads of a run kept
+its name (the contracts' C3.1 and C4.6). At 300, which was a gateway's
+number until CC-146, the loads of a run kept
 1,500 ms apart, in a suite that runs past an hour; that the limit holds
-at 300, and at the number it is given, is the gateway's own pytest's to
-prove (`test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60` and
+at 1,200, and at the number it is given, is the gateway's own pytest's to
+prove (`test_addresses_have_a_bucket_each_of_1200_a_minute_bursts_of_240` and
 `test_the_address_limit_is_the_number_it_is_given` of
 `gateway/tests/test_limits.py`,
 `test_requests_per_address_are_limited_before_any_signature` of
