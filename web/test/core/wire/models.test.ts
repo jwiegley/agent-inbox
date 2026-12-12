@@ -172,8 +172,6 @@ function health(): Health {
       capabilities: null },
     notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries", device: null, push: null },
     executors: { router: 1, discussion: 2, conductor: 3 },
-    builds: [{ device_id: "7c1e2b9a40d3", name: "iPhone", commit: hex("3", 40), profile_expires_at: "2026-11-12T22:00:00.000Z",
-      approved: true, last_refresh: { at: "2026-11-07T03:00:00.000Z", status: "partial", cause: "not_on_wifi" } }],
     reconciliation: { date: "2026-11-07", discord_pages: 142, app_items: 141, missing: 1, app_only: 2, missed_menus: 3 },
     web: null, proxy: null, auto_approve: null,
   };
@@ -182,7 +180,7 @@ function health(): Health {
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
   return { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null, notifier: null,
-    executors: null, builds: null, reconciliation: null, web: null, proxy: null, auto_approve: null };
+    executors: null, reconciliation: null, web: null, proxy: null, auto_approve: null };
 }
 
 describe("WireModelsTests.swift", () => {
@@ -426,7 +424,6 @@ describe("WireModelsContractTests.swift", () => {
     expect(h).toEqual(health());
     expect(h.writes?.breaker.tripped).toBe(true);
     expect(h.writes?.paused[0]?.cause).toBe("router_drift");
-    expect(h.builds?.[0]?.last_refresh?.cause).toBe("not_on_wifi");
     expect(h.reconciliation?.app_only).toBe(2);
     expect(h.router_copy?.drift).toBe(true);
   });
@@ -448,14 +445,7 @@ describe("WireModelsContractTests.swift", () => {
     expect([h.gateway?.started_at, h.scanner?.last_pass_at, h.hosts?.[0]?.since]).toEqual([null, null, null]);
     expect(h.writes?.paused).toEqual([{ path: "conductor", cause: null, since: null }]);
     expect(h.writes?.breaker.since).toBeNull();
-    expect([h.router_copy?.approved_at, h.notifier?.since, h.builds?.[0]?.profile_expires_at]).toEqual([null, null, null]);
-    expect(h.builds?.[0]?.last_refresh).toBeNull();
-    // A refresh that did run, with no time on it. The Swift decodes a LastRefresh by itself; here one is read as a build's.
-    const refreshed = decodeHealth(parseJson(`
-      {"builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "dev", "profile_expires_at": null, "approved": false,
-                   "last_refresh": {"at": null, "status": "failed", "cause": null}}]}
-      `));
-    expect(refreshed.builds?.[0]?.last_refresh).toEqual({ at: null, status: "failed", cause: null });
+    expect([h.router_copy?.approved_at, h.notifier?.since]).toEqual([null, null]);
   });
 
   // SR4 of the residual round: a dictionary's key is data (a host's name, a source's), and a place is
@@ -714,7 +704,6 @@ describe("WireModelsDamageTests.swift", () => {
     expect([read.gateway?.commit, read.gateway?.env]).toEqual([null, "dev"]);
     expect([read.scanner?.last_pass_ok, read.scanner?.silent_s, read.scanner?.hosts_ok]).toEqual([null, null, []]);
     expect([read.router_copy?.commit, read.router_copy?.drift]).toEqual([null, false]);
-    expect([read.builds?.[0]?.commit, read.builds?.[0]?.name]).toEqual([null, "iPhone"]);
     expect(decodeHealth(parseJson(UNAPPROVED_ROUTER_COPY)).router_copy?.commit).toBeNull();
   });
 
@@ -1169,18 +1158,20 @@ describe("health in the web mode (C10.1, CC-81)", () => {
 
   it("theSnapshotIsReadKeyForKeyAsC101GivesIt", () => {
     const h = decodeHealth(parseJson(EXAMPLE));
-    // Exactly C10.1's keys, in its order: `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120).
-    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy", "notifier", "executors", "builds",
+    // Exactly C10.1's keys, in its order, less `builds`, the native devices' builds, which the page passes over as it does a key it does not know:
+    // `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120).
+    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy", "notifier", "executors",
       "reconciliation", "auto_approve", "web", "proxy"]);
     expect(h.unread_sessions).toEqual([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" }]);
     expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });
-    expect(Object.keys(object(EXAMPLE))).toEqual(Object.keys(h));
+    const example = Object.fromEntries(Object.entries(object(EXAMPLE)).filter(([key]) => key !== "builds"));
+    expect(Object.keys(example)).toEqual(Object.keys(h));
     expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.hera.lan" });
     expect(h.proxy).toBe("ok");
     expect(h.sources).toEqual({ router_store: "ok", discussion_store: "ok", state_json: "ok", catalog: "ok", stewards: "ok", channels: "ok",
       mail_doctor: "ok", session_output: "ok" });
-    // What was read is the document again, value for value.
-    expect(asDocument(h)).toEqual(parseJson(EXAMPLE));
+    // What was read is the document again, value for value, less the block passed over.
+    expect(asDocument(h)).toEqual(example);
   });
 
   // C10.1 `unread_sessions`: the sessions whose own questions hera cannot read, after `sources`. The list is read as

@@ -29,7 +29,6 @@ export interface Health {
   notifier: NotifierInfo | null;
   // The calls in flight on each path (`router`, `discussion`, `conductor`).
   executors: { [path: string]: number } | null;
-  builds: BuildHealth[] | null;
   reconciliation: Reconciliation | null;
   // Whether hera approves by herself a question that only asks for approval,
   // and who last said so (C10.1 `auto_approve`, C3.9, CC-120;
@@ -167,28 +166,6 @@ export interface PushCarrier {
   devices: number;
 }
 
-// The build one device runs and how its last refresh went (C10.1 `builds[]`).
-export interface BuildHealth {
-  device_id: string;
-  name: string;
-  // Null for a device that has reported no build.
-  commit: string | null;
-  profile_expires_at: string | null;
-  // Whether the commit is one the audit chain approved (C9.4).
-  approved: boolean;
-  // Null for a device the refresh script has not touched yet.
-  last_refresh: LastRefresh | null;
-}
-
-// How a device's last refresh ended (C10.1 `builds[].last_refresh`).
-export interface LastRefresh {
-  at: string | null;
-  // `ok`, `partial` or `failed`.
-  status: string;
-  // One of C9.3's causes when the refresh did not end well.
-  cause: string | null;
-}
-
 // The day's check of Discord pages against the inbox's items (C10.1 `reconciliation`), for the history's footer.
 export interface Reconciliation {
   // The local day, `2026-11-07`.
@@ -308,21 +285,6 @@ const decodeUnreadSession: Read<UnreadSession> = (raw, at) => ({
   since: timeOrNull(raw, "since", at),
 });
 
-const decodeLastRefresh: Read<LastRefresh> = (raw, at) => ({
-  at: timeOrNull(raw, "at", at),
-  status: str(raw, "status", at),
-  cause: strOrNull(raw, "cause", at),
-});
-
-const decodeBuild: Read<BuildHealth> = (raw, at) => ({
-  device_id: str(raw, "device_id", at),
-  name: str(raw, "name", at),
-  commit: strOrNull(raw, "commit", at),
-  profile_expires_at: timeOrNull(raw, "profile_expires_at", at),
-  approved: bool(raw, "approved", at),
-  last_refresh: partOrNull(raw, "last_refresh", at, decodeLastRefresh),
-});
-
 const decodeReconciliation: Read<Reconciliation> = (raw, at) => ({
   date: str(raw, "date", at),
   discord_pages: int(raw, "discord_pages", at),
@@ -361,7 +323,6 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     router_copy: partOrNull(health, "router_copy", path, decodeRouterCopy),
     notifier: partOrNull(health, "notifier", path, decodeNotifier),
     executors: partOrNull(health, "executors", path, (executors, at) => dict(executors, at, int)),
-    builds: partsOrNull(health, "builds", path, decodeBuild),
     reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
     auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
     web: partOrNull(health, "web", path, decodeWeb),
