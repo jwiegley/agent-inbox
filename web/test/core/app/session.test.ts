@@ -1567,7 +1567,7 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect(draftsEnded).toHaveBeenCalledTimes(1);
     const sessionsDrafts = draftsEnded.mock.contexts[0] as DraftStore;
     await expect(sessionsDrafts.set(POLL, "Rename only", { positron: false })).rejects.toThrow("ended");
-    await expect(sessionsDrafts.remove(POLL)).rejects.toThrow("ended");
+    await expect(sessionsDrafts.set(POLL, null, { positron: false })).rejects.toThrow("ended");
     draftsEnded.mockRestore();
     await settle();
     for (const name of ["outbox", "marks", "drafts", "timing"]) expect(await recordsOf(b.db, name), name).toEqual([]);

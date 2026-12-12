@@ -719,7 +719,7 @@ describe("the plan's own cases", () => {
     await flow.refreshQueued();
     mayShow = false;
     snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 2 })));
-    await drafts.remove(CHAT);                                        // the cache's own write took the draft
+    await drafts.set(CHAT, null, { positron: false });                                        // the cache's own write took the draft
     model.changed(NOTHING);
     expect(view(model)).toMatchObject({ positron: true, listed: false, draft: "first\nsecond\ntyped since", line: NOT_SENT });
     // What the flow hands the composer of the same messages is not taken again.
@@ -3829,7 +3829,7 @@ describe("ChatModelContractTests.swift", () => {
     await settle();
     expect(await drafts.get(TALK)).toBe("Append speed most.\nAnd the 2025 archive.");
     model.close();
-    await drafts.remove(TALK);
+    await drafts.set(TALK, null, { positron: false });
     const positron = new ChatModel(item("chat-discussion", { positron: true }), deps);
     positron.takeBack("Retry the shard on gpu-7.", NOT_SENT);
     expect([view(positron).draft, view(positron).line]).toEqual(["Retry the shard on gpu-7.", NOT_SENT]);

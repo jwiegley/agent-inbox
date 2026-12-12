@@ -253,8 +253,8 @@ describe("the drafts", () => {
   it("remove deletes the draft of that id and no other", async () => {
     await drafts.set("qna:2b3b5c56de32", "Rename the columns", { positron: false });
     await drafts.set("qna:4a5b6c7d8e9f", "Not yet", { positron: false });
-    await drafts.remove("qna:2b3b5c56de32");
-    await drafts.remove("qna:ffffffffffff");
+    await drafts.set("qna:2b3b5c56de32", null, { positron: false });
+    await drafts.set("qna:ffffffffffff", null, { positron: false });
     expect(await drafts.get("qna:2b3b5c56de32")).toBeNull();
     expect(await drafts.get("qna:4a5b6c7d8e9f")).toBe("Not yet");
   });
@@ -282,7 +282,7 @@ describe("the two stores as the database sees them", () => {
     await drafts.set("qna:2b3b5c56de32", "Rename", { positron: false });
     await drafts.set("qna:2b3b5c56de32", "Rename", { positron: true });
     await drafts.set("qna:2b3b5c56de32", null, { positron: false });
-    await drafts.remove("qna:2b3b5c56de32");
+    await drafts.set("qna:2b3b5c56de32", null, { positron: false });
     expect(opened.mock.calls).toEqual([
       ["marks", "readwrite"], ["marks", "readwrite"], ["marks", "readwrite"], ["drafts", "readwrite"], ["drafts", "readwrite"],
       ["drafts", "readwrite"], ["drafts", "readwrite"],
@@ -304,7 +304,7 @@ describe("the two stores as the database sees them", () => {
     await expect(marks.setLastSeen("chat:c", 5)).rejects.toThrow("ended");
     await expect(drafts.set("qna:4a5b6c7d8e9f", "Not yet", { positron: false })).rejects.toThrow("ended");
     await expect(drafts.set("qna:2b3b5c56de32", "Rename", { positron: true })).rejects.toThrow("ended");
-    await expect(drafts.remove("qna:2b3b5c56de32")).rejects.toThrow("ended");
+    await expect(drafts.set("qna:2b3b5c56de32", null, { positron: false })).rejects.toThrow("ended");
     expect(opened.mock.calls).toEqual([]);
     opened.mockRestore();
     expect([...(await marks.opened())]).toEqual(["qna:2b3b5c56de32"]);

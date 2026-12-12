@@ -517,7 +517,7 @@ describe("the plan's own cases", () => {
     expect(await drafts.get(CHAT)).toBe("And the cache size?\nMigrate tonight.");
     // The chat is first the kind its newest snapshot says: text that comes back as the chat turns Positron is not stored.
     snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 2 })));
-    await drafts.remove(CHAT);                                                                     // the cache's own write took the draft
+    await drafts.set(CHAT, null, { positron: false });                                                                     // the cache's own write took the draft
     mayShow = false;
     model.takeBack("Skip the three.", NOT_SENT, B);
     await settle();
@@ -642,7 +642,7 @@ describe("the plan's own cases", () => {
     expect(await drafts.get(CHAT)).toBe("half a thought");
     const turned = item("chat-handover", { positron: true, rev: 2 });
     snapshots.set(CHAT, withheldForm(turned));
-    await drafts.remove(CHAT);                                                                     // the cache's own write took the draft
+    await drafts.set(CHAT, null, { positron: false });                                                                     // the cache's own write took the draft
     mayShow = false;
     model.changed(NOTHING);
     expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], firstUnreadId: null, title: "Positron item", quickReplies: [],

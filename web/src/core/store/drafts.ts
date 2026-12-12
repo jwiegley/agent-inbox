@@ -68,11 +68,6 @@ export class DraftStore {
     return of.positron ? this.#forget(id) : this.#keep(draftKey(id), text);
   }
 
-  // Deletes the draft of the id, when one is kept.
-  remove(id: string): Promise<void> {
-    return this.#keep(draftKey(id), null);
-  }
-
   // The condition kept of the item's letter sheet, or null when there is
   // none. A record that is no text is none: the store keeps the condition's
   // words and nothing else of the sheet.

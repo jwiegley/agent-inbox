@@ -46,7 +46,7 @@ describe("a letter sheet's condition in the store of drafts (7.3, C1.6)", () => 
     await drafts.set(STEWARD, REPLY, { positron: false });
     expect(await keys()).toEqual([conditionKey(STEWARD), draftKey(STEWARD)]);
     expect([await drafts.condition(STEWARD), await drafts.get(STEWARD)]).toEqual([CONDITION, REPLY]);
-    await drafts.remove(STEWARD);
+    await drafts.set(STEWARD, null, { positron: false });
     expect([await drafts.condition(STEWARD), await drafts.get(STEWARD)]).toEqual([CONDITION, null]);
     // The empty text and null delete the record.
     await drafts.setCondition(STEWARD, "", { positron: false });

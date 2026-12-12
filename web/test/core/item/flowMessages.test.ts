@@ -1439,7 +1439,7 @@ describe("AnswerFlowTests.swift", () => {
     expect([await outbox.all(), await drafts.get(TALK), flow.takeTextsBack(TALK)]).toEqual([[], "Keep it greppable.", []]);
 
     // The store's write takes a queued message out as the chat turns: a move back finds nothing.
-    await drafts.remove(TALK);
+    await drafts.set(TALK, null, { positron: false });
     await said("Size least.", C);
     await stored(w, chat, true);
     expect(await outbox.all()).toEqual([]);
