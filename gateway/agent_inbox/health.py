@@ -76,7 +76,6 @@ if TYPE_CHECKING:  # the context names this module's Health, so it is imported o
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
-PI_UNREAD_AFTER_S = UNREAD_AFTER_S  # C8.13: a remote's notice, once the reader has failed to read it this long
 # C10.1's `notifier.push` while no device holds a push subscription (C7.10), and with no push sender at all.
 PUSH_OFF = {"state": "off", "devices": 0}
 # C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
@@ -446,7 +445,7 @@ def _hosts(hosts: dict[str, HostState], counts: dict[str, tuple[int, int]]) -> l
             for host, state in hosts.items()]
 
 
-def _unread_sessions(reader: object | None, now: float, boxes: dict[str, tuple[float, str]] | None = None) -> list[dict]:
+def _unread_sessions(reader: object | None, now: float, boxes: dict[str, tuple[float, str]] | None) -> list[dict]:
     """C10.1's `unread_sessions`: the listed Pi sessions whose own record the reader of them cannot read, as it
     says them at `now` (`readers.pinative.PiNative.unread_sessions`), each `since` as a timestamp; none with no
     reader. It is said here and is no notice: a session that never had a turn is one of them, and would page for
@@ -663,7 +662,7 @@ class Health:
 
     def _pi_unread(self, snap: Snapshot, now: float) -> None:
         """`pi-unread-<host>` once the reader of the Pi and the Claude sessions' own files has failed to read a
-        remote for PI_UNREAD_AFTER_S (`readers.pinative.PiNative.failing`: its ssh command timed out, failed,
+        remote for UNREAD_AFTER_S (C8.13; `readers.pinative.PiNative.failing`: its ssh command timed out, failed,
         printed no document, or had no destination), with the time the failures began; cleared at the first round
         that is got, or once the host has no session left that its command could read. One episode a host, however
         many rounds fail, so that the Health page says it once; a host whose check would make no id of C0.5 has no
@@ -675,7 +674,7 @@ class Health:
             if check.startswith(PI_UNREAD) and check.removeprefix(PI_UNREAD) not in failing:
                 self.notices.clear(check, now)
         for host, since in failing.items():
-            if now - since < PI_UNREAD_AFTER_S:
+            if now - since < UNREAD_AFTER_S:
                 continue
             check = PI_UNREAD + host
             if not ITEM_ID.fullmatch(_item_id(check, 1)):

@@ -556,15 +556,23 @@ def record_factor_helper_sha256(cfg: Config, digest: str) -> None:
     replace_file(path, written.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
 
 
-def _keychain_tag_key(run) -> bytes:
+def _keychain(run, argv: tuple[str, ...], what: str, errors: str = "replace") -> str:
+    """What the login keychain prints for `argv`, within KEYCHAIN_TIMEOUT_S; `what` names the item in the RuntimeError
+    of a read that ran out of time or was refused. By default undecodable bytes become a character that the item's form
+    refuses, rather than an error that carries them."""
     try:
-        done = run(list(KEYCHAIN_ARGV), capture_output=True, text=True, timeout=KEYCHAIN_TIMEOUT_S)
+        done = run(list(argv), capture_output=True, text=True, errors=errors, timeout=KEYCHAIN_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("the keychain did not give up the tag key in time") from None
+        raise RuntimeError(f"the keychain did not give up {what} in time") from None
     if done.returncode != 0:
-        raise RuntimeError("the keychain would not give up the tag key")
+        raise RuntimeError(f"the keychain would not give up {what}")
+    return done.stdout
+
+
+def _keychain_tag_key(run) -> bytes:
+    text = _keychain(run, KEYCHAIN_ARGV, "the tag key", errors="strict")
     try:
-        return base64.b64decode(done.stdout.strip(), validate=True)
+        return base64.b64decode(text.strip(), validate=True)
     except ValueError:
         raise RuntimeError("the keychain's tag key is not base64") from None
 
@@ -619,18 +627,6 @@ def _ipv4(host: str) -> bool:
     return True
 
 
-def _keychain_webhook(run) -> str:
-    try:
-        # undecodable bytes become a character that the form refuses, rather than an error that carries them
-        done = run(list(WEBHOOK_KEYCHAIN_ARGV), capture_output=True, text=True, errors="replace",
-                   timeout=KEYCHAIN_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("the keychain did not give up the webhook's address in time") from None
-    if done.returncode != 0:
-        raise RuntimeError("the keychain would not give up the webhook's address")
-    return done.stdout
-
-
 def _dev_webhook(path: Path) -> str:
     try:
         return path.read_bytes().decode("utf-8", errors="replace")  # as above: bytes that are no text are out of form
@@ -656,7 +652,8 @@ def load_webhook(cfg: Config, run=subprocess.run) -> Webhook | None:
     which stops the start: its sentence names the rule broken and the key of gateway.toml in it, never the address."""
     if cfg.ha is None:
         return None
-    text = _keychain_webhook(run) if cfg.env == "prod" else _dev_webhook(cfg.state_dir / WEBHOOK_FILE)
+    text = (_keychain(run, WEBHOOK_KEYCHAIN_ARGV, "the webhook's address") if cfg.env == "prod"
+            else _dev_webhook(cfg.state_dir / WEBHOOK_FILE))
     try:
         hook = parse_webhook(text)
     except ValueError as exc:
@@ -701,18 +698,6 @@ def vapid_key_of(text: str) -> ec.EllipticCurvePrivateKey:
         raise ValueError("not a VAPID key") from None
 
 
-def _keychain_vapid(run) -> str:
-    try:
-        # undecodable bytes become a character that the form refuses, rather than an error that carries them
-        done = run(list(VAPID_KEYCHAIN_ARGV), capture_output=True, text=True, errors="replace",
-                   timeout=KEYCHAIN_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("the keychain did not give up the VAPID key in time") from None
-    if done.returncode != 0:
-        raise RuntimeError("the keychain would not give up the VAPID key")
-    return done.stdout
-
-
 def _dev_vapid(path: Path) -> str:
     """The text of the development gateway's `vapid-key`, which must grant nothing to the group or to others: the
     mode is read from the file that was opened, before a byte of it is."""
@@ -733,7 +718,8 @@ def load_vapid_key(cfg: Config, run=subprocess.run) -> ec.EllipticCurvePrivateKe
     form is a RuntimeError, which stops the start: its sentence says what was wrong and never the key."""
     if cfg.push_contact is None:
         return None
-    text = _keychain_vapid(run) if cfg.env == "prod" else _dev_vapid(cfg.state_dir / VAPID_FILE)
+    text = (_keychain(run, VAPID_KEYCHAIN_ARGV, "the VAPID key") if cfg.env == "prod"
+            else _dev_vapid(cfg.state_dir / VAPID_FILE))
     try:
         return vapid_key_of(text.removesuffix("\n").removesuffix("\r"))
     except ValueError:
