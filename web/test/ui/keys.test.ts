@@ -1627,23 +1627,22 @@ describe("what the stream's items offer a filter (S5.5)", () => {
     const choices = filterChoices(SAMPLES);
     expect(choices.kinds).toEqual(["poll", "yesno", "notice"]);
     expect(choices.hosts).toEqual(["andoria-08", "clio", "hera"]);
-    expect(choices).toEqual({ kinds: ["poll", "yesno", "notice"], hosts: ["andoria-08", "clio", "hera"], groups: ["conductor", "my-sessions"], stewards: [], topics: [] });
-    expect(filterChoices([])).toEqual({ kinds: [], hosts: [], groups: [], stewards: [], topics: [] });
+    expect(choices).toEqual({ kinds: ["poll", "yesno", "notice"], hosts: ["andoria-08", "clio", "hera"], groups: ["conductor", "my-sessions"] });
+    expect(filterChoices([])).toEqual({ kinds: [], hosts: [], groups: [] });
   });
 
   it("theKnownKindsComeFirstInTheirOrderAndTheOthersSorted", () => {
     const poll = item("c17-poll");
     const asked = (kind: string, asker: Partial<Item["asker"]>): Item => ({ ...poll, kind, asker: { ...poll.asker, ...asker } });
     const choices = filterChoices([
-      asked("survey", { host: "vulcan", group: null, steward: "nix-steward", topic: "nix" }),
-      asked("notice", { host: "hera", group: "zeta", steward: "ingest-steward", topic: "ingest" }),
-      asked("chat", { host: "hera", group: "alpha", steward: "nix-steward", topic: "nix" }),
-      asked("audit", { host: "clio", group: "alpha", steward: null, topic: null }),
+      asked("survey", { host: "vulcan", group: null }),
+      asked("notice", { host: "hera", group: "zeta" }),
+      asked("chat", { host: "hera", group: "alpha" }),
+      asked("audit", { host: "clio", group: "alpha" }),
       asked("yesno", { host: "clio" }),
       asked("poll", { host: "hera" }),
     ]);
-    expect(choices).toEqual({ kinds: ["poll", "yesno", "chat", "notice", "audit", "survey"], hosts: ["clio", "hera", "vulcan"], groups: ["alpha", "my-sessions", "zeta"],
-      stewards: ["ingest-steward", "nix-steward"], topics: ["ingest", "nix"] });
+    expect(choices).toEqual({ kinds: ["poll", "yesno", "chat", "notice", "audit", "survey"], hosts: ["clio", "hera", "vulcan"], groups: ["alpha", "my-sessions", "zeta"] });
   });
 });
 

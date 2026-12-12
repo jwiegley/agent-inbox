@@ -12,7 +12,7 @@ import { firstLine } from "../stream/row";
 import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing, paneSession } from "./canAct";
-import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
+import { chatAction, replyAction } from "./escapeAction";
 import { walkEndedOf } from "./goalReview";
 import { isTypedAnswer, takesWords } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
@@ -39,8 +39,6 @@ export interface OptionButton {
 export interface EscapeButton {
   title: string;
   enabled: boolean;
-  // Why it is disabled; null while it is enabled.
-  reason: string | null;
 }
 
 // How the bar lays out its option buttons (S6.2).
@@ -191,34 +189,30 @@ function appAnswerOnItsWay(item: Item): Answer | null {
   return answer.receipt.state === "held" || answer.receipt.state === "sending" ? answer : null;
 }
 
-// `escape` of `item` as a button titled `title`: enabled only when the
-// gateway enables it and the app carries it out, `carried`; an enabled one
-// the app does not carry out says where the item is answered (atTheTerminal),
-// and a disabled one the gateway's reason.
-function escapeButton(item: Item, escape: Escape, title: string, carried: boolean): EscapeButton {
-  if (!escape.enabled) return { title, enabled: false, reason: escape.reason };
-  if (!carried) return { title, enabled: false, reason: atTheTerminal(item) };
-  return { title, enabled: true, reason: null };
+// `escape` as a button titled `title`: enabled only when the gateway enables
+// it and the app carries it out, `carried`.
+function escapeButton(escape: Escape, title: string, carried: boolean): EscapeButton {
+  return { title, enabled: escape.enabled && carried };
 }
 
 // `item`'s Reply: enabled exactly when replyAction gives it an action.
 function replyButton(item: Item): EscapeButton | null {
   const escape = item.escapes.reply;
   if (escape === null) return null;
-  return escapeButton(item, escape, escape.via === "steward-condition" ? L.replyWithCondition : L.reply, replyAction(item) !== "none");
+  return escapeButton(escape, escape.via === "steward-condition" ? L.replyWithCondition : L.reply, replyAction(item) !== "none");
 }
 
 // `item`'s Chat: enabled exactly when chatAction gives it an action.
 function chatButton(item: Item): EscapeButton | null {
   const escape = item.escapes.chat;
   if (escape === null) return null;
-  return escapeButton(item, escape, escape.via === "no-then-chat" ? L.chatAfterNo : L.chatAction, chatAction(item) !== "none");
+  return escapeButton(escape, escape.via === "no-then-chat" ? L.chatAfterNo : L.chatAction, chatAction(item) !== "none");
 }
 
 // `item`'s More, which goes by the conductor.
 function moreButton(item: Item): EscapeButton | null {
   const escape = item.escapes.more;
-  return escape === null ? null : escapeButton(item, escape, L.more, escape.via === "conductor");
+  return escape === null ? null : escapeButton(escape, L.more, escape.via === "conductor");
 }
 
 // True for a risky or a protected item, which is answered only by a deliberate tap on the item screen (S6.7).
@@ -289,13 +283,12 @@ function settledLine(item: Item): string {
 //    the router's free text (C1.2). Chat is enabled exactly when chatAction
 //    gives it one: the conductor or a discussion, Chat about this or No, then
 //    chat (C1.2, C3.3). Beside a live Reply for a typed answer (C8.19) a
-//    disabled Chat is left out, its reason with it, so that the one live
-//    control stands alone. More is enabled only when the gateway enables it and
-//    its `via` is the conductor. An enabled escape the app does not carry
-//    out, a `via` the contracts list for it or none, shows disabled with
-//    where the item is answered; a disabled one keeps the gateway's reason. A
-//    `via` outside the escape's own list is a value this build does not
-//    know, which rule 3 has sent to the pane.
+//    disabled Chat is left out, so that the one live control stands alone.
+//    More is enabled only when the gateway enables it and its `via` is the
+//    conductor. An enabled escape the app does not carry out, a `via` the
+//    contracts list for it or none, is disabled. A `via` outside the
+//    escape's own list is a value this build does not know, which rule 3 has
+//    sent to the pane.
 //
 // And where `hostDown`, the item's host being one `health.hosts` marks
 // unreachable: the bar that rule 8 would give is `unreachable` instead, on
@@ -334,8 +327,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     return { type: "stewardNotReady", reason: first.disabled_reason ?? L.answerInThePane, buttons, more, style: styleOf(buttons, size) };
   if (local.queued.has(item.id)) return { type: "settled", line: local.reviewLines.get(item.id) ?? L.queued };
   const submits = item.form !== null && item.form.review && options.length === 1;
-  // Where a typed answer's Reply is live (C8.19), a Chat that is disabled is left out with its reason: under the two
-  // buttons hera's line for the greyed Chat, `A typed answer: answer at the terminal`, read as if typing were off.
+  // Where a typed answer's Reply is live (C8.19), a Chat that is disabled is left out: the one live control stands alone.
   const reply = replyButton(item), chat = chatButton(item);
   const chatShown = reply !== null && reply.enabled && isTypedAnswer(item) && chat !== null && !chat.enabled ? null : chat;
   // A question that only his words answer (`takesWords`; J189, CC-166): the bar says so, `words`, and the item's own

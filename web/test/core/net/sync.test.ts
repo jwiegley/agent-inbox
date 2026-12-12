@@ -23,7 +23,7 @@ import { AUDIT_PAGE_GAP_MS, SyncEngine, faultReport } from "../../../src/core/ne
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
-import { openDb, requested, wipeAll } from "../../../src/core/store/db";
+import { openDb, requested } from "../../../src/core/store/db";
 import { connectionSegment } from "../../../src/core/stream/freshness";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
@@ -41,6 +41,7 @@ import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
 import type { Answer } from "../../support/scriptedFetch";
+import { wipeAll } from "../../support/stores";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const BUILD = "a".repeat(64);

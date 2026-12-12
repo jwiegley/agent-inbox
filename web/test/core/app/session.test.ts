@@ -1567,7 +1567,7 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect(draftsEnded).toHaveBeenCalledTimes(1);
     const sessionsDrafts = draftsEnded.mock.contexts[0] as DraftStore;
     await expect(sessionsDrafts.set(POLL, "Rename only", { positron: false })).rejects.toThrow("ended");
-    await expect(sessionsDrafts.remove(POLL)).rejects.toThrow("ended");
+    await expect(sessionsDrafts.set(POLL, null, { positron: false })).rejects.toThrow("ended");
     draftsEnded.mockRestore();
     await settle();
     for (const name of ["outbox", "marks", "drafts", "timing"]) expect(await recordsOf(b.db, name), name).toEqual([]);
@@ -3108,7 +3108,7 @@ describe("InboxAppContractTests.swift", () => {
 
   it("eachTickEndsTheStripAndTheFilterOnTime", async () => {
     const b = await following();
-    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
+    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, riskyOnly: false });
     b.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
     await b.session.flow.write({ type: "read" }, show(sample(POLL)));
     expect(b.session.flow.strip.get()?.text).toBe(POLL_READ);
@@ -3119,7 +3119,7 @@ describe("InboxAppContractTests.swift", () => {
     b.session.tick(b.clock.now());
     expect(b.session.stream.view.get().filter).toBeNull();
     // A key or a pointer restarts the filter's idle clock.
-    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
+    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, riskyOnly: false });
     await b.clock.advance(599_000);
     b.session.inputNoted();
     await b.clock.advance(1_000);

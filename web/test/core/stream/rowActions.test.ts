@@ -650,7 +650,7 @@ describe("RowContractTests.swift", () => {
       expect([chat.trailing, chat.trailingFullSwipe], name).toEqual([[DONE_FOR_NOW, CHAT_ACTION], false]);
     }
     // The marks of other items change nothing.
-    const others: LocalState = { ...NO_MARKS, sending: new Set([NOTICE_ID]), queued: new Set([CHAT_ID]), notSent: { blocking: 1, rest: 1 }, opened: new Set([POLL_ID]) };
+    const others: LocalState = { ...NO_MARKS, sending: new Set([NOTICE_ID]), queued: new Set([CHAT_ID]), notSent: 2, opened: new Set([POLL_ID]) };
     expect(actions(poll(), others)).toEqual(actions(poll()));
   });
 

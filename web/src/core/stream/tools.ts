@@ -21,7 +21,7 @@
 //   for as long as he is in its mode, whatever the list then holds.
 //
 // The form's parts (`filterParts`): the kinds the stream's items hold, and
-// for each of host, group, steward and topic the values they hold, each with
+// for each of host and group the values they hold, each with
 // what the filter is set to beside it, so that a part that is set can always
 // be let go. A part with nothing to choose is left out.
 //
@@ -45,9 +45,9 @@ import type { FilterChoices } from "./choices";
 import type { StreamFilter } from "./filter";
 import type { ScreenRow } from "./screen";
 
-// The parts of the filter's form, each as the values it offers, in the form's order: the kinds as checkboxes, and one select for each of the four.
+// The parts of the filter's form, each as the values it offers, in the form's order: the kinds as checkboxes, and one select for each of the two.
 // An empty list is a part that is left out.
-export interface FilterParts { kinds: string[]; host: string[]; group: string[]; steward: string[]; topic: string[] }
+export interface FilterParts { kinds: string[]; host: string[]; group: string[] }
 
 // The values offered, and after them the ones the filter is set to that the stream no longer holds.
 function withSet(offered: readonly string[], set: readonly (string | null)[]): string[] {
@@ -60,15 +60,13 @@ export function filterParts(choices: FilterChoices, filter: StreamFilter | null)
     kinds: withSet(choices.kinds, filter?.kinds ?? []),
     host: withSet(choices.hosts, [filter?.host ?? null]),
     group: withSet(choices.groups, [filter?.group ?? null]),
-    steward: withSet(choices.stewards, [filter?.steward ?? null]),
-    topic: withSet(choices.topics, [filter?.topic ?? null]),
   };
 }
 
 // Whether the form would hold a part at all: a kind to tick or a select with something to choose. Its `Risky only` narrows a list and is no part
 // of an empty one's form.
 export function formHasPart(parts: FilterParts): boolean {
-  return parts.kinds.length > 0 || parts.host.length > 0 || parts.group.length > 0 || parts.steward.length > 0 || parts.topic.length > 0;
+  return parts.kinds.length > 0 || parts.host.length > 0 || parts.group.length > 0;
 }
 
 // Whether the list draws a row at all, of any kind; and whether it draws a notice's row, which Select can pick: an item's row as it stands now,

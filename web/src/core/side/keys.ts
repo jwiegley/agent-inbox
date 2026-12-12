@@ -13,7 +13,6 @@
 // pane is on top).
 import type { KeyAction } from "../app/keyMap";
 import type { Layout } from "../app/layout";
-import type { Route } from "../app/routes";
 import { Cell } from "../observe";
 import type { SideScreen } from "./screens";
 import { chatAndPane, keyRowTarget, sameTarget } from "./sections";
@@ -21,38 +20,27 @@ import type { FleetRowTarget } from "./sections";
 import { shownKey } from "./shown";
 import type { FleetShown } from "./shown";
 
-// The kind of an item that is a chat, the wire's own string (wire/enums.ts): its screen is the chat's.
-const CHAT_KIND = "chat";
-
 // The screen the list's place shows, as the keys take it: the Fleet's table
 // and the history are lists the keys move over.
 export type ListScreen = "fleet" | "history";
 
 // The screen on top of the detail, as the keys take it: none while nothing
-// is there; an item's screen or a chat's; a session's detail, by the
-// session's id, or a steward's, by the steward's name; a topic; or the pane,
-// which is named as itself since the key map knows it as a screen of its
-// own (keyAction's `pane`).
-export type DetailTop = { type: "none" } | { type: "item" } | { type: "chat" } | { type: "session"; id: string } | { type: "steward"; name: string }
-  | { type: "topic" } | { type: "pane" };
+// is there; a session's detail, by the session's id, or a steward's, by the
+// steward's name; a topic; or the pane, which is named as itself since the
+// key map knows it as a screen of its own (keyAction's `pane`).
+export type DetailTop = { type: "none" } | { type: "session"; id: string } | { type: "steward"; name: string } | { type: "topic" } | { type: "pane" };
 
-// What is on top of the detail on the route `route`: a side screen on top,
-// `side`, decides, whatever lies under it, a session's detail, a steward's,
-// a topic and the pane each as itself. With none, an item's route shows an
-// item's screen, a chat's where the item's kind, `itemKind`, is a chat's,
-// and an item's own for every other kind and while the page has not read the
-// item yet (null). Every other route has nothing there.
-export function detailTopOf(route: Route["name"], side: SideScreen | null, itemKind: string | null): DetailTop {
-  if (side !== null) {
-    switch (side.type) {
-      case "pane": return { type: "pane" };
-      case "session": return { type: "session", id: side.id };
-      case "steward": return { type: "steward", name: side.name };
-      case "topic": return { type: "topic" };
-    }
+// What is on top of the detail: a side screen on top, `side`, a session's
+// detail, a steward's, a topic and the pane each as itself. With none,
+// nothing is there.
+export function detailTopOf(side: SideScreen | null): DetailTop {
+  if (side === null) return { type: "none" };
+  switch (side.type) {
+    case "pane": return { type: "pane" };
+    case "session": return { type: "session", id: side.id };
+    case "steward": return { type: "steward", name: side.name };
+    case "topic": return { type: "topic" };
   }
-  if (route !== "item") return { type: "none" };
-  return itemKind === CHAT_KIND ? { type: "chat" } : { type: "item" };
 }
 
 // Who holds the keys (S11), so that one screen does.
@@ -72,9 +60,8 @@ export interface KeyHolder {
 // while nothing lies over it, the screen in front holds its own, and there
 // is no target.
 //
-// Beside a detail, an item's screen or a chat's on top holds them itself.
-// Under any other screen there, a session's detail, a steward's, a topic,
-// the pane, and with nothing there, the list beside it holds them: J, K,
+// Beside a detail, under any screen there, a session's detail, a steward's,
+// a topic, the pane, and with nothing there, the list beside it holds them: J, K,
 // Return and O act on the list, and C and P go to the session or the steward
 // whose detail is on top. The history's list holds J, K, Return and O at
 // every width while nothing lies
@@ -82,7 +69,6 @@ export interface KeyHolder {
 // target: no row of the history is a session's.
 export function keyHolder(list: ListScreen, top: DetailTop, layout: Layout): KeyHolder {
   if (layout === "one" || list === "history") return { listHolds: top.type === "none", target: null };
-  if (top.type === "item" || top.type === "chat") return { listHolds: false, target: null };
   if (top.type === "session") return { listHolds: true, target: { type: "session", id: top.id } };
   if (top.type === "steward") return { listHolds: true, target: { type: "steward", name: top.name } };
   return { listHolds: true, target: null };

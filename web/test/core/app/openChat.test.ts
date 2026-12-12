@@ -71,59 +71,57 @@ async function bench(given: { tag?: () => Promise<TagFound> } = {}) {
 
 describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
   it("everyListOpensAChatByTheOneOpener", async () => {
-    // An item's Chat, from the stream, from the item's screen and from the History: hera opens the item's chat through the flow, and the chat comes with its tag.
-    // Chat opened on an item counts as a correction of John's answer to the item (S5.6), told once hera has opened it, from whichever list it was asked.
-    for (const from of ["stream", "item", "history"] as const) {
-      const corrected = ["corrected:" + decision().id];
-      const b = await bench();
-      expect(await openChatFromList(b.session, { item: b.item, sessionId: null, from }), from).toEqual({ chatId: ITEM_CHAT, tag: TAG, line: null });
-      expect([b.asked, b.posts(b.chatOf), b.posts(CHATS), b.session.line.get()], from).toEqual([[...corrected, "tag:" + ITEM_CHAT], 1, 0, null]);
-      // The refusals. hera's is its own line as it stands, on the page's notice; nothing else is asked, and nothing counts as a correction.
-      b.asked.splice(0);
-      b.f.on("POST", b.chatOf, RESTARTING);
-      expect(await openChatFromList(b.session, { item: b.item, sessionId: null, from }), from).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
-      expect([b.session.line.get(), b.asked], from).toEqual(["hera is restarting.", []]);
-      // A call that got no answer is the flow's line for it.
-      b.f.on("POST", b.chatOf, { fail: true });
-      expect((await openChatFromList(b.session, { item: b.item, sessionId: null, from })).line, from).toBe("Offline");
-      // An item whose Chat types into its session is no such call: refused before anything is sent, with the escape's own line.
-      const sent = b.posts(b.chatOf);
-      const typed: Item = { ...b.item, escapes: { ...b.item.escapes, chat: { enabled: true, via: "router-chat", reason: null } } };
-      // Where the item is answered, in hera's words for it, of the item's own session and host.
-      const atTerminal = "Answer at the terminal: " + String(typed.asker.title) + " on " + typed.asker.host;
-      expect(typed.asker.title, "the item names its session").not.toBeNull();
-      expect(await openChatFromList(b.session, { item: typed, sessionId: null, from }), from).toEqual({ chatId: null, tag: null, line: atTerminal });
-      expect([b.posts(b.chatOf), b.session.line.get(), b.asked], from).toEqual([sent, atTerminal, []]);
-      // The lines of a chat whose path cannot be had, each as the session gives it; the chat was opened, so the correction is told.
-      for (const line of NO_PATH) {
-        const lost = await bench({ tag: () => Promise.resolve({ tag: null, line }) });
-        expect(await openChatFromList(lost.session, { item: lost.item, sessionId: null, from }), from + " " + line).toEqual({ chatId: null, tag: null, line });
-        expect([lost.session.line.get(), lost.asked], from + " " + line).toEqual([line, [...corrected, "tag:" + ITEM_CHAT]]);
-      }
-      // The held chat: whatever the opener came to, what a held Chat's return was is left as it stood. Whether the chat is pushed is its list's to say.
-      expect(b.session.heldChatPushed.get(), from).toBe(HELD);
+    // An item's Chat, whichever list asks for it: hera opens the item's chat through the flow, and the chat comes with its tag.
+    // Chat opened on an item counts as a correction of John's answer to the item (S5.6), told once hera has opened it.
+    const corrected = ["corrected:" + decision().id];
+    const b = await bench();
+    expect(await openChatFromList(b.session, { item: b.item, sessionId: null })).toEqual({ chatId: ITEM_CHAT, tag: TAG, line: null });
+    expect([b.asked, b.posts(b.chatOf), b.posts(CHATS), b.session.line.get()]).toEqual([[...corrected, "tag:" + ITEM_CHAT], 1, 0, null]);
+    // The refusals. hera's is its own line as it stands, on the page's notice; nothing else is asked, and nothing counts as a correction.
+    b.asked.splice(0);
+    b.f.on("POST", b.chatOf, RESTARTING);
+    expect(await openChatFromList(b.session, { item: b.item, sessionId: null })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
+    expect([b.session.line.get(), b.asked]).toEqual(["hera is restarting.", []]);
+    // A call that got no answer is the flow's line for it.
+    b.f.on("POST", b.chatOf, { fail: true });
+    expect((await openChatFromList(b.session, { item: b.item, sessionId: null })).line).toBe("Offline");
+    // An item whose Chat types into its session is no such call: refused before anything is sent, with the escape's own line.
+    const sent = b.posts(b.chatOf);
+    const typed: Item = { ...b.item, escapes: { ...b.item.escapes, chat: { enabled: true, via: "router-chat", reason: null } } };
+    // Where the item is answered, in hera's words for it, of the item's own session and host.
+    const atTerminal = "Answer at the terminal: " + String(typed.asker.title) + " on " + typed.asker.host;
+    expect(typed.asker.title, "the item names its session").not.toBeNull();
+    expect(await openChatFromList(b.session, { item: typed, sessionId: null })).toEqual({ chatId: null, tag: null, line: atTerminal });
+    expect([b.posts(b.chatOf), b.session.line.get(), b.asked]).toEqual([sent, atTerminal, []]);
+    // The lines of a chat whose path cannot be had, each as the session gives it; the chat was opened, so the correction is told.
+    for (const line of NO_PATH) {
+      const lost = await bench({ tag: () => Promise.resolve({ tag: null, line }) });
+      expect(await openChatFromList(lost.session, { item: lost.item, sessionId: null }), line).toEqual({ chatId: null, tag: null, line });
+      expect([lost.session.line.get(), lost.asked], line).toEqual([line, [...corrected, "tag:" + ITEM_CHAT]]);
     }
+    // The held chat: whatever the opener came to, what a held Chat's return was is left as it stood. Whether the chat is pushed is its list's to say.
+    expect(b.session.heldChatPushed.get()).toBe(HELD);
 
     // A session's chat, from the Fleet: hera is asked through the fleet's model, no item is named, and nothing counts as a correction.
     const fleet = await bench();
-    expect(await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria, from: "fleet" })).toEqual({ chatId: SESSION_CHAT, tag: TAG, line: null });
+    expect(await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria })).toEqual({ chatId: SESSION_CHAT, tag: TAG, line: null });
     expect([fleet.asked, fleet.posts(CHATS), fleet.posts(fleet.chatOf), fleet.session.line.get()]).toEqual([["tag:" + SESSION_CHAT], 1, 0, null]);
     fleet.asked.splice(0);
     // (A target with no session is offered no Chat, and the opener's type takes none: test/core/side/fleetModel.test.ts, `aConductorWithNoSessionIsOfferedNoChat`.)
     fleet.f.on("POST", CHATS, RESTARTING);
-    expect(await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria, from: "fleet" })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
+    expect(await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
     fleet.f.on("POST", CHATS, { fail: true });
-    expect((await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria, from: "fleet" })).line).toBe(OFFLINE_LINE);
+    expect((await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria })).line).toBe(OFFLINE_LINE);
     expect([fleet.session.line.get(), fleet.asked, fleet.session.heldChatPushed.get()]).toEqual([OFFLINE_LINE, [], HELD]);
     for (const line of NO_PATH) {
       const lost = await bench({ tag: () => Promise.resolve({ tag: null, line }) });
-      expect(await openChatFromList(lost.session, { item: null, sessionId: IDS.andoria, from: "fleet" }), line).toEqual({ chatId: null, tag: null, line });
+      expect(await openChatFromList(lost.session, { item: null, sessionId: IDS.andoria }), line).toEqual({ chatId: null, tag: null, line });
       expect([lost.session.line.get(), lost.asked], line).toEqual([line, ["tag:" + SESSION_CHAT]]);
     }
 
     // An item's menu's Chat with the session: the session's chat is asked for, of the fleet's model as from the Fleet, and Chat was opened on the item.
     const menu = await bench();
-    expect(await openChatFromList(menu.session, { item: menu.item, sessionId: IDS.andoria, from: "item" })).toEqual({ chatId: SESSION_CHAT, tag: TAG, line: null });
+    expect(await openChatFromList(menu.session, { item: menu.item, sessionId: IDS.andoria })).toEqual({ chatId: SESSION_CHAT, tag: TAG, line: null });
     expect([menu.asked, menu.posts(CHATS), menu.posts(menu.chatOf)]).toEqual([["corrected:" + menu.item.id, "tag:" + SESSION_CHAT], 1, 0]);
 
     // The two openers of core call it, and do with its answer only what is theirs: a line it said stands on the page's notice and nothing is pushed, with a held
@@ -158,22 +156,18 @@ describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
   // opening). A Chat opened on an item is a correction of John's answer to
   // that item (S5.6) whichever list it was asked from, told once, and only
   // once hera has opened the chat; the Fleet names no item, and tells none.
-  it("aChatOpenedOnAnItemFromTheStreamsRowIsToldAsACorrectionAsFromEveryList", async () => {
-    const told = async (from: "stream" | "item" | "history"): Promise<string[]> => {
-      const b = await bench();
-      await openChatFromList(b.session, { item: b.item, sessionId: null, from });
-      return b.asked.filter((one) => one.startsWith("corrected:"));
-    };
-    const corrected = ["corrected:" + decision().id];
-    expect([await told("stream"), await told("item"), await told("history")]).toEqual([corrected, corrected, corrected]);
-    // A refused Chat from the stream's row is no correction: hera opened nothing.
+  it("aChatOpenedOnAnItemIsToldAsACorrection", async () => {
+    const b = await bench();
+    await openChatFromList(b.session, { item: b.item, sessionId: null });
+    expect(b.asked.filter((one) => one.startsWith("corrected:"))).toEqual(["corrected:" + decision().id]);
+    // A refused Chat is no correction: hera opened nothing.
     const refused = await bench();
     refused.f.on("POST", refused.chatOf, RESTARTING);
-    expect(await openChatFromList(refused.session, { item: refused.item, sessionId: null, from: "stream" })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
+    expect(await openChatFromList(refused.session, { item: refused.item, sessionId: null })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
     expect(refused.asked).toEqual([]);
     // And the Fleet's chat, which names no item, tells none.
     const fleet = await bench();
-    await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria, from: "fleet" });
+    await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria });
     expect(fleet.asked).toEqual(["tag:" + SESSION_CHAT]);
   });
 });

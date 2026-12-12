@@ -13,12 +13,11 @@ import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { fixture } from "../../support/node";
 
-const NONE: StreamFilter = { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false };
+const NONE: StreamFilter = { kinds: [], host: null, group: null, riskyOnly: false };
 const item = (name: string, over: Partial<Item> = {}): Item => ({ ...decodeItem(parseJson(fixture(name))), ...over });
 const POLL = item("c17-poll");
-// The same poll as a notice, and as a question that a steward of a topic asks.
+// The same poll as a notice.
 const NOTICE = item("c17-poll", { id: "page:0123456789abcdef0123456789abcdef", kind: "notice" });
-const STEWARDS = item("c17-poll", { id: "stq:nix-steward:dev-1", asker: { ...POLL.asker, steward: "nix-steward", topic: "nix-config" } });
 
 // A row of the list's as the screen draws it, of which the tools read its type, its item's kind and a group's rows.
 const row = (of: Item): ScreenRow => ({ type: "item", key: of.id, itemId: of.id, item: of }) as unknown as ScreenRow;
@@ -30,27 +29,24 @@ const sections = (...rows: ScreenRow[]): { rows: ScreenRow[] }[] => [{ rows: [] 
 describe("the parts of the filter's form", () => {
   it("holdsWhatTheStreamsItemsOfferAndLeavesOutAPartWithNothingToChoose", () => {
     const parts = filterParts(filterChoices([POLL]), null);
-    expect(parts).toEqual({ kinds: ["poll"], host: [POLL.asker.host], group: POLL.asker.group === null ? [] : [POLL.asker.group], steward: [], topic: [] });
-    expect([parts.steward.length, parts.topic.length, formHasPart(parts)]).toEqual([0, 0, true]);
-    // A steward's question brings its steward and its topic.
-    const both = filterParts(filterChoices([POLL, STEWARDS]), null);
-    expect([both.steward, both.topic]).toEqual([["nix-steward"], ["nix-config"]]);
+    expect(parts).toEqual({ kinds: ["poll"], host: [POLL.asker.host], group: POLL.asker.group === null ? [] : [POLL.asker.group] });
+    expect(formHasPart(parts)).toBe(true);
   });
 
   it("keepsWhatTheFilterIsSetToSoThatItCanBeLetGo", () => {
-    const set: StreamFilter = { ...NONE, kinds: ["chat"], host: "vulcan", topic: "nix" };
+    const set: StreamFilter = { ...NONE, kinds: ["chat"], host: "vulcan" };
     const parts = filterParts(filterChoices([POLL]), set);
-    expect([parts.kinds, parts.host, parts.topic, parts.steward]).toEqual([["poll", "chat"], [POLL.asker.host, "vulcan"], ["nix"], []]);
+    expect([parts.kinds, parts.host]).toEqual([["poll", "chat"], [POLL.asker.host, "vulcan"]]);
     // What the filter is set to and the stream holds is offered once.
     expect(filterParts(filterChoices([POLL]), { ...NONE, kinds: ["poll"], host: POLL.asker.host }).host).toEqual([POLL.asker.host]);
     // With no item at all only what is set is a part.
-    const none = filterParts(filterChoices([]), { ...NONE, steward: "nix-steward" });
-    expect([none, formHasPart(none)]).toEqual([{ kinds: [], host: [], group: [], steward: ["nix-steward"], topic: [] }, true]);
+    const none = filterParts(filterChoices([]), { ...NONE, group: "alpha" });
+    expect([none, formHasPart(none)]).toEqual([{ kinds: [], host: [], group: ["alpha"] }, true]);
   });
 
   it("holdsNoPartForAnEmptyStreamWithNoFilter", () => {
     const parts = filterParts(filterChoices([]), null);
-    expect([parts, formHasPart(parts)]).toEqual([{ kinds: [], host: [], group: [], steward: [], topic: [] }, false]);
+    expect([parts, formHasPart(parts)]).toEqual([{ kinds: [], host: [], group: [] }, false]);
     // `Risky only` is no part: it narrows a list, and an empty one has nothing to narrow.
     expect(formHasPart(filterParts(filterChoices([]), { ...NONE, riskyOnly: true }))).toBe(false);
   });

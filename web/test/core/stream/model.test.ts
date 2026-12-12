@@ -90,12 +90,12 @@ function healthWith(hosts: JsonValue[]): Health {
 }
 
 // A device's marks: NO_MARKS with these in place of its own.
-function marks(of: { sending?: string[]; queued?: string[]; notSent?: Partial<Record<Run, number>> }): LocalState {
+function marks(of: { sending?: string[]; queued?: string[]; notSent?: number }): LocalState {
   return {
     ...NO_MARKS,
     sending: new Set(of.sending ?? []),
     queued: new Set(of.queued ?? []),
-    notSent: { blocking: of.notSent?.blocking ?? 0, rest: of.notSent?.rest ?? 0 },
+    notSent: of.notSent ?? 0,
   };
 }
 
@@ -156,7 +156,7 @@ function arrival(id: string, newId: string, change: Partial<Item> = {}): Item {
 
 // A filter with these parts set and no other.
 function f(parts: Partial<StreamFilter> = {}): StreamFilter {
-  return { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false, ...parts };
+  return { kinds: [], host: null, group: null, riskyOnly: false, ...parts };
 }
 
 // The sample's questions, chats and notices on the hosts that are reached, each newest first.
@@ -214,7 +214,7 @@ describe("the stream's model: the plan's cases", () => {
     const a = mk(1, "blocking", 3, "hera"), b = mk(2, "rest", 9, "hera", "yesno"), c = mk(3, "blocking", 5, "clio");
     const d = mk(4, "rest", 60, "hera", "chat"), e = mk(5, "blocking", 30, "hera", "chat");
     const g = mk(6, "rest", 120, "clio", "notice"), h = mk(7, "rest", 1, "hera", "notice"), u = mk(8, "rest", 2, "hera", "digest");
-    model.update([g, d, b, u, c, a, h, e], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
+    model.update([g, d, b, u, c, a, h, e], counts, down, { ...NO_MARKS, notSent: 3 });
     const v = model.view.get();
     expect(ids(v.sections.questions)).toEqual(["not-sent", a.id, b.id, "unreachable-questions-clio"]);
     expect(ids(v.sections.chats)).toEqual([e.id, d.id]);
@@ -233,7 +233,7 @@ describe("the stream's model: the plan's cases", () => {
 
   it("filtersNeverHideSilently", async () => {
     model.update([mk(1, "blocking", 3, "hera"), mk(2, "blocking", 4, "andoria-08"), mk(3, "rest", 5, "hera")], counts, null, NO_MARKS);
-    model.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
+    model.setFilter({ kinds: [], host: "andoria-08", group: null, riskyOnly: false });
     const v = model.view.get();
     expect(v.filterBar).toBe("Filtered: andoria-08 \u00B7 2 hidden (1 blocking) \u00B7 Clear");
     expect([numbers(v), v.listed]).toEqual([["Inbox 3", "QUESTIONS 3", "CHATS 0", "NOTICES 0"], 3]);   // the three listed: a filter changes no number
@@ -264,7 +264,7 @@ describe("StreamModelTests.swift", () => {
   });
 
   it("localMarks", () => {
-    const m = modelOf({ local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"], notSent: { blocking: 2 } }) });
+    const m = modelOf({ local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"], notSent: 2 }) });
     expect(ids(view(m).sections.questions)[0]).toBe("notSent:2");
     expect(m.orderedIds).not.toContain("qna:2b3b5c56de32");
     expect(m.orderedIds).toContain("qna:4a5b6c7d8e9f");
@@ -374,7 +374,7 @@ describe("StreamModelContractTests.swift", () => {
   // the answers not sent are answers to questions, and one row over those of
   // both runs heads the questions.
   it("notSentHeadsTheQuestionsAsOneRowAndIsNoItem", () => {
-    const m = modelOf({ local: marks({ notSent: { blocking: 1, rest: 3 } }) });
+    const m = modelOf({ local: marks({ notSent: 4 }) });
     expect([rows(view(m).sections.questions)[0], rows(view(m).sections.chats)[0], rows(view(m).sections.notices)[0]])
       .toEqual(["notSent:4", "page:fedcba9876543210fedcba9876543210", "page:0123456789abcdef0123456789abcdef"]);
     expect(m.orderedIds).toEqual(modelOf().orderedIds);
@@ -382,16 +382,16 @@ describe("StreamModelContractTests.swift", () => {
     expect(rows(view(m).sections.questions)).toEqual(["notSent:4", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
     expect([view(m).sections.chats, view(m).sections.notices]).toEqual([[], []]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
-    // Those of one run alone are counted as they are, and with none there is no row; the row heads the questions though no question is left.
-    expect(rows(view(modelOf({ local: marks({ notSent: { rest: 3 } }) })).sections.questions)[0]).toBe("notSent:3");
+    // With none there is no row; the row heads the questions though no question is left.
+    expect(rows(view(modelOf({ local: marks({ notSent: 3 }) })).sections.questions)[0]).toBe("notSent:3");
     expect(rows(view(modelOf({ local: marks({}) })).sections.questions)[0]).toBe("stq:nix-steward:nix-4");
-    const none = modelOf({ items: basicItems().filter((one) => one.kind === "chat"), local: marks({ notSent: { blocking: 2 } }) });
+    const none = modelOf({ items: basicItems().filter((one) => one.kind === "chat"), local: marks({ notSent: 2 }) });
     expect([rows(view(none).sections.questions), rows(view(none).sections.chats)]).toEqual([["notSent:2"], CHATS]);
   });
 
   // The Swift's rowIdsAreUniqueAcrossBothRuns, under J82's rule.
   it("rowIdsAreUniqueAcrossTheSections", () => {
-    const m = modelOf({ local: marks({ notSent: { blocking: 1, rest: 2 } }) });
+    const m = modelOf({ local: marks({ notSent: 3 }) });
     const questions = view(m).sections.questions.map(rowId), chats = view(m).sections.chats.map(rowId), notices = view(m).sections.notices.map(rowId);
     expect(new Set([...questions, ...chats, ...notices]).size).toBe(questions.length + chats.length + notices.length);
     expect(questions.slice(0, 2)).toEqual(["not-sent", "stq:nix-steward:nix-4"]);
@@ -614,10 +614,6 @@ describe("StreamModelContractTests.swift", () => {
     expect(shown(f({ kinds: ["yesno", "chat"] }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", ...CHATS]);
     expect(shown(f({ group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2",
       "page:0123456789abcdef0123456789abcdef"]);
-    // A steward's name narrows to nothing: no item with a steward for its asker is a row (J125), and the test's own
-    // rows of the stewards' questions have that mark taken off (`listable`). Their topic they keep.
-    expect(shown(f({ steward: "nix-steward" }))).toEqual([]);
-    expect(shown(f({ topic: "ingest" }))).toEqual(["stq:ingest-steward:ingest-2"]);
     expect(shown(f({ riskyOnly: true }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f"]);
     expect(shown(f({ kinds: ["poll"], host: "hera", group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2"]);
     expect(shown(f())).toEqual(modelOf().orderedIds);
@@ -631,10 +627,8 @@ describe("StreamModelContractTests.swift", () => {
   });
 
   it("theLabelNamesEveryPartInOrder", () => {
-    const all: StreamFilter = { kinds: ["notice", "digest", "chat", "poll", "yesno"], host: "hera", group: "conductor", steward: "nix-steward",
-      topic: "nix-config", riskyOnly: true };
-    expect(filterLabel(all)).toBe("POLL, YES/NO, CHAT, NOTICE, DIGEST, hera, conductor, nix-steward, +nix-config, risky");
-    expect(filterLabel(f({ topic: "ingest" }))).toBe("+ingest");
+    const all: StreamFilter = { kinds: ["notice", "digest", "chat", "poll", "yesno"], host: "hera", group: "conductor", riskyOnly: true };
+    expect(filterLabel(all)).toBe("POLL, YES/NO, CHAT, NOTICE, DIGEST, hera, conductor, risky");
     expect(filterLabel(f({ riskyOnly: true }))).toBe("risky");
   });
 
@@ -881,13 +875,11 @@ describe("the stream's model: this client's own", () => {
     // The steward's question as hera serves it, which is no row of the Inbox now (J125): the filter's own reading of an item is held on it all the same.
     const steward = servedItems().find((one) => one.id === "stq:nix-steward:nix-4") ?? item("stq:nix-steward:nix-4");
     expect([steward.asker.steward, filterMatches(f(), steward)]).toEqual(["nix-steward", true]);
-    expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", steward: "nix-steward", topic: "nix-config" }), steward)).toBe(true);
-    for (const part of [{ kinds: ["chat"] }, { host: "clio" }, { group: "my-sessions" }, { steward: "ingest-steward" }, { topic: "ingest" }, { riskyOnly: true }])
-      expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", steward: "nix-steward", topic: "nix-config", ...part }), steward),
-        JSON.stringify(part)).toBe(false);
-    // An item with no group, steward or topic matches no filter on one.
-    const gateway: Item = { ...steward, asker: { ...steward.asker, group: null, steward: null, topic: null } };
-    expect([f({ group: "conductor" }), f({ steward: "nix-steward" }), f({ topic: "nix-config" })].map((one) => filterMatches(one, gateway)))
-      .toEqual([false, false, false]);
+    expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor" }), steward)).toBe(true);
+    for (const part of [{ kinds: ["chat"] }, { host: "clio" }, { group: "my-sessions" }, { riskyOnly: true }])
+      expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", ...part }), steward), JSON.stringify(part)).toBe(false);
+    // An item with no group matches no filter on one.
+    const gateway: Item = { ...steward, asker: { ...steward.asker, group: null } };
+    expect(filterMatches(f({ group: "conductor" }), gateway)).toBe(false);
   });
 });

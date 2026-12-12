@@ -402,7 +402,7 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // and the hand clears the words the list keeps, or takes the focus out of
   // the field.
   const onKey = (action: KeyAction): boolean => {
-    const top = detailTopOf("fleet", side, null);
+    const top = detailTopOf(side);
     const field = list.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
     const effect = fleetKeyEffect(action, {
       holder: keyHolder("fleet", top, layout), top, rows: screen.keyRows, selected: kept.selection.selected.get(), pushed: pushedOver(state), seen,

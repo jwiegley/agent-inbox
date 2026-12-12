@@ -2552,7 +2552,7 @@ describe("the answer flow: this client's own", () => {
     await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(T0 - 700_000), holdMs: 3000, tried: false });
     const w = await world({ outbox: new Outbox(db, DEVICE) });
     const marks = w.flow.marks.get();
-    expect([[...marks.queued].sort(), [...marks.reviewLines], marks.notSent]).toEqual([[POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], { blocking: 1, rest: 0 }]);
+    expect([[...marks.queued].sort(), [...marks.reviewLines], marks.notSent]).toEqual([[POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], 1]);
     expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: QUEUED });
     expect(await w.flow.answer(show(sample(STQ)), "B", null, "screen")).toEqual({ type: "refused", line: "Answer A, given 22:08 offline" });
     expect(w.f.requests).toEqual([]);
@@ -2683,10 +2683,10 @@ describe("the answer flow: this client's own", () => {
   // The outbox read once, and the mark of a send that was tried (W7's Task 12)
 
   // The reading a tick makes of the outbox (`refreshQueued`; ruling A5) is
-  // one read-only transaction on the store, where it was three: every entry,
-  // the answers under the review and their number by run are of that one
-  // reading. The 600 s are judged at the tick, as before: an answer goes
-  // under its run's review row at the first tick 600 s after its tap.
+  // one read-only transaction on the store: every entry, the answers under
+  // the review and their number are of that one reading. The 600 s are
+  // judged at the tick: an answer goes under the review row at the first
+  // tick 600 s after its tap.
   it("theTickReadsTheOutboxOnce", async () => {
     const db = await openDb(new IDBFactory());
     const earlier = new Outbox(db, DEVICE);
@@ -2708,15 +2708,15 @@ describe("the answer flow: this client's own", () => {
       return [opened.splice(0), [...marks.queued].sort(), [...marks.reviewLines], marks.notSent];
     };
     await w.flow.refreshQueued();
-    expect(read()).toEqual([["readonly"], [POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], { blocking: 1, rest: 0 }]);
+    expect(read()).toEqual([["readonly"], [POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], 1]);
     // A second before the poll's 600 s are over, and at their end.
     await w.clock.advance(539_000);
     await w.flow.refreshQueued();
-    expect(read()).toEqual([["readonly"], [POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], { blocking: 1, rest: 0 }]);
+    expect(read()).toEqual([["readonly"], [POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], 1]);
     await w.clock.advance(1_000);
     await w.flow.refreshQueued();
     expect(read()).toEqual([["readonly"], [POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"], [POLL, "Answer 1, given 22:19 offline"]],
-      { blocking: 2, rest: 0 }]);
+      2]);
   });
 
   // A live answer whose call got no answer may be with hera, which answers a

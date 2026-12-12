@@ -404,7 +404,7 @@ describe("the selected row and the History's keys: the plan's own cases", () => 
       const holder = keyHolder("history", { type: "none" }, layout);
       expect(holder, layout).toEqual({ listHolds: true, target: null });
       expect(historyKeyEffect(act("next"), { holder, rows: ROWS, selected: ANSWERED, asked: false, searchFocused: false }), layout).toEqual({ type: "select", id: DECISION });
-      const under = keyHolder("history", { type: "item" }, layout);
+      const under = keyHolder("history", { type: "pane" }, layout);
       for (const type of ["next", "previous", "open"] as const)
         expect(historyKeyEffect(act(type), { holder: under, rows: ROWS, selected: ANSWERED, asked: false, searchFocused: false }), layout + " " + type).toBeNull();
     }
@@ -425,7 +425,7 @@ describe("the selected row and the History's keys: the plan's own cases", () => 
     // Whatever is selected, whichever list holds the keys, and with no row at all.
     expect([on("escape", null), on("escape", NOISE), on("escape", null, { rows: [] })]).toEqual([null, null, null]);
     for (const layout of ["one", "two", "three"] as const)
-      for (const top of [{ type: "none" }, { type: "item" }] as const)
+      for (const top of [{ type: "none" }, { type: "pane" }] as const)
         expect(on("escape", DECISION, { holder: keyHolder("history", top, layout) }), layout + " " + top.type).toBeNull();
     // No effect of a key is a way back.
     const types: KeyAction["type"][] = ["next", "previous", "open", "undo", "search", "escape", "send", "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone",

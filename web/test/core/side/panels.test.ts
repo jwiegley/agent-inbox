@@ -180,7 +180,7 @@ describe("FleetDetailScreenTests.swift", () => {
   // follows the panel there; and no other bar has a Next. The Swift's lines
   // above a chat (`onDetail: false`) are the chat's own rule here.
   it("nextOnADetailsBarMarksANoticeReadAndASettledBarOffersNone", () => {
-    const chat: EscapeButton = { title: "Chat", enabled: true, reason: null };
+    const chat: EscapeButton = { title: "Chat", enabled: true };
     for (const notice of [{ type: "notice", chat: null }, { type: "notice", chat }] as AnswerBar[]) expect(panelNext(notice)).toBe("markRead");
     for (const bar of [{ type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered 1 \u00B7 ares-pipeline" }] as AnswerBar[]) expect(panelNext(bar), bar.type).toBeNull();
     const others: AnswerBar[] = [
@@ -477,7 +477,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect([bar.chat, bar.reply, bar.more, bar.moreSheet, bar.style]).toEqual([null, own.reply, null, null, "stacked"]);
     expect(detailBar(asked)).toEqual(bar);
     // A notice's bar loses its Chat too.
-    const chat: EscapeButton = { title: "Chat", enabled: true, reason: null };
+    const chat: EscapeButton = { title: "Chat", enabled: true };
     expect(detailBar({ screen: { item: asked.screen.item, bar: { type: "notice", chat } } })).toEqual({ type: "notice", chat: null });
     expect(detailBar({ screen: { item: asked.screen.item, bar: { type: "notice", chat: null } } })).toEqual({ type: "notice", chat: null });
     // A steward that has not read its labels: no More, as on a chat's pinned panel. Every other bar is drawn as it is.
@@ -715,7 +715,7 @@ describe("a detail's open items as panels: the answering controls (J60)", () => 
     await settle();
     const bar = only(panels).screen.bar;
     if (bar.type !== "options") throw new Error("the question's panel offers no options");
-    expect(bar.reply).toEqual({ title: "Reply (letter, condition)", enabled: true, reason: null });
+    expect(bar.reply).toEqual({ title: "Reply (letter, condition)", enabled: true });
     // Inside the wait the press opens nothing, and nothing is sent for a letter.
     const version = list.version(QUESTION)!;
     expect([only(panels).waits, list.opens(QUESTION, "reply"), await list.answerLetter(QUESTION, version, "A", CONDITION)]).toEqual([true, null, null]);

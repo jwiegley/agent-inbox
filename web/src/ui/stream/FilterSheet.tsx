@@ -26,25 +26,22 @@ import { SheetShell } from "../look/SheetShell";
 import { useModal } from "../look/useModal";
 
 // The filter that narrows nothing.
-const NONE: StreamFilter = { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false };
+const NONE: StreamFilter = { kinds: [], host: null, group: null, riskyOnly: false };
 
 // The look's icon of a kind that has one (the addendum, section 9).
 const KIND_ICONS: Readonly<Record<string, IconName>> = { poll: "kind-poll", yesno: "kind-yesno", chat: "kind-chat", notice: "kind-notice", survey: "kind-survey" };
 
-// The four parts of which a filter holds one value or none, in the form's
-// order: each its label, and how a value is worded, a topic as the filter's
-// bar words it.
-type Part = "host" | "group" | "steward" | "topic";
-const PARTS: readonly { part: Part; label: string; word: (value: string) => string }[] = [
-  { part: "host", label: L.host, word: (value) => value },
-  { part: "group", label: L.group, word: (value) => value },
-  { part: "steward", label: L.steward, word: (value) => value },
-  { part: "topic", label: L.topic, word: L.topicFilterWord },
+// The two parts of which a filter holds one value or none, in the form's
+// order, each with its label.
+type Part = "host" | "group";
+const PARTS: readonly { part: Part; label: string }[] = [
+  { part: "host", label: L.host },
+  { part: "group", label: L.group },
 ];
 
 // `filter` as the stream takes it: itself, or null when it narrows nothing.
 function orNone(filter: StreamFilter): StreamFilter | null {
-  const narrows = filter.kinds.length > 0 || filter.host !== null || filter.group !== null || filter.steward !== null || filter.topic !== null || filter.riskyOnly;
+  const narrows = filter.kinds.length > 0 || filter.host !== null || filter.group !== null || filter.riskyOnly;
   return narrows ? filter : null;
 }
 
@@ -59,7 +56,7 @@ export interface FilterFormProps {
   onDone: () => void;
 }
 
-// The form: a checkbox for each kind, a select for each of the four parts,
+// The form: a checkbox for each kind, a select for each of the two parts,
 // whose first choice is none, the checkbox for risky items, and Done. A
 // select's choices are numbered, none as 0, so that no value an agent wrote
 // is ever read as none. A part the stream offers nothing for, and that is
@@ -85,7 +82,7 @@ export function FilterForm({ parts, filter, onChange, onDone }: FilterFormProps)
           })}
         </div>
       )}
-      {PARTS.map(({ part, label, word }) => {
+      {PARTS.map(({ part, label }) => {
         const set = on[part];
         const offered = parts[part];
         if (offered.length === 0) return null;
@@ -104,7 +101,7 @@ export function FilterForm({ parts, filter, onChange, onDone }: FilterFormProps)
             <label class="field-label" for={id}>{label}</label>
             <select class="field" id={id} data-testid={id} value={String(set === null ? 0 : offered.indexOf(set) + 1)} onChange={choose}>
               <option value="0">{L.any}</option>
-              {offered.map((value, index) => <option key={value} value={String(index + 1)}>{word(value)}</option>)}
+              {offered.map((value, index) => <option key={value} value={String(index + 1)}>{value}</option>)}
             </select>
           </div>
         );

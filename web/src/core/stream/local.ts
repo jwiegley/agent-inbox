@@ -25,10 +25,9 @@ export interface LocalState {
   // The items whose answer waits in the outbox (S9.5). The list draws no
   // row of one: John has answered it (J100; stable.ts).
   queued: ReadonlySet<string>;
-  // By run, the outbox's answers too old to go by themselves, which wait
-  // under the review line, notSentReview's (S9.5). The page shows one line
-  // over their sum.
-  notSent: { blocking: number; rest: number };
+  // The number of the outbox's answers too old to go by themselves, which
+  // wait under the review line, notSentReview's (S9.5).
+  notSent: number;
   // The items John has opened, whose rows lose the unopened dot (S5.2).
   opened: ReadonlySet<string>;
   // For an item in `sending`, the line its answer bar reads, as the write on
@@ -54,7 +53,7 @@ export interface LocalState {
 export const NO_MARKS: LocalState = Object.freeze({
   sending: new Set<string>(),
   queued: new Set<string>(),
-  notSent: Object.freeze({ blocking: 0, rest: 0 }),
+  notSent: 0,
   opened: new Set<string>(),
   sendingLines: new Map<string, string>(),
   reviewLines: new Map<string, string>(),

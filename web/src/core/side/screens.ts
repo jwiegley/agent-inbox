@@ -136,7 +136,7 @@ export function topKey(screen: SideScreen | null): string {
 export async function openFleetChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, target: ChatTarget, shownNow: () => string | null,
   push: (to: Route, state: JsonValue) => void): Promise<void> {
   const asked = shownNow();
-  const opened = await openChatFromList(session, { item: null, sessionId: target.chatSession, from: "fleet" });
+  const opened = await openChatFromList(session, { item: null, sessionId: target.chatSession });
   if (opened.chatId === null || !chatArrives(asked, shownNow()) || !session.shows.get()) return;
   session.heldChatPushed.set(null);
   push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });

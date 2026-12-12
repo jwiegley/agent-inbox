@@ -218,7 +218,6 @@ describe("WireModelsTests.swift", () => {
     const b = decodeRefusal(parseJson('{"error": {"code": "already_answered", "reason": "Already answered on Discord: 2.", "args": {"key": "2"}, "retry_after_s": null}, "winner": {"by": "discord", "device_id": null, "via": null, "choice": "2", "at": "2026-11-07T22:19:58.000Z"}}'));
     expect(b.error.code).toBe("already_answered");
     expect(b.error.reason).toBe("Already answered on Discord: 2.");
-    expect(b.winner?.by).toBe("discord");
   });
 });
 
@@ -496,7 +495,7 @@ describe("WireModelsContractTests.swift", () => {
     expect(detail(', "retry_after_s": 12').retry_after_s).toBe(12);
   });
 
-  it("aRefusalCarriesItsLineAndWhatBesideIt", () => {
+  it("aRefusalCarriesItsLine", () => {
     const body = decodeRefusal(parseJson(`
       {"error": {"code": "already_answered", "reason": "Already answered on Discord: 2.", "args": {"key": "2"}, "retry_after_s": null},
        "winner": {"by": "worker", "device_id": "7c1e2b9a40d3", "via": "iphone", "choice": "2", "at": "2026-11-07T22:19:58.000Z"},
@@ -504,20 +503,13 @@ describe("WireModelsContractTests.swift", () => {
       `));
     expect([body.error.code, body.error.reason]).toEqual(["already_answered", "Already answered on Discord: 2."]);
     expect([body.error.args, body.error.retry_after_s]).toEqual([{ key: "2" }, null]);
-    expect(body.winner).toEqual({ by: "worker", device_id: "7c1e2b9a40d3", via: "iphone", choice: "2", at: "2026-11-07T22:19:58.000Z" });
-    expect(body.receipt).toEqual({ state: "held", code: "held", text: "Answered 2 \u00B7 Undo", at: null });
+    // What stands beside the line is passed over.
+    expect(Object.keys(body)).toEqual(["error"]);
     const plain = decodeRefusal(parseJson(`
       {"error": {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": null}}
       `));
-    expect([plain.winner, plain.receipt]).toEqual([null, null]);
     expect(plain).not.toEqual(body);
-    expect(plain).toEqual({ error: { code: "malformed", reason: "Malformed request.", args: {}, retry_after_s: null }, winner: null, receipt: null });
-    const future = decodeRefusal(parseJson(`
-      {"error": {"code": "x", "reason": "y"},
-       "winner": {"by": "someone-new", "device_id": null, "via": null, "choice": null, "at": "2026-11-07T22:19:58.000Z"}}
-      `));
-    expect(future.winner?.by).toBe("someone-new");
-    expect(isKnown(KNOWN.answerBy, future.winner?.by ?? "")).toBe(false);
+    expect(plain).toEqual({ error: { code: "malformed", reason: "Malformed request.", args: {}, retry_after_s: null } });
   });
 
   // Of the Swift test's five answers, the two whose calls a browser makes:
@@ -761,19 +753,16 @@ describe("WireModelsDamageTests.swift", () => {
     const body = decodeRefusal(parseJson('{"error": ' + ERROR + ', "winner": ' + winner + "}"));
     expect([body.error.code, body.error.reason]).toEqual(["already_answered", "Already answered on Discord: 2."]);
     expect([body.error.args, body.error.retry_after_s]).toEqual([{ key: "2" }, null]);
-    expect([body.winner, body.receipt]).toEqual([null, null]);
   });
 
-  it("whatStandsBesideTheLineCostsOnlyItself", () => {
-    // A receipt that cannot be read leaves the winner, and a winner that cannot be read leaves the receipt.
+  it("whatStandsBesideTheLineCostsTheLineNothing", () => {
+    // A receipt that cannot be read, and a winner that cannot be read, leave the line.
     const badReceipt = decodeRefusal(parseJson(`
       {"error": ${ERROR}, "winner": ${WINNER}, "receipt": {"state": null, "code": null, "text": "Held", "at": null}}
       `));
-    expect([badReceipt.error.reason, badReceipt.receipt]).toEqual(["Already answered on Discord: 2.", null]);
-    expect([badReceipt.winner?.by, badReceipt.winner?.choice]).toEqual(["discord", "2"]);
+    expect(badReceipt.error.reason).toBe("Already answered on Discord: 2.");
     const badWinner = decodeRefusal(parseJson('{"error": ' + ERROR + ', "winner": "discord", "receipt": ' + RECEIPT + "}"));
-    expect([badWinner.error.reason, badWinner.winner]).toEqual(["Already answered on Discord: 2.", null]);
-    expect(badWinner.receipt?.text).toBe("Answered 2 \u00B7 Undo");
+    expect(badWinner.error.reason).toBe("Already answered on Discord: 2.");
     // The line itself is not optional: a body whose error cannot be read is not a refusal this build can show.
     refusal(() => decodeRefusal(parseJson('{"error": {"code": "already_answered"}, "winner": ' + WINNER + "}")));
     refusal(() => decodeRefusal(parseJson('{"winner": ' + WINNER + "}")));
@@ -852,7 +841,7 @@ describe("the web's devices, its health and the calls of pairing", () => {
   });
 
   it("a refusal that is not C0.6's reads as the device's own line", () => {
-    expect(unreadableRefusal(502)).toEqual({ error: { code: "", reason: "Not sent: hera refused (502)", args: null, retry_after_s: null }, winner: null, receipt: null });
+    expect(unreadableRefusal(502)).toEqual({ error: { code: "", reason: "Not sent: hera refused (502)", args: null, retry_after_s: null } });
     expect(() => decodeRefusal(parseJson('{"error":"no"}'))).toThrow(DecodeError);
   });
 
@@ -1036,8 +1025,7 @@ describe("the models' own rules", () => {
     const error = '{"code": "item_changed", "reason": "Item changed: look again."}';
     for (const beside of ['"winner": 7', '"winner": {"by": 7}', '"receipt": []', '"receipt": {"state": "held", "at": "now"}']) {
       const body = decodeRefusal(parseJson('{"error": ' + error + ", " + beside + "}"));
-      expect(body, beside).toEqual({ error: { code: "item_changed", reason: "Item changed: look again.", args: null, retry_after_s: null },
-        winner: null, receipt: null });
+      expect(body, beside).toEqual({ error: { code: "item_changed", reason: "Item changed: look again.", args: null, retry_after_s: null } });
     }
     expect(refusal(() => decodeRefusal(parseJson("[]"))).message).toBe("typeMismatch");
     expect(refusal(() => decodeRefusal(parseJson('{"error": {"code": 409, "reason": "x"}}'))).message).toBe("typeMismatch at error.code");

@@ -698,7 +698,7 @@ describe("the History's screen: its wiring", () => {
     expect(screen).toContain("const taker = takerOf(undo, { armed: () => false, act: (action) => taking.current.onKey(action) });");
     expect(screen).toContain("keys.current = taker;");
     expect(screen).toContain("if (keys.current === taker) keys.current = null;");
-    expect(screen).toContain('const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf("history", null, null), layout), rows: screen.ids,');
+    expect(screen).toContain('const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf(null), layout), rows: screen.ids,');
     expect(screen).toContain("return historyKey(effect, {");
     expect(screen).not.toContain("keydown");
     // The root hands the listener the History's taker beside the others, and the frame its screen.

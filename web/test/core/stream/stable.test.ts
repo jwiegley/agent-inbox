@@ -8,7 +8,7 @@
 // each row stands after something happened, and what it reads.
 import { describe, expect, it } from "vitest";
 import { NO_MARKS } from "../../../src/core/stream/local";
-import type { LocalState, Run, Section } from "../../../src/core/stream/local";
+import type { LocalState, Section } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, swept, trailed, upheld } from "../../../src/core/stream/stable";
 import type { GroupSlot, ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
@@ -43,8 +43,8 @@ function basicHealth(): Health {
 const LA = "America/Los_Angeles";
 const poll = "qna:2b3b5c56de32", yesno = "qna:4a5b6c7d8e9f";
 
-function marks(of: { sending?: string[]; queued?: string[]; notSent?: Partial<Record<Run, number>>; lines?: [string, string][]; returned?: string[] }): LocalState {
-  return { ...NO_MARKS, sending: new Set(of.sending ?? []), queued: new Set(of.queued ?? []), notSent: { blocking: of.notSent?.blocking ?? 0, rest: of.notSent?.rest ?? 0 },
+function marks(of: { sending?: string[]; queued?: string[]; notSent?: number; lines?: [string, string][]; returned?: string[] }): LocalState {
+  return { ...NO_MARKS, sending: new Set(of.sending ?? []), queued: new Set(of.queued ?? []), notSent: of.notSent ?? 0,
     sendingLines: new Map(of.lines ?? []), returned: new Set(of.returned ?? []) };
 }
 
@@ -910,18 +910,18 @@ describe("the list while it is shown (J91, J100)", () => {
   it("theRowOfTheAnswersNotSentComesAtTheEndAndGoesOnceTheyHaveGone", () => {
     const bench = new Bench();
     const before = keys(bench.take());
-    bench.local = marks({ notSent: { blocking: 1, rest: 1 } });
+    bench.local = marks({ notSent: 2 });
     const after = bench.take();
     expect(keys(after).slice(0, before.length)).toEqual(before);
     expect(after.appended.map((slot) => [slot.type, slot.type === "review" ? slot.count : null])).toEqual([["review", 2]]);
     // It reads how many there are now.
-    bench.local = marks({ notSent: { blocking: 1 } });
+    bench.local = marks({ notSent: 1 });
     expect(bench.take().appended.map((slot) => (slot.type === "review" ? slot.count : null))).toEqual([1]);
     bench.local = NO_MARKS;
     const gone = bench.take();
     expect([keys(gone), gone.appended], "no row is kept with nothing left").toEqual([before, []]);
     // At a fresh open with answers not sent, the row heads the questions as the model has it.
-    bench.local = marks({ notSent: { rest: 3 } });
+    bench.local = marks({ notSent: 3 });
     bench.reopen();
     const fresh = bench.take();
     expect([fresh.sections[0]?.section, fresh.sections[0]?.slots[0]?.type, fresh.appended]).toEqual(["questions", "review", []]);

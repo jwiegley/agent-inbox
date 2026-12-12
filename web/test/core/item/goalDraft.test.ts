@@ -95,7 +95,7 @@ describe("a Pi session's goal draft (C8.23), as the page stands", () => {
     expect(bar.buttons.map((button) => [button.key, button.label, button.enabled, button.recommended, button.disabledReason]))
       .toEqual(LABELS.map((label, at) => [String(at + 1), label, true, false, null]));
     // Its Reply and its Chat cannot be used, which the bar says and the screen then draws neither (J141).
-    expect([bar.reply, bar.chat]).toEqual([{ title: "Reply", enabled: false, reason: TYPED }, { title: "Chat", enabled: false, reason: TYPED }]);
+    expect([bar.reply, bar.chat]).toEqual([{ title: "Reply", enabled: false }, { title: "Chat", enabled: false }]);
     expect(screen.optionsReason).toBeNull();
     // A tweak says first, in the draft itself, that it changes the goal that runs: the dialog's own rows do not.
     const tweak = itemScreen({ item: draft("tweak"), shownVersion: null, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS });

@@ -321,7 +321,7 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
 
   // J82: one review row, over the answers not sent of both runs, and the first row of the page. It says no run.
   it("theReviewRowIsOneRowButtonOverBothRuns", () => {
-    const rows = rowsOf(ITEMS, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
+    const rows = rowsOf(ITEMS, { ...NO_MARKS, notSent: 3 });
     const review = rows.find((row) => row.type === "review");
     if (review?.type !== "review") throw new Error("no review row");
     expect([rows.filter((row) => row.type === "review").length, rows[0]]).toEqual([1, review]);
@@ -1468,9 +1468,8 @@ describe("a swipe on a row (S5.6)", () => {
 });
 
 describe("the filter's bar and its form (S5.5)", () => {
-  const NONE: StreamFilter = { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false };
-  // The steward's question is the sample as hera serves it, so that the form has a steward to offer: among the Inbox's rows no item names one
-  // since J125 (John, 2026-12-03: "Just omit all conductor and steward messages altogether"), and there the form's Steward offers nothing.
+  const NONE: StreamFilter = { kinds: [], host: null, group: null, riskyOnly: false };
+  // What the form's choices are made of; the steward's question is the sample as hera serves it.
   const SAMPLES = [item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice"), decodeItem(parseJson(fixture("c17-steward")))];
   const choices = filterChoices(SAMPLES);
 
@@ -1494,8 +1493,7 @@ describe("the filter's bar and its form (S5.5)", () => {
   }
 
   it("theFormOffersWhatTheStreamHoldsUnderItsTestIds", () => {
-    expect(filterChoices(SAMPLES.map(listable)).stewards).toEqual([]);
-    expect(choices).toEqual({ kinds: ["poll", "yesno", "notice"], hosts: ["andoria-08", "clio", "hera"], groups: ["conductor", "my-sessions"], stewards: ["nix-steward"], topics: ["nix-config"] });
+    expect(choices).toEqual({ kinds: ["poll", "yesno", "notice"], hosts: ["andoria-08", "clio", "hera"], groups: ["conductor", "my-sessions"] });
     const { el } = form(null);
     expect([el.tag, el.props["data-testid"]]).toEqual(["div", "filter-sheet"]);
     // A checkbox for each kind, under the kind's tag, as a row's.
@@ -1505,18 +1503,16 @@ describe("the filter's bar and its form (S5.5)", () => {
     const labels = all([el], (one) => one.tag === "label" && one.children.some((child) => typeof child !== "string" && child.props["data-testid"] === "filter-kind"));
     expect(labels.map((label) => textOf(label))).toEqual(["POLL", "YES/NO", "NOTICE"]);
     expect(labels.map((label) => all([label], (one) => one.tag === "svg").map((icon) => icon.props["data-icon"]))).toEqual([["kind-poll"], ["kind-yesno"], ["kind-notice"]]);
-    // A select for each of the four, a field of the look's, whose first choice is none and says so in a word of its own (audit 2, row 15); each under its label.
-    const selects = ["filter-host", "filter-group", "filter-steward", "filter-topic"].map((id) => byTestId([el], id));
+    // A select for each of the two, a field of the look's, whose first choice is none and says so in a word of its own (audit 2, row 15); each under its label.
+    const selects = ["filter-host", "filter-group"].map((id) => byTestId([el], id));
     expect(selects.map((select) => [select.tag, select.props.class, select.props.value, select.props.disabled])).toEqual([
-      ["select", "field", "0", undefined], ["select", "field", "0", undefined], ["select", "field", "0", undefined], ["select", "field", "0", undefined]]);
+      ["select", "field", "0", undefined], ["select", "field", "0", undefined]]);
     expect(selects.map((select) => (select.children as El[]).map((option) => [option.tag, option.props.value, textOf(option)]))).toEqual([
       [["option", "0", "Any"], ["option", "1", "andoria-08"], ["option", "2", "clio"], ["option", "3", "hera"]],
-      [["option", "0", "Any"], ["option", "1", "conductor"], ["option", "2", "my-sessions"]],
-      [["option", "0", "Any"], ["option", "1", "nix-steward"]],
-      [["option", "0", "Any"], ["option", "1", "+nix-config"]]]);
+      [["option", "0", "Any"], ["option", "1", "conductor"], ["option", "2", "my-sessions"]]]);
     const named = all([el], (one) => one.tag === "label" && one.props.class === "field-label");
-    expect(named.map((label) => [textOf(label), label.props.for])).toEqual(selects.map((select, index) => [["Host", "Group", "Steward", "Topic"][index], select.props.id]));
-    expect(new Set(selects.map((select) => select.props.id)).size).toBe(4);
+    expect(named.map((label) => [textOf(label), label.props.for])).toEqual(selects.map((select, index) => [["Host", "Group"][index], select.props.id]));
+    expect(new Set(selects.map((select) => select.props.id)).size).toBe(2);
     const risky = byTestId([el], "filter-risky");
     expect([risky.tag, risky.props.type, risky.props.checked]).toEqual(["input", "checkbox", false]);
     expect(textOf(all([el], (one) => one.tag === "label" && one.children.includes(risky))[0]!)).toBe("Risky only");
@@ -1530,25 +1526,23 @@ describe("the filter's bar and its form (S5.5)", () => {
     const first = form(null);
     tick(all([first.el], (one) => one.props["data-kind"] === "yesno")[0]!);
     pick(first.el, "filter-host", "2");
-    pick(first.el, "filter-topic", "1");
     tick(byTestId([first.el], "filter-risky"));
     pick(first.el, "filter-group", "0");
-    expect(first.changes).toEqual([{ ...NONE, kinds: ["yesno"] }, { ...NONE, host: "clio" }, { ...NONE, topic: "nix-config" }, { ...NONE, riskyOnly: true }, null]);
+    expect(first.changes).toEqual([{ ...NONE, kinds: ["yesno"] }, { ...NONE, host: "clio" }, { ...NONE, riskyOnly: true }, null]);
     (byTestId([first.el], "filter-done").props.onClick as (event: unknown) => void)({});
     expect(first.done()).toBe(1);
 
     // A filter that is on shows in every control, and each change keeps its other parts.
-    const on: StreamFilter = { kinds: ["notice", "poll"], host: "clio", group: null, steward: "nix-steward", topic: null, riskyOnly: true };
+    const on: StreamFilter = { kinds: ["notice", "poll"], host: "clio", group: null, riskyOnly: true };
     const second = form(on);
     expect(all([second.el], (one) => one.props["data-testid"] === "filter-kind").map((box) => box.props.checked)).toEqual([true, false, true]);
-    expect(["filter-host", "filter-group", "filter-steward", "filter-topic"].map((id) => byTestId([second.el], id).props.value)).toEqual(["2", "0", "1", "0"]);
+    expect(["filter-host", "filter-group"].map((id) => byTestId([second.el], id).props.value)).toEqual(["2", "0"]);
     expect(byTestId([second.el], "filter-risky").props.checked).toBe(true);
     tick(all([second.el], (one) => one.props["data-kind"] === "poll")[0]!);
     tick(all([second.el], (one) => one.props["data-kind"] === "yesno")[0]!);
     pick(second.el, "filter-host", "0");
-    pick(second.el, "filter-steward", "0");
     tick(byTestId([second.el], "filter-risky"));
-    expect(second.changes).toEqual([{ ...on, kinds: ["notice"] }, { ...on, kinds: ["notice", "poll", "yesno"] }, { ...on, host: null }, { ...on, steward: null }, { ...on, riskyOnly: false }]);
+    expect(second.changes).toEqual([{ ...on, kinds: ["notice"] }, { ...on, kinds: ["notice", "poll", "yesno"] }, { ...on, host: null }, { ...on, riskyOnly: false }]);
     // The last part let go leaves no filter; and a value the form does not offer changes nothing.
     const last = form({ ...NONE, host: "hera" });
     pick(last.el, "filter-host", "0");
@@ -1559,23 +1553,23 @@ describe("the filter's bar and its form (S5.5)", () => {
 
   // A filter on a value the stream no longer holds stays in view, so that it can be let go.
   it("aChoiceTheStreamNoLongerHoldsIsStillOffered", () => {
-    const { el } = form({ ...NONE, kinds: ["chat"], host: "vulcan", topic: "nix" });
+    const { el } = form({ ...NONE, kinds: ["chat"], host: "vulcan" });
     expect(all([el], (one) => one.props["data-testid"] === "filter-kind").map((box) => [box.props["data-kind"], box.props.checked])).toEqual([
       ["poll", false], ["yesno", false], ["notice", false], ["chat", true]]);
-    const host = byTestId([el], "filter-host"), topic = byTestId([el], "filter-topic");
+    const host = byTestId([el], "filter-host");
     expect([(host.children as El[]).map((option) => textOf(option)), host.props.value]).toEqual([["Any", "andoria-08", "clio", "hera", "vulcan"], "4"]);
-    expect([(topic.children as El[]).map((option) => textOf(option)), topic.props.value]).toEqual([["Any", "+nix-config", "+nix"], "2"]);
     // A part the stream offers nothing for, and that is not set, is not drawn (J141; the lead's word of 2026-12-04): no select that cannot be opened,
     // and no line in its place. Until then it was a disabled select under `Nothing to choose.`.
-    const one = filterChoices([item("c17-poll")]);
+    const poll = item("c17-poll");
+    const one = filterChoices([{ ...poll, asker: { ...poll.asker, group: null } }]);
     const bare = expand(FilterForm({ parts: filterParts(one, null), filter: null, onChange: () => undefined, onDone: () => undefined })) as El[];
     const selects = (drawn: El[]): string[] => all(drawn, (found) => found.tag === "select").map((found) => String(found.props["data-testid"]));
-    expect([one.stewards, one.topics, selects(bare)]).toEqual([[], [], ["filter-host", "filter-group"]]);
+    expect([one.groups, selects(bare)]).toEqual([[], ["filter-host"]]);
     expect(all(bare, (found) => found.props.disabled !== undefined || found.props.class === "option-reason")).toEqual([]);
     // Set, such a part is drawn, so that it can be let go: its one choice beside `Any`.
-    const set = expand(FilterForm({ parts: filterParts(one, { ...NONE, topic: "nix" }), filter: { ...NONE, topic: "nix" }, onChange: () => undefined, onDone: () => undefined })) as El[];
-    expect([selects(set), (byTestId(set, "filter-topic").children as El[]).map((option) => textOf(option)), byTestId(set, "filter-topic").props.value])
-      .toEqual([["filter-host", "filter-group", "filter-topic"], ["Any", "+nix"], "1"]);
+    const set = expand(FilterForm({ parts: filterParts(one, { ...NONE, group: "alpha" }), filter: { ...NONE, group: "alpha" }, onChange: () => undefined, onDone: () => undefined })) as El[];
+    expect([selects(set), (byTestId(set, "filter-group").children as El[]).map((option) => textOf(option)), byTestId(set, "filter-group").props.value])
+      .toEqual([["filter-host", "filter-group"], ["Any", "alpha"], "1"]);
     // With no item at all, as over an empty list whose filter is set: no kinds' group, and only what is set.
     const none = expand(FilterForm({ parts: filterParts(filterChoices([]), { ...NONE, kinds: ["chat"] }), filter: { ...NONE, kinds: ["chat"] }, onChange: () => undefined,
       onDone: () => undefined })) as El[];
@@ -1874,7 +1868,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
     // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
     // line, and the screen asks hera for no chat and no tag itself.
-    expect(text).toContain('const opened = await openChatFromList(session, { item, sessionId: null, from: "stream" });');
+    expect(text).toContain('const opened = await openChatFromList(session, { item, sessionId: null });');
     expect(text.match(/openChatFromList\(/g)).toHaveLength(1);
     expect(text).not.toMatch(/flow\.openChat\(|fleet\.openChat\(|startChat\(|tagOf\(/);
     // The chat's screen is pushed only where the page still stands where the press was made (stillWhere, held by screen.test.ts): the screen notes where it stands at each drawing, and that it has gone.

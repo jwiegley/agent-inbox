@@ -66,7 +66,7 @@ export type ScreenRow = ItemRow | WasRow | GroupRow | { type: "review"; key: str
 // `clear` is the line of an empty stream, or null; `gathering` says that
 // the list has drawn nothing yet, while it waits for what its first
 // drawing shows.
-export interface StreamScreenModel { title: string; sections: { section: Section | "new"; header: string; rows: ScreenRow[] }[]; filterBar: string | null;
+export interface StreamScreenModel { sections: { section: Section | "new"; header: string; rows: ScreenRow[] }[]; filterBar: string | null;
   clear: string | null; gathering: boolean }
 
 // How long the row a link arrived at keeps its ring (the look-and-feel addendum, section 6).
@@ -251,7 +251,6 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
   if (stable.appended.length > 0) sections.push({ section: "new", header: newRows, rows: stable.appended.map(screenRow) });
   const nothingLeft = !stable.gathering && sections.length === 0 && p.view.filter === null;
   return {
-    title: p.view.title,
     sections,
     filterBar: p.view.filterBar,
     clear: p.synced && p.lastSyncedMs !== null && nothingLeft ? streamClear(hms(p.lastSyncedMs, p.timeZone)) : null,

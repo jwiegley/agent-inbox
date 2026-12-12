@@ -1580,7 +1580,7 @@ describe("the frame's place for the item (3.2)", () => {
     // The three ways to a chat. Chat that types nothing and the menu's Chat with the session ask by the one opener of a chat asked from a list (W7's Task 25;
     // openChatFromList, held by openChat.test.ts), as the item's, with the session named for the second: it says the line where no chat comes, tells the session
     // of the Chat opened on the item and has the tag, and the chat is pushed unheld. The screen asks hera for no chat itself.
-    expect(text).toContain("const opened = await openChatFromList(session, { item, sessionId, from: \"item\" });\n    if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);");
+    expect(text).toContain("const opened = await openChatFromList(session, { item, sessionId });\n    if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);");
     expect(text.match(/openChatFromList\(/g)).toHaveLength(1);
     expect(text).not.toMatch(/flow\.openChat\(|fleet\.openChat\(|startChat\(/);
     expect(text).toContain("void during(() => openChat(screen.item, null));");

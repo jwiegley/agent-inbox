@@ -19,7 +19,7 @@
 //
 // An entry given within 600 s of now, either way, goes by itself once hera
 // answers (`due`). Past that, older or dated further ahead, an answer waits
-// for John's review (`review`, `reading`) and a message goes back to
+// for John's review (`reading`) and a message goes back to
 // its composer (`expiredMessages`): into the open composer by whoever holds
 // it (`takeMessage`), or into the chat's stored draft while no screen shows
 // the chat (`moveMessageToDraft`). An entry dated more than 600 s ahead was
@@ -28,11 +28,11 @@
 // cannot be read.
 //
 // Every listing is one `getAll` in one read-only transaction (`all`), and
-// what it says of a moment is computed from its entries (`reviewOf`,
-// `notSentOf`). Whoever wants the entries, the answers under the review and
-// their number by run together takes them of one listing (`reading`), as
-// the page does at every tick of a visible tab, so that the three are of
-// one state of the store and cost one transaction.
+// what it says of a moment is computed from its entries (`reviewOf`).
+// Whoever wants the entries and the answers under the review together takes
+// them of one listing (`reading`), as the page does at every tick of a
+// visible tab, so that the two are of one state of the store and cost one
+// transaction.
 //
 // Every write is one `readwrite` transaction, done when it completes. Once
 // the pairing the outbox was kept for has ended (`end`), a write is refused
@@ -277,19 +277,10 @@ export function reviewOf(entries: readonly OutboxEntry[], nowMs: number): Outbox
   return outsideTheWindow(entries, "answer", nowMs);
 }
 
-// The answers of `reviewOf`, counted by run, for the row that heads each
-// run. An answer to an item that was in no run counts under the rest, so
-// that every answer waiting for review has a row to be reached from.
-export function notSentOf(entries: readonly OutboxEntry[], nowMs: number): { blocking: number; rest: number } {
-  const counts = { blocking: 0, rest: 0 };
-  for (const entry of reviewOf(entries, nowMs)) counts[entry.run ?? "rest"] += 1;
-  return counts;
-}
-
 // One reading of the outbox at a moment: every entry of this device's,
-// oldest first, then by id; those of its answers that wait for John's
-// review, which are entries of `all`; and their number by run.
-export interface OutboxReading { all: OutboxEntry[]; review: OutboxEntry[]; notSent: { blocking: number; rest: number } }
+// oldest first, then by id; and those of its answers that wait for John's
+// review, which are entries of `all`.
+export interface OutboxReading { all: OutboxEntry[]; review: OutboxEntry[] }
 
 export class Outbox {
   readonly #db: IDBDatabase;
@@ -492,12 +483,6 @@ export class Outbox {
     return (await this.all()).filter((entry) => goesByItself(entry, nowMs));
   }
 
-  // The answers 600 s old or older, or dated more than 600 s after `nowMs`,
-  // which wait for John's review and go only on his tap (`reviewOf`).
-  async review(nowMs: number): Promise<OutboxEntry[]> {
-    return reviewOf(await this.all(), nowMs);
-  }
-
   // The messages 600 s old or older, or dated more than 600 s after `nowMs`,
   // which go back to their composer. Reading them removes none.
   async expiredMessages(nowMs: number): Promise<OutboxEntry[]> {
@@ -512,13 +497,12 @@ export class Outbox {
     return entriesOf(records, this.#deviceId);
   }
 
-  // What the outbox holds at `nowMs`, of one read (`all`): every entry, the
-  // answers under the review and their number by run, each computed from the
-  // entries of that read, so that the three agree and one transaction is
-  // opened where asking each by itself opens three.
+  // What the outbox holds at `nowMs`, of one read (`all`): every entry and
+  // the answers under the review, computed from the entries of that read, so
+  // that the two agree.
   async reading(nowMs: number): Promise<OutboxReading> {
     const all = await this.all();
-    return { all, review: reviewOf(all, nowMs), notSent: notSentOf(all, nowMs) };
+    return { all, review: reviewOf(all, nowMs) };
   }
 
   // Removes the entry `id`, once it is sent or discarded. An id that is not kept is ignored.

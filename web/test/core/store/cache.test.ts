@@ -14,7 +14,7 @@ import { Journal } from "../../../src/core/security/journal";
 import { SecurityState } from "../../../src/core/security/state";
 import { CACHE_MAX_AGE_MS, Cache, cachedForm, itemKey, keptAsPositron, movedUnder } from "../../../src/core/store/cache";
 import type { PageWrite, Stand } from "../../../src/core/store/cache";
-import { STORES, committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
+import { STORES, committed, openDb, requested } from "../../../src/core/store/db";
 import type { StoreName } from "../../../src/core/store/db";
 import { conditionKey, draftKey } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
@@ -35,6 +35,7 @@ import type { Counts } from "../../../src/core/wire/sync";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
+import { wipeAll } from "../../support/stores";
 
 // A wire sample as the document it spells.
 function sample(name: string): JsonObject {

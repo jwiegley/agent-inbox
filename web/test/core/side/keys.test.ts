@@ -27,10 +27,10 @@ import { item } from "../../support/session";
 
 const LA = "America/Los_Angeles";
 
-// The two lists whose keys are held here, and the seven things on top of the detail.
+// The two lists whose keys are held here, and the five things on top of the detail.
 const LISTS: readonly ListScreen[] = ["fleet", "history"];
 const SESSION: DetailTop = { type: "session", id: IDS.andoria }, STEWARD: DetailTop = { type: "steward", name: "nix-steward" };
-const TOPS: readonly DetailTop[] = [{ type: "none" }, { type: "item" }, { type: "chat" }, SESSION, STEWARD, { type: "topic" }, { type: "pane" }];
+const TOPS: readonly DetailTop[] = [{ type: "none" }, SESSION, STEWARD, { type: "topic" }, { type: "pane" }];
 const LAYOUTS: readonly Layout[] = ["one", "two", "three"];
 
 // The rows of the example fleet that the keys move over, by host, no group open.
@@ -54,17 +54,15 @@ describe("FleetTableTests.swift", () => {
       expect(keyHolder(list, session, "three")).toEqual({ listHolds: true, target: { type: "session", id: IDS.andoria } });
       expect(keyHolder(list, steward, "two")).toEqual({ listHolds: true, target: { type: "steward", name: "nix-steward" } });
       for (const top of [{ type: "none" }, { type: "topic" }, { type: "pane" }] as DetailTop[]) expect(keyHolder(list, top, "three")).toEqual({ listHolds: true, target: null });
-      for (const top of [{ type: "item" }, { type: "chat" }] as DetailTop[]) expect(keyHolder(list, top, "three")).toEqual({ listHolds: false, target: null });
       expect(keyHolder(list, { type: "none" }, "one")).toEqual({ listHolds: true, target: null });
-      for (const top of [session, steward, { type: "topic" }, { type: "item" }, { type: "pane" }] as DetailTop[]) expect(keyHolder(list, top, "one")).toEqual({ listHolds: false, target: null });
+      for (const top of [session, steward, { type: "topic" }, { type: "pane" }] as DetailTop[]) expect(keyHolder(list, top, "one")).toEqual({ listHolds: false, target: null });
     }
     expect(keyHolder("history", session, "three")).toEqual({ listHolds: false, target: null });
     // Where the design differs from the Swift (section 8's History row; W5's ruling F8): the history's list is one the keys move over, and
     // holds J, K, Return and O at every width while nothing lies over it. No row of it is a session's, so it has no target.
     for (const layout of ["one", "two", "three"] as const) expect(keyHolder("history", { type: "none" }, layout), layout).toEqual({ listHolds: true, target: null });
-    expect([detailTopOf("fleet", null, null), detailTopOf("fleet", { type: "pane", sessionId: IDS.ares }, null), detailTopOf("item", null, "chat"), detailTopOf("item", null, "poll"),
-            detailTopOf("item", { type: "session", id: IDS.ares }, "poll")])
-      .toEqual([{ type: "none" }, { type: "pane" }, { type: "chat" }, { type: "item" }, { type: "session", id: IDS.ares }]);
+    expect([detailTopOf(null), detailTopOf({ type: "pane", sessionId: IDS.ares }), detailTopOf({ type: "session", id: IDS.ares })])
+      .toEqual([{ type: "none" }, { type: "pane" }, { type: "session", id: IDS.ares }]);
 
     for (const list of LISTS) {
       for (const top of TOPS) {
@@ -74,7 +72,6 @@ describe("FleetTableTests.swift", () => {
         for (const layout of ["two", "three"] as const) {
           const wide = keyHolder(list, top, layout);
           if (list === "history") expect(wide, said).toEqual({ listHolds: top.type === "none", target: null });
-          else if (top.type === "item" || top.type === "chat") expect(wide, said).toEqual({ listHolds: false, target: null });
           else if (top.type === "session") expect(wide, said).toEqual({ listHolds: true, target: { type: "session", id: IDS.andoria } });
           else if (top.type === "steward") expect(wide, said).toEqual({ listHolds: true, target: { type: "steward", name: "nix-steward" } });
           else expect(wide, said).toEqual({ listHolds: true, target: null });
@@ -278,9 +275,8 @@ describe("the plan's own cases", () => {
         expect(of(type, "fleet", top, "three", null), top.type).toBeNull();
       }
       expect(of(type, "fleet", { type: "none" }, "one", andoria)).toEqual({ type, of: { type: "session", id: IDS.andoria } });
-      // Where the list does not hold the keys the selected row is not what John reads: a topic or a pane in front on a phone, an item or a chat, a screen over the history.
-      for (const top of [{ type: "topic" }, { type: "pane" }, { type: "item" }] as DetailTop[]) expect(of(type, "fleet", top, "one", andoria), top.type).toBeNull();
-      for (const top of [{ type: "item" }, { type: "chat" }] as DetailTop[]) expect(of(type, "fleet", top, "three", andoria), top.type).toBeNull();
+      // Where the list does not hold the keys the selected row is not what John reads: a topic or a pane in front on a phone, a screen over the history.
+      for (const top of [{ type: "topic" }, { type: "pane" }] as DetailTop[]) expect(of(type, "fleet", top, "one", andoria), top.type).toBeNull();
       // Over the history a topic or a pane holds its own keys, as in the one column: no row of the Fleet's is what John reads there.
       for (const top of [{ type: "topic" }, { type: "pane" }] as DetailTop[]) expect(of(type, "history", top, "three", andoria), top.type).toBeNull();
     }
@@ -321,22 +317,12 @@ describe("the plan's own cases", () => {
     }
   });
 
-  it("aSideScreenOnTopDecidesWhatIsOnTopAndElseTheRoute", () => {
-    // A side screen decides on every route, over an item and over a chat alike.
-    for (const route of ["stream", "item", "fleet", "history"] as const) {
-      for (const kind of [null, "poll", "chat"]) {
-        expect(detailTopOf(route, { type: "session", id: IDS.ares }, kind)).toEqual({ type: "session", id: IDS.ares });
-        expect(detailTopOf(route, { type: "steward", name: "nix-steward" }, kind)).toEqual({ type: "steward", name: "nix-steward" });
-        expect(detailTopOf(route, { type: "topic", channel: "fleet" }, kind)).toEqual({ type: "topic" });
-        expect(detailTopOf(route, { type: "pane", sessionId: IDS.ares }, kind)).toEqual({ type: "pane" });
-      }
-    }
-    // With none, an item's route shows an item, a chat's item a chat; an item the page has not read yet is an item.
-    expect([detailTopOf("item", null, "chat"), detailTopOf("item", null, "notice"), detailTopOf("item", null, null)]).toEqual([{ type: "chat" }, { type: "item" }, { type: "item" }]);
-    // Every other route has nothing on top of the detail, whatever kind is handed in beside it.
-    for (const route of ["stream", "history", "fleet", "health", "settings", "pair"] as const) {
-      expect([detailTopOf(route, null, null), detailTopOf(route, null, "chat")], route).toEqual([{ type: "none" }, { type: "none" }]);
-    }
+  it("aSideScreenOnTopIsWhatIsOnTopAndWithNoneNothingIs", () => {
+    expect(detailTopOf({ type: "session", id: IDS.ares })).toEqual({ type: "session", id: IDS.ares });
+    expect(detailTopOf({ type: "steward", name: "nix-steward" })).toEqual({ type: "steward", name: "nix-steward" });
+    expect(detailTopOf({ type: "topic", channel: "fleet" })).toEqual({ type: "topic" });
+    expect(detailTopOf({ type: "pane", sessionId: IDS.ares })).toEqual({ type: "pane" });
+    expect(detailTopOf(null)).toEqual({ type: "none" });
   });
 
   it("theSelectionTellsItsListenersOnlyWhenTheRowSelectedChanges", () => {

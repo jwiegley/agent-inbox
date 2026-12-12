@@ -10,7 +10,7 @@
 //   a disabled one with the gateway's reason under it; `More options` past
 //   four, which waits as the options do, since its press is refused for as
 //   long and its sheet's options are theirs; Reply, Chat and More, each
-//   with its reason where it is disabled; and, where the panel offers it,
+//   only where it is enabled; and, where the panel offers it,
 //   the Context button. While a key has armed an option (S6.7) that option
 //   is drawn armed, the confirming control stands beside the options, and a
 //   reader of the page is told at once which option Return would send.
@@ -209,8 +209,7 @@ function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; 
 // Reply, Chat or More: a quiet button, drawn only where the escape can be used. John, 2026-12-03, of a
 // several-questions box whose Reply and Chat hera had disabled ("A typed answer: answer at the terminal"): "The
 // "Reply" and "Chat" buttons under the green numbered buttons are not doing anything." A control he cannot use is not
-// drawn (J123's rule, for a control as for a row): no button, and no line under it. An escape that can be used
-// carries no reason (core's `escapeButton`), so nothing stands under the button.
+// drawn (J123's rule, for a control as for a row): no button, and no line under it.
 function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; busy: Busy; onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
   const { which, button } = props;
   if (button === null || !button.enabled) return null;

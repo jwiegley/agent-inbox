@@ -57,13 +57,13 @@ const PLAIN = { local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups:
 describe("the stream's screen", () => {
   it("theScreenIsTheModelsRowsInTheirWords", () => {
     const model = new StreamModel(() => T0), list = new StableStream();
-    model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: { blocking: 0, rest: 1 } });
+    model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: 1 });
     const p = { ...PLAIN, view: model.view.get(), list };
     const screen = streamScreen(p);
     // J82 and J91: the sections that have a row, in the page's order, each under the number of its own items, an unreachable host's among them, and the
     // title under the number of them all and, after it, of those on the host out of reach (J126, John's word of 2026-12-03; the gateway's counts until
     // then); the questions newest first (J94), headed by the review's one row.
-    expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 5 \u00B7 2 on clio", [["questions", "QUESTIONS 3"], ["notices", "NOTICES 2"]]]);
+    expect([p.view.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 5 \u00B7 2 on clio", [["questions", "QUESTIONS 3"], ["notices", "NOTICES 2"]]]);
     expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent", "qna:9f3c0d1e2a4b", "qna:2b3b5c56de32", "unreachable-questions-clio"]);
     expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false,
       opens: "unreachable-questions-clio", stale: null, rows: [] });
@@ -124,7 +124,7 @@ describe("the stream's screen", () => {
     expect([gathering.sections, gathering.gathering, gathering.clear]).toEqual([[], true, null]);
     expect(streamScreen({ ...PLAIN, view: model.view.get(), list, settled: false, nowMs: T0 + GATHER_MS }).gathering).toBe(false);
     const filtered = listOf([item("c17-poll")]);
-    filtered.model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    filtered.model.setFilter({ kinds: ["notice"], host: null, group: null, riskyOnly: false });
     const screen = streamScreen({ ...PLAIN, view: filtered.model.view.get(), list: filtered.list });
     expect([screen.sections, screen.filterBar, screen.clear]).toEqual([[], "Filtered: NOTICE \u00B7 1 hidden (1 blocking) \u00B7 Clear", null]);
   });
@@ -496,7 +496,7 @@ describe("what the screen's parts take of it", () => {
     expect(returnStep(view, CLIO_MENU_TAG, new Set(["unreachable-questions-clio"]))).toEqual({ type: "arrive", itemId: CLIO_MENU });
     // The item was answered meanwhile, or a filter hides it: nothing.
     expect(returnStep(view, "0000000000000000", shut)).toEqual({ type: "none" });
-    model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    model.setFilter({ kinds: ["notice"], host: null, group: null, riskyOnly: false });
     expect(returnStep(model.view.get(), POLL_TAG, shut)).toEqual({ type: "none" });
   });
 });

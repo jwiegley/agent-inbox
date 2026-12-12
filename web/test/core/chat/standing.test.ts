@@ -16,7 +16,7 @@ const OWN_KILLED = "Answers paused on hera";
 
 // hera's refusal with `code` and `reason`, naming `args`.
 function refusal(code: string, reason: string, args: Record<string, string> = {}): Refusal {
-  return { error: { code, reason, args, retry_after_s: null }, winner: null, receipt: null };
+  return { error: { code, reason, args, retry_after_s: null } };
 }
 
 // The sample health with the keys of `over` in place of its writes' own.

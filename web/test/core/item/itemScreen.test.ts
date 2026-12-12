@@ -83,13 +83,6 @@ const NOTICE = "page:0123456789abcdef0123456789abcdef", ANSWERED = "qna:e1e2e3e4
 const NOT_READY_LINE = "Answer in the pane or on Discord: the steward has not read the app's label yet";
 const PANE_LINE = "Needs the pane until the router can answer this dialog";
 const PANE_FOR_NOW = "Needs the pane for now";
-// The reason the client itself gives an escape that hera enables and this app does not carry: where the item is answered, in the words hera
-// serves for the same (lines.ts, needsThePaneForNow; vocab.py's at_terminal), which name the item's own session and host. A table's row says
-// NOT_CARRIED, and `toldOf` puts the item's own line in its place.
-const NOT_CARRIED = "\u0000where the item is answered";
-function toldOf(expected: EscapeButton | null, of: Item): EscapeButton | null {
-  return expected !== null && expected.reason === NOT_CARRIED ? { ...expected, reason: "Answer at the terminal: " + String(of.asker.title) + " on " + of.asker.host } : expected;
-}
 const ZEROS = "0".repeat(64);
 
 // The item `id` of stream-basic, and its routine poll with three enabled
@@ -163,8 +156,8 @@ function button(key: string, label: string, extra: { detail?: string | null; rec
     disabledReason: extra.reason ?? null };
 }
 
-function escapeButton(title: string, enabled: boolean, reason: string | null): EscapeButton {
-  return { title, enabled, reason };
+function escapeButton(title: string, enabled: boolean): EscapeButton {
+  return { title, enabled };
 }
 
 function escape(enabled: boolean, via: string | null, reason: string | null = null): Escape {
@@ -193,19 +186,19 @@ describe("the plan's own cases", () => {
     const bar = options(answerBar(item("c17-poll-r6"), null, "standard", NO_MARKS));
     expect(bar.buttons.map((b) => [b.key, b.label, b.recommended, b.enabled])).toEqual([["1", "File (2) only", true, true], ["2", "Both files \u2014 one migration", false, true], ["3", "Neither: leave caf\u00E9 as is", false, true]]);
     expect([bar.style, bar.armed, bar.moreSheet, bar.more]).toEqual(["stacked", false, null, null]);
-    expect([bar.reply, bar.chat]).toEqual([{ title: "Reply", enabled: true, reason: null }, { title: "Chat", enabled: true, reason: null }]);
-    expect(options(answerBar(item("c17-poll"), null, "standard", NO_MARKS)).reply).toMatchObject({ enabled: false });   // the gateway disabled it; its reason is shown as sent
+    expect([bar.reply, bar.chat]).toEqual([{ title: "Reply", enabled: true }, { title: "Chat", enabled: true }]);
+    expect(options(answerBar(item("c17-poll"), null, "standard", NO_MARKS)).reply).toMatchObject({ enabled: false });   // the gateway disabled it
   });
 
   it("riskyYesNoPutsNoFirstAndArms", () => {
     const bar = options(answerBar(item("permission-r8"), null, "standard", NO_MARKS));
     expect(bar.buttons.map((b) => b.key)).toEqual(["3", "1"]);                         // No first, its key unchanged
-    expect([bar.style, bar.armed, bar.reply, bar.chat]).toEqual(["sideBySide", true, null, { title: "Chat (No, then chat)", enabled: true, reason: null }]);
+    expect([bar.style, bar.armed, bar.reply, bar.chat]).toEqual(["sideBySide", true, null, { title: "Chat (No, then chat)", enabled: true }]);
   });
 
   it("stewards", () => {
     const ready = options(answerBar(item("steward-ready"), null, "standard", NO_MARKS));
-    expect([ready.buttons.map((b) => b.key), ready.reply?.title, ready.more]).toEqual([["A", "B"], "Reply (letter, condition)", { title: "More", enabled: true, reason: null }]);
+    expect([ready.buttons.map((b) => b.key), ready.reply?.title, ready.more]).toEqual([["A", "B"], "Reply (letter, condition)", { title: "More", enabled: true }]);
     const not = answerBar(item("c17-steward"), null, "standard", NO_MARKS);
     expect(not.type).toBe("stewardNotReady");
   });
@@ -248,7 +241,7 @@ describe("ItemScreenTests.swift", () => {
     const shownBar = options(bar(poll()));
     expect(shownBar.buttons.map((b) => b.key)).toEqual(["1", "2", "3"]);
     expect([shownBar.buttons[0]?.recommended, shownBar.moreSheet, shownBar.style, shownBar.armed]).toEqual([true, null, "stacked", false]);
-    expect(shownBar.reply).toEqual(escapeButton("Reply", false, PANE_FOR_NOW));
+    expect(shownBar.reply).toEqual(escapeButton("Reply", false));
     expect(shownBar.chat?.enabled).toBe(false);
     expect(options(bar(poll(), { size: "large" })).style).toBe("fullWidth");
   });
@@ -262,7 +255,7 @@ describe("ItemScreenTests.swift", () => {
 
   it("stewards", () => {
     const ready = options(bar(sample(READY)));
-    expect(ready.reply).toEqual(escapeButton("Reply (letter, condition)", true, null));
+    expect(ready.reply).toEqual(escapeButton("Reply (letter, condition)", true));
     expect([ready.chat?.enabled, ready.more?.title]).toEqual([true, "More"]);
     // The not-ready case carries its style too.
     const notReady = bar(sample(NOT_READY));
@@ -355,7 +348,7 @@ describe("ItemScreenContractTests.swift", () => {
       header: { first: "POLL \u00B7 ares-pipeline \u00B7 hera \u00B7 11m \u00B7 q-2b3b5c", status: "Waiting at a menu for 11 min \u00B7 Claude \u00B7 my-sessions",
         contextMark: null },
       question: "Write the migration for file (2) only, or both?", command: null, defaultLine: "No deadline. The session waits.",
-      bar: { type: "options", buttons, moreSheet: null, reply: escapeButton("Reply", false, PANE_FOR_NOW), chat: escapeButton("Chat", false, PANE_FOR_NOW),
+      bar: { type: "options", buttons, moreSheet: null, reply: escapeButton("Reply", false), chat: escapeButton("Chat", false),
         more: null, style: "stacked", armed: false },
       optionsBlock: buttons, optionsReason: null, context: null, contextFormat: "markdown", notShown: null, contextIsCapture: false, step: null,
     };
@@ -367,20 +360,20 @@ describe("ItemScreenContractTests.swift", () => {
     expect(ready.question).toBe("no backlog, 2 workers idle: seed a backlog or wait?");
     expect([ready.defaultLine, ready.header.status]).toEqual(["Default by 17:00Z: hold \u00B7 in 18 h 39 min", "Q ingest-2 \u00B7 blocks 1 item"]);
     expect(ready.bar).toEqual({ type: "options", buttons: [button("A", "seed backlog", { recommended: true }), button("B", "wait")], moreSheet: null,
-      reply: escapeButton("Reply (letter, condition)", true, null), chat: escapeButton("Chat", true, null), more: escapeButton("More", true, null),
+      reply: escapeButton("Reply (letter, condition)", true), chat: escapeButton("Chat", true), more: escapeButton("More", true),
       style: "sideBySide", armed: false });
 
     const disabled = [button("A", "pin", { enabled: false, reason: NOT_READY_LINE }), button("B", "follow unstable", { enabled: false, reason: NOT_READY_LINE })];
     const notReady = screen(sample(NOT_READY));
     // The not-ready case carries the style its options take, as the options' bar does.
-    expect(notReady.bar).toEqual({ type: "stewardNotReady", reason: NOT_READY_LINE, buttons: disabled, more: escapeButton("More", true, null),
+    expect(notReady.bar).toEqual({ type: "stewardNotReady", reason: NOT_READY_LINE, buttons: disabled, more: escapeButton("More", true),
       style: "sideBySide" });
     expect(notReady.optionsBlock, "the Options block lists the disabled options with their reason").toEqual(disabled);
   });
 
   it("theFixtureRiskyYesNosWholeBarAndThePermissionDialogsCommand", () => {
     expect(bar(sample(YESNO))).toEqual({ type: "options", buttons: [button("2", "No"), button("1", "Yes")], moreSheet: null,
-      reply: escapeButton("Reply", false, PANE_FOR_NOW), chat: escapeButton("Chat", false, PANE_FOR_NOW), more: null, style: "sideBySide", armed: true });
+      reply: escapeButton("Reply", false), chat: escapeButton("Chat", false), more: null, style: "sideBySide", armed: true });
 
     const dialog = sample(PERMISSION);
     const shownScreen = screen(dialog);
@@ -743,10 +736,10 @@ describe("ItemScreenContractTests.swift", () => {
   it("aNoticeOffersNextAndChatWhereTheSessionCanTakeOne", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],
-      [escape(true, "conductor"), escapeButton("Chat", true, null)],
-      [escape(true, "discussion"), escapeButton("Chat", true, null)],
-      [escape(true, "router-chat"), escapeButton("Chat", true, null)],
-      [escape(false, "conductor", "Chat with this session at its terminal for now."), escapeButton("Chat", false, "Chat with this session at its terminal for now.")],
+      [escape(true, "conductor"), escapeButton("Chat", true)],
+      [escape(true, "discussion"), escapeButton("Chat", true)],
+      [escape(true, "router-chat"), escapeButton("Chat", true)],
+      [escape(false, "conductor", "Chat with this session at its terminal for now."), escapeButton("Chat", false)],
     ];
     for (const [given, expected] of table)
       expect(bar(escaping(sample(NOTICE), { chat: given })), JSON.stringify(given)).toEqual({ type: "notice", chat: expected });
@@ -863,20 +856,20 @@ describe("ItemScreenContractTests.swift", () => {
   it("replyIsEnabledForAStewardsConditionOrTheRouterText", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],
-      [escape(true, "steward-condition"), escapeButton("Reply (letter, condition)", true, null)],
-      [escape(true, "steward-condition", "stale"), escapeButton("Reply (letter, condition)", true, null)],
-      [escape(true, "router-text"), escapeButton("Reply", true, null)],
-      // C8.19: a typed answer into a session's own question; and greyed with hera's one reason where its box has no typed row.
-      [escape(true, "native-text"), escapeButton("Reply", true, null)],
-      [escape(false, null, "A typed answer: answer at the terminal"), escapeButton("Reply", false, "A typed answer: answer at the terminal")],
-      [escape(true, "discussion"), escapeButton("Reply", false, NOT_CARRIED)],
-      [escape(true, null), escapeButton("Reply", false, NOT_CARRIED)],
-      [escape(false, "steward-condition", NOT_READY_LINE), escapeButton("Reply (letter, condition)", false, NOT_READY_LINE)],
-      [escape(false, null), escapeButton("Reply", false, null)],
+      [escape(true, "steward-condition"), escapeButton("Reply (letter, condition)", true)],
+      [escape(true, "steward-condition", "stale"), escapeButton("Reply (letter, condition)", true)],
+      [escape(true, "router-text"), escapeButton("Reply", true)],
+      // C8.19: a typed answer into a session's own question; and greyed where its box has no typed row.
+      [escape(true, "native-text"), escapeButton("Reply", true)],
+      [escape(false, null, "A typed answer: answer at the terminal"), escapeButton("Reply", false)],
+      [escape(true, "discussion"), escapeButton("Reply", false)],
+      [escape(true, null), escapeButton("Reply", false)],
+      [escape(false, "steward-condition", NOT_READY_LINE), escapeButton("Reply (letter, condition)", false)],
+      [escape(false, null), escapeButton("Reply", false)],
     ];
     for (const [given, expected] of table) {
-      expect(panel(bar(escaping(poll(), { reply: given })))?.reply, JSON.stringify(given)).toEqual(toldOf(expected, poll()));
-      expect(panel(bar(escaping(sample(READY), { reply: given })))?.reply, "a steward's " + JSON.stringify(given)).toEqual(toldOf(expected, sample(READY)));
+      expect(panel(bar(escaping(poll(), { reply: given })))?.reply, JSON.stringify(given)).toEqual(expected);
+      expect(panel(bar(escaping(sample(READY), { reply: given })))?.reply, "a steward's " + JSON.stringify(given)).toEqual(expected);
     }
     // A reply by the conductor, or by a way this build does not know, is a
     // value outside reply's list (C1.2), so the whole item needs the pane.
@@ -885,10 +878,10 @@ describe("ItemScreenContractTests.swift", () => {
       expect(bar(escaping(poll(), { reply: given })), via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
       expect(bar(escaping(sample(READY), { reply: given })), "a steward's " + via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     }
-    // The line names the session and its host, as hera's does; a Positron item's session is not named, and hera's own line on the item is shown as it is.
-    expect([poll().asker.title, poll().asker.host, toldOf(escapeButton("Reply", false, NOT_CARRIED), poll())?.reason]).toEqual(["ares-pipeline", "hera", "Answer at the terminal: ares-pipeline on hera"]);
+    // Where the item is answered: the line names the session and its host, as hera's does; a Positron item's session is not named, and hera's own
+    // line on the item is shown as it is.
+    expect([poll().asker.title, poll().asker.host]).toEqual(["ares-pipeline", "hera"]);
     expect(L.needsThePaneForNow(poll().asker.title, poll().asker.host)).toBe("Answer at the terminal: ares-pipeline on hera");
-    expect(panel(bar(escaping({ ...poll(), positron: true }, { reply: escape(true, "discussion") })))?.reply?.reason).toBe("Answer at the terminal: the session on hera");
     const served = "Answer at the terminal: ares-pipeline on clio";
     expect([atTheTerminal(poll()), atTheTerminal({ ...poll(), positron: true }), atTheTerminal({ ...poll(), marks: { ...poll().marks, needs_pane: served } })]).toEqual([
       "Answer at the terminal: ares-pipeline on hera", "Answer at the terminal: the session on hera", served]);
@@ -897,19 +890,19 @@ describe("ItemScreenContractTests.swift", () => {
   // John's word of 2026-11-30, from the live page: on an item whose Reply is live for a typed answer (C8.19), hera's
   // reason for the greyed Chat, `A typed answer: answer at the terminal`, stood under the Reply and Chat buttons and
   // read as if typing were off. Where a typed answer's Reply is live, a Chat that hera disables is left out of the
-  // bar, its reason with it: the one live control stands alone. A Chat that is enabled stays, and where Reply is
-  // greyed too the two stand with their one reason as before.
-  it("aLiveTypedReplyStandsWithoutAGreyedChatAndItsReason", () => {
+  // bar: the one live control stands alone. A Chat that is enabled stays, and where Reply is greyed too the two
+  // stand greyed.
+  it("aLiveTypedReplyStandsWithoutAGreyedChat", () => {
     const typedAnswer = "A typed answer: answer at the terminal";
     const live = panel(bar(escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) })));
-    expect([live?.reply, live?.chat]).toEqual([escapeButton("Reply", true, null), null]);
+    expect([live?.reply, live?.chat]).toEqual([escapeButton("Reply", true), null]);
     const both = panel(bar(escaping(poll(), { reply: escape(false, null, typedAnswer), chat: escape(false, null, typedAnswer) })));
-    expect([both?.reply, both?.chat]).toEqual([escapeButton("Reply", false, typedAnswer), escapeButton("Chat", false, typedAnswer)]);
+    expect([both?.reply, both?.chat]).toEqual([escapeButton("Reply", false), escapeButton("Chat", false)]);
     const chatToo = panel(bar(escaping(poll(), { reply: escape(true, "native-text"), chat: escape(true, "router-chat") })));
     expect([chatToo?.reply?.enabled, chatToo?.chat?.enabled]).toEqual([true, true]);
     // The router's Reply beside a greyed Chat is as it was.
     const router = panel(bar(escaping(poll(), { reply: escape(true, "router-text"), chat: escape(false, null, "Needs the pane for now") })));
-    expect([router?.reply?.enabled, router?.chat]).toEqual([true, escapeButton("Chat", false, "Needs the pane for now")]);
+    expect([router?.reply?.enabled, router?.chat]).toEqual([true, escapeButton("Chat", false)]);
   });
 
   // J189, CC-166 (John, 2026-12-08: "it's visible in the Inbox but I can't actually answer"): a question that only his
@@ -922,7 +915,7 @@ describe("ItemScreenContractTests.swift", () => {
     const typedAnswer = "A typed answer: answer at the terminal";
     const words = escaping(poll({ options: [] }), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) });
     const drawn = options(bar(words));
-    expect([drawn.words, drawn.buttons, drawn.moreSheet, drawn.reply, drawn.chat, drawn.more]).toEqual([true, [], null, escapeButton("Reply", true, null), null, null]);
+    expect([drawn.words, drawn.buttons, drawn.moreSheet, drawn.reply, drawn.chat, drawn.more]).toEqual([true, [], null, escapeButton("Reply", true), null, null]);
     expect([takesField(drawn), offlineLine(drawn, words, true), offlineLine(drawn, words, false)]).toEqual([true, null, null]);
     // Out of reach: hera's line, with the bar kept for its room.
     const away = bar(words, { hostDown: true });
@@ -959,16 +952,16 @@ describe("ItemScreenContractTests.swift", () => {
   it("chatIsEnabledWhereTheAppCarriesIt", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],
-      [escape(true, "conductor"), escapeButton("Chat", true, null)],
-      [escape(true, "discussion"), escapeButton("Chat", true, null)],
-      [escape(true, "router-chat"), escapeButton("Chat", true, null)],
-      [escape(true, "no-then-chat"), escapeButton("Chat (No, then chat)", true, null)],
-      [escape(false, "no-then-chat", PANE_FOR_NOW), escapeButton("Chat (No, then chat)", false, PANE_FOR_NOW)],
-      [escape(true, null), escapeButton("Chat", false, NOT_CARRIED)],
-      [escape(false, "conductor"), escapeButton("Chat", false, null)],
+      [escape(true, "conductor"), escapeButton("Chat", true)],
+      [escape(true, "discussion"), escapeButton("Chat", true)],
+      [escape(true, "router-chat"), escapeButton("Chat", true)],
+      [escape(true, "no-then-chat"), escapeButton("Chat (No, then chat)", true)],
+      [escape(false, "no-then-chat", PANE_FOR_NOW), escapeButton("Chat (No, then chat)", false)],
+      [escape(true, null), escapeButton("Chat", false)],
+      [escape(false, "conductor"), escapeButton("Chat", false)],
     ];
     for (const [given, expected] of table)
-      expect(panel(bar(escaping(sample(YESNO), { chat: given })))?.chat, JSON.stringify(given)).toEqual(toldOf(expected, sample(YESNO)));
+      expect(panel(bar(escaping(sample(YESNO), { chat: given })))?.chat, JSON.stringify(given)).toEqual(expected);
     // A chat by a steward's condition, or by a way this build does not know,
     // is a value outside chat's list (C1.2), so the whole item needs the pane.
     for (const via of ["steward-condition", "smoke-signal"])
@@ -978,12 +971,12 @@ describe("ItemScreenContractTests.swift", () => {
   it("moreIsAStewardQuestionsAndGoesByTheConductor", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],
-      [escape(true, "conductor"), escapeButton("More", true, null)],
-      [escape(true, null), escapeButton("More", false, NOT_CARRIED)],
-      [escape(false, "conductor", NOT_READY_LINE), escapeButton("More", false, NOT_READY_LINE)],
+      [escape(true, "conductor"), escapeButton("More", true)],
+      [escape(true, null), escapeButton("More", false)],
+      [escape(false, "conductor", NOT_READY_LINE), escapeButton("More", false)],
     ];
     for (const [given, expected] of table)
-      expect(panel(bar(escaping(sample(READY), { more: given })))?.more, JSON.stringify(given)).toEqual(toldOf(expected, sample(READY)));
+      expect(panel(bar(escaping(sample(READY), { more: given })))?.more, JSON.stringify(given)).toEqual(expected);
     // More by a discussion, or by a way this build does not know, is a value
     // outside more's list (C1.2), so the whole item needs the pane.
     for (const via of ["discussion", "relay"])
@@ -1201,9 +1194,9 @@ describe("EscapeActionContractTests.swift", () => {
   it("theBarEnablesTheReplyTheAppCarries", () => {
     const reply = (of: Item): EscapeButton | null => panel(bar(of))?.reply ?? null;
     const card = from(DIALOG, POLL);
-    expect(reply(card)).toEqual(escapeButton("Reply", true, null));
-    expect(reply(escaping(card, { reply: escape(true, "discussion") }))).toEqual(toldOf(escapeButton("Reply", false, NOT_CARRIED), card));
-    expect(reply(escaping(card, { reply: escape(false, "router-text", "x") }))).toEqual(escapeButton("Reply", false, "x"));
+    expect(reply(card)).toEqual(escapeButton("Reply", true));
+    expect(reply(escaping(card, { reply: escape(true, "discussion") }))).toEqual(escapeButton("Reply", false));
+    expect(reply(escaping(card, { reply: escape(false, "router-text", "x") }))).toEqual(escapeButton("Reply", false));
     const dialog = from(DIALOG, "qna:4e7a1c9b0d2f");
     expect(panel(bar(dialog)), "the dialog offers its options").not.toBeNull();
     expect(reply(dialog)).toBeNull();
@@ -1222,7 +1215,7 @@ describe("DeclaredPollContractTests.swift", () => {
   // The bar of two options that the declared poll's screen shows while it is open.
   const pollsBar: AnswerBar = { type: "options",
     buttons: [button("A", "Push now", { detail: "CI starts", recommended: true }), button("B", "Hold", { detail: "nothing changes" })],
-    moreSheet: null, reply: null, chat: escapeButton("Chat", true, null), more: null, style: "sideBySide", armed: true };
+    moreSheet: null, reply: null, chat: escapeButton("Chat", true), more: null, style: "sideBySide", armed: true };
 
   it("theHeaderOfADeclaredPollIsAProseCards", () => {
     const h = headerLines(declared(DECLARED_POLL), T0, LA);
@@ -1318,8 +1311,8 @@ describe("DeclaredShapesContractTests.swift", () => {
     expect(shownBar.buttons.map((b) => b.key)).toEqual(["1", "2", "3"]);
     expect(shownBar.buttons.map((b) => b.recommended)).toEqual([false, true, false]);
     expect([shownBar.style, shownBar.armed]).toEqual(["stacked", true]);
-    expect(shownBar.reply).toEqual(escapeButton("Reply", true, null));
-    expect(shownBar.chat).toEqual(escapeButton("Chat", true, null));
+    expect(shownBar.reply).toEqual(escapeButton("Reply", true));
+    expect(shownBar.chat).toEqual(escapeButton("Chat", true));
     expect([shownBar.moreSheet, shownBar.more]).toEqual([null, null]);
     expect([replyAction(m), chatAction(m)], "the card's own escapes").toEqual(["textSheet", "heldChat"]);
     const row = presentRow(m, NO_MARKS, T0, LA);
@@ -1356,7 +1349,7 @@ describe("DeclaredShapesContractTests.swift", () => {
     const h = declared(HELD_PAGE), s = shown(h);
     expect([s.content.header.first, s.content.header.status]).toEqual(["NOTICE \u00B7 nix-rebuild \u00B7 hera \u00B7 1m \u00B7 p-95b451", "since 14:19"]);
     expect(s.content.question).toBe("Continue withheld: the composer or a live menu holds input; answer or recover it in the session.");
-    expect(s.bar).toEqual({ type: "notice", chat: escapeButton("Chat", true, null) });
+    expect(s.bar).toEqual({ type: "notice", chat: escapeButton("Chat", true) });
     const row = presentRow(h, NO_MARKS, T0, LA);
     expect([row.kindLabel, row.bang, row.marks]).toEqual(["NOTICE", false, []]);
     expect(row.accessibilityLabel).toBe("Notice, nix-rebuild, on hera, 1 minute ago. Continue withheld: the composer or a live menu holds input; answer or recover it in the session.");
@@ -1385,7 +1378,7 @@ describe("PermissionDialogContractTests.swift", () => {
     const shownBar = options(shown(card).bar);
     expect([shownBar.buttons.map((b) => b.key), shownBar.armed]).toEqual([["3", "1"], true]);
     expect(shownBar.reply).toBeNull();
-    expect(shownBar.chat).toEqual(escapeButton("Chat (No, then chat)", true, null));
+    expect(shownBar.chat).toEqual(escapeButton("Chat (No, then chat)", true));
     const alwaysAllow = /^Yes, and don't ask again/;
     expect((card.options ?? []).some((one) => alwaysAllow.test(one.label ?? ""))).toBe(false);
     expect(shownBar.buttons.some((b) => alwaysAllow.test(b.label))).toBe(false);

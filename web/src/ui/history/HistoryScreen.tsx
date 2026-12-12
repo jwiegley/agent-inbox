@@ -384,7 +384,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   // History is a root, and has no way out of its own.
   const onKey = (action: KeyAction): boolean => {
     const field = list.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
-    const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf("history", null, null), layout), rows: screen.ids,
+    const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf(null), layout), rows: screen.ids,
       selected: selection.selected.get(), asked: undo.covers(), searchFocused: field !== null && document.activeElement === field });
     // While the decision log stands in the rows' place no row is drawn: a key that would select or open one is not taken.
     if (log && effect !== null && (effect.type === "select" || effect.type === "open")) return false;

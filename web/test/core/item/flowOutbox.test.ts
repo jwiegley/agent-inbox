@@ -429,11 +429,11 @@ describe("the outbox's flush: the plan's own cases", () => {
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     await flow.flush();
     expect(f.requests).toEqual([]);                                                     // 600 s old: it does not go by itself
-    expect(flow.marks.get().notSent).toEqual({ blocking: 1, rest: 0 });
+    expect(flow.marks.get().notSent).toEqual(1);
     expect(flow.marks.get().reviewLines.get("qna:2b3b5c56de32")).toBe("Answer 1, given 22:20 offline");
     expect((await flow.review()).map((e) => e.id)).toEqual([A]);
     expect(await flow.sendReviewed(A)).toEqual({ type: "held", holdId: H });
-    expect([f.requests.length, (await outbox.all()).length, flow.marks.get().notSent]).toEqual([1, 0, { blocking: 0, rest: 0 }]);
+    expect([f.requests.length, (await outbox.all()).length, flow.marks.get().notSent]).toEqual([1, 0, 0]);
   });
 });
 
@@ -481,7 +481,7 @@ describe("AnswerFlowTests.swift", () => {
     const sent = posts(w.f).map((i) => bodyOf(w.f, i));
     expect(sent.length).toBe(1);
     expect([sent[0]?.outbox, sent[0]?.answer_id, sent[0]?.given_at]).toEqual([true, A, "2026-11-07T22:19:05.000Z"]);
-    expect((await w.outbox.review(w.clock.now())).map((entry) => entry.target)).toEqual([STQ]);
+    expect((await w.outbox.reading(w.clock.now())).review.map((entry) => entry.target)).toEqual([STQ]);
   });
 });
 
@@ -851,7 +851,7 @@ describe("AnswerFlowContractTests.swift", () => {
     const id = await onlyId(w);
     await w.clock.advance(600_000);
     await w.flow.flush();
-    expect([posts(w.f).length, (await w.outbox.review(w.clock.now())).map((entry) => entry.id)]).toEqual([1, [id]]);
+    expect([posts(w.f).length, (await w.outbox.reading(w.clock.now())).review.map((entry) => entry.id)]).toEqual([1, [id]]);
     w.f.on("POST", ANSWER, accepted(H, { due_at: "2026-11-07T22:30:08.000Z" }));
     expect(await w.flow.sendReviewed(id)).toEqual({ type: "held", holdId: H });
     expect(bodyOf(w.f, posts(w.f).at(-1)!)).toMatchObject({ answer_id: id, outbox: true, given_at: "2026-11-07T22:20:05.000Z" });
@@ -1360,7 +1360,7 @@ describe("the outbox's flush: this client's own", () => {
     await b.flow.flush();
     expect([on.f.requests, queued(b), (await recordsIn(on.db)).length]).toEqual([[], [], 2]);
     await on.clock.advance(OUTBOX_WINDOW_MS);
-    expect([await b.flow.review(), b.flow.marks.get().notSent]).toEqual([[], { blocking: 0, rest: 0 }]);
+    expect([await b.flow.review(), b.flow.marks.get().notSent]).toEqual([[], 0]);
     expect([await b.flow.sendReviewed(A), await b.flow.sendReviewed(B)]).toEqual([{ type: "refused", line: NOTHING_TO_SEND }, { type: "refused", line: NOTHING_TO_SEND }]);
     expect(on.f.requests).toEqual([]);
     // The old window follows the key at its next sync: its session closes, and one starts for the new device.
@@ -1502,7 +1502,7 @@ describe("the outbox's flush: this client's own", () => {
     w.f.on("POST", answerOf(MENU), accepted(H2, { target: MENU }));
     await w.flow.flush();
     expect([postPaths(w.f), await targetsIn(w.outbox)], "the menu's answer, 604 s old at its turn, is not sent").toEqual([[ANSWER], [MENU]]);
-    expect([(await w.flow.review()).map((entry) => entry.target), w.flow.marks.get().notSent, queued(w)]).toEqual([[MENU], { blocking: 1, rest: 0 }, [MENU]]);
+    expect([(await w.flow.review()).map((entry) => entry.target), w.flow.marks.get().notSent, queued(w)]).toEqual([[MENU], 1, [MENU]]);
   });
 
   // A lost answer under the Queued strip keeps the hold hera reported while
@@ -1614,11 +1614,11 @@ describe("the outbox's flush: this client's own", () => {
     const w = await world({}, on);
     expect((await w.flow.review()).map((entry) => entry.id)).toEqual([A, B]);
     expect([[...w.flow.marks.get().reviewLines], w.flow.marks.get().notSent]).toEqual([[[POLL, "Answer 1, given 22:08 offline"], [STQ, "Answer A, given 22:09 offline"]],
-      { blocking: 2, rest: 0 }]);
+      2]);
     // What another tab took out since is gone from the next reading.
     await earlier.remove(A);
     expect((await w.flow.review()).map((entry) => entry.id)).toEqual([B]);
-    expect(w.flow.marks.get().notSent).toEqual({ blocking: 1, rest: 0 });
+    expect(w.flow.marks.get().notSent).toEqual(1);
   });
 
   // A closed flow sends and keeps nothing: no flush, no send from the

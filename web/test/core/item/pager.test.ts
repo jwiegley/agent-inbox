@@ -31,7 +31,7 @@ import { ItemPager } from "../../../src/core/item/pager";
 import type { PagerMove, Walk } from "../../../src/core/item/pager";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { Pass, advanceNext, endLine, position, unreachableHosts } from "../../../src/core/stream/pass";
+import { Pass, advanceNext, position, unreachableHosts } from "../../../src/core/stream/pass";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Item } from "../../../src/core/wire/item";
@@ -511,9 +511,7 @@ describe("PassContractTests.swift", () => {
     expect(position(plain.visited[0] ?? "", order, counts.unread)).toBe("1 of 11");
     expect(position(plain.visited[6] ?? "", order, counts.unread)).toBe("8 of 11");
     expect(position(clioNotice, order, counts.unread)).toBe("11 of 11");
-    expect(endLine({ order, items: fixtureItems, pass: plain.pass, unreachable: counts.unreachable, stillWaiting: 0, syncedAtMs: T0, timeZone: LA }))
-      .toBe("End of stream \u00B7 2 on clio \u00B7 9 skipped");
-    // The line accounts for the title's `Inbox 11 \u00B7 2 on clio`: the gateway's 2, and the 9 John skipped.
+    // The pass accounts for the title's `Inbox 11 \u00B7 2 on clio`: the gateway's 2, and the 9 John skipped.
     const onDownHosts = Object.values(counts.unreachable).reduce((sum, n) => sum + n, 0);
     expect(plain.visited.length + onDownHosts).toBe(counts.unread);
     expect(plain.pass).toEqual(skipping(plain.visited));
@@ -522,8 +520,6 @@ describe("PassContractTests.swift", () => {
     const agentHolds = byId(ITEMS.map((one) => (one.id === chat ? withTurn(one, "agent") : one)));
     const held = through(agentHolds);
     expect(held.visited).toEqual(plain.visited.filter((id) => id !== chat));
-    expect(endLine({ order, items: agentHolds, pass: held.pass, unreachable: counts.unreachable, stillWaiting: 1, syncedAtMs: T0, timeZone: LA }))
-      .toBe("End of stream \u00B7 1 chat waiting on an agent \u00B7 2 on clio \u00B7 8 skipped \u00B7 1 marked read, still waiting");
     expect(held.visited.length + 1 + onDownHosts).toBe(counts.unread);
   });
 });
