@@ -1511,11 +1511,6 @@ time {
   overflow-wrap: anywhere;
 }
 
-/* A card that is a pane's own content keeps off the pane's edges. */
-.scroll > .card {
-  margin: var(--s-5) var(--s-6);
-}
-
 /* A quote (4.4): text that is pinned, quoted or attributed. A bar at its
    start and no frame; its label, where it has one, is an element of the
    label style inside it. The bar's colour is the tone's: what waits on John,
