@@ -24,7 +24,7 @@ Eight things to know before the rest:
 - There is no `agent-inbox doctor` and no command that prints health. The checks that exist are in section 2.4.
 - The repository has no `flake.nix`, no `default.nix` and no installable Python package: `gateway/pyproject.toml` has no `[build-system]`, no scripts and no entry points, and says "nothing installs this package".
 - The code finds `launcher.py` beside the `agent_inbox` package by path arithmetic (section 1.4), so the installed tree keeps that layout.
-- All state, every key and every record lives under the user's home and never in the store (section 3). The production secrets are read from the login keychain and from nowhere else.
+- All state, every key and every record lives under the user's home and never in the store (section 3). The production secrets are read from the login keychain and, for the one key of a model's reading, from Pi's own auth file (section 3.3), and from nowhere else.
 - Any command that opens the production store read-write migrates it forward, one way (section 6). Before John's switch, run nothing of the packaged tool against the default state directory but `--help`.
 
 ## 1. What is built
@@ -46,7 +46,7 @@ The repository's wrapper cannot be linked or copied as it stands, since it looks
 | Need | Bound the project declares | Used for |
 |---|---|---|
 | Python | `>=3.14` (`gateway/pyproject.toml`) | everything |
-| aiohttp | `>=3.14.5` (below) | the server; and, as a client, the one kind of outbound call web push makes (`gw/notify/pushcall.py`). `yarl`, which aiohttp brings, is imported by name there |
+| aiohttp | `>=3.14.5` (below) | the server; and, as a client, web push's outbound calls (`gw/notify/pushcall.py`) and, where `asks_model = "jev"`, the model's reading (`gw/asksmodel.py`). `yarl`, which aiohttp brings, is imported by name in the first |
 | cryptography | none | request signatures (`gw/sigs.py`); the webhook's pin (`gw/notify/webhook.py`); web push's encryption and its VAPID key (`gw/notify/webpush.py`; `gw/config.py`, `vapid_key_of`) |
 | pytest, jinja2, PyYAML | none; tests and `dev-fleet ha` only | never imported in production (`gateway/pyproject.toml`, the `dev` extra) |
 
@@ -56,7 +56,7 @@ No version is pinned anywhere and there is no lock file for Python. One floor is
 
 From the standard library the interpreter must provide `sqlite3` with the JSON functions and WAL, `zoneinfo` with a time zone database that holds the configured `tz` (by default `America/Los_Angeles`), `tomllib`, and `ssl`.
 
-In the web mode the gateway makes no TLS identity and serves no TLS. `ssl` is used outbound only, by two callers: the post to Home Assistant's webhook, and web push's posts to the push services' hosts, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, and hosts that end in `.push.apple.com` or `.notify.windows.com` (`gw/notify/pushcall.py`, `PUSH_HOSTS` and `PUSH_SUFFIXES`). Both verify against the certificate authorities that the packaged interpreter loads under launchd, unless the webhook is pinned. The nix-config session reports which those are: with the agent's bare environment the packaged interpreter loads the public roots of the default Nix profile alone, and no Vulcan root. Web push therefore verifies. A Home Assistant webhook whose certificate Vulcan's authority issued does not verify, and for it the pinned transport is the one that works. The gateway never calls its own name, `inbox.hera.lan`: the calls under that name are the browsers' and Home Assistant's, and Home Assistant's host must trust John's root to make them, as it already does for the other names under his CA that it calls.
+In the web mode the gateway makes no TLS identity and serves no TLS. `ssl` is used outbound only, by three callers: the post to Home Assistant's webhook; the posts to `openrouter.ai` for a model's reading of a chat's turn, made only where `gateway.toml` says `asks_model = "jev"` (`gw/asksmodel.py`, `ENDPOINT`); and web push's posts to the push services' hosts, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, and hosts that end in `.push.apple.com` or `.notify.windows.com` (`gw/notify/pushcall.py`, `PUSH_HOSTS` and `PUSH_SUFFIXES`). Each verifies against the certificate authorities that the packaged interpreter loads under launchd, unless the webhook is pinned. The nix-config session reports which those are: with the agent's bare environment the packaged interpreter loads the public roots of the default Nix profile alone, and no Vulcan root. Web push therefore verifies. A Home Assistant webhook whose certificate Vulcan's authority issued does not verify, and for it the pinned transport is the one that works. The gateway never calls its own name, `inbox.hera.lan`: the calls under that name are the browsers' and Home Assistant's, and Home Assistant's host must trust John's root to make them, as it already does for the other names under his CA that it calls.
 
 ### 1.3 Programs it runs
 
@@ -351,6 +351,8 @@ Three values are secrets, and the gateway takes each from the login keychain onl
 - An item that is asked for and cannot be read, or is out of its form, stops the whole start, with `server.failed` and a sentence that never holds the value.
 - A new VAPID key ends every web push subscription, so `vapid new` is run once and its key kept.
 - John makes each item himself. nix-config's secret mechanism has nothing to deliver to this service as the code stands, and never writes any of the three as a literal, into the unit, the store or `gateway.toml`.
+
+One key more is read only where `gateway.toml` says `asks_model = "jev"`, and not from the keychain: the `openrouter-j` entry of Pi's own auth file, `~/.config/pi/agent/auth.json`, read at each request of a model's reading (`gw/asksmodel.py`; `README`, "The Inbox page holds only what is current"). The package neither makes nor delivers that file.
 
 One secret is nix's own and not the gateway's: the token that fetches the private repository (section 7).
 
