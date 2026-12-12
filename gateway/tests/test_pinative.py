@@ -20,6 +20,7 @@ from agent_inbox.readers.pinative import (LINE_MOST, REMOTE_SCRIPT, TAIL_BYTES, 
                                           judge, read_local, remote_argv, remote_readings, tail_lines)
 from agent_inbox.readers.run import RunResult, run_json
 from tests.helpers import fake_runner, make_ctx, run
+from tests.helpers import events as logged
 
 FIX = Path(__file__).parent / "fixtures"
 SID = "1a2b3c4d-1794000600"  # an agent-deck session id
@@ -789,10 +790,6 @@ def test_with_no_runner_of_its_own_the_reader_calls_the_contexts_as_it_then_stan
     run(reader.refresh_remotes())
     # the host's one read, and one look at the pane of the question it found (CC-168)
     assert len(calls) == 2 and reader.readings()[SID][0].state == "pending"
-
-
-def logged(caplog):
-    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
 
 
 def test_a_host_whose_rounds_fail_is_named_as_failing_since_the_first_and_logged_once_not_at_each_round(

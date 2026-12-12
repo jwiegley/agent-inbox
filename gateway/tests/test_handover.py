@@ -22,7 +22,7 @@ from agent_inbox.model import blank_message
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.api.app import build_app
 from agent_inbox.store import put_message, txn
-from tests.helpers import client_for, contract_section, run, set_capabilities
+from tests.helpers import client_for, contract_section, run, set_capabilities, events
 from tests.test_ha_dispatch import ASK, REPLY, answers_row, chat_card, chat_says, replied, submitting
 from tests.test_ha_dispatch import DISC as CARD_DISC
 from tests.test_session_chats import (AGAIN, BOUND, DISC, MID, NOW, ORIGINAL, RESEND, WORKER, calls, held_original,
@@ -70,9 +70,6 @@ def payload(ctx, write_id):
 
 def named(shown, **over):
     return {**msg(**over), "shown_message_id": shown}
-
-def events(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
 
 def test_the_gateways_pattern_of_shown_is_the_one_that_the_contracts_print():
     # M4 of phase 2E's whole-branch review: `SHOWN` is written out by hand, and C8.4 prints the one pattern that R2

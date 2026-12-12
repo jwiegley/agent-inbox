@@ -170,7 +170,7 @@ def test_two_paired_within_one_second_are_told_apart_by_the_greater_device_id(tm
 def test_an_id_names_its_device_as_it_did_whatever_names_the_roster_holds(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, posts = ha_ctx(tmp_path)
-    second, first = enrol_web(ctx, 8, NAME), later(ctx, 9)              # the key names the older of the two
+    second, _ = enrol_web(ctx, 8, NAME), later(ctx, 9)                  # the key names the older of the two
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=second))
     assert ctx.cfg.ha.phone_name is None
     assert [device["device_id"] for device in phones(ctx.db, second)] == [second] and phone_id(ctx.db, second) == second
@@ -186,7 +186,7 @@ def test_an_id_names_its_device_as_it_did_whatever_names_the_roster_holds(tmp_pa
 def test_the_intake_takes_a_tap_for_the_newest_device_of_the_name_and_refuses_ha_device_with_none(tmp_path):
     ctx, posts, older = named(tmp_path)
     launched = launcher(ctx)
-    item = poll(ctx, **YES_NO)
+    poll(ctx, **YES_NO)
     ha_due(ctx)
     yes = press(posts[-1], "1")
 
@@ -211,7 +211,7 @@ def test_the_intake_takes_a_tap_for_the_newest_device_of_the_name_and_refuses_ha
 def test_under_an_id_the_intakes_record_names_the_key_at_every_verdict_as_it_did(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     key = ctx.cfg.ha.iphone
-    item = poll(ctx)
+    poll(ctx)
     ha_due(ctx)
     one = press(posts[-1], "1")
 

@@ -696,7 +696,7 @@ class NativeAsks:
                 return True
         return False
 
-    def _native_evidence(self, snap: Snapshot) -> list[dict]:
+    def _native_evidence(self, snap: Snapshot) -> None:
         """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or
         was not delivered (`delivering`, `undelivered`; C8.21), closed `Answered at the terminal`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more; closed `superseded`
@@ -705,7 +705,6 @@ class NativeAsks:
         the reading, once its session was seen halted (`_note_halted`). A reading of `unknown`, and none, say
         nothing else. Each item is judged in a guard of its own."""
         from agent_inbox.withdrawal import pane_winner  # the engine's other mixin's module, which imports this one
-        written = []
         items = open_items(self.ctx.db)
         cards = _cards(items)
         for item in items:
@@ -715,22 +714,21 @@ class NativeAsks:
                     continue
                 session_id = item["asker"]["session_id"]
                 if self._over(item["id"]):  # the process that held the box ended (`_note_halted`)
-                    written.append(self._close(item, "resolved_elsewhere", "session_ended", snap.now, None))
+                    self._close(item, "resolved_elsewhere", "session_ended", snap.now, None)
                     continue
                 if self._ended_with_its_pane(session_id, item, snap):
-                    written.append(self._close(item, "resolved_elsewhere", "session_ended", snap.now, None))
+                    self._close(item, "resolved_elsewhere", "session_ended", snap.now, None)
                     continue
                 reading, _ = self._native.get(session_id, (None, 0.0))
                 if reading is None or reading.state == "unknown":
                     continue
                 if reading.state != "pending" or native_id(session_id, reading.asked.call_id) != item["id"]:
-                    written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
-                                               pane_winner(snap.now)))
+                    self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
+                                pane_winner(snap.now))
                 elif _card_is_row(item, cards.get(session_id, [])):
-                    written.append(self._close(item, "resolved_elsewhere", "superseded", snap.now, None))
+                    self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        return written
 
     def _ended_with_its_pane(self, session_id: object, item: dict, snap: Snapshot) -> bool:
         """Whether the session of `item`, a call's own item, ended and took its box with it, by two proofs that

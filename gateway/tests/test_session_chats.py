@@ -32,7 +32,7 @@ from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import get_item, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
-                           set_capabilities, signed)
+                           set_capabilities, signed, records)
 
 NOW = 1794090010
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's
@@ -154,11 +154,6 @@ def submits(ctx):
 def direct_sends(ctx):
     """How many sends the direct route has made or begun: its rows of `conductor_sends`."""
     return ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0]
-
-
-def records(ctx, op):
-    found = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
-    return [json.loads(row["body"]) for row in found]
 
 
 def empty_fields(chat):

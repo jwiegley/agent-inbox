@@ -40,7 +40,7 @@ from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import events_after, get_item, put_item, put_message, txn
 from tests.fakes import FakeSources
 from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, open_ids, router_row, run,
-                           set_capabilities, signed, until)
+                           set_capabilities, signed, until, records)
 
 NOW = int(CTX_NOW)
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's, which the fixture fleet lists
@@ -211,11 +211,6 @@ def continuations(ctx):
 
 def holds(ctx):
     return [dict(row) for row in ctx.db.execute("SELECT op, target, state FROM holds")]
-
-
-def records(ctx, op):
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
-                                                               (op,))]
 
 
 def answered(content, request, observed):

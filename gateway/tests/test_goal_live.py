@@ -13,7 +13,6 @@ extension's `goal.ts`, for a run against a build that is not installed. With AGE
 transcript there, its head naming the day and the build that it ran: `fixtures/goal_draft_live.json` is the one of
 2026-12-04, of pi-goal-x 0.35.1, which `test_goal_live_transcript.py` holds every run of the suite; the installed
 0.35.6 gave the same readings, items, keys, receipts and audit records for all nine runs on 2026-12-08."""
-import asyncio
 import dataclasses
 import glob
 import json

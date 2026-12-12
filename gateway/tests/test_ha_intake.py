@@ -26,7 +26,7 @@ from agent_inbox.proxy import FORWARDED
 from agent_inbox.store import get_item, meta_get, put_item, txn
 from agent_inbox.vocab import GatewayError
 from tests.helpers import (CONTRACTS, FORWARDER, SET_UPS, with_config, blocking_chat, client_for, contract_blocks,
-                           forwarded, fronted, ha_ctx, ha_due, ha_step, make_ctx, run)
+                           forwarded, ha_ctx, ha_due, ha_step, make_ctx, run)
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"

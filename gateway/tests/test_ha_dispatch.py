@@ -38,7 +38,8 @@ from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
-                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until)
+                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until,
+                           records)
 from tests.test_conductor_route import IDENTITY, answering
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_router_executor import r1, recording
@@ -77,12 +78,6 @@ def answers_row(ctx, write_id):
     row = ctx.db.execute("SELECT state, receipt, payload FROM answers WHERE device_id = ? AND answer_id = ?",
                          (HA_DEVICE, write_id)).fetchone()
     return {"state": row["state"], "receipt": json.loads(row["receipt"]), "payload": json.loads(row["payload"])}
-
-
-def records(ctx, op):
-    """The bodies of the audit's records of `op`, oldest first."""
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
-                                                              (op,))]
 
 
 def router_only(ctx, row):
@@ -458,7 +453,7 @@ def test_a_fresh_context_divider_stands_before_a_reply_from_a_card(tmp_path):
 
 def test_the_start_settles_a_reply_left_sending_by_its_routes_record(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
-    (direct, by_send), (bound, by_turn) = reply(ctx, "conductor"), reply(ctx, "discussion", session=NIX, binding=DISC)
+    (_, by_send), (_, by_turn) = reply(ctx, "conductor"), reply(ctx, "discussion", session=NIX, binding=DISC)
     mids = [by_send["message_id"], by_turn["message_id"]]
     assert [(row["message_id"], row["op"], json.loads(row["payload"])["route"])
             for row in server._sending_messages(ctx)] == [(mids[0], "message", "conductor"),

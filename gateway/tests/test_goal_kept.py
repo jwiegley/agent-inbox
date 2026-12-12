@@ -5,7 +5,6 @@ hera on 2026-12-04, read-only and by codes: of eleven sessions whose records sai
 said it for six, and not for one of the three that were blocked."""
 import json
 
-import pytest
 
 from agent_inbox.readers import goalstate
 from agent_inbox.readers.goalstate import Goal, Told, Tracker

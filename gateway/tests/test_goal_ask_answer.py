@@ -22,7 +22,7 @@ from agent_inbox.vocab import SUBMIT_ANSWERS
 from tests.fakes import FakeSources
 from tests.goalpanes import (CANCELLED, FIRST_KEYS, GATED_KEYS, KEPT, MANY, MANY_KEYS, ONE, ONE_ANSWERS, ONE_KEYS, SET,
                              TASKS_KEYS, GoalPane, paged, quest, screen, tasks)
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, argvs
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 from tests.wardenboxes import ran
@@ -34,10 +34,7 @@ TASKS_ID = native_id(SID, TASKS_CALL + "s1")
 T0 = 1796004600.0
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, block, keys, at, *, far=False, session=None, tick=True, **more):
@@ -79,10 +76,6 @@ def state(ctx, item_id):
 def stopped(ctx, pane, item_id, why, keys=(), n=None):
     assert pane.keys == list(keys)
     assert state(ctx, item_id) == kept_as(receipt(ctx), why, n)
-
-
-def argvs(pane):
-    return [argv for argv, _ in pane.calls]
 
 
 # One question.

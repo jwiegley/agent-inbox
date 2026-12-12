@@ -39,8 +39,8 @@ def wrapped(screen):
 class Menu(A.Dialog):
     """`test_claude_answer.Dialog` for the menu: the same pane, tmux and ssh, another dialog in it."""
 
-    def __init__(self, root, *, rows=ROWS, far=False, disabled=()):
-        self.root, self.far, self.rows, self.disabled = root, far, tuple(rows), set(disabled)
+    def __init__(self, root, *, rows=ROWS, far=False):
+        self.root, self.far, self.rows = root, far, tuple(rows)
         self.pointer, self.open, self.mode, self.dead, self.pane = 1, True, "0", "0", A.PANE
         self.calls, self.keys, self.targets = [], [], []
         self.stood = []  # the row that the pointer stood on after each key
@@ -55,8 +55,6 @@ class Menu(A.Dialog):
         return menu(self.rows, self.pointer) if self.open else PROMPT
 
     def choose(self, number):
-        if number in self.disabled:
-            return
         self.taken, self.open = number, False                        # and nothing is written to the transcript
 
     def press(self, key):

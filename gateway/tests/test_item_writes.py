@@ -4,7 +4,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item
 from agent_inbox.cli import main
-from tests.helpers import REQUIRED_KEYS, run, client_for, signed, make_ctx, enrol
+from tests.helpers import REQUIRED_KEYS, run, client_for, signed, make_ctx, enrol, records
 
 NOW = 1794090010
 
@@ -102,10 +102,6 @@ def reply(c, d, item_id, text, **kw):
 
 async def refusal(r):
     return r.status, (await r.json())["error"]["code"]
-
-def records(ctx, op):
-    rows = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
-    return [json.loads(row["body"]) for row in rows]
 
 def noise_rows(ctx):
     return [tuple(row) for row in ctx.db.execute("SELECT item_id, dedupe_key, location, device_id, at FROM noise")]

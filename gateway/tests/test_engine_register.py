@@ -9,7 +9,7 @@ from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.store import get_item, head_seq, meta_get, put_item
 from tests.fakes import FakeSources
-from tests.helpers import REQUIRED_KEYS, run, router_row, make_ctx
+from tests.helpers import REQUIRED_KEYS, run, router_row, make_ctx, events
 import asyncio
 import dataclasses
 import gc
@@ -156,9 +156,6 @@ def without_steward_page():
 
 def calls(fake, name):
     return [call for call in fake.calls if call[0] == name]
-
-def events(caplog):
-    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
 
 # Router cards.
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.server import startup
 from agent_inbox.store import put_item, get_item
 from agent_inbox.readers.routerstore import RouterRow
-from tests.helpers import run, make_ctx, router_row
+from tests.helpers import run, make_ctx, router_row, records, accept_into
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -219,10 +219,6 @@ def test_a_submitting_rows_90_s_count_from_its_calls_start_never_from_the_rows_c
     run(startup(ctx))
     assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == (state, state)
 
-
-def records(ctx, op):
-    """The bodies of the audit's records of `op`, oldest first."""
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
 
 def test_a_cut_off_cards_call_is_recorded_once_whatever_its_row_says_yet(tmp_path):
     # §12.9: the call's result, cut off, so that the answer's trail does not end at its hold-apply. A later start that
@@ -1397,7 +1393,7 @@ def test_r2s_bound_counts_from_the_calls_calling_record_not_from_the_messages_en
 from contextlib import closing
 
 from agent_inbox.notify.notifier import Notifier
-from agent_inbox.store import meta_get, meta_set, open_store, txn
+from agent_inbox.store import meta_get, meta_set, open_store
 from agent_inbox.vocab import NOTICE_ASKS_ONE
 from tests.helpers import ha_ctx, poll
 
@@ -1689,7 +1685,7 @@ def test_a_start_with_web_push_turned_off_clears_an_open_push_down_and_a_return_
     def context(at, *, push_on, iphone=None):
         ctx = server.build_context(carriers_toml(tmp_path, push_on=push_on, iphone=iphone), FakeClock(at))
         if ctx.notifier is not None:
-            ctx.notifier.ha.post = accept_ha(posts)
+            ctx.notifier.ha.post = accept_into(posts)
             if ctx.notifier.push is not None:
                 ctx.notifier.push.post = nothing_accepted
         return ctx
@@ -1754,12 +1750,6 @@ def test_a_start_with_web_push_turned_off_clears_an_open_push_down_and_a_return_
             assert back.notifier.health(back.clock.now())["push"] == {"state": "ok", "devices": 1}
     finally:
         back.db.close()
-
-
-def accept_ha(posts):
-    async def accept(body):
-        posts.append(json.loads(body))
-    return accept
 
 
 @pytest.mark.parametrize("failing", ["home_assistant", "push_key", "queues"])

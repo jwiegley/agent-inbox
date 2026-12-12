@@ -247,7 +247,7 @@ IDENTIFIERS = {
     "UUID4": (["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"], ["0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10",
               "0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "0f8e5a52-3c1d-4b8e-7a77-5d2c8e1f6b10"]),
     "DEVICE_ID": (["7c1e2b9a40d3"], ["7c1e2b9a40d", "7C1E2B9A40D3", "7c1e2b9a40d3a"]),
-    "KEY_ID": (["7c1e2b9a40d3.sig", "7c1e2b9a40d3.roster", "pair:" + "A" * 87],
+    "KEY_ID": (["7c1e2b9a40d3.sig", "pair:" + "A" * 87],
                ["7c1e2b9a40d3", "7c1e2b9a40d3.other", "pair:" + "A" * 86]),
     "NONCE": (["IQ1fYFGJ1gIYLRsnaQhxhg"], ["IQ1fYFGJ1gIYLRsnaQhxh", "IQ1fYFGJ1gIYLRsnaQhxhgA", "IQ1fYFGJ1gIYLRsnaQhxh="]),
     "TAG": (["2805c8d5d9dfcc11"], ["2805C8D5D9DFCC11", "2805c8d5d9dfcc1"]),

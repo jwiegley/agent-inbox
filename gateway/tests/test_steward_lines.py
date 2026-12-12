@@ -20,7 +20,7 @@ from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.stewardlines import FRESH_S, KEYS_MOST, MISSED_AFTER_S, observe, report
 from agent_inbox.store import get_item, head_seq, txn
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, NIX, make_ctx, record_file, run
+from tests.helpers import CTX_NOW, NIX, make_ctx, record_file, run, events
 
 # Test helpers
 from tests.test_question_records import EXAMPLE, steward_dir, TOPIC
@@ -68,10 +68,6 @@ def report_out(ctx, capsys, *more):
     are more than the machine's clock can be off by, so that the clock decides nothing."""
     assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report", "--days", "3650", *more]) == 0
     return capsys.readouterr().out
-
-def events(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
-
 
 def test_the_numbers_are_the_contracts():
     assert (FRESH_S, MISSED_AFTER_S, KEYS_MOST) == (120.0, 600.0, 8)

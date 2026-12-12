@@ -7,7 +7,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item
 from agent_inbox.cli import main
 from tests.fakes import FakeSources
-from tests.helpers import REQUIRED_KEYS, run, make_ctx, router_row, open_ids
+from tests.helpers import REQUIRED_KEYS, run, make_ctx, router_row, open_ids, events
 
 T0 = 1794090010.0
 
@@ -136,10 +136,6 @@ def check(health, now, **fields):
 
 def notices(ctx):
     return {item_id: get_item(ctx.db, item_id)["ask"] for item_id in open_ids(ctx) if item_id.startswith("pipe:")}
-
-
-def events(caplog):
-    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
 
 
 def floats(value):

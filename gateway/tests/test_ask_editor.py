@@ -33,10 +33,7 @@ STORE = Asked("call_1", None, "Which fixture store should the notes go to?", "On
 ON = {"enabled": True, "via": "native-text", "reason": None}
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, session=PI, **pane):

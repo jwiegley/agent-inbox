@@ -101,17 +101,16 @@ class Context:
     # `answer_id` (`executors.ownsubmit.dispatch`), so that a stop waits for them as for the others.
     ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     ha_unsettled: dict[str, str] = field(default_factory=dict)
-    # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,
+    # True once a production gateway took a request that carried no forwarded address (C0.7,
     # CC-77), which hera's nginx before it never sends: logged once, as `proxy.no_forwarded_address`, when it turns,
     # and it stays so until the next start. A browser's own request, which carries `Sec-Fetch-Site` and no `Origin`
     # that is gateway.toml's `origin`, and a call of `/v1/ha/*` never turn it (`api.app._client`): a dropped header
     # shows at the client's first POST, and a GET alone shows nothing.
     unforwarded: bool = False
-    # The web client's bundle, which the static routes serve (C0.7, CC-78): None in `addresses` mode, which serves
-    # none; in `loopback` mode `api.app.build_app` gives a context without one the bundle under `web_root`.
+    # The web client's bundle, which the static routes serve (C0.7, CC-78): `api.app.build_app` gives a context
+    # without one the bundle under `web_root`.
     bundle: Bundle | None = None
-    # The signed requests of each device, which `loopback` mode counts once a request is verified (C3.1, CC-77); in
-    # `addresses` mode nothing is taken of it.
+    # The signed requests of each device, counted once a request is verified (C3.1, CC-77).
     device_requests: DeviceRequests = field(default_factory=DeviceRequests)
     # Web push's key and its contact (C7.10, CC-87): what a browser subscribes under and what signs each push's
     # token. None while web push is not configured: a browser's read of its subscription and its making of one

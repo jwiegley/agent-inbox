@@ -136,10 +136,6 @@ def box(cfg):
     return wardenbox.read(wardenfleet.capture(cfg).split("\n"))
 
 
-def until_box(cfg, wanted):
-    until_sync(lambda: box(cfg) == wanted)
-
-
 def test_the_session_is_no_part_of_the_fleet_until_it_is_asked_for(fleet_up):
     cfg = fleet_up
     assert row_of(cfg) is None and wardenfleet.WARDEN not in fleet.FLEET and fleet.status(cfg)["sessions"] == 5

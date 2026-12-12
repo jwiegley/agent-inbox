@@ -36,6 +36,16 @@ def stores_closed(request, monkeypatch):
         db.close()
 
 
+@pytest.fixture
+def no_waits(monkeypatch):
+    """An answer typed into a pane waits for nothing (`executors.native.SETTLE_S`, `CONFIRM_EVERY_S`): for the test
+    that names this, or for every test of a module that says `pytestmark = pytest.mark.usefixtures("no_waits")`. A
+    module whose waits are others defines its own fixture of this name."""
+    from agent_inbox.executors import native
+    monkeypatch.setattr(native, "SETTLE_S", 0)
+    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+
+
 @pytest.fixture(autouse=True)
 def quick_commits(request, monkeypatch):
     """A store that a test opens waits for no flush of the whole drive (`store.FULL_FSYNC`, false for the test):

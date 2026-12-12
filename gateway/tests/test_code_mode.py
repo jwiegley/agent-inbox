@@ -17,7 +17,7 @@ from agent_inbox.shape.claudeask import READ_FROM_SCREEN
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NATIVE_NOT_SENT
-from tests.claudeboxes import dialog, screen, tabbed
+from tests.claudeboxes import dialog, tabbed
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_claude_answer import FAR_PATH, NAME, QUESTION, Dialog
@@ -36,10 +36,7 @@ ASKED = Question("Which store shall the index use?", "Store",
 ID = native_id(SID, "toolu_r#1")
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def answered_lines(question, label, call_id="repl_0814"):

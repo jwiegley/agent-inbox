@@ -597,8 +597,6 @@ def test_the_roots_are_claudes_two_trees_in_production_and_one_of_the_state_dire
 
 # A session of another host: the same one command, with a path for each Claude session.
 
-HOME_PATH = ".config/claude/projects/-work-project"
-
 
 def test_the_remote_command_names_each_claude_session_with_the_size_last_read_and_its_path():
     path = f"/home/dev/.claude/projects/p/{CLAUDE_ID}.jsonl"

@@ -24,7 +24,7 @@ from agent_inbox.store import events_after, get_item, put_item
 from agent_inbox.vocab import GatewayError
 from tests.fakes import FakeSources
 from tests.helpers import (CTX_NOW, client_for, enrol, fake_runner, make_ctx, router_row, run, set_capabilities,
-                           signed, until)
+                           signed, until, records)
 
 FIX = Path(__file__).parent / "fixtures"
 NOW = int(CTX_NOW)
@@ -76,11 +76,6 @@ def holds(ctx):
 
 def router_payloads(ctx):
     return [json.loads(stdin) for argv, stdin in ctx.calls if argv[-1] == "router"]
-
-
-def records(ctx, op):
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
-                                                               (op,))]
 
 
 async def answered(r):

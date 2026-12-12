@@ -111,9 +111,9 @@ def audit_bodies(db):
     return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit ORDER BY seq")]
 
 
-def trip_by_roster(s, at=T0):
+def trip_by_digest(s, at=T0):
     for t in (at, at + 1, at + 2):
-        s.note_roster_failure(t)
+        s.note_digest_mismatch(t)
 
 
 # The buckets
@@ -331,25 +331,6 @@ def test_the_hour_is_any_3600_s(tmp_path, store):
     assert s.breaker()["cause"] == "rate-hour"
 
 
-def test_roster_failures_trip_the_breaker_at_the_third_within_600_s(tmp_path, store):
-    told = []
-    s, _ = make(tmp_path, store)
-    s.on_trip = lambda cause, now: told.append((cause, now))
-    for t in (T0, T0 + 300, T0 + 600):  # the first and the third are 600 s apart
-        s.note_roster_failure(t)
-    assert s.breaker()["tripped"] is False
-    s.note_roster_failure(T0 + 899.999)
-    assert s.breaker() == {"tripped": True, "since": ts(T0 + 899.999), "cause": "roster"}
-    assert told == [("roster", T0 + 899.999)]
-
-
-def test_roster_failures_and_digest_mismatches_are_counted_apart(tmp_path, store):
-    s, _ = make(tmp_path, store)
-    s.note_roster_failure(T0); s.note_roster_failure(T0 + 1)
-    s.note_digest_mismatch(T0 + 2); s.note_digest_mismatch(T0 + 3)
-    assert s.breaker()["tripped"] is False
-
-
 def test_digest_mismatches_600_s_apart_leave_the_breaker_alone(tmp_path, store):
     s, _ = make(tmp_path, store)
     for t in (T0, T0 + 300, T0 + 600):
@@ -364,7 +345,7 @@ def test_three_refused_ha_answers_in_ten_minutes_trip_the_breaker(tmp_path, stor
     for t in (T0, T0 + 300, T0 + 601):  # the first and the third are more than 600 s apart
         s.note_ha_refusal(t)
     assert s.breaker() == {"tripped": False, "since": None, "cause": None}
-    s.note_roster_failure(T0 + 602); s.note_digest_mismatch(T0 + 603)  # each counted apart from it
+    s.note_digest_mismatch(T0 + 603)  # counted apart from it
     assert s.breaker()["tripped"] is False
     s.note_ha_refusal(T0 + 899)  # 300, 601 and 899: three within 600 s
     assert s.breaker() == {"tripped": True, "since": ts(T0 + 899), "cause": "ha-refused"}
@@ -384,7 +365,8 @@ def test_a_tripped_breaker_keeps_its_first_cause_and_is_told_once(tmp_path, stor
     s.on_trip = lambda cause, now: told.append(cause)
     for t in (T0, T0 + 1, T0 + 2):
         s.note_digest_mismatch(t)
-    trip_by_roster(s, T0 + 3)
+    for t in (T0 + 3, T0 + 4, T0 + 5):
+        s.note_ha_refusal(t)
     for i in range(40):
         s.take_typed(f"{i:012x}", False, T0 + 6)
     assert s.breaker() == {"tripped": True, "since": ts(T0 + 2), "cause": "digest"} and told == ["digest"]
@@ -396,8 +378,8 @@ def test_on_trip_is_told_once_the_trip_is_committed(tmp_path, store):
     with closing(open_store(cfg.store_path)) as other:  # it reads only what is committed
         seen = []
         s.on_trip = lambda cause, now: seen.append(Switches(other, cfg).breaker())
-        trip_by_roster(s)
-    assert seen == [{"tripped": True, "since": ts(T0 + 2), "cause": "roster"}]
+        trip_by_digest(s)
+    assert seen == [{"tripped": True, "since": ts(T0 + 2), "cause": "digest"}]
 
 
 def test_a_trip_and_a_reset_are_audited(tmp_path, store):
@@ -417,13 +399,13 @@ def test_a_resets_record_names_the_device_that_cleared_the_breaker_or_the_termin
     # The coordinator's ruling on Task 11 (switches' records): the reset's record names who cleared the breaker; and,
     # by the ruling on Task 12 (P1), its verdict, `accepted`, the terminal's reset included.
     s, _ = make(tmp_path, store)
-    trip_by_roster(s)
+    trip_by_digest(s)
     s.reset_breaker(T0 + 3, by="7c1e2b9a40d3")
-    trip_by_roster(s, T0 + 4)
+    trip_by_digest(s, T0 + 4)
     s.reset_breaker(T0 + 7, by="terminal")
     assert [(body["at"], body["by"], body["verdict"]) for body in audit_bodies(store) if body["tripped"] is False] == [
         (ts(T0 + 3), "7c1e2b9a40d3", "accepted"), (ts(T0 + 7), "terminal", "accepted")]
-    trip_by_roster(s, T0 + 8)
+    trip_by_digest(s, T0 + 8)
     written = audit_bodies(store)
     for by in ("device:7c1e2b9a40d3", "7C1E2B9A40D3", "7c1e2b9a40d", "Terminal", ""):  # neither a device's id nor it
         with pytest.raises(ValueError):
@@ -447,10 +429,10 @@ def test_a_trip_whose_record_fails_is_neither_kept_nor_told(tmp_path, store, mon
 
 def test_the_breaker_holds_across_a_restart(tmp_path, store):
     s, cfg = make(tmp_path, store)
-    trip_by_roster(s)
+    trip_by_digest(s)
     with closing(open_store(cfg.store_path)) as db:
         again = Switches(db, cfg)  # a gateway started afresh, with no counts in memory
-        assert again.breaker() == {"tripped": True, "since": ts(T0 + 2), "cause": "roster"}
+        assert again.breaker() == {"tripped": True, "since": ts(T0 + 2), "cause": "digest"}
         assert refused(again.check_writes, T0 + 3) == "breaker_tripped"
         assert again.reset_breaker(T0 + 4, by=BY) == {"tripped": False, "since": None, "cause": None}
     assert s.breaker()["tripped"] is False
@@ -461,10 +443,10 @@ def test_a_reset_starts_the_counts_again(tmp_path, store):
     for i in range(121):
         s.take_typed(f"{i:012x}", False, T0)
     for t in (T0, T0 + 1):
-        s.note_roster_failure(t); s.note_digest_mismatch(t)
+        s.note_ha_refusal(t); s.note_digest_mismatch(t)
     s.reset_breaker(T0 + 2, by=BY)
     s.take_typed("ffffffffffff", False, T0 + 3)  # the 122nd within the minute, but the first since the reset
-    s.note_roster_failure(T0 + 3); s.note_digest_mismatch(T0 + 3)  # and the third of each, the first since it
+    s.note_ha_refusal(T0 + 3); s.note_digest_mismatch(T0 + 3)  # and the third of each, the first since it
     for i in range(119):
         s.take_typed(f"{i + 1000:012x}", False, T0 + 4)
     assert s.breaker()["tripped"] is False
@@ -480,7 +462,7 @@ def test_a_reset_of_an_untripped_breaker_writes_nothing(tmp_path, store):
 
 def test_a_reset_leaves_the_kill_switch_set(tmp_path, store):
     s, cfg = make(tmp_path, store)
-    trip_by_roster(s)
+    trip_by_digest(s)
     make_kill_switch(cfg)
     s.reset_breaker(T0 + 4, by=BY)
     assert s.kill_switch_on() and refused(s.check_writes, T0 + 5) == "writes_disabled"
@@ -551,7 +533,7 @@ def test_the_gateway_follows_the_terminals_reset_though_it_never_read_the_breake
     assert meta_get(store, "breaker") == CLEAR and not gateway.breaker()["tripped"]
 
 
-@pytest.mark.parametrize("note", ["note_ha_refusal", "note_roster_failure", "note_digest_mismatch"])
+@pytest.mark.parametrize("note", ["note_ha_refusal", "note_digest_mismatch"])
 @pytest.mark.parametrize("read_between", [False, True])
 def test_a_strike_after_the_terminals_reset_does_not_trip_the_breaker_at_once(tmp_path, store, note, read_between):
     # A strike is counted with no check of the writes before it, so the reset is followed where the count is taken.
@@ -604,7 +586,7 @@ def test_a_reset_when_nothing_was_tripped_changes_nothing_the_next_operation_see
 def test_a_gateway_started_after_a_reset_follows_none(tmp_path, store):
     cfg = native_cfg(tmp_path)
     first = Switches(store, cfg)
-    trip_by_roster(first)
+    trip_by_digest(first)
     terminal_reset(cfg, T0 + 3)
     with closing(open_store(cfg.store_path)) as db:
         started = Switches(db, cfg)                                       # it reads the resets made before its start
@@ -621,7 +603,7 @@ def test_the_switches_refuse_in_their_order(tmp_path, store):
     s, cfg = make(tmp_path, store)
     s.check_writes(T0, "router")
     s.pause_path("router", "router_drift", T0)
-    trip_by_roster(s)
+    trip_by_digest(s)
     cfg.kill_switch_path.write_text("")
     assert refused(s.check_writes, T0 + 3, "router") == "writes_disabled"
     cfg.kill_switch_path.unlink()
@@ -647,7 +629,7 @@ def test_each_refusal_takes_its_line(tmp_path, store):
     line_of(s.take_typed, "7c1e2b9a40d3", False, T0)
     s.pause_path("discussion", "router_drift", T0)
     line_of(s.check_writes, T0, "discussion")
-    trip_by_roster(s)
+    trip_by_digest(s)
     line_of(s.check_writes, T0 + 3)
     cfg.kill_switch_path.write_text("")
     line_of(s.check_writes, T0 + 3)
@@ -781,12 +763,6 @@ def fail_at_commit(db):
 RECORD_FAILURES = {  # how the record fails, with the store open beside the command, and the line's account of it
     "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
-    # amended for work/mac: version 6 adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
                 "the store has schema version 0; this gateway reads version 12"),
 }

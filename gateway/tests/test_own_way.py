@@ -15,10 +15,10 @@ from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import NONE, Reading
 from agent_inbox.readers.run import RunResult, TextResult
-from tests.helpers import REQUIRED_KEYS, client_for, fake_runner, make_ctx, run
+from tests.helpers import REQUIRED_KEYS, client_for, make_ctx, run
 from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
 from tests.test_claudenative import write as write_transcript
-from tests.test_conductor_route import (MID, NOW, OUTPUT, SENT, SID, STEWARD_CHAT, chat_message, launched, messages,
+from tests.test_conductor_route import (NOW, OUTPUT, SENT, SID, STEWARD_CHAT, chat_message, launched, messages,
                                         open_chat, own_way, records, rows, sends, setup, steward_session)
 from tests.test_native_answer import Catalog
 from tests.test_pinative import assistant, entry, header

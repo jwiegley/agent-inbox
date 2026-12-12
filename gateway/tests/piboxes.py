@@ -58,11 +58,11 @@ def rows_of(options, selected, width, *, freeform=True, comment=None, max_rows=N
     return ([line for block in blocks[start:end] for line in block] + [indicator])[:max_rows]
 
 
-def box(question, options, *, selected=0, width=80, split=None, query="", comment=None, freeform=True,
+def box(question, options, *, selected=0, width=80, query="", comment=None, freeform=True,
         context=None, title="ask_user", max_rows=12, indent="", opened=None, keys=HELP):
     """The lines of the box of one question as an inline prompt draws it at `width`: `options` each a title and a
-    description or None; `selected` the row the pointer is on, from 0; `split` the two columns of a wide box, as
-    the box itself chooses where it is None; `query` what was typed into the filter; `comment` the comment row's
+    description or None; `selected` the row the pointer is on, from 0; a wide box is drawn in two columns, as
+    the box itself chooses; `query` what was typed into the filter; `comment` the comment row's
     state, None for none; `indent` put before every line, as an overlay's box stands in from the left; `keys` the
     words of its line of keys. `opened` is the rows of the pane where the box's context was opened (ctrl+e): the
     box is then the height-limited one (`renderOverlayLayout`; CC-183), its prompt cut to what room it has, its
@@ -73,7 +73,7 @@ def box(question, options, *, selected=0, width=80, split=None, query="", commen
         shown = [" Context:", *(" " + line for line in wrapped(context, inner - 2))]
         folds = len(shown) > 3 and opened is None
         prompt += [f"Context ({len(shown)} lines) \u2014 ctrl+e expand"] if folds else ["", *shown]
-    split = inner >= 84 if split is None else split
+    split = inner >= 84
     helps = [" " + line for line in wrapped(keys, inner - 2)]
     budget = help_rows = None
     if opened is not None:                                         # `renderOverlayLayout`, a single-select list's

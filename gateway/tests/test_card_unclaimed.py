@@ -13,7 +13,7 @@ from agent_inbox.piasks import CARD_WHY
 from agent_inbox.readers.pinative import NONE, unknown
 from agent_inbox.readers.routerstore import RouterRow
 from tests.helpers import router_row, run
-from tests.test_piasks import ASKED, PI, SID, T0, engine_of, kept, listing, pending, state_of, tick
+from tests.test_piasks import PI, SID, T0, engine_of, kept, listing, pending, state_of, tick
 
 BOX = {"body": "", "question": "Which store?", "options": {"1": "SQLite", "2": "Postgres"}, "selected": 1, "tool": "pi",
        "fingerprint": "c" * 64}                                      # a Pi box as the scanner reads one

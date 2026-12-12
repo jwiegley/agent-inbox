@@ -22,7 +22,7 @@ from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.store import get_item
 from agent_inbox.vocab import NO_TERMINAL, SEVERAL_CHOICES, TYPED_ANSWER
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, typed
 from tests.piboxes import RULE, box, input_form
 from tests.test_native_answer import CLIO, NAME, PANE, Catalog, Pane, answer, answered, receipt
 from tests.test_native_answer import Reader as PiReader
@@ -42,10 +42,7 @@ FOOT = ("/work", " ctx 12%  model m")
 ONLY_TEXT = {"enabled": True, "via": "native-text", "reason": None}
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def said(call_id, text, question=ASKING, context=CONTEXT):
@@ -141,10 +138,6 @@ def made(tmp_path, session=PI, **pane):
     run(ctx.engine.tick())
     ctx.device = enrol(ctx)
     return ctx, scripted
-
-
-def typed(pane):
-    return [key[1] for key in pane.keys if isinstance(key, tuple)]
 
 
 def state(ctx):

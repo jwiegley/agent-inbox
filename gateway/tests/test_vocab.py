@@ -650,7 +650,7 @@ def test_notification_lines_are_c11_11_row_for_row():
 
 
 def test_the_breakers_causes():
-    assert BREAKER_CAUSES == ("rate-minute", "rate-hour", "roster", "digest", "ha-refused")
+    assert BREAKER_CAUSES == ("rate-minute", "rate-hour", "digest", "ha-refused")
 
 
 # Phase 2D: the one line of `agent-inbox report` that the vocabulary holds, the decision-89 signal's (C8.11).

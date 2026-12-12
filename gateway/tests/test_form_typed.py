@@ -12,27 +12,27 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
-from agent_inbox.executors import claudebox, native, ownsubmit, pibox
+from agent_inbox.executors import claudebox, ownsubmit, pibox
 from agent_inbox.formsteps import Progress, fit, read_forms, typed_of, write_form
-from agent_inbox.readers import claudenative, pinative
+from agent_inbox.readers import claudenative
 from agent_inbox.readers.claudenative import Question
 from agent_inbox.readers.pinative import batch_result_of, judge
 from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.piask import NATIVE_TEXT, shape_pi_ask
 from agent_inbox.store import get_item, txn
-from agent_inbox.vocab import NATIVE_NOT_SENT, RECEIPTS, REVIEW_ASK, TYPED_ANSWER
+from agent_inbox.vocab import NATIVE_NOT_SENT, TYPED_ANSWER
 from tests.claudeboxes import review as claude_review
 from tests.claudeboxes import screen, tabbed
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, until
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, until, typed
 from tests.piboxes import BATCH_EDITOR_KEYS, batch_review, batch_title, box, editor
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import NAME, Reader, said
 from tests.test_claudeasks import CLAUDE
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, lines
-from tests.test_form_answer import BATCH, COLOUR, ID, PI_ID, SIZE, Batch, Tabbed
-from tests.test_native_answer import Catalog
+from tests.test_form_answer import BATCH, COLOUR, ID, PI_ID, SIZE, Batch, Tabbed, shape
+from tests.test_native_answer import Catalog, receipt
 from tests.test_native_answer import Reader as PiReader
 from tests.test_native_forms import ASKED
 from tests.test_native_forms import BATCH as ASKED_BATCH
@@ -49,10 +49,7 @@ REPLY_OFF = {"enabled": False, "via": None, "reason": TYPED_ANSWER}
 REVIEW = {"step": 3, "steps": 3, "review": True}
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 PLAIN_SIZE = {**SIZE, "options": [{"label": "Small", "description": "Compact."},
@@ -223,16 +220,6 @@ def reply(ctx, text, item_id=ID, *, hold_ms=0):
     return run(go())
 
 
-def shape(ctx, item_id=ID):
-    item = get_item(ctx.db, item_id)
-    return item["state"], item["stream"], item["form"], item["ask"]
-
-
-def receipt(ctx):
-    row = ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?", (ctx.answer_id,)).fetchone()
-    return json.loads(row["receipt"])
-
-
 def chosen(ctx, n, m):
     assert receipt(ctx) == {**receipt(ctx), "state": "sent", "code": "chosen", "text": f"\u2713 Chosen {n} of {m}"}
 
@@ -240,10 +227,6 @@ def chosen(ctx, n, m):
 def records(ctx, op="native-answer"):
     return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
                                                               (op,))]
-
-
-def typed(pane):
-    return [key[1] for key in pane.keys if isinstance(key, tuple)]
 
 
 # What the item offers.

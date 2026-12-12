@@ -18,7 +18,7 @@ from agent_inbox.readers.declarations import (FAILURES, FILES_A_TICK, KEYS, MAX_
                                               from_json, parse, spool_dir)
 from agent_inbox.shape.declared import holds_ask, norm_declared, prose_text
 from agent_inbox.store import prune, put_item, txn
-from tests.helpers import ARES, CTX_NOW, contract_blocks, declare, make_ctx
+from tests.helpers import ARES, CTX_NOW, contract_blocks, declare, make_ctx, events
 
 # Test helpers
 EXAMPLE = json.loads(contract_blocks("8.12")[0])          # the declaration 3f2b8c1d-...; [1] is the item's example
@@ -51,10 +51,6 @@ def put(spool, record_id, data):
 
 def row_of(ctx, record_id):
     return ctx.db.execute("SELECT * FROM declarations WHERE id = ?", (record_id,)).fetchone()
-
-def events(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
-
 
 def test_the_contracts_example_and_the_tools_own_record_are_valid(tmp_path):
     assert failure(raw(), ID) is None

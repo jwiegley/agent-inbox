@@ -5,7 +5,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.executors.conductor import send_argv, match_replies
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records, cut_off
 
 NOW = 1794090010
 STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
@@ -214,11 +214,6 @@ def launched(ctx, sub):
 
 def rows(ctx):
     return [dict(row) for row in ctx.db.execute("SELECT * FROM conductor_sends ORDER BY rowid")]
-
-
-def records(ctx, op):
-    found = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
-    return [json.loads(row["body"]) for row in found]
 
 
 def messages(ctx, chat_id=STEWARD_CHAT):
@@ -1552,13 +1547,6 @@ def blocked(ctx, started, release, reply=SENT):
     return runner
 
 
-async def cut_off(task):
-    """Cancel `task`, a tick of the holds whose send waits on agent-deck, as a shutdown would, and wait for it."""
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-
 @pytest.mark.parametrize("by", ["tick", "startup"])
 def test_a_message_cut_off_before_its_settle_is_settled_uncertain_and_never_sent_again(tmp_path, by):
     ctx, d = setup(tmp_path)
@@ -1969,7 +1957,6 @@ def test_a_steward_calls_text_is_made_from_its_op_and_target_when_its_hold_falls
                 assert (await post(c, d, path, payload)).status == 202
             await ctx.holds.tick(NOW + 3)
     run(go())
-    assert not hasattr(conductor, "_TYPED")  # nothing of the call is kept in the process
     assert [s[1] for s in sends(ctx)] == ["nix-4 more", "nix-4 drop", "digest", "D-1 undo"]
     notes = [tuple(row) for row in ctx.db.execute("SELECT op, note FROM holds ORDER BY rowid")]
     # amended for the whole-branch review's F7: a Digest's and a D-n undo's hold names the steward it was accepted for

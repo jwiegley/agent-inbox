@@ -7,7 +7,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import put_item, get_item
 from agent_inbox import redelivery
-from tests.helpers import run, make_ctx, fake_runner, kept_as, router_row
+from tests.helpers import run, make_ctx, fake_runner, kept_as, router_row, events
 
 FIX = Path(__file__).parent / "fixtures"
 SIG = {"keyid": "7c1e2b9a40d3.sig", "signature_input": "inbox=(...)", "signature": "inbox=:x:", "content_digest": "sha-256=:y:"}
@@ -116,10 +116,6 @@ def answers_row(ctx):
 
 def engine_over(ctx, rows, now):
     return Engine(ctx, FakeSources(now=now, router_rows=[RouterRow(**row) for row in rows], stewards={}))
-
-def events(caplog):
-    """What the gateway logged, each line's JSON."""
-    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
 
 def router_calls(ctx):
     """The bodies of the audit's `router-call` records, oldest first."""
@@ -830,8 +826,6 @@ async def stopped(task):
 def calls_of(ctx):
     return [(body["status"], body["reason"]) for body in router_calls(ctx)]
 
-NOT_SENT_AT = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0 + 5)}
-
 def test_a_stop_in_the_sessions_lock_wait_leaves_no_record_and_the_start_settles_the_answer_not_sent(tmp_path):
     ctx = make_ctx(tmp_path); answered(ctx); calls = []
     ctx.run = recording([r1("recorded")], calls)
@@ -991,7 +985,7 @@ def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_wit
 from unittest.mock import ANY
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.executors import router
-from agent_inbox.executors.router import OpResult, answered_reason, op_payload, send_router_op
+from agent_inbox.executors.router import answered_reason, op_payload, send_router_op
 from agent_inbox.readers.routerstore import winner_of
 from tests.helpers import set_capabilities
 

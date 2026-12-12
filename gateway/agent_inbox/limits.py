@@ -1,5 +1,5 @@
 """Rate limits and switches (design §12.7 checks 0 and 3, §13.9, §13.10): the requests per source address, which
-every request passes before authentication; in the web mode the signed requests of each device, which every verified
+every request passes before authentication; the signed requests of each device, which every verified
 request passes whatever address it came by (C3.1, CC-77); the pace of each device's item, history, pane, on-screen and
 detail reads, and its one capture of a pane in flight; and the switches every write passes: the typed operations per
 device, the global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the
@@ -28,7 +28,7 @@ from agent_inbox.vocab import GatewayError
 
 BUCKETS_MOST = 1024  # the addresses' buckets kept before those that are full again are dropped (`AddressLimiter`)
 ADDRESS_BURST_PART = 5  # C3.1: an address's burst is this part of its requests a minute, 240 of production's 1200
-DEVICE_PER_MINUTE, DEVICE_BURST = 600, 120  # C3.1: a device's signed requests in `loopback` mode (`DeviceRequests`)
+DEVICE_PER_MINUTE, DEVICE_BURST = 600, 120  # C3.1: a device's signed requests (`DeviceRequests`)
 # §13.9, as CC-146 raised them (John's J168, J81): he walks his list at an answer a second, a list of pi-warden's
 # approvals and permission prompts among them, which are risky answers each
 TYPED_PER_MINUTE, TYPED_BURST = 60, 30  # a device's typed operations
@@ -40,7 +40,7 @@ PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket t
 IN_FLIGHT_RETRY_S = 1  # the `retry_after_s` of a pane read refused while the device's capture is in flight
 BREAKER_MINUTE_MAX = 120  # typed operations across devices within 60 s; one more trips the breaker
 BREAKER_HOUR_MAX = 1200  # and within 3,600 s: above twenty minutes of a device's own rate, or it would undo that rate
-# Roster failures, digest mismatches, or answers from a notification refused for the secret or the source, that trip it
+# Digest mismatches, or answers from a notification refused for the secret or the source, that trip it
 STRIKES, STRIKES_WITHIN_S = 3, 600
 REFUSALS, REFUSALS_WITHIN_S = 3, 600  # the router's refusals for one session that pause answers to it
 TARGET_PAUSE_S = 600  # for this long from the refusal that made them three
@@ -92,8 +92,8 @@ class TokenBucket:
 
 class AddressLimiter:
     """Requests per source address, counted before authentication (§12.7 check 0, SEC-17): `per_minute` a minute
-    with bursts of `burst`, in a bucket for each address. The address is the peer's in `addresses` mode and the
-    client's, as hera's nginx forwards it, in `loopback` mode (C0.7, CC-77), where it may be any address that reaches
+    with bursts of `burst`, in a bucket for each address. The address is the
+    client's, as hera's nginx forwards it (C0.7, CC-77), so it may be any address that reaches
     that nginx and, from a process on hera, any address at all. So the buckets are kept bounded: when an address
     that has no bucket arrives while there are BUCKETS_MOST or more, every bucket that is full again is dropped. A
     full bucket and no bucket limit alike, since a bucket is made full, so no address gains by the drop."""
@@ -118,7 +118,7 @@ class AddressLimiter:
 
 
 class DeviceRequests:
-    """The signed requests of each device in `loopback` mode (C3.1, CC-77; the web app's design, 5.6 row 7):
+    """The signed requests of each device (C3.1, CC-77; the web app's design, 5.6 row 7):
     DEVICE_PER_MINUTE a minute with bursts of DEVICE_BURST, in a bucket for each device. Behind hera's nginx an address
     is what a header says, and a process on hera writes the header as it likes (C0.7); a device's key no header
     changes, so this is the limit that no header evades. `api.app` counts a request here once it is verified and its
@@ -202,7 +202,7 @@ class Switches:
     terminal's `agent-inbox breaker reset` (C3.6, CC-83). So every reset bumps the count `meta.breaker_resets`, in
     the transaction that clears the breaker, and the switches remember the count they last saw: wherever they are
     about to count toward a trip, and at every read of the breaker, they read it again, and where it has moved they
-    first forget what they hold toward a trip, the typed operations of the minute and the hour and the three kinds
+    first forget what they hold toward a trip, the typed operations of the minute and the hour and the two kinds
     of strikes (`_follow_resets`). Nothing of this asks what the breaker was last read as, so a reset is followed
     whether or not these switches ever read the breaker tripped. The count seen is the store's at the start: a
     gateway follows no reset made before it started, having counted nothing then."""
@@ -214,7 +214,6 @@ class Switches:
         self._risky: dict[str, TokenBucket] = {}
         self._minute = _Latest(BREAKER_MINUTE_MAX + 1, 60)
         self._hour = _Latest(BREAKER_HOUR_MAX + 1, 3600)
-        self._roster = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._digest = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._ha = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._resets_seen = _resets(db)  # the count of resets at the latest look (`_follow_resets`)
@@ -271,15 +270,9 @@ class Switches:
         elif over_hour:
             self._trip("rate-hour", now)
 
-    def note_roster_failure(self, now: float) -> None:
-        """Count a request whose `roster` signature failed; the third within 600 s trips the breaker (§13.9). A
-        reset made since the switches last looked is followed first, as before each count of a strike."""
-        self._follow_resets()
-        if self._roster.add(now):
-            self._trip("roster", now)
-
     def note_digest_mismatch(self, now: float) -> None:
-        """Count an answer refused for its display digest; the third within 600 s trips the breaker (§13.9)."""
+        """Count an answer refused for its display digest; the third within 600 s trips the breaker (§13.9). A
+        reset made since the switches last looked is followed first, as before each count of a strike."""
         self._follow_resets()
         if self._digest.add(now):
             self._trip("digest", now)
@@ -293,7 +286,7 @@ class Switches:
 
     def breaker(self) -> dict:
         """C10.1's `writes.breaker`, as `meta.breaker` keeps it: `tripped`, `since`, the C0.3 time of the trip, and
-        `cause`, `rate-minute`, `rate-hour`, `roster`, `digest` or `ha-refused`, the two null while it is not
+        `cause`, `rate-minute`, `rate-hour`, `digest` or `ha-refused`, the two null while it is not
         tripped. A reset made since the switches last looked is followed first (`_follow_resets`), here as before
         each count toward a trip."""
         self._follow_resets()
@@ -377,7 +370,7 @@ class Switches:
     def _follow_resets(self) -> None:
         """Follow the resets of the breaker made since these switches last looked, by this process or another: where
         `meta.breaker_resets` is not the count last seen, forget the counts toward a trip, the typed operations of
-        the minute and the hour and the three kinds of strikes, so that what tripped the breaker does not trip it at
+        the minute and the hour and the two kinds of strikes, so that what tripped the breaker does not trip it at
         once again after its reset; and take the count read as the one seen. The count moves only with a reset, in
         the reset's own transaction, so nothing is forgotten without one. It is compared for inequality: where a
         reset made inside a caller's transaction was read here and then rolled back with it, the count read next is
@@ -391,7 +384,7 @@ class Switches:
         resets = _resets(self.db)
         if resets != self._resets_seen:
             self._resets_seen = resets
-            for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
+            for latest in (self._minute, self._hour, self._digest, self._ha):
                 latest.clear()
 
     def _paused_paths(self) -> dict[str, dict]:

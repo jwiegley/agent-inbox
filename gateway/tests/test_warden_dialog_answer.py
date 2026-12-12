@@ -20,7 +20,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardendialog import is_dialog
 from agent_inbox.store import get_item, put_item, txn
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, argvs
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID, WORK
 from tests.wardenboxes import WHY, WardenPane, call, calling, composer, declined, dialog, ran, screen
@@ -31,10 +31,7 @@ NAME = PI.tmux_session
 CLIO = dataclasses.replace(PI, host="clio", remote="clio")
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, *blocks, far=False, session=None, stands=1, **pane):
@@ -69,10 +66,6 @@ def stopped(ctx, pane, why, keys=(), n=None):
     assert pane.keys == list(keys)
     # Kept as John's answer and tried again by the gateway: never back in its run to be answered again (C8.21)
     assert state(ctx) == kept_as(receipt(ctx), why, n)
-
-
-def argvs(pane):
-    return [argv for argv, _ in pane.calls]
 
 
 def looks(pane):

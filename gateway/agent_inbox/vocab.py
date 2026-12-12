@@ -548,7 +548,7 @@ KIND_LABELS: dict[str, str] = {"poll": "POLL", "yesno": "YES/NO", "chat": "CHAT"
 
 # The causes of a breaker's trip, the `{cause}` of its notice (C11.8's `breaker`): the last, `ha-refused`, is the
 # notification answer intake's (C7.7).
-BREAKER_CAUSES: tuple[str, ...] = ("rate-minute", "rate-hour", "roster", "digest", "ha-refused")
+BREAKER_CAUSES: tuple[str, ...] = ("rate-minute", "rate-hour", "digest", "ha-refused")
 
 # C3.8: a fleet session's `status`, the nine values in the order of their precedence.
 FLEET_STATUSES: tuple[str, ...] = ("unreachable", "needs_you", "error", "limited", "paused", "stale", "working",

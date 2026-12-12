@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -24,8 +25,6 @@ import warnings
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -441,32 +440,32 @@ def _test_director(cfg: Config, tmp_path: Path) -> Path:
 
 
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
-    """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
+    """A context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     of the web mode's keys (`web_toml`), production's origin in production and development's own loopback origin in
-    development, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
-    attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
+    development, a FakeClock at CTX_NOW, the test tag key, and the holds, which no engine is
+    attached to: a test that runs one attaches it (`Holds.attach`). It holds the approved router copy, recorded in
     the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
     `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
     that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
-    read a row gives `ctx.read_row` its own rows, or makes that store. Task 33 adds `find_turn` likewise, which reads
+    read a row gives `ctx.read_row` its own rows, or makes that store; and `find_turn` likewise, which reads
     the discussion store beside that router store (`discussion_store_of`). The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
 
-    `with_fixture_fleet` (Task 28) adds the fixture fleet: `tests/fixtures/conductor` copied to
+    `with_fixture_fleet` adds the fixture fleet: `tests/fixtures/conductor` copied to
     `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
     (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; a
-    Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and, from Task 30c, the sources
+    Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and the sources
     that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
 
     Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
     the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
-    program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
-    review's M57). Its text runner, `ctx.run_text`, refuses every program likewise (the dashboard's Task 6), so that
+    program through the context opts in, with `fake_runner`'s replies or the real `run_json`.
+    Its text runner, `ctx.run_text`, refuses every program likewise, so that
     none reaches agent-mail, hera's own, by PATH: a test opts in with `fake_text_runner`'s replies.
 
-    The dashboard's Task 8 adds the fleet collector, `ctx.fleet`, which no tick has fed: a test feeds it (`feed`), or
+    It holds the fleet collector, `ctx.fleet`, which no tick has fed: a test feeds it (`feed`), or
     runs an engine that does."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -584,14 +583,12 @@ def real_launcher(ctx: Context, tmp_path: Path) -> Path:
     return stub.with_suffix(".calls")
 
 
-def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = None) -> Catalog:
-    """A Catalog that has read `catalog_list.json` as hera's sessions and `conductor_status.json`'s conductors, or
-    `conductors` in their place, as agent-deck's rows, at `clock`'s time, so that hera is reachable. Its runner is a
+def fixture_catalog(cfg: Config, clock: Clock) -> Catalog:
+    """A Catalog that has read `catalog_list.json` as hera's sessions and `conductor_status.json`'s conductors
+    as agent-deck's rows, at `clock`'s time, so that hera is reachable. Its runner is a
     stand-in that answers only those two calls, so that a later refresh reads the same and nothing reaches the live
     agent-deck."""
     status = json.loads((FIXTURES / "conductor_status.json").read_text())
-    if conductors is not None:
-        status["conductors"] = conductors
     replies = {("list",): json.loads((FIXTURES / "catalog_list.json").read_text()), ("conductor", "status"): status}
     catalog = Catalog(cfg, clock, run=fake_runner(replies, []))
 
@@ -871,10 +868,8 @@ def stand_in_runner(cfg: Config) -> Callable[..., Awaitable[RunResult]]:
     return stand_in
 
 
-# The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
-# director plan's R6 and R8 commit, by its full id. From the whole-branch review of phase 2D on, every hera-marked run
-# names the tip of the director's line as recomposed on AR1, 10abc17e705dd4bc5f71e6e306f693fd80843f75 (its landing
-# candidate, 8290d01db22c49694a8d664bab8556f4bcebaad0, skips the No, then chat paths).
+# The variable that names the director's commit that the dialog's end-to-end tests run on, by its full id: R1 and
+# R2's, or the director plan's R6 and R8 commit. A test that needs it is skipped while it is unset (`dialog_config`).
 DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
 
 
@@ -1036,7 +1031,7 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     iPhone that the configuration names, so that the notifier was on, with that iPhone, before anything the test
     stores; and `ctx.notifier`, a Notifier whose `post` appends each body it is given,
     decoded, to the list and accepts it. Nothing is posted anywhere: a test that wants a failure gives
-    `ctx.notifier.sender.post` a coroutine of its own.
+    `ctx.notifier.ha.post` a coroutine of its own.
 
     In development `<tmp_path>/tmux` is made, a plain directory, since `launch.call_launcher` runs nothing in
     development while it is absent, and a test's fake launcher would then never be called; no tmux server is started
@@ -1051,11 +1046,8 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
         meta_set(ctx.db, "ha_on_device", ctx.cfg.ha.iphone)
     posts: list[dict] = []
-
-    async def record(body: bytes) -> None:
-        posts.append(json.loads(body))
-
-    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32), post=record)
+    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32),
+                            post=accept_into(posts))
     if ctx.cfg.tmux_tmpdir is not None:
         ctx.cfg.tmux_tmpdir.mkdir()
     return ctx, posts
@@ -1104,12 +1096,8 @@ def push_ctx(tmp_path: Path, *, ha: bool = False, browsers: int = 1) -> tuple[Co
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
         meta_set(ctx.db, "ha_on_device", on_with)
     posts: list[dict] = []
-
-    async def record(body: bytes) -> None:
-        posts.append(json.loads(body))
-
     sender = push.PushSender(ctx, ctx.vapid, post=fakepush.poster(ctx.cfg, ctx.clock))
-    ctx.notifier = Notifier(ctx, hook, post=record, push=sender)
+    ctx.notifier = Notifier(ctx, hook, post=accept_into(posts), push=sender)
     return ctx, posts, devices
 
 
@@ -1230,7 +1218,6 @@ def ha_reply_row(ctx: Context, chat: dict, state: str, line: str | None = None) 
 # are read by `contract_blocks`, above).
 
 
-
 def feed(ctx: Context, state: StateView | None = None) -> None:
     """Feed `ctx.fleet` as a tick of the engine would: a Snapshot at the clock's time whose stewards' files are
     `ctx.sources.stewards()` read now, whose scanner state is `state`, and whose sessions and hosts are the
@@ -1252,9 +1239,10 @@ def session_item(ctx: Context, item_id: str, kind: str, source: str, session_id:
 
 
 # C3.7's sessions, in its first example's order: four on hera, the director's and a steward's among them, one on
-# andoria-08 and one on clio. The first, the second and the fourth are also `fixtures/catalog_list.json`'s three.
-ARES, POSITRON, DIRECTOR = "0a1b2c3d-1794000000", "9b8a7c6d-1794005000", "3c4d5e6f-1794001200"
-NIX, LEDGER, PI = "5e6f7a8b-1794003600", "7f6e5d4c-1794002400", "1a2b3c4d-1794000600"
+# andoria-08 and one on clio. The first, the second and the fourth are also `fixtures/catalog_list.json`'s three,
+# and the first and the fourth are ARES and NIX above.
+POSITRON, DIRECTOR = "9b8a7c6d-1794005000", "3c4d5e6f-1794001200"
+LEDGER, PI = "7f6e5d4c-1794002400", "1a2b3c4d-1794000600"
 
 # `agent-mail channels` as it prints the example's two topics, with no name given (C3.7).
 CHANNELS_TEXT = (
@@ -1364,26 +1352,14 @@ def record_file(steward_dir: Path, record: dict, *, age_s: float = 0, now: float
 
 
 # Phase 2D's declared questions (C8.12): `tools/inbox-declare` in this checkout, which only the development fleet and
-# the tests load, by its path, the name having a hyphen and no `.py` (as tools/tests/declare_fakes.py loads it).
-INBOX_DECLARE = Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
-
-
-@functools.cache
-def _inbox_declare():
-    """The tool as a module, loaded once: loading it runs nothing."""
-    loader = SourceFileLoader("inbox_declare", str(INBOX_DECLARE))
-    module = module_from_spec(spec_from_loader("inbox_declare", loader))
-    loader.exec_module(module)
-    return module
-
-
+# the tests load, as the fleet loads it (`fleet._inbox_declare`).
 def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares-pipeline_0a1b2c3d",
             now: float = CTX_NOW) -> dict:
     """A declaration made by the tool's own code and written into `spool` as the tool writes one (C8.12): the record
     that `build_record(argv, tmux_session, now)` makes, with a new id, which `write_record` leaves as `<id>.json`
     there, making the spool when it is missing. `tmux_session` is ARES's in the fixture catalog, and `now` the
     record's `at`. The record is returned. A malformed record is written by its test as bytes, never by this."""
-    tool = _inbox_declare()
+    tool = fleet._inbox_declare()
     record = tool.build_record(argv, tmux_session, now)
     tool.write_record(record, spool)
     return record
@@ -1455,3 +1431,47 @@ def kept_as(receipt: dict, why: str, n: int | None = None) -> tuple:
     assert receipt["state"] == "retrying" and receipt["text"].startswith("Answered ") \
         and receipt["text"].endswith(f", not delivered yet: {reason}; trying again"), receipt
     return "delivering", None, None
+
+
+# What many test modules read in the same way.
+
+def events(caplog) -> list[dict]:
+    """What the gateway logged, each line's JSON."""
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+
+def records(ctx: Context, op: str) -> list[dict]:
+    """The bodies of the audit's records of `op`, oldest first."""
+    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+
+def argvs(pane) -> list:
+    """The argv of each command that reached the scripted pane `pane`, in order."""
+    return [argv for argv, _ in pane.calls]
+
+
+def typed(pane) -> list:
+    """What was typed into the scripted pane `pane` as text, each piece, in order."""
+    return [key[1] for key in pane.keys if isinstance(key, tuple)]
+
+
+def accept_into(posts: list) -> Callable[[bytes], Awaitable[None]]:
+    """A `post` that records each body it is given, decoded, in `posts` and accepts it."""
+    async def accept(body):
+        posts.append(json.loads(body))
+
+    return accept
+
+
+async def cut_off(task: asyncio.Task) -> None:
+    """Cancel `task`, as a shutdown would, and wait for it."""
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def free_port() -> int:
+    """A port of 127.0.0.1 that nothing held a moment ago."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]

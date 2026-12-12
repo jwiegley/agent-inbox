@@ -41,10 +41,7 @@ FINISHED = "Stopped at page {n} of {m}: the review {what} at the terminal"
 LONG = goaldialogs.review_lines(GoalTasks(GOAL_ID, OWN_LINES, True), {"tasks": THIRTY})   # the captured long review
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def review(tmp_path, at="first-1", block=None, keys=FIRST_KEYS, before=(focused(),), screens=paged, **more):

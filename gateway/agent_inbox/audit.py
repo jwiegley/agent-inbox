@@ -23,7 +23,6 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, audit_record_whole, left_by_prune, meta_get, txn
 
 ZERO_HASH = "0" * 64  # C4.5's hash_0, 32 zero bytes, in hex
-APPROVAL_OPS = frozenset({"router-approve", "build-approve"})
 CALLING = "calling"  # the status of the record each call of R1 or R2 writes before it begins (§12.9; `last_call`)
 # What a body keeps of a request from the app (§12.9): the key id that signed it, and its `Signature`,
 # `Signature-Input` and `Content-Digest` headers whole, as received.
@@ -178,17 +177,6 @@ def last_call(db: sqlite3.Connection, op: str, device_id: str | None, *, answer_
         elif call is not None and call.outcome is None:
             call = Call(call.began_at, body)
     return call
-
-
-def approvals(db: sqlite3.Connection, op: str) -> list[dict]:
-    """The bodies of the records of one kind of approval, `router-approve` or `build-approve`, oldest first, each
-    with its seq, those that prune keeps below the base whatever their age included. The record of a request for one
-    that was refused, under the same op with the verdict `refused` (`api.router`), is no approval and is left out. Any
-    other op is a ValueError."""
-    if op not in APPROVAL_OPS:
-        raise ValueError(f"an approval's op is router-approve or build-approve, not {op!r}")
-    bodies = [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
-    return [body for body in bodies if body.get("verdict") != "refused"]
 
 
 def _base(db: sqlite3.Connection) -> tuple[int, str]:

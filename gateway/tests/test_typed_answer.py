@@ -22,7 +22,7 @@ from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NATIVE_NOT_SENT, RECEIPTS, REFUSALS
 from tests.claudeboxes import dialog, screen
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, typed
 from tests.piboxes import editor
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import FAR_PATH, NAME, QUESTION, Dialog, Reader, said
@@ -40,10 +40,7 @@ TEXT = "Teal, at 50% (see `x`); $HOME is no word of mine"
 MISMATCH = RECEIPTS[("refused", "draft_mismatch")]
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def as_tmux_reads(argument):
@@ -186,10 +183,6 @@ def not_sent(ctx, why):
 def records(ctx, op="native-answer"):
     return [json.loads(row["body"]) for row in ctx.db.execute(
         "SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
-
-
-def typed(pane):
-    return [key[1] for key in pane.keys if isinstance(key, tuple)]
 
 
 # A Claude session's dialog: the whole path.

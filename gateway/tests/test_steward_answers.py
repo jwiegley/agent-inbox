@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.executors.steward import answer_text, send_steward_answer, settle
 from agent_inbox.readers.stewards import StewardReader, parse_status
 from agent_inbox.model import blank_item
-from tests.helpers import run, make_ctx, fake_runner
+from tests.helpers import run, make_ctx, fake_runner, records, cut_off
 
 FIX = Path(__file__).parent / "fixtures/conductor"
 SENT_AT = 1794091300.0
@@ -162,9 +162,6 @@ def answers_row(ctx):
     row = ctx.db.execute("SELECT state, receipt, payload FROM answers WHERE answer_id = ?", (ANSWER_ID,)).fetchone()
     return row["state"], json.loads(row["receipt"]), json.loads(row["payload"])
 
-def records(ctx, op):
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
-
 def fleet(tmp_path, **kw):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     ctx.calls = []
@@ -289,7 +286,6 @@ def test_a_send_that_may_have_landed_is_uncertain_and_one_refused_before_typing_
 # on. Now the app's answer is typed by the gateway's own way while no copy allows it (C8.17), in the steward's own
 # grammar, and settled as ever from the steward's own word: its reply's `applied` line or its DECISIONS.md line.
 
-from agent_inbox import redelivery  # noqa: E402
 from agent_inbox.receipts import HA_DEVICE  # noqa: E402
 from agent_inbox.redelivery import DELAYS_S, read_waits  # noqa: E402
 from tests.test_conductor_route import OUTPUT, own_way  # noqa: E402
@@ -738,12 +734,6 @@ def blocked_at(ctx, where, started, release):
             return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
         return result(SENT)
     return runner
-
-async def cut_off(task):
-    """Cancel `task`, an executor at work, as a shutdown would, and wait for it."""
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
 
 async def ticked(ctx, engine, now):
     """`tick` inside a running loop: the stewards' files as they stand, the runner as the test left it."""

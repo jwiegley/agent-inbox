@@ -5,7 +5,7 @@ those whose time has come.
 An item leaves only on positive evidence, never because a read failed (§4.8). A store that could not be read, a host
 whose listing was not got, a pass that is not new or that read a location with errors, and a steward that the snapshot
 lacks each say nothing, and a rule that would read them does nothing. The rules, in the order the tick applies them,
-are private methods of the engine, each named for its row of §4.8, given the snapshot, and returning what it wrote:
+are private methods of the engine, each named for its row of §4.8 and given the snapshot:
 
 1. `_router_left_pending`: a card whose router row has left `pending` (C8.1, C8.2).
 2. `_superseded_with_continuity`: a card asked again at its location keeps the place of the one it superseded (UX-15).
@@ -211,14 +211,13 @@ class Withdrawal:
 
     # Rule 1 (§4.7, §4.8; C8.1, C8.2).
 
-    def _router_left_pending(self, snap: Snapshot) -> list[dict]:
+    def _router_left_pending(self, snap: Snapshot) -> None:
         """Each open card whose current row has left `pending`, by the row's status and its winner (`_row_outcome`).
         Nothing is done while the router's store cannot be read, nor for a card whose row the read lacks."""
         if snap.router_rows is None:
-            return []
+            return
         rows = {row.id: row for row in snap.router_rows}
         timed: dict[tuple[str, str], float] = {}
-        written = []
         for item in open_items(self.ctx.db):
             row = rows.get(item["native"]["router_id"]) if item["id"].startswith("qna:") else None
             if row is None or row.status in OPEN_ROWS:
@@ -228,12 +227,11 @@ class Withdrawal:
                 if outcome is not None:
                     state, code, winner, variant, args, receipt = outcome
                     then = self._chat_recorded(item, row, winner, snap.now) if state == "answered" else None
-                    written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
-                                               then=then, **args))
+                    self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
+                                then=then, **args)
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._row_first_seen = timed
-        return written
 
     def _chat_recorded(self, item: dict, row: RouterRow, winner: dict | None, now: float
                        ) -> Callable[[dict], None] | None:
@@ -353,12 +351,11 @@ class Withdrawal:
 
     # Rule 2 (§4.8, UX-15).
 
-    def _superseded_with_continuity(self, snap: Snapshot) -> list[dict]:
+    def _superseded_with_continuity(self, snap: Snapshot) -> None:
         """Each card registered in this tick as an item of its own, at a location whose previous card was superseded
         or went (`_CONTINUED`), closing at most 600 s before the new row's `created`, and asked with the same ask and
         option labels under C8.2's normalization: it takes that card's `since`, and so its place in the stream, and
         is marked re-read now. A question answered and then asked again is a new wait, and keeps its own."""
-        written = []
         for row, item_id in self._new_cards:
             try:
                 item = get_item(self.ctx.db, item_id)
@@ -366,10 +363,9 @@ class Withdrawal:
                     continue
                 again = self._continued(row, item, snap)
                 if again is not None:
-                    written.append(self._store(again, item, snap.now))
+                    self._store(again, item, snap.now)
             except Exception as error:
                 log_event("withdraw.failed", item=item_id, error=type(error).__name__.lower())
-        return written
 
     def _continued(self, row: RouterRow, item: dict, snap: Snapshot) -> dict | None:
         """`item`, the card of `row`, as rule 2 gives it the place of the card before it at its location: its
@@ -395,7 +391,7 @@ class Withdrawal:
 
     # Rule 3 (§4.8; C8.2, UX-15).
 
-    def _question_gone(self, snap: Snapshot) -> list[dict]:
+    def _question_gone(self, snap: Snapshot) -> None:
         """On a new pass only: each card whose row is still `pending`, and each question page, at a location that the
         pass read cleanly (`location_clean`) and where it found no question, is gone, provided the pass began after the
         question did (`_waiting_since`). A chat that holds a prose question's message, its location and kind kept in
@@ -406,11 +402,10 @@ class Withdrawal:
         after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
         (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
         if not snap.state_changed or snap.state is None or snap.state.pass_result is None:
-            return []
+            return
         p = snap.state.pass_result
         served = _as_served(p)
         rows = None if snap.router_rows is None else {row.id: row for row in snap.router_rows}
-        written = []
         for item in open_items(self.ctx.db):
             try:
                 begun, location = _waiting_since(item, rows), item["native"]["location"]
@@ -421,21 +416,20 @@ class Withdrawal:
                     if p.started_at <= begun:
                         continue
                     if not item["id"].startswith("chat:"):
-                        written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
+                        self._close(item, "resolved_elsewhere", "question_gone", snap.now, None)
                     elif not (send_in_flight(self.ctx.db, item["chat"]["session_id"])
                               or stands_undelivered(self.ctx.db, item)):
-                        written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None))
+                        self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None)
                 elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
                     cleared = copy.deepcopy(item)
                     cleared["marks"]["rereading"] = False
-                    written.append(self._store(cleared, item, snap.now))
+                    self._store(cleared, item, snap.now)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        return written
 
     # Rule 4 (§4.8, §12.4 B; C1.5, C8.5, C11.2).
 
-    def _steward_evidence(self, snap: Snapshot) -> list[dict]:
+    def _steward_evidence(self, snap: Snapshot) -> None:
         """Each open steward question that its steward's files close (`steward_outcome`); a question already put back
         in its run as `not_applied` is the settle's to show (Task 35). A steward the snapshot lacks says nothing (the
         ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
@@ -449,7 +443,6 @@ class Withdrawal:
         whatever the item's state, the item answered (`_credited`); and a default stamped after such an answer was sent
         raises the `not-applied` notice, once the close is written, as the settle raises it from `sending`
         (`_late_default`; the coordinator's rulings on Task 35, C1 and C2, in 35c)."""
-        written = []
         for item in open_items(self.ctx.db):
             files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
             if files is None or item["state"] == "not_applied":
@@ -467,12 +460,11 @@ class Withdrawal:
                 else:
                     receipt, decision = self._refused_in_sending(item, refused, snap.now, **refusal), None
                 notice = self._late_default(item, winner)
-                written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
-                                           decision=decision, **args))
+                self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
+                            decision=decision, **args)
                 self._raise(notice)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        return written
 
     def _late_default(self, item: dict, winner: dict | None) -> tuple[str, dict] | None:
         """The `not-applied` notice of a steward's default, named by `winner`, that closes a question whose answer of
@@ -495,7 +487,7 @@ class Withdrawal:
 
     # Rule 5 (§4.8, §7.3; UX-2, UX-9).
 
-    async def _chat_evidence(self, snap: Snapshot) -> list[dict]:
+    async def _chat_evidence(self, snap: Snapshot) -> None:
         """Once in each minute of its own (`_read_due`), each open discussion chat whose session shows a human request
         the gateway did not send leaves as `Answered at the terminal` (`_chat_read`); a chat first seen counts as read
         then, so that its first read too falls at its own second of the minute. Then each chat done for now, or
@@ -514,7 +506,6 @@ class Withdrawal:
         (`notify.policy.level_of`: blocking or time-sensitive, as a declaration makes a chat), arrives again for
         the notifier (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited
         for is notified as an arrival is, once (C7.8). A chat that does not notify takes no arrival."""
-        written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
             reads = {}
@@ -523,9 +514,7 @@ class Withdrawal:
                     continue
                 reads[item["id"]] = self._chat_read_at.get(item["id"], snap.now)
                 try:
-                    closed = await self._chat_read(item, discussions, turns, snap, reads)
-                    if closed is not None:
-                        written.append(closed)
+                    await self._chat_read(item, discussions, turns, snap, reads)
                 except Exception as error:
                     log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
             self._chat_read_at = reads
@@ -540,7 +529,6 @@ class Withdrawal:
                     if code is None and not waits:
                         with txn(self.ctx.db):
                             stored = self._store(back, item, snap.now)
-                            written.append(stored)
                             if level_of(stored) is not None and answers_john(self.ctx.db, stored, discussions=(
                                     None if snap.discussions is None else snap.discussions[0])):
                                 # The answer to his own message: an arrival for the notifier, as its first was
@@ -551,12 +539,11 @@ class Withdrawal:
                             self._note_taken_out(chat_id, out=True)
                     elif item["chat"]["parked"]:  # the turn that parked it is finished, with nothing to come back for
                         unparked = {**item, "chat": {**item["chat"], "parked": False}}
-                        written.append(self._store(unparked, item, snap.now))
+                        self._store(unparked, item, snap.now)
             except Exception as error:  # one chat that cannot come back is not the others'
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
                 again.add(chat_id)
         self._new_agent_messages = again
-        return written
 
     async def _chat_read(self, item: dict, discussions: list[Discussion], turns: list[Turn], snap: Snapshot,
                          reads: dict[str, float]) -> dict | None:
@@ -635,7 +622,7 @@ class Withdrawal:
 
     # Rule 6 (§8.3, §4.3 row 19).
 
-    def _notices_clear(self, snap: Snapshot) -> list[dict]:
+    def _notices_clear(self, snap: Snapshot) -> None:
         """Each notice whose condition cleared, `cleared` with its own line: on a new pass, an error page that the pass
         no longer lists, its location read cleanly, its host's listing with it, so that a session that fails again with
         another text keeps its page
@@ -660,17 +647,16 @@ class Withdrawal:
         served = None if p is None else _as_served(p)
         items = open_items(self.ctx.db)
         asked = asked_sessions([item for item in items if not item["id"].startswith("menu:")], "withdraw.failed")
-        written = []
         for item in items:
             try:
                 variant = None
                 if item["id"].startswith("menu:"):
                     if self._menu_left(item, snap, asked):
-                        written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
+                        self._close(item, "resolved_elsewhere", "question_gone", snap.now, None)
                     continue
                 kind = _page_kind(item) if item["id"].startswith("page:") else None
                 if kind == "stall":
-                    written.append(self._close(item, "cleared", "expired", snap.now, None))
+                    self._close(item, "cleared", "expired", snap.now, None)
                     continue
                 if (kind == "error" and new and item["id"] not in listed
                       and location_clean(served, item["native"]["location"])):
@@ -684,10 +670,9 @@ class Withdrawal:
                       and location_clean(served, item["native"]["location"])):
                     variant = 3
                 if variant is not None:
-                    written.append(self._close(item, "cleared", "cleared", snap.now, None, variant=variant))
+                    self._close(item, "cleared", "cleared", snap.now, None, variant=variant)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        return written
 
     def _menu_left(self, item: dict, snap: Snapshot, asked: set[str | None]) -> bool:
         """Whether a missed menu's session no longer waits in it: another open item asks its session's question
@@ -701,7 +686,7 @@ class Withdrawal:
 
     # Rule 7 (§4.8; C1.8, CC-67; G-15).
 
-    async def _transcript_watch(self, snap: Snapshot) -> list[dict]:
+    async def _transcript_watch(self, snap: Snapshot) -> None:
         """Each card that its transcript's reader no longer shows pending while its router row still holds it open,
         withdrawn as `Answered at the terminal` with the pane as its winner (`_watch_read`).
 
@@ -750,18 +735,14 @@ class Withdrawal:
             except Exception as error:  # one item that the rule cannot read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._watch_read_at, self._watch_armed = read_at, armed
-        written = []
         for _, item, row, session, left in sorted(due, key=lambda entry: entry[0])[:WATCH_READS]:
             try:
                 self._watch_read_at[item["id"]] = snap.now  # whatever the read gives, and if it fails
                 if left:
                     self._watch_armed[item["id"]] = False
-                closed = await self._watch_read(item, row, session)
-                if closed is not None:
-                    written.append(closed)
+                await self._watch_read(item, row, session)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        return written
 
     async def _watch_read(self, item: dict, row: RouterRow, session: Session | None) -> dict | None:
         """The card closed when a `question` read of its session, the read that joined it (C8.7), proves its call
@@ -792,13 +773,12 @@ class Withdrawal:
 
     # Rule 8 (§4.7; C1.4, UX-1).
 
-    def _returns(self, snap: Snapshot) -> list[dict]:
+    def _returns(self, snap: Snapshot) -> None:
         """Each item whose return has come (`store.due_returns`) is back in the stream, once, with `marks.returned`,
         when it is still marked read, was not reported as Not a question, has not come back before (the coordinator's
         ruling on Task 24), and its source still holds it open (`_held_open`). The return is then spent, as it is when
         the source has let the question go or the item is none to return; it stays due only while its source cannot be
         read, so that the return waits for a read."""
-        written = []
         for item_id in due_returns(self.ctx.db, snap.now):
             try:
                 item = get_item(self.ctx.db, item_id)
@@ -807,11 +787,10 @@ class Withdrawal:
                     continue
                 with txn(self.ctx.db):
                     if held:
-                        written.append(self._store(reopen(item, returned=True), item, snap.now))
+                        self._store(reopen(item, returned=True), item, snap.now)
                     set_return_at(self.ctx.db, item_id, None)
             except Exception as error:
                 log_event("withdraw.failed", item=item_id, error=type(error).__name__.lower())
-        return written
 
     def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a

@@ -259,7 +259,7 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     paths it changes, `review_stale`; and HEAD while a file's diff from the copy, or the whole of a file that the
     copy's record lacks, is one the sanitizer altered, `review_altered`; the approved commit while its files still
     match their hashes, `already_approved` (a copy that drifted is taken again); then `vendor`'s `unknown_commit`.
-    The first checks are a build's too (`gitrepo.check_approval`)."""
+    The first checks are `gitrepo.check_approval`'s."""
     info, intact, caps = _checked_copy(cfg, current(db, cfg), commit, by, listed_only=listed_only)
     return _record_approval(db, cfg, commit, by, now, info, intact, caps, request_sig)
 
@@ -269,7 +269,7 @@ async def approve_async(db: sqlite3.Connection, cfg: Config, commit: str, by: st
     """`approve` for the phone's call, `POST /v1/router/approve`: its checks, which run git, and `vendor`, which runs
     git and writes the copy's files, in a thread (`asyncio.to_thread`), each git command within
     `gitrepo.GIT_TIMEOUT_S`, so that the event loop, and every stream with it, goes on meanwhile (M3, M16 and M46 of
-    the whole-branch review, ruled as the build's approval is, `builds.approve_build_async`); the store, whose
+    the whole-branch review); the store, whose
     connection is the loop's, read before them and written after them on the loop. Its caller makes one approval at
     a time, so that none lands between another's checks and its record (`api.router`)."""
     approved = current(db, cfg)

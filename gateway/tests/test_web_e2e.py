@@ -7,7 +7,6 @@ import logging
 import logging.handlers
 import os
 import signal
-import socket
 import time
 import warnings
 from asyncio.subprocess import PIPE
@@ -21,8 +20,8 @@ from agent_inbox import server
 from agent_inbox.config import load_config
 from agent_inbox.ids import new_token
 from agent_inbox.pairing import comparison_code_v2
-from tests.helpers import BUNDLE_ID, b64url, point_of, run, sign_headers, web_bundle
-from tests.test_server import pristine_logging  # its import makes it this module's too: autouse, around each test
+from tests.helpers import BUNDLE_ID, b64url, point_of, run, sign_headers, web_bundle, free_port
+from tests.test_server import pristine_logging  # noqa: F401  (its import makes it this module's too: autouse)
 
 GATEWAY = Path(__file__).resolve().parents[1]
 KEY = b64url(point_of(1))                      # C12's test key, scalar 1: the browser's one key
@@ -55,12 +54,6 @@ def warnings_shown_as_before():
     yield
     if warnings.showwarning is not shown_by:
         logging.captureWarnings(False)
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def signing(method, path, query, body, keyid):

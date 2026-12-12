@@ -7,7 +7,7 @@ import dataclasses
 
 import pytest
 
-from agent_inbox.executors import native, nativeform, pibox
+from agent_inbox.executors import nativeform, pibox
 from agent_inbox.executors.native import REMOTE_STEP
 from agent_inbox.readers.pinative import Asked
 from agent_inbox.store import get_item
@@ -26,10 +26,7 @@ CONTEXT = "Point one. " * 60
 FOOT = ["~/work (main)", " ctx 12%  model m", " a third line of the foot", " and a fourth"]
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def roomed(pane, rows=24, foot=FOOT):

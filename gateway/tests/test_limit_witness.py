@@ -99,7 +99,6 @@ def test_a_type_that_this_build_does_not_know_does_not_end_it_and_neither_does_a
     assert judged(prompt(), limit(), {"kind": "no type at all"}).limit == WITNESS
     assert judge([*lines(prompt(), limit()), b'{"type":"mode" not json'], whole=True).limit == WITNESS
     assert judge([*lines(prompt(), limit()), b"[1, 2]"], whole=True).limit == WITNESS
-    assert not hasattr(claudenative, "LIMIT_SKIPPED") and not hasattr(claudenative, "LIMIT_SKIPPED_SYSTEM")
 
 
 def test_a_line_that_may_be_the_conversations_and_cannot_be_read_leaves_nothing_known():

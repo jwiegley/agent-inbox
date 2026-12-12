@@ -7,7 +7,6 @@ what the test says. No test reaches another host."""
 import dataclasses
 import json
 import logging
-import os
 import stat
 import types
 
@@ -16,17 +15,17 @@ import pytest
 from agent_inbox.clock import FakeClock
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native
-from agent_inbox.readers import piheld, pinative
+from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import REMOTE_SCRIPT, PiNative, Reading, remote_argv, remote_readings
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import run_json
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_native_answer import ID, Catalog, Pane, answer, answered, receipt, state
 from tests.test_piasks import PI
-from tests.test_pinative import OTHER, SHELLS, SID, T0, Listing, ask, assistant, chosen, header, lines, logged, pi, \
+from tests.test_pinative import OTHER, SHELLS, SID, T0, Listing, ask, assistant, chosen, header, logged, pi, \
     user, write
 
 NAME = "agentdeck_work_1a2b3c4d"
@@ -523,12 +522,6 @@ def far_made(tmp_path):
     run(ctx.engine.tick())
     ctx.device = enrol(ctx)
     return ctx, pane, get_item(ctx.db, ID)
-
-
-@pytest.fixture
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
 
 
 def test_a_box_of_a_remote_session_whose_record_is_elsewhere_becomes_an_item_and_is_answered(tmp_path, no_waits):

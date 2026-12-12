@@ -1,6 +1,6 @@
 # gateway/tests/test_audit.py
 from agent_inbox.store import open_store
-from agent_inbox.audit import (chain_link, append_audit, audit_body, verify_chain, audit_summaries, approvals,
+from agent_inbox.audit import (chain_link, append_audit, audit_body, verify_chain, audit_summaries,
                                Call, last_call, write_named)
 from agent_inbox.cli import main
 import sqlite3
@@ -41,7 +41,6 @@ def test_summaries_carry_answer_ids(tmp_path):
     rec = s["records"][0]
     assert (rec["seq"], rec["op"], rec["device_id"], rec["answer_id"], rec["message_id"]) == (
         1, "answer", "7c1e2b9a40d3", "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", None)
-    assert approvals(db, "router-approve") == []
 
 def test_cli_audit_verify(tmp_path, capsys):
     (tmp_path / "gateway.toml").write_text('')
@@ -57,7 +56,7 @@ DAY = 86400.0
 DEVICE = "7c1e2b9a40d3"
 ANSWER = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
 MESSAGE = "5b0c7e1a-9d2f-4c3b-8e6a-1f2d3c4b5a69"
-COMMIT_A, COMMIT_B = "5c7dd70" + "1" * 33, "9ee41da" + "2" * 33
+COMMIT_A = "5c7dd70" + "1" * 33
 
 
 def three_records(db):
@@ -259,20 +258,6 @@ def test_summaries_hold_at_most_a_thousand(tmp_path):
     s = audit_summaries(db, after=0)
     assert (len(s["records"]), s["records"][-1]["seq"], s["head"], s["more"]) == (1000, 1000, 1001, True)
     assert [r["seq"] for r in audit_summaries(db, after=1000)["records"]] == [1001]
-
-
-def test_approvals_are_the_bodies_of_one_kind_oldest_first(tmp_path):
-    db = open_store(tmp_path / "inbox.sqlite3")
-    first = audit_body("router-approve", T0, commit=COMMIT_A, by="terminal")
-    append_audit(db, first, T0)
-    append_audit(db, audit_body("build-approve", T0 + 1, commit=COMMIT_B, by="terminal"), T0 + 1)
-    append_audit(db, audit_body("answer", T0 + 2, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), T0 + 2)
-    second = audit_body("router-approve", T0 + 3, commit=COMMIT_B, by="device:" + DEVICE)
-    append_audit(db, second, T0 + 3)
-    assert approvals(db, "router-approve") == [{**first, "seq": 1}, {**second, "seq": 4}]
-    assert [body["commit"] for body in approvals(db, "build-approve")] == [COMMIT_B]
-    with pytest.raises(ValueError):
-        approvals(db, "answer")
 
 
 def test_two_connections_extend_one_chain(tmp_path):

@@ -31,7 +31,7 @@ from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed, until
 from tests.test_claude_answer import NAME, Reader
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, lines
-from tests.test_form_answer import COLOUR, ID, PI_ID, SIZE, Tabbed, made_pi
+from tests.test_form_answer import COLOUR, ID, PI_ID, SIZE, Tabbed, made_pi, shape
 from tests.test_native_answer import Catalog
 from tests.test_native_forms import claude as shaped_claude
 from tests.test_native_forms import pi as shaped_pi
@@ -40,10 +40,7 @@ REVIEW = {"step": 3, "steps": 3, "review": True}
 OPEN_REVIEW = ("open", "blocking", REVIEW, REVIEW_ASK)
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, **over):
@@ -91,11 +88,6 @@ def tick(ctx):
         await ctx.engine.tick()
         await until(lambda: not ctx.ha_tasks, timeout=30)
     run(go())
-
-
-def shape(ctx, item_id=ID):
-    item = get_item(ctx.db, item_id)
-    return item["state"], item["stream"], item["form"], item["ask"]
 
 
 def his_receipt(ctx):

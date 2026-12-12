@@ -89,7 +89,7 @@ from agent_inbox import copycaps, route, stewardlines
 from agent_inbox.executors import ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.currency import Currency, his_newest
+from agent_inbox.currency import Currency, _letters, his_newest
 from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
                                              following, made_chat, match_replies, readings_of, sent_again,
@@ -884,7 +884,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     # Steward answers (§12.4 B step 4; UX-4).
 
-    async def _settle_steward_answers(self, now: float) -> list[dict]:
+    async def _settle_steward_answers(self, now: float) -> None:
         """The stewards' files read again, after the replies, so that a line written since the tick's snapshot is seen
         (the coordinator's ruling on Task 35, in 35c); then first the answers whose executor was cut off, and those
         whose line their session's record came to show, or did not within its bound (`_settle_cut_off_answers`);
@@ -905,8 +905,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             stewards = await self.sources.stewards()
         except Exception as error:
             log_event("steward.read_failed", error=type(error).__name__.lower())
-            return []
-        written = self._settle_cut_off_answers(stewards, now)
+            return
+        self._settle_cut_off_answers(stewards, now)
         for item in self._delivered_questions(now):
             files = stewards.get(item["native"]["steward"])
             if files is None:
@@ -926,13 +926,12 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     continue  # the steward's word as the item has it already
                 with txn(self.ctx.db):
                     record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], receipt)
-                    written.append(self._store({**item, **fields}, item, now))
+                    self._store({**item, **fields}, item, now)
                 if item["state"] == "sending":
                     self._tell(item["id"], None)
                 self._raise(notice)
             except Exception as error:
                 log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
-        return written
 
     def _delivered_questions(self, now: float) -> list[dict]:
         """The steward questions whose answer of the app's may still take the steward's word: each one closed
@@ -945,7 +944,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             "AND json_extract(data, '$.answer.decision') IS NULL)) ORDER BY seq", (now - RECORDED_WITHIN_S,))
         return [json.loads(row["data"]) for row in rows]
 
-    def _settle_cut_off_answers(self, stewards: dict[str, StewardFiles], now: float) -> list[dict]:
+    def _settle_cut_off_answers(self, stewards: dict[str, StewardFiles], now: float) -> None:
         """Each steward question still `sending` whose answer no executor of this process holds any more, its executor
         cut off by a restart, a crash or its task's cancellation, or held past its bound with agent-deck not called for
         its send, or called past the conductor route's own bound (the review of Task 35c), settled by its steward's
@@ -955,76 +954,55 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         answered or back in its run, and the listeners told that it left `sending`, as the settle tells them, and then
         the settle's notice raised; or its answer delivered, `sent`, the item answered, for the settle of the
         delivered answers, which follows in the same tick; an answer whose typed line its session's record does not
-        show yet is left `sending` (John's ruling of 2026-12-02 on J99). The items that left `sending` are
-        returned. One question that cannot be settled
+        show yet is left `sending` (John's ruling of 2026-12-02 on J99). One question that cannot be settled
         is logged, and keeps no other from its settle."""
-        written = []
+        self._settle_sending(lambda item: item["id"].startswith("stq:"),
+                             lambda item: settle_cut_off(self.ctx, item, stewards.get(item["native"]["steward"]), now),
+                             "steward.settle_failed", notice=True)
+
+    def _settle_sending(self, mine: Callable[[dict], bool], settle: Callable[[dict], object], failed: str, *,
+                        notice: bool = False) -> None:
+        """The loop of the three settles of cut-off answers: each open item that `mine` takes and that is still
+        `sending`, settled by `settle`, which gives None where it settled nothing. An item whose rev the settle moved
+        counts as updated in the tick's report; the listeners are told of one that left `sending`, with no winner;
+        and then, with `notice`, the settle's notice, its second member, is raised. One that cannot be settled is
+        logged as `failed`, and keeps no other from its settle."""
         for item in open_items(self.ctx.db):
-            if not item["id"].startswith("stq:") or item["state"] != "sending":
+            if not mine(item) or item["state"] != "sending":
                 continue
             try:
-                settled = settle_cut_off(self.ctx, item, stewards.get(item["native"]["steward"]), now)
+                settled = settle(item)
                 if settled is None:
                     continue
                 stored = get_item(self.ctx.db, item["id"])
                 if stored["rev"] != item["rev"]:
                     self._report["updated"] += 1
                 if stored["state"] != "sending":
-                    written.append(stored)
                     self._tell(item["id"], None)
-                self._raise(settled[1])
+                if notice:
+                    self._raise(settled[1])
             except Exception as error:
-                log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
-        return written
+                log_event(failed, item=item["id"], error=type(error).__name__.lower())
 
-    def _settle_declared_answers(self, now: float) -> list[dict]:
+    def _settle_declared_answers(self, now: float) -> None:
         """Each declared poll's `ask:` item still `sending` whose answer no executor of this process holds any more,
         its executor cut off by its task's cancellation or a failure, or held past its bound, settled from its
         send's row of `conductor_sends`, which `_match_replies` settled first when the send was cut off too
         (`executors.declared.settle_cut_off`; C8.12; the coordinator's ruling on Task 10's parked finding): `Not
         sent`, the item back `open` in its run, or `Uncertain: check the session`, never sent again; and the
-        listeners told that it left `sending`, as the steward answers' settle tells them. The items that left
-        `sending` are returned. One that cannot be settled is logged as `declared.settle_failed`, and keeps no
-        other from its settle."""
-        written = []
-        for item in open_items(self.ctx.db):
-            if not item["id"].startswith("ask:") or item["state"] != "sending":
-                continue
-            try:
-                if settle_declared_cut_off(self.ctx, item, now) is None:
-                    continue
-                stored = get_item(self.ctx.db, item["id"])
-                if stored["rev"] != item["rev"]:
-                    self._report["updated"] += 1
-                if stored["state"] != "sending":
-                    written.append(stored)
-                    self._tell(item["id"], None)
-            except Exception as error:
-                log_event("declared.settle_failed", item=item["id"], error=type(error).__name__.lower())
-        return written
+        listeners told that it left `sending`, as the steward answers' settle tells them. One that cannot be
+        settled is logged as `declared.settle_failed`, and keeps no other from its settle."""
+        self._settle_sending(lambda item: item["id"].startswith("ask:"),
+                             lambda item: settle_declared_cut_off(self.ctx, item, now), "declared.settle_failed")
 
-    def _settle_native_answers(self, now: float) -> list[dict]:
+    def _settle_native_answers(self, now: float) -> None:
         """Each Pi call's own item still `sending` whose answer no executor of this process holds any more, settled
         from the audit's records of it (`executors.native.settle_cut_off`; C8.15): `Not sent`, the item back `open`
         in its run, where no key was sent, and `Uncertain: check the session` where one may have been; never sent
-        again; and the listeners told that it left `sending`. The items that left `sending` are returned. One that
+        again; and the listeners told that it left `sending`. One that
         cannot be settled is logged as `native.settle_failed`, and keeps no other from its settle."""
-        written = []
-        for item in open_items(self.ctx.db):
-            if not is_native(item) or item["state"] != "sending":
-                continue
-            try:
-                if settle_native_cut_off(self.ctx, item, now) is None:
-                    continue
-                stored = get_item(self.ctx.db, item["id"])
-                if stored["rev"] != item["rev"]:
-                    self._report["updated"] += 1
-                if stored["state"] != "sending":
-                    written.append(stored)
-                    self._tell(item["id"], None)
-            except Exception as error:
-                log_event("native.settle_failed", item=item["id"], error=type(error).__name__.lower())
-        return written
+        self._settle_sending(is_native, lambda item: settle_native_cut_off(self.ctx, item, now),
+                             "native.settle_failed")
 
     def _answer_typed(self, item: dict) -> bool:
         """Whether the app's answer that the steward question `item` holds in `sending` was typed already, its line
@@ -1643,12 +1621,6 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     newest = askings[-1] if askings else chat["chat"]["last_agent_at"] and parse_ts(chat["chat"]["last_agent_at"])
     clean_at = clean.get(sanitize(page.where))
     return clean_at is not None and newest is not None and clean_at > newest
-
-
-def _letters(text: str) -> str:
-    """The letters and digits of `text`, in order, case folded: what the pane keeps of a message whatever it wraps and
-    whatever markdown it renders."""
-    return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
 def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None, *,

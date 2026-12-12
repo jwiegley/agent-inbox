@@ -249,7 +249,7 @@ def test_a_summary_that_counts_a_positron_item_names_no_host_and_a_device_counts
 
 def test_a_device_that_subscribes_while_the_notifier_is_on_is_sent_nothing_that_fell_due_before(tmp_path):
     ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
-    early = poll(ctx)
+    poll(ctx)
     ha_due(ctx)
     late = enrol_web(ctx, 4, "iPad Safari")
     sub = fakepush.new_subscription(ctx.cfg)

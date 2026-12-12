@@ -23,7 +23,7 @@ from agent_inbox.store import get_item, put_item
 from agent_inbox.withdrawal import WATCH_READS, WATCH_S, pane_winner
 from tests.fakes import FakeSources
 from tests.helpers import (client_for, enrol, fake_runner, ha_ctx, ha_due, ha_step, make_ctx, make_router_db, router_row, run,
-                           signed)
+                           signed, events)
 
 # Test helpers
 from tests.test_engine_register import live                                    # a LiveSources under tmp_path
@@ -112,9 +112,6 @@ def answer_call(ctx, item_id, choice, *, hold_ms=0, device=None, answer_id=None)
                              keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
             return r.status, await r.json()
     return run(go())
-
-def events(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
 
 def answer_receipt(ctx, answer_id):
     return json.loads(ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?", (answer_id,)).fetchone()["receipt"])

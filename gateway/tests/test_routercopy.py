@@ -5,7 +5,6 @@ from pathlib import Path
 import threading
 import pytest
 from agent_inbox.config import load_config
-from agent_inbox.audit import approvals
 from agent_inbox.routercopy import COPY_FILES, vendor, verify, schema_drift, router_status, approve
 from agent_inbox.vocab import RECEIPTS, GatewayError, error_body
 
@@ -100,9 +99,8 @@ def test_status_and_approval(tmp_path, store):
 
 # Everything below goes beyond the three tests above: what the brief states for the copy, the review, the approval,
 # the guard, the two calls and the command, and does not test there.
-import builtins, errno, json, os, shutil, sqlite3, sys
+import builtins, errno, json, os, sqlite3, sys
 from contextlib import closing
-from pathlib import Path
 from agent_inbox import gitrepo, routercopy
 from agent_inbox.api.app import build_app
 from agent_inbox.cli import main
@@ -134,6 +132,9 @@ def commit_file(repo, name, text, subject):
 
 def records(db, op):
     return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+def approvals(db, op):
+    return [body for body in records(db, op) if body.get("verdict") != "refused"]
 
 def drift_records(db):
     return [(body["path"], body["change"]) for body in records(db, "router-drift")]
@@ -1301,7 +1302,7 @@ def test_a_router_approval_meets_the_switches_first(tmp_path, store, switch):
     ctx, a, b = app_ctx(tmp_path, store)
     d = enrol(ctx)
     approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
-    meta_set(ctx.db, "breaker", json.dumps({"tripped": True, "since": ts(NOW), "cause": "roster"}))
+    meta_set(ctx.db, "breaker", json.dumps({"tripped": True, "since": ts(NOW), "cause": "digest"}))
     if switch == "kill switch":
         ctx.cfg.kill_switch_path.touch()
     code = "writes_disabled" if switch == "kill switch" else "breaker_tripped"
