@@ -248,5 +248,5 @@ export function movingScreen(p: { view: StreamView; drawn: DrawnStream; local: L
     }
   };
   const sections = SECTIONS.map((section) => ({ section, header: p.view.headers[section], rows: p.drawn.rows(section, p.view.sections[section]).map(screenRow) }));
-  return { title: p.view.title, sections, filterBar: p.view.filterBar, clear: null, gathering: false };
+  return { sections, filterBar: p.view.filterBar, clear: null, gathering: false };
 }

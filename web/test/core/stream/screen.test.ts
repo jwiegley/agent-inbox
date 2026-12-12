@@ -63,7 +63,7 @@ describe("the stream's screen", () => {
     // J82 and J91: the sections that have a row, in the page's order, each under the number of its own items, an unreachable host's among them, and the
     // title under the number of them all and, after it, of those on the host out of reach (J126, John's word of 2026-12-03; the gateway's counts until
     // then); the questions newest first (J94), headed by the review's one row.
-    expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 5 \u00B7 2 on clio", [["questions", "QUESTIONS 3"], ["notices", "NOTICES 2"]]]);
+    expect([p.view.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 5 \u00B7 2 on clio", [["questions", "QUESTIONS 3"], ["notices", "NOTICES 2"]]]);
     expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent", "qna:9f3c0d1e2a4b", "qna:2b3b5c56de32", "unreachable-questions-clio"]);
     expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false,
       opens: "unreachable-questions-clio", stale: null, rows: [] });
