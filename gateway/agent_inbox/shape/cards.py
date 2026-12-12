@@ -367,7 +367,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                 risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
                             context=context, floor=floor, floor_rule=floor_rule))
     item["escapes"] = card_escapes(source, snapshot, joined=joined is not None, multi_select=multi_select,
-                                   tool=snapshot.get("tool"), listed=session is not None, bound=bound, caps=caps,
+                                   listed=session is not None, bound=bound, caps=caps,
                                    row_pending=row.status == "pending")
     if source != "prose-yesno":  # a native modal holds its session; a prose yes/no only if declared (§4.5)
         item["blocking"] = {"value": True, "how": "modal", "blocks": None}

@@ -107,12 +107,12 @@ def session_chat_escape(listed: bool, bound: bool) -> dict:
     return _on("conductor") if listed else _off()
 
 
-def card_escapes(source: str, snapshot: dict, *, joined: bool, multi_select: bool, tool: str | None, listed: bool,
-                 bound: bool, caps: Capabilities, row_pending: bool) -> dict:
+def card_escapes(source: str, snapshot: dict, *, joined: bool, multi_select: bool, listed: bool, bound: bool,
+                 caps: Capabilities, row_pending: bool) -> dict:
     """A router card's escapes (C1.2). `joined` says that a Claude menu's transcript join holds (§4.9); `multi_select`
-    that its join was refused as multi-select; `tool` is the snapshot's; `listed` and `bound` say whether the catalog
-    lists the card's session and whether that session's chat is bound; `row_pending` whether its router row is
-    `pending`.
+    that its join was refused as multi-select; `listed` and `bound` say whether the catalog lists the card's session
+    and whether that session's chat is bound; `row_pending` whether its router row is `pending`. The tool is the
+    snapshot's.
 
     - A prose yes/no: no Reply, its text goes by Chat, the session's chat (`session_chat_escape`).
     - A permission dialog: no Reply; Chat via `no-then-chat` with R8, the copy's `no-then-chat` op
@@ -129,7 +129,7 @@ def card_escapes(source: str, snapshot: dict, *, joined: bool, multi_select: boo
                   and _one_time(snapshot) is not None)
         return _escapes(None, _on("no-then-chat") if routed else _off())
     r6 = caps.r1 and caps.r6 and row_pending
-    if source == "menu" and tool not in _PARSED_ONLY and joined and not multi_select and r6:
+    if source == "menu" and snapshot.get("tool") not in _PARSED_ONLY and joined and not multi_select and r6:
         text = _marked(snapshot, "text", lambda label: label == _TEXT)
         chat = _marked(snapshot, "chat", lambda label: label.startswith(_CHAT))
         return _escapes(_on("router-text") if text else _off(), _on("router-chat") if chat else _off())
@@ -145,15 +145,10 @@ def closed_escapes(item: dict, *, listed: bool, bound: bool) -> dict:
     escapes = dict(item["escapes"])
     if item["chat"] is not None:
         return escapes
-    return named(_closed(escapes, listed, bound), item["asker"], item["positron"])
-
-
-def _closed(escapes: dict, listed: bool, bound: bool) -> dict:
-    """`closed_escapes` for an item that is no chat, its disabled Chat's reason still to be filled (`named`)."""
     escapes["reply"] = None
     if escapes["chat"] is not None:
         escapes["chat"] = session_chat_escape(listed, bound)
-    return escapes
+    return named(escapes, item["asker"], item["positron"])  # which fills its disabled Chat's reason
 
 
 def reopened_escapes(item: dict) -> dict:
@@ -178,8 +173,8 @@ def _reopened(item: dict) -> dict:
     if item["id"].startswith("ask:"):
         return {**escapes, "reply": None, "chat": _off()}
     if item["id"].startswith("qna:"):
-        shaped = card_escapes(item["source"], {"options": {}}, joined=False, multi_select=False, tool=None,
-                              listed=False, bound=False, caps=NONE, row_pending=False)
+        shaped = card_escapes(item["source"], {"options": {}}, joined=False, multi_select=False, listed=False,
+                              bound=False, caps=NONE, row_pending=False)
         return {**escapes, "reply": shaped["reply"], "chat": shaped["chat"]}
     return {**escapes, "reply": _off(), "chat": _off()}
 

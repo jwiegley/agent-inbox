@@ -742,7 +742,7 @@ def card(ctx, item_id, kind, source, snapshot, *, session=WORKER):
     item.update(since=ts(NOW), stream="rest")
     item["asker"].update(session_id=session, title="ares-pipeline", tool="claude")
     listed = ctx.catalog.session(session) is not None
-    item["escapes"] = card_escapes(source, snapshot, joined=True, multi_select=False, tool="claude", listed=listed,
+    item["escapes"] = card_escapes(source, snapshot, joined=True, multi_select=False, listed=listed,
                                    bound=False, caps=CAPS, row_pending=True)
     with txn(ctx.db):
         put_item(ctx.db, item, float(NOW), ctx.tag_key)
