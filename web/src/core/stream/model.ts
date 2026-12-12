@@ -407,8 +407,8 @@ export class StreamModel {
     }
 
     // Every number is counted from the rows the Inbox lists (John's word of 2026-12-03: a badge of 1 stood over an
-    // empty list). Until then a section's number was the gateway's (C2.6), which counts items the Inbox no longer
-    // lists: one answered and held, one that can only be answered at its terminal, what a steward merely says.
+    // empty list). The gateway's numbers (C2.6) count items the Inbox does not list: one answered and held, one that
+    // can only be answered at its terminal, what a steward merely says.
     // And an item whose answer waits in the outbox is no row (J100; stable.ts draws none), so it is in no number: with
     // hera out of reach, the last question answered left `Inbox 1` and a badge of 1 over a list that read `Nothing
     // waiting`, and the pane was never cleared, for as long as she stayed away (the browser run of 2026-12-03).

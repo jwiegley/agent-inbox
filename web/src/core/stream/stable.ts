@@ -59,16 +59,12 @@
 // from his phone: "If I see an option presented to me on the screen, what I
 // see should never ever change until I've answered or moved on. This means
 // that any new or changed items should always be inserted at the end, never
-// at the position I'm currently viewing"). Until that day the page shown
-// again after it was hidden owed the list a fresh open, which sorted what
-// had come meanwhile into its section: a question that arrived while his
-// phone was put away stood at the list's top a moment after he had the
-// list before him again, and every row under it a row's height lower, under
-// his finger. So a page put away and shown again asks nothing of this
-// record: the rows stand, in their order, and what came meanwhile is at the
-// end, as an arrival is. The purge of a page that is put away takes the
-// rows' text (`purged`) and nothing else: each row stands at its place, a
-// Positron row of its first line alone, and its text comes into it there.
+// at the position I'm currently viewing"). So a page put away and shown
+// again asks nothing of this record: the rows stand, in their order, and
+// what came meanwhile is at the end, as an arrival is. The purge of a page
+// that is put away takes the rows' text (`purged`) and nothing else: each
+// row stands at its place, a Positron row of its first line alone, and its
+// text comes into it there.
 //
 // Nor does a row that is painted go, or read another question, by anything
 // but his own press (the same word of his; the coordinator's default of

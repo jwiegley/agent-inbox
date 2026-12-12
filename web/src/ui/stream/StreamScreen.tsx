@@ -279,15 +279,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // screen only asks it for a fresh open where one is owed (J91), and tells
   // it of a purge, which takes every Positron text the rows were drawn of.
   //
-  // No cover is laid at the purge of ten idle minutes (J207, John's word of 2026-12-09: "The Inbox currently has a
-  // badge with "5" on it, but the Inbox list in the middle is empty! ... It should *always* show me anything
-  // actionable, always."). From the coordinator's ruling of 2026-12-01 until that day that purge put one control in
-  // the list's place, `Idle for 10 minutes \u00B7 Show the list`, and no row was drawn until he pressed it: five items,
-  // three of them blocking questions, came behind it in the half hour he was away from the page, and he read the list
-  // as empty under a badge of 5. Given up with it, by his word: that his first press after an idle purge lands on no
-  // row. The list's stillness holds a row that has just come to its place, as ever (stream/stillness.ts). And the
-  // same day (J208, "Never drop it while visible") that purge itself went: no time without input takes anything from
-  // a list on screen.
+  // No cover is laid over the list, and no time without input takes anything from a list on screen (J207 and J208,
+  // John's words of 2026-12-09: "It should *always* show me anything actionable, always", and "Never drop it while
+  // visible"). The list's stillness holds a row that has just come to its place (stream/stillness.ts).
   const view = signalOf(stream.view).value;
   const purges = signalOf(session.purges).value;
   const under = openedUnder.current;

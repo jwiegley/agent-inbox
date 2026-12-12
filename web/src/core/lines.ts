@@ -493,9 +493,7 @@ export const paneReadOnly = "A read-only picture of the session's terminal. To t
 // The five below are the polish wave's own wording, of 2026-12-02, for John's
 // rule that he is never shown a control he cannot use without being told
 // what to do instead: each is the line a disabled control is described by,
-// drawn beside it. None is in C11 or in Lines.swift. There were six: the one
-// under the item's menu went on 2026-12-04, when the menu stopped drawing
-// what cannot be pressed.
+// drawn beside it. None is in C11 or in Lines.swift.
 
 // Under the letters of a steward question's Reply while its Send cannot be pressed: no letter is chosen yet.
 export const chooseALetter = "Choose a letter first.";
@@ -1064,8 +1062,7 @@ export const themeDark = "Dark";
 export const brandName = "Agent Inbox";
 
 // C11.12: the hidden unit after the Inbox entry's count (the addendum, 3.1), which is the number of rows the Inbox
-// lists, of every run (J126; `StreamView.listed`): the page's own word for them, as in `Nothing waiting`. Until CC-139
-// it read `blocking or time-sensitive`, the unit of C2.6's `badge`, which that count was before J126.
+// lists, of every run (J126; `StreamView.listed`): the page's own word for them, as in `Nothing waiting`.
 export const inboxBadgeUnit = "waiting";
 
 // C11.12: the hidden unit after the Health entry's count of `n` (the addendum, 3.1).
