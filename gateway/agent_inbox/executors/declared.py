@@ -61,7 +61,6 @@ agent-deck is called for it. Nothing is ever sent again.
 An answer from a notification (C7.3, C7.7) is the pseudo device's write, handed over with `ha` as its device, under
 which its row of `answers` stands; typed and submitted, it closes its item with C1.5's `Answered {key} from the
 {via}`."""
-import json
 import sqlite3
 
 from agent_inbox.clock import parse_ts
@@ -77,8 +76,8 @@ from agent_inbox.executors.steward import _SENDING, _at_work, _link, _linked_sen
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
-from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
-                                  with_receipt)
+from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, kept_receipt, line_receipt, new_receipt,
+                                  record_receipt, with_receipt)
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import VIA_WORDS
@@ -135,7 +134,7 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
     if send_id is None:  # settled meanwhile, its executor held past its bound: nothing is typed
         log_event("declared.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
-        return _kept(ctx.db, answer["device_id"], answer["answer_id"])
+        return kept_receipt(ctx.db, answer["device_id"], answer["answer_id"])
     sent = await send(ctx, session, label, chat_id=f"chat:{session.id}", op="answer", item_id=item["id"],
                       device_id=answer["device_id"], hold_id=answer.get("hold_id"), send_id=send_id,
                       wanted=lambda db: _unsettled(db, answer), before=check)
@@ -243,15 +242,8 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         elif stored is not None:
             log_event("declared.settled_elsewhere", target=item_id, answer=answer_id)
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
-        kept = _kept(db, device_id, answer_id)
+        kept = kept_receipt(db, device_id, answer_id)
     return receipt if kept is None else kept
-
-
-def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None:
-    """The receipt that the answer's row of `answers` holds; None for an answer the store has no row of."""
-    row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
-                     (device_id, answer_id)).fetchone()
-    return None if row is None else json.loads(row["receipt"])
 
 
 def _moved(item: dict, outcome: str, answer: dict, winner: dict | None, now: float, tz: str, reach: dict) -> dict:

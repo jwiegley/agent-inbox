@@ -45,14 +45,11 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
 - it takes no typed answer.
 """
 from agent_inbox.executors import codexbox
-from agent_inbox.formsteps import Progress
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexApproval, CodexAsked
 from agent_inbox.shape.claudeask import PREVIEW_CUT, _listed, _ticks
-from agent_inbox.shape.piask import DIGITS_MOST, _served, _titled, shape_native
-from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_QUESTIONS
+from agent_inbox.shape.piask import DIGITS_MOST, _served, _titled, no_terminal, shape_native
+from agent_inbox.vocab import ANSWER_IN_PANE, SEVERAL_QUESTIONS
 
 # The options of a question that is answered: its dialog has one row more, and an option's key is one digit
 OPTIONS_MOST = min(codexbox.ROWS_MOST - 1, DIGITS_MOST)
@@ -87,16 +84,12 @@ def answerable(session: Session, asked: CodexAsked) -> str | None:
     if _served(only.question) is None or not 2 <= len(only.options) <= OPTIONS_MOST \
             or any(_served(label) is None for label, _ in only.options):
         return ANSWER_IN_PANE
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
-        return NO_TERMINAL
-    return None
+    return no_terminal(session)
 
 
-def shape_codex_ask(session: Session, asked: CodexAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                    progress: Progress | None = None) -> dict:
+def shape_codex_ask(session: Session, asked: CodexAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, an open `request_user_input` call of `session` (the module's docstring): all of it
-    but `seq`, `rev`, `display_digest` and `tag`, which the store fills. `progress` is a form's, which this is
-    none of."""
+    but `seq`, `rev`, `display_digest` and `tag`, which the store fills."""
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, context, titled = _served(only.question), _served(only.header), _titled(only.options)
@@ -183,14 +176,13 @@ def _patch(cmd: str) -> tuple[str | None, str | None, bool]:
 
 
 def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hosts: tuple[str, ...],
-                         first_seen: float, progress: Progress | None = None) -> dict:
+                         first_seen: float) -> dict:
     """The item of `asked`, a call of `session` that Codex asks an approval for, whose dialog the screen showed
     whole (the module's docstring): all of it but `seq`, `rev`, `display_digest` and `tag`, which the store
     fills. Its options are enabled, a tap answers it (`executors.nativecodex`); but for a session with no tmux
     session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), and for a command or a
-    patch that the item does not show whole (ANSWER_IN_PANE, `_whole`, `_patch`). `progress` is a form's, which
-    this is none of."""
-    needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
+    patch that the item does not show whole (ANSWER_IN_PANE, `_whole`, `_patch`)."""
+    needs = no_terminal(session)
     command = None
     if asked.kind == "edits":
         placed = asked.destinations if len(asked.destinations) == len(asked.files) else asked.files
@@ -213,9 +205,5 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
                                               None if where is None else f"Directory: {_code(where)}"))) or None
     item = shape_native(session, asked.call_id, asked.asked_at, ASKS.get(asked.kind, ASKS["command"]), context,
                         [(YES_LABEL, None), (NO_LABEL, STOPS)], positron_hosts=positron_hosts, first_seen=first_seen,
-                        needs=needs)
-    item["command"] = command
-    item["risk"] = assess(ask=item["ask"], options=item["options"],
-                          command=None if command is None else command["text"], context=item["context"],
-                          floor="risky", floor_rule=APPROVAL_RULE)
+                        needs=needs, command=command, floor="risky", floor_rule=APPROVAL_RULE)
     return item

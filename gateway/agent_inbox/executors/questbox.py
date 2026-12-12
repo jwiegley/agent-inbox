@@ -39,7 +39,7 @@ EDITOR_HINT = " Enter to submit \u2022 Esc to cancel"
 EDITOR_HEAD = " Your answer:"
 OWN = "Write your own answer..."  # the row of his own answer, the last of a question that allows one
 STAR = " \u2605"  # after the recommended row's label
-POINTER, UNPOINTED = "> ", "  "
+POINTER = "> "
 REVIEW_HEAD = " Ready to submit"
 READY = " Press Enter to submit"  # the review's line once every question is answered
 UNANSWERED = "(unanswered)"
@@ -69,10 +69,6 @@ class Box:
     starred: int | None = None
     answers: tuple[str, ...] = ()
     ready: bool = False
-
-    def highlighted(self) -> int | None:
-        """The row that the pointer is on, as every box of the native executors says it."""
-        return self.pointer
 
 
 def squeezed(text: str) -> str:
@@ -168,9 +164,3 @@ def _select(body: list[str], tabs: tuple[bool, ...] | None) -> Box | str:
     if len(pointed) != 1:
         return "pointer"
     return Box(SELECT, tabs, tuple(body[:first - 1]), tuple(map(squeezed, rows)), pointed[0], starred)
-
-
-def read_box(lines: list[str]) -> Box | None:
-    """The dialog that `lines` show whole, for `executors.native.box_on`; None for none and for one not whole."""
-    found = read(lines)
-    return found if isinstance(found, Box) else None

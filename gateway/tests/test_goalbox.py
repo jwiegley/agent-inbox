@@ -61,7 +61,6 @@ def test_a_drawn_dialog_reads_as_drawn():
                     lines = screen(dialog(kind, pointer, auditor, tight=tight))
                     assert goalbox.read(lines) == Box(kind, pointer, auditor), (kind, pointer, auditor, tight)
     assert goalbox.read(screen(dialog(width=60))) == Box("goal", 1, True)  # a narrower pane, the hint still whole
-    assert Box("goal", 2, True).highlighted() == 2
 
 
 def test_trailing_spaces_change_nothing():

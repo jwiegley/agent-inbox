@@ -187,21 +187,21 @@ def test_every_line_ends_by_naming_the_terminal_and_names_nothing_of_the_gateway
 def test_the_routes_are_read_from_the_switches_the_copy_and_the_catalog(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     r1 = Capabilities(r1=True, r2=True)
-    assert route.read(ctx, NOW, r1) == Routes(router=True, conductor=True)
-    assert route.read(ctx, NOW, NO_CAPS) == Routes(router=False, conductor=True)   # a copy that has no R1
+    assert route.read(ctx, r1) == Routes(router=True, conductor=True)
+    assert route.read(ctx, NO_CAPS) == Routes(router=False, conductor=True)   # a copy that has no R1
     ctx.switches.pause_path("router", "router_drift", NOW)
-    assert route.read(ctx, NOW, r1) == Routes(router=False, conductor=True)
+    assert route.read(ctx, r1) == Routes(router=False, conductor=True)
     ctx.switches.pause_path("conductor", "router_drift", NOW)
-    assert route.read(ctx, NOW, r1) == Routes()
+    assert route.read(ctx, r1) == Routes()
     ctx.switches.resume_path("router")
     ctx.switches.resume_path("conductor")
     with txn(ctx.db):
         ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    assert route.read(ctx, NOW, r1) == Routes()                      # none approved
+    assert route.read(ctx, r1) == Routes()                      # none approved
     ctx.catalog.set_hosts({"hera": HostState(True, 0.0, NOW), "clio": HostState(False, NOW - 60, NOW - 90)})
-    assert route.read(ctx, NOW, r1).unreachable == frozenset({"clio"})
+    assert route.read(ctx, r1).unreachable == frozenset({"clio"})
     make_kill_switch(ctx.cfg)
-    assert route.read(ctx, NOW, r1).off is True
+    assert route.read(ctx, r1).off is True
 
 
 # The engine: every question it stores is written as its route offers it, and one it did not shape again too.

@@ -36,12 +36,9 @@ session is (C1.6).
 """
 import re
 
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.wardenheld import HOLD_CALL, HeldCall, WardenHeld
-from agent_inbox.shape.piask import served, shape_native
-from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import NO_TERMINAL
+from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 WARDEN_RULE = "warden-hold"  # C1.2's rule of the risk that stands on this item's own floor
 LABELS = ("Approve", "Decline")  # the two options, in their order
@@ -147,22 +144,19 @@ def _context(asked: WardenHeld) -> str | None:
     return "\n\n".join(parts) or None
 
 
-def shape_warden_hold(session: Session, asked: WardenHeld, *, positron_hosts: tuple[str, ...], first_seen: float,
-                      progress: object | None = None) -> dict:
+def shape_warden_hold(session: Session, asked: WardenHeld, *, positron_hosts: tuple[str, ...],
+                      first_seen: float) -> dict:
     """The item of `asked`, a hold of `session` that waits on the user: all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills (the module's docstring). Its options are enabled, a tap
     answers it, and its Reply takes his own words (`executors.wardensteer`); but for a session with no tmux
     session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), as every item of a
-    session's own call does. `progress` is a form's, which this is none of."""
-    needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
+    session's own call does."""
+    needs = no_terminal(session)
     ask = ASK_SEVERAL.format(n=len(asked.calls)) if len(asked.calls) != 1 else ASK.format(
         a="an" if asked.calls[0].tool[:1].lower() in "aeiou" else "a", tool=asked.calls[0].tool)
     titled = [(LABELS[0], said_under(asked, APPROVE)), (LABELS[1], said_under(asked, DECLINE))]
-    item = shape_native(session, asked.call_id, asked.asked_at, ask, _context(asked), titled,
-                        positron_hosts=positron_hosts, first_seen=first_seen, needs=needs, typed=True)
     what, clipped = _what(asked.calls[0]) if len(asked.calls) == 1 else (None, False)
-    if what is not None:
-        item["command"] = {"text": what, "warning": None, "clipped": clipped}
-    item["risk"] = assess(ask=item["ask"], options=item["options"], command=what, context=item["context"],
-                          floor="protected", floor_rule=WARDEN_RULE)
-    return item
+    command = None if what is None else {"text": what, "warning": None, "clipped": clipped}
+    return shape_native(session, asked.call_id, asked.asked_at, ask, _context(asked), titled,
+                        positron_hosts=positron_hosts, first_seen=first_seen, needs=needs, typed=True,
+                        command=command, floor="protected", floor_rule=WARDEN_RULE)

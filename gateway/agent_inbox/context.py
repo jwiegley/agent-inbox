@@ -1,6 +1,6 @@
 """The context that the gateway's parts share (design §12.2): its configuration, its store, its clock, its keys and
-its switches. Later tasks each add the field they name, with a default, so that a context made with these seven
-alone still builds; `attach_health` gives it the gateway's health (Task 36)."""
+its switches. Every other field has a default, so that a context made with these seven alone still builds;
+`attach_health` gives it the gateway's health (Task 36)."""
 import asyncio
 import sqlite3
 from collections.abc import Awaitable, Callable

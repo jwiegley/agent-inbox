@@ -2,7 +2,7 @@
 John's answer to the item of a tab of the one, or of the other, given in pi-goal-x's own dialog by the gateway
 itself, as pi-warden's dialog is answered (`executors.nativewarden`).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever: no Escape, which cancels either dialog; no Tab and no arrow between tabs; no letter, no digit
 and no text, so the row of his own answer and its editor are never entered. ARROWS_MOST arrows are the most of
 one answer, and no key at all follows Enter.
@@ -116,7 +116,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors import native, questbox, tasksbox
 from agent_inbox.executors.native import (_ANSWERED, _FINISHED, _GONE, _NOT_SENT, _STOPPED, _UNCERTAIN, Terminal, _Stop,
                                           read_now, unseen)
-from agent_inbox.executors.nativewarden import DONE, RESULT_READS, _result_text
+from agent_inbox.executors.nativewarden import DONE, _came, _result_text
 from agent_inbox.executors.tasksbox import CONFIRM, KEEP
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import goaldialogs, pinative
@@ -125,7 +125,6 @@ from agent_inbox.readers.goaldialogs import NO_DIALOG, QuestAsked, ReviewAsked, 
 from agent_inbox.shape import goalask
 from agent_inbox.shape.piask import native_id
 
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 9  # the arrows of one answer at the most: an item's options are no more
 SET, KEPT = "Task list set and confirmed.", "Task list kept unchanged."  # the tool's own word of each choice
 ANSWER = "**A:** "  # what the questionnaire's result writes before each answer
@@ -235,19 +234,6 @@ async def _after(terminal: Terminal, reading: pinative.Reading,
                 and isinstance(found.asked, TasksAsked) and found.asked.page == asked.page + 1:
             return False, True
     return False, False
-
-
-async def _came(ctx: Context, session: Session, destination: str | None, call_id: str) -> str | None:
-    """After Enter: the text of the call's result, once the session's record holds one; None for none within
-    RESULT_READS reads `native.CONFIRM_EVERY_S` apart."""
-    for read in range(RESULT_READS):
-        if read:
-            await asyncio.sleep(native.CONFIRM_EVERY_S)
-        _, lines = await read_now(ctx, session, destination)
-        text = _result_text(lines, call_id)
-        if text is not None:
-            return text
-    return None
 
 
 def quest_outcome(label: str, result: str | None, closed: bool) -> tuple[str, str | None]:

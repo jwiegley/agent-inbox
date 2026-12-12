@@ -56,7 +56,6 @@ Where C8.2 says that the item follows the row, another answer having claimed it,
 engine's rule 1, which reads the row every 5 s."""
 import asyncio
 import functools
-import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -72,8 +71,8 @@ from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_row, winner_of
 from agent_inbox.readers.run import RunResult
-from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
-                                  with_receipt)
+from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, kept_receipt, line_receipt, new_receipt,
+                                  record_receipt, with_receipt)
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, SENDING_LINE, VIA_WORDS, GatewayError, already_answered_line
@@ -682,9 +681,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
                 out = with_receipt(out, device_id, answer_id, receipt)
             if out is not stored:
                 put_item(db, out, now, ctx.tag_key)
-        row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
-                         (device_id, answer_id)).fetchone()
-        kept = None if row is None else json.loads(row["receipt"])
+        kept = kept_receipt(db, device_id, answer_id)
         if _behind(kept, receipt):
             return kept
         record_receipt(db, device_id, answer_id, receipt)

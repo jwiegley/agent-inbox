@@ -2,7 +2,7 @@
 answer to the item of the menu that Claude Code opens when a session has hit its usage limit, given in that menu
 by the gateway itself, as a session's own question is answered in its dialog (`executors.native`).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever: no digit, which in this menu takes its row AND confirms at once; no Escape, which cancels the
 menu; no text. ARROWS_MOST arrows are the most of one answer.
 
@@ -61,7 +61,6 @@ from agent_inbox.readers.claudenative import LIMIT_CALL, Limit, LimitAsked
 from agent_inbox.shape.limitmenu import aside, shape_limit_menu, typed, way
 from agent_inbox.shape.piask import native_id
 
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 ARROWS_MOST = 12  # the arrows of one answer at the most: a menu of `limitbox.ROWS_MOST` rows, crossed once
 DONE = "menu_closed"  # the receipt's code of an answer whose menu was seen gone after Enter (`vocab.RECEIPTS`, `sent`)
 
@@ -167,21 +166,6 @@ def _may_enter(last: limitbox.Box, rows: tuple[str, ...], wanted: int) -> str | 
     return None
 
 
-async def _closed(terminal: Terminal) -> bool:
-    """After Enter: whether the screen is seen with no menu in it at two looks in a row, within
-    `native.LOOKS_MOST` looks `native.SETTLE_S` apart (the module's step 5). One look can fall between two
-    drawings of the screen, so one proves nothing; nor does a look that could not be had."""
-    gone = 0
-    for look in range(native.LOOKS_MOST):
-        if look:
-            await asyncio.sleep(native.SETTLE_S)
-        screen = await terminal.look()
-        gone = gone + 1 if unseen(screen) is None and limitbox.read(screen[1:]) is None else 0
-        if gone == 2:
-            return True
-    return False
-
-
 async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                       destination: str | None) -> dict:
     """Carry `answer`, John's choice of a row of the menu's item `item`, to the menu of the Claude session
@@ -220,7 +204,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if unfit is not None:  # with no arrow sent, a menu that is not as the first look showed it
                 raise _Stop(_NOT_SENT, unfit if terminal.arrows else "changed")
             await terminal.enter()
-            if await _closed(terminal):
+            if await native.seen_gone(terminal, limitbox.read):  # the module's step 5
                 outcome, done = _ANSWERED, DONE
             else:
                 outcome = _UNCERTAIN

@@ -9,7 +9,7 @@ from agent_inbox import ids
 from agent_inbox.clock import ts
 from agent_inbox.model import blank_item
 from agent_inbox.notify import nonces
-from agent_inbox.store import put_item, txn
+from agent_inbox.store import HA_NONCES_KEPT_S, put_item, txn
 from agent_inbox.vocab import GatewayError
 
 KEY = bytes(range(32))
@@ -22,7 +22,7 @@ def ITEM(store):
 
 
 def test_the_numbers_are_c7_5s():
-    assert (nonces.TTL_S, nonces.KEPT_S) == (86400.0, 2592000.0)
+    assert (nonces.TTL_S, HA_NONCES_KEPT_S) == (86400.0, 2592000.0)
 
 def test_a_nonce_is_22_base64url_characters_and_only_its_hash_is_stored(store):
     nonce = nonces.issue(store, ITEM(store), "1", "answer", auth=False, destructive=False, now=NOW)

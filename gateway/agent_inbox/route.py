@@ -68,8 +68,8 @@ class Routes:
     unreachable: frozenset[str] = frozenset()  # the hosts whose last listing failed
 
 
-def read(ctx: "Context", now: float, caps: Capabilities) -> Routes:
-    """The routes as they stand at `now`: the switches; the approved copy, by whether the store holds one and by
+def read(ctx: "Context", caps: Capabilities) -> Routes:
+    """The routes as they stand: the switches; the approved copy, by whether the store holds one and by
     the paths that are paused, which the engine's own check of the copy settles at each tick before this is read
     (`ApprovedCopy.check_stores`: no copy pauses all three, files that do not match pause the router's) and which
     nothing is written for here; `caps`, the copy's capabilities as the tick read them; and the catalog's reach of

@@ -47,10 +47,6 @@ class Box:
     pointer: int
     auditor: bool | None
 
-    def highlighted(self) -> int:
-        """The row that the pointer is on, as every box of the native executors says it."""
-        return self.pointer
-
 
 def kind_of(mode: str) -> str:
     """The header's kind of a draft whose record says the mode `mode`: a sisyphus draft has its own header, and a
@@ -101,6 +97,6 @@ def read(lines: list[str]) -> Box | str | None:
 
 
 def read_box(lines: list[str]) -> Box | None:
-    """The dialog that `lines` show whole, for `executors.native.box_on`; None for none and for one not whole."""
+    """The dialog that `lines` show whole, for `readers.goaldialogs`; None for none and for one not whole."""
     found = read(lines)
     return found if isinstance(found, Box) else None

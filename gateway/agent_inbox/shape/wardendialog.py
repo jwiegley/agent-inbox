@@ -24,12 +24,9 @@ and the item is Positron's as its session is (C1.6).
 """
 from agent_inbox.executors import wardenbox
 from agent_inbox.executors.wardenbox import ROWS, Box
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked
-from agent_inbox.shape.piask import served, shape_native
-from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import NO_TERMINAL
+from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 WARDEN_DIALOG_RULE = "warden-confirm"  # C1.2's rule of the risk that stands on this item's own floor
 ASK = "warden: allow this {tool} call?"  # the dialog's own title
@@ -68,19 +65,13 @@ def _context(asked: WardenAsked) -> str | None:
     return "\n\n".join(part for part in (served(why), served(jev)) if part) or None
 
 
-def shape_warden_dialog(session: Session, asked: WardenAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                        progress: object | None = None) -> dict:
+def shape_warden_dialog(session: Session, asked: WardenAsked, *, positron_hosts: tuple[str, ...],
+                        first_seen: float) -> dict:
     """The item of `asked`, a held call of `session` whose dialog the screen showed whole: all of it but `seq`,
     `rev`, `display_digest` and `tag`, which the store fills (the module's docstring). Its options are enabled,
     a tap answers it (`executors.nativewarden`); but for a session with no tmux session's name that the gateway
-    may give to tmux, whose item says so (NO_TERMINAL). `progress` is a form's, which this is none of."""
-    needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
-    item = shape_native(session, asked.call_id, asked.asked_at, ASK.format(tool=asked.tool), _context(asked),
+    may give to tmux, whose item says so (NO_TERMINAL)."""
+    needs = no_terminal(session)
+    return shape_native(session, asked.call_id, asked.asked_at, ASK.format(tool=asked.tool), _context(asked),
                         [(label, None) for label in ROWS], positron_hosts=positron_hosts, first_seen=first_seen,
-                        needs=needs)
-    command = _command(asked)
-    item["command"] = command
-    item["risk"] = assess(ask=item["ask"], options=item["options"],
-                          command=None if command is None else command["text"], context=item["context"],
-                          floor="protected", floor_rule=WARDEN_DIALOG_RULE)
-    return item
+                        needs=needs, command=_command(asked), floor="protected", floor_rule=WARDEN_DIALOG_RULE)

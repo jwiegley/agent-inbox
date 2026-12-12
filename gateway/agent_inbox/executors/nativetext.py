@@ -75,8 +75,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors import claudebox, native, pibox
 from agent_inbox.executors.native import (_GONE, _MISMATCH, _NOT_SENT, _UNCERTAIN, LOOKS_MOST, Terminal, _Stop,
                                           box_on, read_now)
-from agent_inbox.executors.pibox import line_shows
-from agent_inbox.executors.pibox import squeezed
+from agent_inbox.executors.pibox import line_shows, squeezed
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import Session
@@ -455,7 +454,7 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                     raise _Stop(_NOT_SENT, "no_record")
                 raise _Stop(_GONE)  # no key but the text's own was sent, and it was seen taken out again
             await terminal.enter()
-            outcome = await native._confirmed(ctx, session, destination, asked, text, tool)
+            outcome = await native._confirmed(ctx, session, destination, asked, text, tool.said)
     except _Done as done:
         outcome = done.outcome
     except _Stop as stop:

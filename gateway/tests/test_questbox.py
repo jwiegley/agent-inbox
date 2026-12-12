@@ -118,6 +118,4 @@ def test_a_label_that_the_pane_wrapped_is_one_row():
 
 def test_trailing_blanks_of_a_pane_change_nothing():
     lines = [line + "   " for line in screen("many-open")]
-    assert read(lines) == read(screen("many-open")) and questbox.read_box(lines) == read(lines)
-    assert questbox.read_box(screen("fresh")) is None
-    assert questbox.read_box(changed(screen("one-open"), "  3. Both stores", ["  4. Both stores"])) is None
+    assert read(lines) == read(screen("many-open"))

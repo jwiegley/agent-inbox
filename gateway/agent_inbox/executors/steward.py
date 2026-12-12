@@ -130,8 +130,8 @@ from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.stewards import Decision, StewardFiles, ready
-from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
-                                  with_receipt)
+from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, kept_receipt, line_receipt, new_receipt,
+                                  record_receipt, with_receipt)
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
@@ -215,7 +215,7 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
     if send_id is None:  # settled meanwhile, by the engine past its executor's bound or by withdrawal: nothing is typed
         log_event("steward.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
-        return _kept(ctx.db, answer)
+        return kept_receipt(ctx.db, answer["device_id"], answer["answer_id"])
     # the answer read again just before agent-deck is called, after the wait for the session's lock: one settled
     # meanwhile is refused `not_sent`, nothing typed, and keeps that settle (`_write`)
     sent = await send(ctx, session, answer_text(q_id, answer["choice"], answer["condition"]),
@@ -245,7 +245,7 @@ def _watching(ctx: Context, item_id: str, answer: dict, now: float, send_id: str
         append_audit(ctx.db, audit_body("steward-answer", now, request_sig=answer.get("signature"),
                                         device_id=answer["device_id"], answer_id=answer["answer_id"], target=item_id,
                                         send_id=send_id, state="sending", code=UNSEEN), now)
-        kept = _kept(ctx.db, answer)
+        kept = kept_receipt(ctx.db, answer["device_id"], answer["answer_id"])
     return kept if kept is not None else line_receipt("sending", None, now, ctx.cfg.tz, key=answer["choice"])
 
 
@@ -401,13 +401,6 @@ def _linked_send(ctx: Context, answer: dict) -> tuple[sqlite3.Row, str | None, b
     return row, send_id, send_id is not None and in_call(ctx, send_id)
 
 
-def _kept(db: sqlite3.Connection, answer: dict) -> dict | None:
-    """The receipt that the answer's row of `answers` holds; None for an answer the store has no row of."""
-    kept = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
-                      (answer["device_id"], answer["answer_id"])).fetchone()
-    return None if kept is None else json.loads(kept["receipt"])
-
-
 def _at_work(ctx: Context, answer: dict) -> bool:
     """Whether an executor of this process still sends `answer` (`_SENDING`), begun no more than SENDING_BOUND_S ago on
     the monotonic clock: one held longer is the engine's to settle, as a cut-off one is, unless agent-deck is called
@@ -476,7 +469,7 @@ def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str |
         append_audit(db, audit_body("steward-answer", now, request_sig=answer.get("signature"), device_id=device_id,
                                     answer_id=answer_id, target=item_id, send_id=send_id, state=receipt["state"],
                                     code=recorded or receipt["code"]), now)
-        kept = _kept(db, answer)
+        kept = kept_receipt(db, answer["device_id"], answer["answer_id"])
     return receipt if kept is None else kept
 
 

@@ -22,7 +22,7 @@ from agent_inbox.notify.policy import arrive_again
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.declarations import from_json
 from agent_inbox.shape.declared import PRIOR, decorate_chat, overlay, own_risk, undecorate
-from agent_inbox.shape.risk import find_action
+from agent_inbox.shape.risk import _entries
 from agent_inbox.sources import Output
 from agent_inbox.store import events_after, get_item, newest_message, put_item, put_message, txn
 from tests.fakes import FakeSources
@@ -42,7 +42,8 @@ BLOCKS = {"value": True, "how": "declared", "blocks": None}
 # a session at its prompt, and only that is folded into its chat (CC-9).
 AT_PROMPT = {**SESSIONS, ARES: replace(SESSIONS[ARES], substate="idle-at-empty-prompt")}
 PUSH = "Shall I push the ingest fix to origin/main now?"         # an ask that the vocabulary protects by its own rule
-PUSH_RISK = {"level": "protected", "rule": "vocab:" + find_action(PUSH), "context_word": None}     # C1.2's rules over it
+# C1.2's rules over it
+PUSH_RISK = {"level": "protected", "rule": "vocab:" + next(_entries(PUSH), None), "context_word": None}
 ROUTINE = {"level": "routine", "rule": None, "context_word": None}
 NEXT = "And which one after that?"
 HERA_DOWN = {"hera": HostState(False, CTX_NOW, CTX_NOW)}         # hera's last listing failed: no declaration is judged, none leaves
@@ -145,7 +146,7 @@ def test_a_page_read_before_the_response_is_not_that_questions(tmp_path):
     page_pass(sources, where="local/ares-pipeline", question="An earlier question?", at=CTX_NOW - 9)
     tick_at(ctx, engine, sources, CTX_NOW - 8)                   # folded before the response that asks
     sources.state_changed = False
-    made = declare(spool.path, CANARY, now=CTX_NOW)
+    declare(spool.path, CANARY, now=CTX_NOW)
     said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     assert message_count(ctx, CHAT, "agent") == 2 and newest_message(ctx.db, CHAT, "agent")[1]["text"] == SAID
     chat = get_item(ctx.db, CHAT)                                # the earlier page's question is the chat's newest no longer: rule 3
@@ -399,7 +400,7 @@ def test_what_stood_before_is_the_chats_own_risk_for_the_declared_message(tmp_pa
     ctx, engine, sources, spool = scene(tmp_path)
     made = declare(spool.path, ["--ask", PUSH, "--risky"], now=CTX_NOW)
     said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
-    own = {"level": "protected", "rule": "vocab:" + find_action(PUSH), "context_word": None}
+    own = {"level": "protected", "rule": "vocab:" + next(_entries(PUSH), None), "context_word": None}
     chat = get_item(ctx.db, CHAT)
     assert chat["risk"] == own                                   # a higher level of the chat's own stands, with its own rule
     assert undecorate(chat, priors(ctx, made)[0])["risk"] == own                 # and ending the declaration lowers nothing

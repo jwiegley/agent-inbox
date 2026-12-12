@@ -11,7 +11,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
-from agent_inbox.executors import native, nativecodex
+from agent_inbox.executors import native
 from agent_inbox.executors.native import key_argv, look_argv, target_of
 from agent_inbox.executors.nativecodex import approval_outcome, arrow_to
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexRecords, result_of
@@ -448,4 +448,3 @@ def test_the_outcome_is_by_the_calls_own_output_and_else_by_the_dialogs_going():
     assert approval_outcome(1, None, True) == ("answered", "dialog_closed")
     assert approval_outcome(2, None, True) == ("answered", "dialog_closed")
     assert approval_outcome(1, None, False) == ("uncertain", None)
-    assert nativecodex.KEYS == ("Down", "Up", "Enter")

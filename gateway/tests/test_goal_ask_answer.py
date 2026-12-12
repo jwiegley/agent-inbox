@@ -282,7 +282,6 @@ def test_no_key_but_down_up_and_enter_is_ever_sent(tmp_path):
         ctx, pane, item = made(tmp_path / at, quest("q1"), ONE_KEYS, at)
         answer(ctx, item, choice)
         assert set(pane.keys) <= {"Down", "Up", "Enter"} and pane.keys[-1] == "Enter" and pane.keys.count("Enter") == 1
-    assert nativegoalask.KEYS == ("Down", "Up", "Enter")
 
 
 def test_auto_approve_never_takes_a_tab_of_a_questionnaire_whatever_its_labels(tmp_path, monkeypatch):
@@ -618,7 +617,7 @@ def test_no_key_but_down_up_and_enter_is_ever_sent_to_a_page(tmp_path):
     for at, choice in (("first-1", "1"), ("first-1", "2"), ("first-1-down", "1"), ("first-3", "1"), ("first-3", "2")):
         ctx, pane, item = paged_made(tmp_path / f"{at}-{choice}", at)
         answer(ctx, item, choice)
-        assert set(pane.keys) <= set(nativegoalask.KEYS) and pane.keys.count("Enter") == 1, (at, choice)
+        assert set(pane.keys) <= {"Down", "Up", "Enter"} and pane.keys.count("Enter") == 1, (at, choice)
 
 
 def test_a_page_is_seen_turned_only_by_the_one_waiting_calls_next_page():

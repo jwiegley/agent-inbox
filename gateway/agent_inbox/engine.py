@@ -121,8 +121,8 @@ from agent_inbox.shape.steward import shape_steward_question, steward_line_and_d
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
                                open_items, put_item, put_message, txn)
-from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, asked_again, asked_sessions,
-                                    is_open, send_in_flight)
+from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, _session_of, asked_again,
+                                    asked_sessions, is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 # A reader that reads a question wakes the engine (`Engine.wake`; CC-155), whose next tick then comes at once
@@ -372,7 +372,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
         self._caps = copycaps.of(self.ctx.db)
-        self._routes = route.read(self.ctx, snap.now, self._caps)
+        self._routes = route.read(self.ctx, self._caps)
         self._read_reach(snap)
         if self._began_at is None:
             self._began_at = snap.now
@@ -653,7 +653,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     def _register_policy(self, row: RouterRow, snap: Snapshot) -> None:
         """A card that the standing policy answered, straight into the history, never into the stream (§4.3 row 6)."""
-        item = shape_card(row, join=None, session=_session(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
+        item = shape_card(row, join=None, session=_session_of(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
                           caps=self._caps, bound=self._bound(row.identity.get("session")))
         self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz, reach=self._reach(item)), None,
                     snap.now)
@@ -680,7 +680,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
-        session = _session(row, snap)
+        session = _session_of(row, snap)
         join = pane = None
         if source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS:
             join = join_claude(row.snapshot, await self._transcript(row, card, session, snap.now),
@@ -700,7 +700,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # Settled before it is shown (J91; `NativeAsks._awaits_reading`): a new card of a session whose own record
         # the gateway reads is not stored until a reading newer than the row says whether the box is a call's, and a
         # new card of a Claude menu not before its transcript's join was read, each within its host's bound.
-        if own and stored is None and first is None:
+        if own:
             unjoined = source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS \
                 and (join is None or not join.ok)
             if self._awaits_reading("card:" + row.id, row.created, session, snap.now) or (
@@ -724,9 +724,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
                               reach=self._reach(item)), None, snap.now)
             return
-        if own and stored is None:
+        if own:
             # A card that comes into the stream says in the log why no call's own item claims its box
-            log_event("card.unclaimed", item=item["id"], why=self._unclaimed(item, session, row.created, snap))
+            log_event("card.unclaimed", item=item["id"], why=self._unclaimed(session, row.created, snap))
             # A card asked again at its location keeps the place of the one before it (rule 2, UX-15): known here
             # already where that card has closed, so that this card's first version is the one it keeps (J91).
             item = self._continued(row, item, snap) or item
@@ -1789,12 +1789,6 @@ def _asked_before(db: sqlite3.Connection, row: RouterRow) -> bool:
     session_id = row.identity.get("session")
     since = asked_since(db, session_id) if isinstance(session_id, str) else None
     return since is not None and row.created >= since
-
-
-def _session(row: RouterRow, snap: Snapshot) -> Session | None:
-    """The catalog's row for the session a card is bound to (C8.1's identity), None when the catalog lacks it."""
-    session_id = row.identity.get("session")
-    return snap.sessions.get(session_id) if isinstance(session_id, str) else None
 
 
 def _steward_files(session: Session | None, stewards: dict[str, StewardFiles]) -> StewardFiles | None:

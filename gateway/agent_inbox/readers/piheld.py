@@ -264,24 +264,13 @@ def _taken(name: str, listed: os.stat_result) -> tuple[Path, os.stat_result] | R
         return unknown(HELD + "not-regular")
     if listed.st_uid != os.getuid():
         return unknown(HELD + "not-owned")
+    # As the reader opens the file that it reads (`readers.pinative.opened`): held to the one that was listed. Its
+    # two causes are named here as a held file's, `held-unreadable` and `held-changed`.
+    found = pinative.opened(Path(name), listed)
+    if isinstance(found, Reading):
+        return unknown(HELD + found.cause.removeprefix("file-"))
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except OSError:
-        return unknown(HELD + "unreadable")
-    try:  # as the reader opens the file that it reads (`readers.pinative._tail`): held to the one that was listed
-        opened = os.fstat(fd)
-        same = opened.st_uid == os.getuid() and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino)
-        file = os.fdopen(fd, "rb") if same else None
-    except BaseException as error:
-        os.close(fd)
-        if isinstance(error, OSError):
-            return unknown(HELD + "unreadable")
-        raise
-    if file is None:
-        os.close(fd)
-        return unknown(HELD + "changed")
-    try:
-        with file:
+        with found[0] as file:
             head = file.readline(pinative.HEADER_MOST)
     except OSError:
         return unknown(HELD + "unreadable")

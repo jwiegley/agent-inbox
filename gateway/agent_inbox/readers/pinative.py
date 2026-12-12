@@ -76,13 +76,13 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME, TMUX_SOCKET
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import goalstate, goaltasks, wardenheld
-from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
+from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session, _every
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.shape.fleet import busy, halted
@@ -251,7 +251,6 @@ class Reading:
     where: str | None = dataclasses.field(default=None, compare=False)
 
 
-UNKNOWN = Reading("unknown")
 NONE = Reading("none")
 
 
@@ -926,19 +925,10 @@ class _Far(list):
     said: tuple = ()
 
 
-def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
-          most: int = TAIL_BYTES) -> tuple[list[bytes], bool] | Reading:
-    """The complete lines of the last `most` bytes, TAIL_BYTES unless the caller steps back (`_read`), of the
-    session file at `path`, which `listed` is the status of,
-    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
-    opened without following a link and without blocking, and read only where the file opened is the one listed, a
-    regular file of this user's. Its first line must be Pi's header, an object whose `type` is `session`.
-
-    A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
-    for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
-    further than the size it had when it was opened. The first line there is dropped, as the far side's command
-    drops it: the header, or a line cut at an unknown place. And with them, where the list is a `_Far`, the one
-    line of those same bytes that is taken for the goal's own tasks alone, as its `said`."""
+def opened(path: Path, listed: os.stat_result) -> tuple[BinaryIO, os.stat_result] | Reading:
+    """The file at `path`, which `listed` is the status of, opened for reading without following a link and
+    without blocking, and its status as opened; or the `unknown` reading that says why it is not read: only the
+    file that was listed is, a regular file of this user's. Whoever gets the file closes it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -946,9 +936,9 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
     try:
         # Checked on the descriptor itself, before any file object is made of it: `os.fdopen` refuses a directory
         # and leaves the descriptor open, so a file swapped for one after it was listed would leak it.
-        opened = os.fstat(fd)
-        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
-                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
+        status = os.fstat(fd)
+        same = (stat.S_ISREG(status.st_mode) and status.st_uid == os.getuid()
+                and (status.st_dev, status.st_ino) == (listed.st_dev, listed.st_ino))
         file = os.fdopen(fd, "rb") if same else None
     except BaseException as error:
         os.close(fd)
@@ -958,18 +948,38 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
     if file is None:
         os.close(fd)
         return unknown("file-changed")
+    return file, status
+
+
+def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
+          most: int = TAIL_BYTES) -> tuple[list[bytes], bool] | Reading:
+    """The complete lines of the last `most` bytes, TAIL_BYTES unless the caller steps back (`_read`), of the
+    session file at `path`, which `listed` is the status of,
+    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
+    opened without following a link and without blocking, and read only where the file opened is the one listed, a
+    regular file of this user's (`opened`). Its first line must be Pi's header, an object whose `type` is `session`.
+
+    A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
+    for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
+    further than the size it had when it was opened. The first line there is dropped, as the far side's command
+    drops it: the header, or a line cut at an unknown place. And with them, where the list is a `_Far`, the one
+    line of those same bytes that is taken for the goal's own tasks alone, as its `said`."""
+    found = opened(path, listed)
+    if isinstance(found, Reading):
+        return found
+    file, status = found
     try:
         with file:
             head = file.readline(HEADER_MOST + 1)
             if not _is_header(head):
                 return unknown("no-header")
-            start = max(0, opened.st_size - most)
+            start = max(0, status.st_size - most)
             file.seek(start)
             data = file.read(most)
             if back is not None:
-                begin = max(0, opened.st_size - GOAL_BYTES)
+                begin = max(0, status.st_size - GOAL_BYTES)
                 file.seek(begin)
-                far = tail_lines(file.read(opened.st_size - begin), whole=False)
+                far = tail_lines(file.read(status.st_size - begin), whole=False)
                 back.extend(goal_lines(far))
                 if isinstance(back, _Far):
                     back.said = tuple(goaltasks.newest(far))
@@ -2507,6 +2517,19 @@ class PiNative:
             self._goal_unread[session.id] = (call_id, self._ctx.clock.now(), session.host)
         return found
 
+    def _pane(self, session: Session) -> tuple[bool, str | None]:
+        """Whether the gateway may look at the pane of `session`, and the destination that it is looked at
+        through, None for a session of this host: its tmux session must bear a name that may be given to tmux
+        (TMUX_NAME), and a session of another host must have a destination in its form (DESTINATION)."""
+        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+            return False, None
+        if session.host == HERA:
+            return True, None
+        destination = self._ctx.catalog.destination(session.host)
+        if destination is None or DESTINATION.fullmatch(destination) is None:
+            return False, None
+        return True, destination
+
     async def _limit_on_screen(self, session: Session, reading: Reading, call_id: str) -> tuple[Reading, str | None]:
         """The reading that the session's pane gives now of the limit that `reading` witnesses
         (`_limit_screened`), and why it is no question, as the log says it, None where it is one."""
@@ -2514,13 +2537,9 @@ class PiNative:
         from agent_inbox.readers import claudenative
         limit = reading.limit
         unread = dataclasses.replace(unknown("screen-unread"), limit=limit)
-        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        seen, destination = self._pane(session)
+        if not seen:
             return unread, "no_terminal"
-        destination = None
-        if session.host != HERA:
-            destination = self._ctx.catalog.destination(session.host)
-            if destination is None or DESTINATION.fullmatch(destination) is None:
-                return unread, "no_terminal"
         screen = await native.Terminal(self._ctx, session, destination).look()
         why = native.unseen(screen)
         if why is not None:
@@ -2537,13 +2556,9 @@ class PiNative:
         """The reading that the session's pane gives of the pending goal draft `asked` now (`_goal_screened`),
         and why it is no question, as the log says it, None where it is one."""
         from agent_inbox.executors import goalbox, native  # which import this module
-        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        seen, destination = self._pane(session)
+        if not seen:
             return unknown("screen-unread"), "no_terminal"
-        destination = None
-        if session.host != HERA:
-            destination = self._ctx.catalog.destination(session.host)
-            if destination is None or DESTINATION.fullmatch(destination) is None:
-                return unknown("screen-unread"), "no_terminal"
         screen = await native.Terminal(self._ctx, session, destination).look()
         why = native.unseen(screen)
         if why is not None:
@@ -2578,13 +2593,9 @@ class PiNative:
         is none of one question with a typed answer's row that holds nothing (`_screened`). One command that
         sends no key."""
         from agent_inbox.executors import claudebox, native  # which import this module
-        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        seen, destination = self._pane(session)
+        if not seen:
             return None, unknown("screen-unread")
-        destination = None
-        if session.host != HERA:
-            destination = self._ctx.catalog.destination(session.host)
-            if destination is None or DESTINATION.fullmatch(destination) is None:
-                return None, unknown("screen-unread")
         screen = await native.Terminal(self._ctx, session, destination).look()
         box, why = native.box_on(screen, claudebox.read_box)
         if box is None and why != "no_box":
@@ -2600,18 +2611,10 @@ class PiNative:
         """Read until `stop` is set, or this is cancelled: hera's sessions every LOCAL_PERIOD_S, the catalog's own
         pace for hera, and the remotes' every REMOTE_PERIOD_S. A round that fails is logged, and the next reads
         again."""
-        async def every(name: str, refresh: Callable[[], Awaitable[None]], period: float) -> None:
-            loop = asyncio.get_running_loop()
-            while True:
-                started = loop.time()
-                try:
-                    await refresh()
-                except Exception as error:
-                    log_event("pinative.round_failed", source=name, error=type(error).__name__.lower())
-                await asyncio.sleep(max(0.0, period - (loop.time() - started)))
-        tasks = [asyncio.create_task(every("local", self.refresh_local, LOCAL_PERIOD_S)),
-                 asyncio.create_task(every("remotes", self.refresh_remotes, REMOTE_PERIOD_S)),
-                 asyncio.create_task(every("early", self.refresh_early, EARLY_TICK_S))]
+        rounds = (("local", self.refresh_local, LOCAL_PERIOD_S), ("remotes", self.refresh_remotes, REMOTE_PERIOD_S),
+                  ("early", self.refresh_early, EARLY_TICK_S))
+        tasks = [asyncio.create_task(_every(source, refresh, period, "pinative.round_failed"))
+                 for source, refresh, period in rounds]
         try:
             await stop.wait()
         finally:

@@ -14,11 +14,11 @@ Every text is the session's, cleaned as the Pi call's is, and the item is Positr
 """
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question, joinable
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.formsteps import Progress
-from agent_inbox.shape.piask import DIGITS_MOST, NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_form, shape_native
+from agent_inbox.shape.piask import (DIGITS_MOST, NO_QUESTION, OPTIONS_MOST, _served, _titled, no_terminal, shape_form,
+                                     shape_native)
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
+from agent_inbox.vocab import ANSWER_IN_PANE, SEVERAL_CHOICES, SEVERAL_QUESTIONS
 
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
@@ -128,9 +128,7 @@ def answerable(session: Session, asked: Asked) -> str | None:
         return SEVERAL_CHOICES
     elif _one(asked.questions[0]) is not None:
         return _one(asked.questions[0])
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
-        return NO_TERMINAL
-    return None
+    return no_terminal(session)
 
 
 def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float,

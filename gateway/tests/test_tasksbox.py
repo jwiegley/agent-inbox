@@ -4,7 +4,6 @@ to those of the build that hera installs since 2026-12-06, which draws it a page
 (`fixtures/goal_tasks_paged.json`; CC-171)."""
 import pytest
 
-from agent_inbox.executors import tasksbox
 from agent_inbox.executors.tasksbox import CONFIRM, KEEP, Box, read
 from tests.goalpanes import PAGED, PANES, paged, screen
 
@@ -35,7 +34,7 @@ def test_a_dialog_that_a_short_pane_cut_is_not_whole():
 @pytest.mark.parametrize("name", ["fresh", "one-open", "many-open", "many-submit", "bare-open", "tasks-escaped",
                                   "cancelled"])
 def test_a_screen_with_no_such_dialog_shows_none(size, name):
-    assert read(screen(name, size)) is None and tasksbox.read_box(screen(name, size)) is None
+    assert read(screen(name, size)) is None
 
 
 def changed(lines, old, new):
@@ -76,7 +75,6 @@ def test_a_dialog_that_is_not_whole_is_named_by_why():
     assert isinstance(read(changed(drawn, whole, "Replace the curr\u2026".ljust(len(whole)))), Box)
     half = [line if "\u250c" in line else line[:70] for line in drawn]
     assert read(half) == "frame"
-    assert tasksbox.read_box(half) is None and tasksbox.read_box(drawn) == read(drawn)
 
 
 def test_the_description_under_the_pointed_row_may_be_cut_and_must_be_its_own():
@@ -101,7 +99,6 @@ def test_a_page_is_read_with_its_number_its_lines_and_its_pointer(size):
     assert read(paged("first-3", size)) == Box(CONFIRM, THIRD, 0, False, 3, 3)
     assert read(paged("first-3-down", size)) == Box(KEEP, THIRD, 0, False, 3, 3)
     assert read(paged("long-18", size)).pages == 18 and read(paged("long-1", size)).page == 1
-    assert tasksbox.read_box(paged("first-2", size)) == read(paged("first-2", size))
     assert [read(paged(name, size)).last for name in ("first-1", "first-2", "first-3")] == [False, False, True]
     assert read(screen("tasks-open", size)).page is None and read(screen("tasks-open", size)).last is None
 

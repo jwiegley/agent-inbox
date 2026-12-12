@@ -787,7 +787,7 @@ def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tm
         try:
             async with aiohttp.ClientSession() as session:
                 await listening(serving, session, address)
-            ctx.notifier.sender.post = drifted
+            ctx.notifier.ha.post = drifted
             await ctx.notifier.step()
             ctx.clock.t += 20
             await ctx.notifier.step()                                       # the item falls due, and its body goes

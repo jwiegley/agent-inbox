@@ -5,7 +5,7 @@ import itertools
 import pytest
 from agent_inbox.clock import parse_ts
 from agent_inbox.readers.catalog import Background, parse_session
-from agent_inbox.readers.said import RESPONSE_MOST, SAID_MOST, Said, kept_of, said_line
+from agent_inbox.readers.said import RESPONSE_MOST, SAID_MOST, Said, kept_of
 from agent_inbox.readers.scanstate import PassResult, StateView
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape import fleet as fleet_shape
@@ -469,7 +469,7 @@ def test_a_sessions_location_and_its_limits_reset():
      "Pushed a59751f: the ledger check now reads both archive formats."),
     ("token ghp_" + "A1b2C3d4" * 5, "token ghp_⟨masked 44⟩C3d4"), ("x" * 300, "x" * 199 + "…"), ("a\u200bb\nc", "ab")])
 def test_said_is_the_first_line_that_holds_more_than_white_space(content, line):
-    assert said_line(content) == line
+    assert kept_of(content)[0] == line
 
 def test_the_last_response_is_what_the_said_read_kept_cut_at_a_line_end_within_64_kib():
     assert (SAID_MOST, RESPONSE_MOST) == (200, 65536)
@@ -482,4 +482,4 @@ def test_the_last_response_is_what_the_said_read_kept_cut_at_a_line_end_within_6
     got = response_block(read("é" * 40000)); assert (got["text"], got["truncated"]) == ("é" * 32768, True)
     long = "x " + "ghp_" + "A1b2C3d4" * 5 + "\n" + "y" * RESPONSE_MOST          # the cut counts a mask as it is shown
     assert response_block(read(long)) == {"text": "x ghp_⟨masked 44⟩C3d4\n", "format": "markdown", "at": None, "truncated": True}
-    assert read(long).said == "x ghp_⟨masked 44⟩C3d4" == said_line(long)
+    assert read(long).said == "x ghp_⟨masked 44⟩C3d4" == kept_of(long)[0]

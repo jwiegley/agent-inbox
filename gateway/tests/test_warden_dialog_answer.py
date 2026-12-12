@@ -348,8 +348,8 @@ def test_a_pointer_that_moved_between_the_two_looks_gets_no_enter(tmp_path):
     stopped(ctx, pane, "changed")                                    # and no arrow was sent: nothing to say of one
 
 
-def test_no_key_but_down_up_and_enter_is_ever_named_and_one_arrow_is_the_most():
-    assert nativewarden.KEYS == ("Down", "Up", "Enter") and nativewarden.ARROWS_MOST == 1
+def test_one_arrow_is_the_most_and_it_is_the_one_toward_the_other_row():
+    assert nativewarden.ARROWS_MOST == 1
     assert nativewarden.TOWARD == {YES: "Up", NO: "Down"}
 
 

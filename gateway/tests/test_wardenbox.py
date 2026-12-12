@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.executors import wardenbox
-from agent_inbox.executors.wardenbox import HINT, JUDGMENTS, NO, YES, Box, asked_by, read, read_box, said_of
+from agent_inbox.executors.wardenbox import HINT, JUDGMENTS, NO, YES, Box, asked_by, read, said_of
 
 RUNS = json.loads((Path(__file__).parent / "fixtures" / "warden_confirm.json").read_text())["runs"]
 WHY = "Why: destructive: git clean (removes untracked files)"
@@ -40,7 +40,6 @@ def changed(screen, old, new):
 def test_the_captured_dialog_is_read_with_its_tool_its_pointer_and_what_it_says():
     box = read(opened("decline"))
     assert box == Box("bash", YES, ("git clean -fd", "", WHY, JUDGMENTS))
-    assert box.highlighted() == YES and read_box(opened("decline")) == box
     assert said_of(box) == ("git clean -fd", WHY, None)
 
 
@@ -57,7 +56,7 @@ def test_the_pointer_is_read_after_every_key_of_the_captured_runs():
                                   "write-outside-approve", "config-write", "two-calls", "user-rule-in-steer-mode"])
 def test_a_screen_after_the_answer_shows_no_dialog_at_all(name):
     assert isinstance(read(opened(name)), Box)
-    assert read(looks(name)[-1][1]) is None and read_box(looks(name)[-1][1]) is None
+    assert read(looks(name)[-1][1]) is None
 
 
 def test_a_screen_with_no_dialog_shows_none():
@@ -93,7 +92,7 @@ def test_the_dialog_of_a_pane_of_fifty_columns_is_whole_though_its_lines_wrap():
 ])
 def test_a_dialog_that_is_not_whole_or_not_pi_wardens_own_is_named_by_why(name, at, why):
     screen = looks(name)[at][1]
-    assert read(screen) == why and read_box(screen) is None
+    assert read(screen) == why
 
 
 def test_the_same_selector_under_any_other_title_is_another_dialog():
