@@ -1677,7 +1677,6 @@ def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
 from agent_inbox.shape.pages import shape_page as shape_a_page
 from agent_inbox.executors.conductor import empty
 from agent_inbox.shape.chats import shape_session_chat
-from agent_inbox.store import get_messages
 from tests.helpers import open_ids
 
 PROSE_SESSION = "de0e0002-1794100000"  # the fixture fleet's dev-prose

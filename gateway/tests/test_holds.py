@@ -62,7 +62,7 @@ async def _done():
 def test_drops(tmp_path):
     ctx = make_ctx(tmp_path); held_item(ctx)
     holds = Holds(ctx)
-    h = holds.place("7c1e2b9a40d3", "answer", "qna:2b3b5c56de32", 3000, T0)
+    holds.place("7c1e2b9a40d3", "answer", "qna:2b3b5c56de32", 3000, T0)
     (dropped,) = holds.drop_for_target("qna:2b3b5c56de32", {"by": "pane", "choice": "B"}, T0 + 1)
     assert dropped["reason"]["text"] == "Not sent: already answered at the terminal (B)"
     held_item(ctx)
@@ -700,7 +700,7 @@ def test_a_hold_of_a_device_the_roster_does_not_hold_active_is_void(tmp_path, mo
     ctx = make_ctx(tmp_path)  # DEVICE is no enrolled device here: whose hold it is cannot be told, and it fails closed
     calls = []
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
-    hold = answer_held(ctx)
+    answer_held(ctx)
     assert run(ctx.holds.tick(T0 + 3)) == [] and calls == []
     assert hold_events(ctx)[-1]["reason"] == {"code": "revoked", "text": "Not sent", "at": ts(T0 + 3)}
 
@@ -1103,7 +1103,7 @@ def test_an_applier_that_fails_before_it_writes_drops_its_hold_not_sent_and_give
     async def failing(c, hold):
         raise sqlite3.OperationalError("database is locked")  # its first transaction, rolled back
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(failing))
-    hold = answer_held(ctx, hold_ms=0)
+    answer_held(ctx, hold_ms=0)
     run(ctx.holds.tick(T0))
     reason = {"code": "not_sent", "text": "Not sent", "at": ts(T0)}
     item = get_item(ctx.db, ITEM)

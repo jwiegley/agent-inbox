@@ -146,7 +146,7 @@ def test_a_page_read_before_the_response_is_not_that_questions(tmp_path):
     page_pass(sources, where="local/ares-pipeline", question="An earlier question?", at=CTX_NOW - 9)
     tick_at(ctx, engine, sources, CTX_NOW - 8)                   # folded before the response that asks
     sources.state_changed = False
-    made = declare(spool.path, CANARY, now=CTX_NOW)
+    declare(spool.path, CANARY, now=CTX_NOW)
     said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     assert message_count(ctx, CHAT, "agent") == 2 and newest_message(ctx.db, CHAT, "agent")[1]["text"] == SAID
     chat = get_item(ctx.db, CHAT)                                # the earlier page's question is the chat's newest no longer: rule 3
