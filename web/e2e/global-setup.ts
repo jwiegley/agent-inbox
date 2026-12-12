@@ -98,9 +98,9 @@ export default async function globalSetup(): Promise<void> {
     // 6. What the workers read. The loop's process is named so that a test can hold the loop still, and start the
     // fleet again with a loop of its own, whose process it then writes here in the first one's place.
     const env: E2eEnv = {
-      origin, port, stateDir, repoRoot, bundle, webRoot: served, galleryDir, servePid, fleet,
+      origin, stateDir, repoRoot, bundle, webRoot: served, galleryDir, servePid, fleet,
       // Where the development gateway keeps the fleet's files and its tmux server (gateway/README.md): made by `dev-fleet up`.
-      fleetDir: join(stateDir, "fleet"), tmuxDir: join(stateDir, "tmux"), loopPid, push: true, pushPid, pushPort,
+      fleetDir: join(stateDir, "fleet"), tmuxDir: join(stateDir, "tmux"), loopPid, pushPid, pushPort,
     };
     const file = join(stateDir, "e2e-env.json");
     writeEnv(file, env);

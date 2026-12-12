@@ -64,8 +64,8 @@ export function runInbox(stateDir: string, args: readonly string[], options: { i
 }
 
 // `gateway/bin/agent-inbox --env dev --state-dir <stateDir>` and `args`, for the run's own gateway.
-export function inbox(args: string[], options: { input?: string } = {}): Done {
-  return runInbox(readEnv().stateDir, args, options);
+export function inbox(args: string[]): Done {
+  return runInbox(readEnv().stateDir, args);
 }
 
 // The same command, begun and not awaited: the caller's next line runs while

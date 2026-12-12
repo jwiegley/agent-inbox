@@ -226,7 +226,6 @@ test.describe.serial("a second profile, and the test after it", () => {
 });
 
 test("theFakePushServiceIssuesASubscriptionAndRecordsNothingYet", async () => {
-  expect(readEnv().push).toBe(true);
   expect(readEnv().pushPid).toBeGreaterThan(0);
   // A subscription that is issued is no call: the record is what it was. (It is `[]` until hera has sent something:
   // a run's projects share the one fake, so a project after the first may find what a spec of web push left there.)

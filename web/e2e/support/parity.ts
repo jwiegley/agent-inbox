@@ -61,13 +61,13 @@ export function refuse(page: Page, method: string, pathEnds: string, status: num
 // What a proxy says for a gateway that it cannot reach: a page of its own, and no error of C0.6's.
 const PROXYS_PAGE = "<html><body>Bad Gateway</body></html>";
 
-// From now on such a request is answered with `status`, the content type
+// From now on such a request is answered with 502, the content type
 // `text/html` and the page of a proxy that cannot reach its gateway, and
 // does not reach hera. The page reads it as a call that was lost and not as
 // a refusal: a status of 500 or more with no code. The function that is
 // given back ends the route.
-export function lose(page: Page, method: string, pathEnds: string, status: number = 502): Promise<() => Promise<void>> {
-  return routed(page, method, pathEnds, (route) => route.fulfill({ status, contentType: "text/html", body: PROXYS_PAGE }));
+export function lose(page: Page, method: string, pathEnds: string): Promise<() => Promise<void>> {
+  return routed(page, method, pathEnds, (route) => route.fulfill({ status: 502, contentType: "text/html", body: PROXYS_PAGE }));
 }
 
 // The next such request is held on its way to hera until `release()`, and

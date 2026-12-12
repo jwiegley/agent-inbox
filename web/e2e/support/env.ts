@@ -10,7 +10,6 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 export interface E2eEnv {
   origin: string;     // http://127.0.0.1:<port>, the only origin a test opens
-  port: number;
   stateDir: string;   // the gateway's state directory, the run's own
   repoRoot: string;
   bundle: string;     // the id of dist/build.json as the run began
@@ -21,7 +20,6 @@ export interface E2eEnv {
   fleetDir: string;   // the state directory's `fleet`, where the fixture fleet keeps its files; there while the fleet is up
   tmuxDir: string;    // the state directory's `tmux`, the directory of the fleet's own tmux server; there while the fleet is up
   loopPid: number;    // the process of the fleet's loop, `dev-fleet run`, as it runs now: the setup's, or the one a test started the fleet again with; 0 without a fleet
-  push: boolean;      // whether web push is set up on the run's gateway, with the fleet's fake push service behind it: true in every run the setup starts
   pushPid: number;    // the process of the fake push service, `dev-fleet push`; 0 for none
   pushPort: number;   // the port of 127.0.0.1 that the fake push service listens on, a free one that the setup found: every subscription of the run names it
 }
@@ -72,8 +70,8 @@ export function envPath(): string {
 function isEnv(value: unknown): value is E2eEnv {
   if (typeof value !== "object" || value === null) return false;
   const kinds: Record<keyof E2eEnv, string> = {
-    origin: "string", port: "number", stateDir: "string", repoRoot: "string", bundle: "string", webRoot: "string", galleryDir: "string", servePid: "number",
-    fleet: "boolean", fleetDir: "string", tmuxDir: "string", loopPid: "number", push: "boolean", pushPid: "number", pushPort: "number",
+    origin: "string", stateDir: "string", repoRoot: "string", bundle: "string", webRoot: "string", galleryDir: "string", servePid: "number",
+    fleet: "boolean", fleetDir: "string", tmuxDir: "string", loopPid: "number", pushPid: "number", pushPort: "number",
   };
   return Object.entries(kinds).every(([key, kind]) => typeof Reflect.get(value, key) === kind);
 }

@@ -60,11 +60,6 @@ function typed(line: string): Reshape {
   };
 }
 
-// `value` with every open poll that the session titled `title` asks made a typed-answer question for `line`, to any depth, each with the digest of what it now is.
-export function retyped(value: unknown, title: string, line: string): Promise<unknown> {
-  return reshaped(value, title, typed(line));
-}
-
 // The name, on a page's `window`, of the function that changes one line of a frame, in Node.
 const CHANGE_LINE = "inboxE2eTypedLine";
 

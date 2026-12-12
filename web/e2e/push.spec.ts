@@ -73,7 +73,6 @@ import { untilControlled } from "./support/worker";
 test.use({ pageWorker: "allow" });
 
 test.beforeEach(() => {
-  test.skip(!readEnv().push, "the gateway's push plan is not merged: readEnv().push is false");
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
