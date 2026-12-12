@@ -224,6 +224,11 @@ class Listeners:
         self._lock = asyncio.Lock()  # one try, or the cleanup, at a time
         self._closed = False
 
+    @property
+    def addresses(self) -> list:
+        """Each bound site's socket address, as `web.AppRunner.addresses` gives it."""
+        return self.runner.addresses
+
     async def retry(self) -> None:
         """Try the listener's address again, at `cfg.port`, while it is missing, logging the try."""
         async with self._lock:
