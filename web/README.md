@@ -3055,7 +3055,7 @@ own head describes.
 | `aKeyHeldDownActsOnce` | `J` held through four repeats selects the first row and no other; pressed again, the second. The send key held through four repeats under a Reply that holds text, Cmd-Return in WebKit and Ctrl-Return in Chromium: one `POST /v1/items/{id}/reply`, no sheet again, and the Reply undone inside its hold | the desktops |
 | `theKeySheetNamesThePanesKeysUnderPane` | the parity pass's Task 25. `?` over a pane pushed over `dev-menu`'s item by P, and over `dev-prose`'s pane pushed over the Fleet's list from its detail: the sheet's groups are those of `keyHelp()`, `anywhere`, `stream`, `item`, `chat`, `fleet` and `pane`, each with as many rows, and under `Pane` stand J, the down arrow, K, the up arrow, Return, O, C, P and I, each beside its action; `C` beside `Chat` still stands under `Fleet`. Escape closes the sheet and the pane stands. The palette opened beside the first pane lists `Back`, and a click on it, once the fleet's sessions have stood for the settle time, goes back to the item; Escape, the sheet closed, goes back from the second pane to the detail | the desktops |
 | `thePaletteTakesNothingThatJustArrived` | the parity pass's Task 25 and its Review Focus 1, on a device of the test's own whose clock is the test's. The palette's read of the fleet, the page's first, is held on its way to hera (`holdBack`); the first eight characters of a session's id that no listed entry holds are typed, and nothing is found. The clock stopped, the read is let go: the session is listed and highlighted. Return at once and a click on the entry take nothing, the palette standing with the entry in front as it was, and so does Return 299 ms on; 300 ms on (`SETTLE_MS`) Return takes it, and the session's detail stands. With `if (!highlight.takes(now())) return;` taken out of `Palette.tsx` and put back, it failed in `chromium-desktop`: the first Return took the session | the desktops |
-| `theTwoSheetsOpenFromSettings` | `open-key-map` at Settings' foot shows `key-map`, which the sheet's close button closes; `open-palette` shows `palette`, and a tap on its entry `Inbox`, made once the fleet's sessions have stood for the settle time (the parity pass's Task 25), closes it and shows the stream | the phones |
+| `onAPhoneSettingsOpensThePaletteAndOffersNoKeyMap` (until J141, 2026-12-04, `theTwoSheetsOpenFromSettings`, which opened the key map's sheet by a tap as well) | the project's browser says that nothing of it hovers and that its pointer is coarse, and Settings' foot shows `open-palette` and no `open-key-map`, with no key sheet standing; `open-palette` shows `palette`, and a tap on its entry `Inbox`, made once the fleet's sessions have stood for the settle time (the parity pass's Task 25), closes it and shows the stream | the phones |
 
 What the tests found of the page and of the engines:
 
@@ -6649,10 +6649,10 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   answer, a chat's or a notice's, reads its item's new words where it
   stands, as before: nothing of it is pressed for an answer, and a chat
   that says more would else leave a row of what it said at every line.
-  Held by `aRowWhoseItemHeraTookStandsAsItWasUntilAFreshOpenWhateverHePresses`
+  Held by `aRowWhoseItemHeraTookStandsAsItWasThroughHisOwnPressUntilTheListIsOpenedAnew`
   and its neighbours in `test/core/stream/stable.test.ts`, the rule
-  itself by `noDrawingPutsARowBeforeARowThatStoodOrChangesTheOrderOfThoseThatStood`
-  there, over 2,400 steps of forty sequences, by
+  itself by `whateverIsMadeTheRuleHolds`
+  there, over a thousand drawings made by chance, by
   `aRowOfWhatWasIsTheRowItWasInertWithItsLine` of `test/ui/stream.test.ts`,
   and in the browser by two more cases of `e2e/still.spec.ts`.
 - **What the Inbox lists, and what it counts** (John's words of
@@ -7313,7 +7313,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   above what is shown, since a row of what was stands until the list is
   opened anew. Held by the
   same browser case, in which the rows moved 113 times in two seconds
-  before, and by the sheet's pin in `test/ui/above.test.ts`.
+  before, and by the sheet's pin in `test/ui/keptBox.test.ts`.
 - **An option he sees on an item's page is not moved, relabelled or taken
   from under him** (the same word of John's, 2026-12-03). An item whose
   question was answered at its terminal while its page was open lost its
