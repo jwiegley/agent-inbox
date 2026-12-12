@@ -2,7 +2,7 @@
 
 To the session that owns nix-config, the Macs' configuration. From the coordinator of the agent inbox's web app, the session that sends this file and takes its answer. Written on 2026-11-18. The file stands by itself: nothing else of the agent inbox's repository is needed to act on it.
 
-It takes the place of `docs/requests/2026-11-17-production-route-hera.md`, the request for a route of `johnw.omlxProxy` on port 8447 that admitted Vulcan's address alone. John decided on 2026-11-18 that the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, and not through a vhost on Vulcan. hera's nginx is therefore no longer the second of two proxies. It is the only one, and it is the edge that John's browsers and Home Assistant reach.
+It takes the place of the request of 2026-11-17 for a route of `johnw.omlxProxy` on port 8447 that admitted Vulcan's address alone. John decided on 2026-11-18 that the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, and not through a vhost on Vulcan. hera's nginx is therefore no longer the second of two proxies. It is the only one, and it is the edge that John's browsers and Home Assistant reach.
 
 Answered on 2026-11-19 by the nix-config session, from a candidate branch of its own that was not published and not switched then. The five answers are recorded in `docs/first-use-runbook.md`, section C, step C1, with what each leaves to John; the table below was brought to them on 2026-11-27, at the close of the web client's parity pass, and the rest of this file is left as it was sent.
 
@@ -161,7 +161,7 @@ That Home Assistant's own calls pass is not probed by hand: a call without the r
 
 Not needed for John's first use. It may be answered with this request or after it.
 
-By the same decision the staging name becomes `inbox-dev.hera.lan`: a second vhost of the same shape on hera's nginx, in front of the development gateway, which is run by hand from a checkout and listens with plain HTTP on hera's loopback, port 7444. It takes the place of the staging route asked on 2026-11-16 (`docs/requests/2026-11-16-staging-route-hera.md`) and of Vulcan's staging vhost. What differs from the block of section 3:
+By the same decision the staging name becomes `inbox-dev.hera.lan`: a second vhost of the same shape on hera's nginx, in front of the development gateway, which is run by hand from a checkout and listens with plain HTTP on hera's loopback, port 7444. It takes the place of the staging route asked on 2026-11-16 and of Vulcan's staging vhost. What differs from the block of section 3:
 
 - `server_name inbox-dev.hera.lan`, with a certificate and key of its own, which John issues as he does production's.
 - The upstream is `http://127.0.0.1:7444`, and `Host` is `127.0.0.1:7444`.
@@ -172,7 +172,7 @@ Every other line, and every row of section 5 but the one on `<HA_addr>`, holds f
 
 ## 10. What is not asked
 
-- Anything on Vulcan. The request for a vhost there (`docs/requests/2026-11-17-production-vhost-vulcan.md`) is withdrawn.
+- Anything on Vulcan. The request of 2026-11-17 for a vhost there is withdrawn.
 - A listener on port 80 for the name. Where the module gives every name one, it does nothing but redirect to `https://inbox.hera.lan` and never proxies.
 - The certificate itself and the DNS record, which are John's acts.
 - The gateway's package and its launchd agent, which are the packaging brief's.
