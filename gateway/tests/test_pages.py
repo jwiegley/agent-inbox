@@ -521,7 +521,7 @@ def test_every_form_can_be_stored_with_its_digest_whole_or_withheld(store):
 
 # The gateway's own notices.
 
-HEALTH = ("scanner-silent", "host-clio", "router-drift", "refresh-failed", "build-unapproved", "reconcile",
+HEALTH = ("scanner-silent", "host-clio", "router-drift", "reconcile",
           "answer-unsigned", "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit", "ha-refused",
           "ha-unsent")
 
@@ -591,10 +591,9 @@ def test_the_largest_id_c0_5_allows_is_shaped():
 
 
 def test_a_gateway_notices_ask_is_sanitized_like_every_text_served():
-    # `{cause}` and `{name}` can carry words that the gateway did not write: a refresh's failure, a device's name.
-    n = shape_pipe("refresh-failed", 1, f"Refresh failed on hera: {SECRET}{ZWSP} · the iPhone's build expires Nov 14",
-                   T0, "hera")
-    assert n["ask"] == f"Refresh failed on hera: {MASKED} · the iPhone's build expires Nov 14"
+    # `{name}` can carry words that the gateway did not write: a device's name.
+    n = shape_pipe("roster-unseen", 1, f"A device you did not approve is enrolled: {SECRET}{ZWSP}", T0, "hera")
+    assert n["ask"] == f"A device you did not approve is enrolled: {MASKED}"
 
 
 # Menus the scanner missed.
@@ -818,10 +817,9 @@ def test_the_chat_object_and_the_needs_pane_escape():
 # is Positron's by its host alone, and the steward a stale STATUS page names is found once, for the engine too.
 
 def test_a_gateway_notices_ask_is_cleaned_as_a_pages_detail_is():
-    # `{cause}` can carry a subprocess's words, colours included: no "[31m" remnant is served.
-    n = shape_pipe("refresh-failed", 1, "Refresh failed on hera: \x1b[31mexit 1\x1b[0m · the iPhone's build expires Nov 14",
-                   T0, "hera")
-    assert n["ask"] == "Refresh failed on hera: exit 1 · the iPhone's build expires Nov 14"
+    # The ask is cleaned whatever a placeholder carried, colours included: no "[31m" remnant is served.
+    n = shape_pipe("roster-unseen", 1, "A device you did not approve is enrolled: \x1b[31mPhone\x1b[0m", T0, "hera")
+    assert n["ask"] == "A device you did not approve is enrolled: Phone"
 
 
 def test_a_question_shaped_as_a_notice_still_needs_the_pane():
