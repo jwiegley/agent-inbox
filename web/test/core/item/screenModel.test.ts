@@ -769,7 +769,7 @@ describe("the item screen's model: the plan's own cases", () => {
     // The list beside the item stands in an order of its own: the notice, the poll, the dialog.
     session.listed = [NOTICE, POLL, PERMISSION];
     const m = await opened(POLL);
-    expect([m.view.get().position, m.view.get().ahead]).toEqual(["2 of 3", PERMISSION]);
+    expect(m.view.get().position).toBe("2 of 3");
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
     f.on("POST", wholeOf(NOTICE) + "/read", { status: 202, json: { ...ACCEPTED, op: "read", target: NOTICE } });
@@ -822,7 +822,7 @@ describe("the item screen's model: the plan's own cases", () => {
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
     expect(m.view.get().endLine).toBeNull();
     m.skip();
-    expect([m.view.get().id, m.view.get().position, m.view.get().ahead]).toEqual([PERMISSION, "2 of 3", NOTICE]);
+    expect([m.view.get().id, m.view.get().position]).toEqual([PERMISSION, "2 of 3"]);
     m.skip(); m.skip();
     expect([m.view.get().id, m.view.get().screen, m.view.get().endLine]).toEqual([null, null, "End of stream \u00B7 3 skipped"]);
     // The up chevron comes back from the end, to the order's last.
@@ -926,11 +926,11 @@ describe("the item screen's model: the plan's own cases", () => {
     // The page is in front: only then may it hold a Positron item's text.
     session.setVisible(true);
     const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
-    expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().positron, m.view.get().title]).toEqual(["loading", null, true, "Positron item"]);
+    expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().positron]).toEqual(["loading", null, true]);
     await settle();
     const v = m.view.get();
-    expect([v.screen!.bar.type, v.screen!.content.question, v.screen!.content.context, v.shown!.item.ask, v.positron, v.title]).toEqual(
-      ["options", "Retry the shard on gpu-7?", "SHARD CONTEXT WORDS", "Retry the shard on gpu-7?", true, "Positron item"]);
+    expect([v.screen!.bar.type, v.screen!.content.question, v.screen!.content.context, v.shown!.item.ask, v.positron]).toEqual(
+      ["options", "Retry the shard on gpu-7?", "SHARD CONTEXT WORDS", "Retry the shard on gpu-7?", true]);
     session.purge(); m.refresh();
     expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().screen!.content.question, m.view.get().screen!.content.context]).toEqual(["loading", null, null, null]);
     // Nothing of the bar he saw is kept through it, though a bar he sees is kept for any other item that ceases to offer it: its options' words are the text the purge takes.
@@ -991,8 +991,8 @@ describe("the item screen's model: ten minutes without input, and a page shown a
     session.setVisible(true);
     const m = await opened(POLL);
     await settle();
-    expect([m.view.get().ahead, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context]).toEqual(
-      [PERMISSION, 1, 1, 0, "THE POLL'S CONTEXT"]);
+    expect([readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context]).toEqual(
+      [1, 1, 0, "THE POLL'S CONTEXT"]);
     await clock.advance(10 * 60_000);
     session.tick(clock.now()); m.refresh();
     await settle();
@@ -1003,7 +1003,7 @@ describe("the item screen's model: ten minutes without input, and a page shown a
     session.inputNoted();
     m.touched();
     await settle();
-    expect([readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().loading, m.view.get().screen!.content.context]).toEqual([1, 1, 0, false, "THE POLL'S CONTEXT"]);
+    expect([readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context]).toEqual([1, 1, 0, "THE POLL'S CONTEXT"]);
     m.close();
   });
 
@@ -1017,7 +1017,7 @@ describe("the item screen's model: ten minutes without input, and a page shown a
     session.setVisible(true);
     const m = await opened(POSITRON);
     await settle();
-    expect([m.view.get().ahead, m.view.get().screen!.bar.type, readsOf(POSITRON), readsOf(POLL)]).toEqual([POLL, "options", 1, 1]);
+    expect([m.view.get().screen!.bar.type, readsOf(POSITRON), readsOf(POLL)]).toEqual(["options", 1, 1]);
     await clock.advance(10 * 60_000);
     session.tick(clock.now()); m.refresh();
     await settle();
@@ -1056,7 +1056,7 @@ describe("the item screen's model: ten minutes without input, and a page shown a
     m.close();
     const made = new ItemScreenModel(session, NOTICE, deps); made.refresh();
     await settle();
-    expect([readsOf(NOTICE), made.view.get().id, made.view.get().screen!.content.context, made.view.get().loading]).toEqual([1, NOTICE, "THE NOTICE'S CONTEXT", false]);
+    expect([readsOf(NOTICE), made.view.get().id, made.view.get().screen!.content.context]).toEqual([1, NOTICE, "THE NOTICE'S CONTEXT"]);
     made.close();
   });
 
@@ -1118,7 +1118,7 @@ describe("the item screen's model: this client's own", () => {
   // The item drawn ahead is read whole ahead of time, and a copy is let go once its item is drawn no more.
   it("theItemAheadIsReadWholeBeforeItShows", async () => {
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
-    expect([m.view.get().ahead, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([PERMISSION, 1, 1, 0]);
+    expect([readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([1, 1, 0]);
     m.skip();
     expect(m.view.get().screen!.content.context).toBe("THE DIALOG'S CONTEXT");        // at once, with no read between
     await settle();
@@ -1490,7 +1490,7 @@ describe("the item screen's model: the residual round's rulings", () => {
       return asked === 1 ? opened.then(() => reply) : reply;
     });
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
-    expect([readsOf(POLL), m.view.get().loading]).toEqual([1, true]);
+    expect(readsOf(POLL)).toBe(1);
     await session.changed(change({ items: [POLL], unread: [POLL] }));
     expect(m.view.get().screen!.bar.type).toBe("needsPane");
     open();
@@ -2717,11 +2717,11 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     session.setVisible(true);
     const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
     // The read is on its way: the wait's bar, as ever.
-    expect([m.view.get().screen!.bar, m.view.get().loading, session.refusedRead(POSITRON)]).toEqual([{ type: "loading" }, true, null]);
+    expect([m.view.get().screen!.bar, session.refusedRead(POSITRON)]).toEqual([{ type: "loading" }, null]);
     await settle();
     // hera refused it, with a wait no read waits out: nothing is on its way, and the bar says so in her words. What comes with them waits its settle time.
-    expect([m.view.get().screen!.bar, m.view.get().loading, m.view.get().waits, session.refusedRead(POSITRON), readsOf(POSITRON)])
-      .toEqual([{ type: "loading", refused: "Too many requests: wait 30 s." }, false, true, "Too many requests: wait 30 s.", 1]);
+    expect([m.view.get().screen!.bar, m.view.get().waits, session.refusedRead(POSITRON), readsOf(POSITRON)])
+      .toEqual([{ type: "loading", refused: "Too many requests: wait 30 s." }, true, "Too many requests: wait 30 s.", 1]);
     await clock.advance(SETTLE_MS);
     expect([m.view.get().waits, m.view.get().screen!.bar]).toEqual([false, { type: "loading", refused: "Too many requests: wait 30 s." }]);
     // An item she holds no more, a 404: her line for that the same way.
@@ -2731,9 +2731,9 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     expect([m.view.get().screen!.bar, session.refusedRead(POSITRON)]).toEqual([{ type: "loading", refused: "Item not found." }, "Item not found."]);
     // A purge lets go of it: the page asks for the text anew, and the bar is the wait's while that read is on its way; refused again, it says so again.
     session.purge(); m.refresh();
-    expect([m.view.get().screen!.bar, m.view.get().loading, session.refusedRead(POSITRON)]).toEqual([{ type: "loading" }, true, null]);
+    expect([m.view.get().screen!.bar, session.refusedRead(POSITRON)]).toEqual([{ type: "loading" }, null]);
     await settle();
-    expect([m.view.get().screen!.bar, m.view.get().loading]).toEqual([{ type: "loading", refused: "Item not found." }, false]);
+    expect(m.view.get().screen!.bar).toEqual({ type: "loading", refused: "Item not found." });
     // And a read that brings the text ends it: the answers are the bar.
     f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
     session.purge(); m.refresh();
@@ -2782,7 +2782,7 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     // The pass comes to it: it is asked again, and shows whole.
     m.next();
     await settle();
-    expect([m.view.get().id, readsOf(PERMISSION), m.view.get().screen?.item.context, m.view.get().loading]).toEqual([PERMISSION, 3, "THE DIALOG'S CONTEXT", false]);
+    expect([m.view.get().id, readsOf(PERMISSION), m.view.get().screen?.item.context]).toEqual([PERMISSION, 3, "THE DIALOG'S CONTEXT"]);
     expect(session.line.get()).toBeNull();
     m.close();
   });
@@ -2806,7 +2806,7 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     expect([readsOf(POLL), m.view.get().screen?.item.context]).toEqual([2, null]);
     // Two seconds on by the page's clock: one more read, by the model's own timer, and the item has its context.
     await clock.advance(1);
-    expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context, m.view.get().loading]).toEqual([POLL, 3, "THE POLL'S CONTEXT", false]);
+    expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context]).toEqual([POLL, 3, "THE POLL'S CONTEXT"]);
     // And nothing after it.
     for (let second = 0; second < 30; second += 1) await later(m, 1_000);
     expect(readsOf(POLL)).toBe(3);

@@ -169,7 +169,6 @@ import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
-import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
 import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
 import type { FlowResult, HeldChat, Redelivery, UndoOutcome } from "./answerFlow";
@@ -189,23 +188,17 @@ const STEP_WAIT_MS = 15_000;
 export interface ItemView {
   // The item shown; null once the pass has ended.
   id: string | null;
-  // The screen's own title (navigationTitle): `Positron item` for any Positron item. Empty while nothing is held of the item.
-  title: string;
   // `3 of 44`: the item's place in the stream, of the gateway's unread count; null for an item out of the stream, and before any counts.
   position: string | null;
   // Whether the up chevron has an item to show: one stands before the item shown in the pass's order, or the pass has ended on a list that holds
   // one. False on the list's first item and on an item that is no row of the list, where the chevron is drawn and takes no press.
   hasPrevious: boolean;
-  // Whether the item shown is being read whole.
-  loading: boolean;
   // The screen of the item shown; null once the pass has ended, and while nothing is held of the item.
   screen: ShownScreen | null;
   // The version on screen, which an answer, a Reply, a held Chat and a Drop carry; null with no screen, and while the item on screen is withheld.
   shown: Shown<Item> | null;
   // The key of the answer a key has armed, while the screen still offers that option to be armed (S6.7).
   armedKey: string | null;
-  // The item the pass comes to next, which is read ahead of time; null when there is none.
-  ahead: string | null;
   // The line the pass ended on, once it has ended (S5.7).
   endLine: string | null;
   // Whether the item on screen is a Positron item, its text fetched or not.
@@ -276,7 +269,7 @@ export interface ScreenDeps {
   clearTimeout: (id: unknown) => void;
 }
 
-const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, hasPrevious: false, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
+const NOTHING_SHOWN: ItemView = { id: null, position: null, hasPrevious: false, screen: null, shown: null, armedKey: null,
   endLine: null, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
@@ -593,9 +586,9 @@ export class ItemScreenModel {
     const kept = id !== null && this.#live !== null && lined
       ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his, step: this.#stepping === id } : null;
     this.view.set({
-      id, title: item === null ? "" : navigationTitle(item),
+      id,
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
-      loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
+      screen, shown, armedKey: armed,
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
       positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
       unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
