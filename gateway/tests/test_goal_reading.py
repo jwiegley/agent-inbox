@@ -12,19 +12,16 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.executors import native
-from agent_inbox.executors.native import REMOTE_STEP, key_argv, look_argv, remote_step_argv, target_of
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import NONE, GoalAsked, PiNative, Reading, goal_result_of, judge
-from agent_inbox.readers.run import RunResult, TextResult
 from tests import goalboxes
 from tests.goalboxes import dialog, screen
 from tests.helpers import CTX_NOW, make_ctx, run
-from tests.test_native_answer import PANE, Catalog, answered
+from tests.test_native_answer import PANE, Catalog
 from tests.test_piasks import PI, SID
 from tests.test_pinative import assistant, entry, header, lines, user
 from tests.test_pinative import ask as ask_user
-from tests.test_pinative import write as write_file
+from tests.wardenboxes import WardenPane
 
 CAPTURED = json.loads((Path(__file__).parent / "fixtures" / "goal_draft.json").read_text())
 RECORDS, RESULTS = CAPTURED["records"], CAPTURED["results"]
@@ -263,12 +260,15 @@ def test_a_result_that_begins_with_a_not_done_line_is_read_by_its_head(text, why
 
 # The reader: the record, and the screen at the same round.
 
-class GoalPane:
+class GoalPane(WardenPane):
     """A Pi session's pane with pi-goal-x's proposal dialog in it, moved by the keys as the real one was seen to
     move (the fixture's captures), and the session's file, which Enter writes the call's result to as pi-goal-x
     does. Down and Up move the pointer one row and stop at the ends; Enter takes the pointed row; `a` toggles the
     auditor and Escape cancels, which is why neither may ever be sent; a digit does nothing. `calls` are the argv
-    of every command, tmux's or ssh's, with what was given on its standard input."""
+    of every command, tmux's or ssh's, with what was given on its standard input. The pane's file, its look and
+    the commands that reach it are `WardenPane`'s, which refuses every key but Down, Up and Enter."""
+
+    open = True  # a value here, which Enter on a row makes false
 
     def __init__(self, root, *, mode="goal", call_id=CALL, far=False, draft=DRAFT, **drawn):
         self.root, self.mode, self.call_id, self.far, self.drawn = root, mode, call_id, far, drawn
@@ -281,9 +281,6 @@ class GoalPane:
         self.texts = {1: text_of("tweak-confirm" if mode == "tweak" else "draft-confirm"),
                       2: text_of("draft-continue"), 3: text_of("draft-cancel")}
         self.save()
-
-    def save(self):
-        write_file(self.root, SID, entries=self.entries)
 
     def shown(self):
         if self.lines is not None:
@@ -312,56 +309,6 @@ class GoalPane:
             self.pointer = max(1, self.pointer - 1)
         elif key == "Enter":
             self.choose(self.pointer)
-
-    def look(self):
-        return [f"{self.tmux_mode} {self.dead} {self.pane}", *self.shown()]
-
-    def aimed(self, target, look=False):
-        self.targets.append(target)
-        assert target == PANE or (look and target == target_of(NAME)), self.targets
-
-    async def local(self, argv, *, timeout, env=None, quiet=False):
-        self.calls.append((list(argv), None))
-        assert not self.far, "a session of another host is reached by no local command"
-        assert argv[:2] == ["tmux", "-u"] and timeout == native.TMUX_TIMEOUT_S and env is None
-        if argv[2] == "display-message":
-            self.aimed(argv[5], look=True)
-            assert argv == look_argv(argv[5])
-            return TextResult(1, "", False) if "look" in self.fail else TextResult(0, "\n".join(self.look()) + "\n",
-                                                                                 False)
-        self.aimed(argv[argv.index("-t") + 1])
-        assert argv[2] == "send-keys" and argv == key_argv(PANE, argv[-1])
-        assert argv[-1] in ("Down", "Up", "Enter"), argv              # and no other key, ever
-        if argv[-1].lower() in self.fail:
-            return TextResult(1, "", False)
-        self.press(argv[-1])
-        return TextResult(0, "", False)
-
-    async def remote(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
-        self.calls.append((list(argv), stdin))
-        assert self.far, "a session of this host is reached by no ssh command"
-        assert argv[:6] == [pinative.SSH, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
-        assert argv[6:10] == ["builder@clio", "sh", "-s", "--"] and max_stdout is not None
-        words = argv[10:]
-        if stdin == pinative.REMOTE_SCRIPT:
-            assert words[0].split(":")[0] == SID and len(words) == 1
-            if "record" in self.fail:
-                return RunResult(255, None, 0, "", False)
-            raw = [json.dumps(one) for one in self.entries]
-            size = sum(len(one) + 1 for one in raw)
-            if words[0] == f"{SID}:{size}":                           # the reader's later round names the size it has
-                return answered({SID: {"file": ["f.jsonl", ""], "state": "unchanged", "size": size}})
-            return answered({SID: {"file": ["f.jsonl", ""], "state": "read", "size": size, "head": [raw[0], ""],
-                                   "tail": [*raw[1:], ""]}})
-        assert stdin == REMOTE_STEP and words[1] == NAME and argv == remote_step_argv("builder@clio", *words)
-        step = words[0]
-        assert step in ("look", "down", "up", "enter"), step
-        self.aimed(target_of(NAME) if words[2] == "-" else words[2], look=step == "look")
-        if step in self.fail:
-            return answered({"state": "failed"})
-        if step != "look":
-            self.press({"enter": "Enter", "down": "Down", "up": "Up"}[step])
-        return answered({"state": "sent"} if step == "enter" else {"state": "seen", "screen": [*self.look(), ""]})
 
 
 def reading_of(tmp_path, *, far=False, session=None, **pane):
