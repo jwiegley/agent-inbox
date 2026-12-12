@@ -370,29 +370,6 @@ export class StreamModel {
     return this.#latest.unlisted;
   }
 
-  // The ids of the items whose rows the keys move through (section 8), in
-  // display order: orderedIds, but the items of an unreachable host's group
-  // that is drawn closed, whose rows do not show; a group is open when
-  // `openGroups` holds its row's id (rowId, `unreachable-{section}-{host}`).
-  keyedIds(openGroups: ReadonlySet<string>): string[] {
-    return inOrder(this.view.get().sections).flatMap((row) => {
-      if (row.type === "unreachable" && !openGroups.has(rowId(row))) return [];
-      return itemsOf([row]).map((item) => item.id);
-    });
-  }
-
-  // The item a key opens from the stream (section 8), among keyedIds: for
-  // `open` the one `shown`, the row the detail shows; for `next` the one
-  // after it and for `previous` the one before it; the first while none is
-  // shown, or the one shown is not among them; null past either end.
-  keyTarget(key: StreamKey, shown: string | null, openGroups: ReadonlySet<string>): string | null {
-    const ids = this.keyedIds(openGroups);
-    const place = shown === null ? -1 : ids.indexOf(shown);
-    if (place < 0) return ids[0] ?? null;
-    const step = key === "next" ? 1 : key === "previous" ? -1 : 0;
-    return ids[place + step] ?? null;
-  }
-
   // The view of the model as it stands: the newest update under the filter,
   // with the gateway's numbers.
   #drawn(): StreamView {
