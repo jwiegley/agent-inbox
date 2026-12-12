@@ -121,8 +121,8 @@ from agent_inbox.shape.steward import shape_steward_question, steward_line_and_d
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
                                open_items, put_item, put_message, txn)
-from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, asked_again, asked_sessions,
-                                    is_open, send_in_flight)
+from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, _session_of, asked_again,
+                                    asked_sessions, is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 # A reader that reads a question wakes the engine (`Engine.wake`; CC-155), whose next tick then comes at once
@@ -653,7 +653,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     def _register_policy(self, row: RouterRow, snap: Snapshot) -> None:
         """A card that the standing policy answered, straight into the history, never into the stream (§4.3 row 6)."""
-        item = shape_card(row, join=None, session=_session(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
+        item = shape_card(row, join=None, session=_session_of(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
                           caps=self._caps, bound=self._bound(row.identity.get("session")))
         self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz, reach=self._reach(item)), None,
                     snap.now)
@@ -680,7 +680,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
-        session = _session(row, snap)
+        session = _session_of(row, snap)
         join = pane = None
         if source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS:
             join = join_claude(row.snapshot, await self._transcript(row, card, session, snap.now),
@@ -1789,12 +1789,6 @@ def _asked_before(db: sqlite3.Connection, row: RouterRow) -> bool:
     session_id = row.identity.get("session")
     since = asked_since(db, session_id) if isinstance(session_id, str) else None
     return since is not None and row.created >= since
-
-
-def _session(row: RouterRow, snap: Snapshot) -> Session | None:
-    """The catalog's row for the session a card is bound to (C8.1's identity), None when the catalog lacks it."""
-    session_id = row.identity.get("session")
-    return snap.sessions.get(session_id) if isinstance(session_id, str) else None
 
 
 def _steward_files(session: Session | None, stewards: dict[str, StewardFiles]) -> StewardFiles | None:
