@@ -21,10 +21,10 @@ before it starts. A compaction that overtakes a stream's cursor once it has begu
 `prepare()`, ends the stream instead, logged as `stream.ended` with the code `resync`, so that the app's sync before it
 reconnects meets the 410 and nothing is passed over unseen.
 
-A stream ends when its device is revoked, and sends no event written at or after the revocation (`_send_live`): before
-its next frame when this process revoked it (`Bus.close_device`), and when the terminal did, since `agent-inbox revoke`
-runs in a process of its own and reaches no bus, once the stream reads the store again: after the page it is sending,
-or at its next wake, within `keepalive_s`.
+A stream ends when its device is revoked, and sends no event written at or after the revocation (`_send_live`):
+`agent-inbox revoke` runs at the terminal, in a process of its own, and reaches no bus, so the stream ends once it
+reads the store again: after the page it is sending, or at its next wake, within `keepalive_s`. Where the bus closes
+a device's streams (`Bus.close_device`, at shutdown), a stream ends before its next frame.
 
 Presence is held in memory (`ctx.presence`) and written to no record: it changes nothing that the audit records
 (design §12.9), and a device reports it as often as every 10 s while John touches the app (CC-16).
@@ -271,7 +271,7 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
     does not wait at all. A context with no collector as the stream begins sends none.
 
     A revocation ends the stream wherever it lands, and no event written at or after it is sent. The bus is asked
-    before each frame, since this process's revocation (`Bus.close_device`) can land while a frame goes out, when its
+    before each frame, since its closing of the device (`Bus.close_device`) can land while a frame goes out, when its
     word wakes no stream; the store is asked after each page is read and before each wait, since the terminal's
     revocation reaches no bus. The page is read first, so that a page read while the store held the device active
     holds nothing of its revocation."""

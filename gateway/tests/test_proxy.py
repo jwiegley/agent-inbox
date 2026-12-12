@@ -1,6 +1,6 @@
 """The client's address behind hera's nginx, alone as in production or with a further proxy in front of it (C0.7,
 CC-77; the web app's design, 5.6 row 6): `proxy.client_address` by its five rules, and the caps before authentication,
-which limit by that address in `loopback` mode and by the peer's in `addresses` mode, as before."""
+which limit by that address."""
 import asyncio
 import json
 import logging
