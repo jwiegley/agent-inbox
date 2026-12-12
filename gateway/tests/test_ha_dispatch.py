@@ -38,7 +38,8 @@ from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
-                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until)
+                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until,
+                           records)
 from tests.test_conductor_route import IDENTITY, answering
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_router_executor import r1, recording
@@ -77,12 +78,6 @@ def answers_row(ctx, write_id):
     row = ctx.db.execute("SELECT state, receipt, payload FROM answers WHERE device_id = ? AND answer_id = ?",
                          (HA_DEVICE, write_id)).fetchone()
     return {"state": row["state"], "receipt": json.loads(row["receipt"]), "payload": json.loads(row["payload"])}
-
-
-def records(ctx, op):
-    """The bodies of the audit's records of `op`, oldest first."""
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
-                                                              (op,))]
 
 
 def router_only(ctx, row):

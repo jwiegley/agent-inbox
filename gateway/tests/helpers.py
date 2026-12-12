@@ -1444,3 +1444,8 @@ def kept_as(receipt: dict, why: str, n: int | None = None) -> tuple:
 def events(caplog) -> list[dict]:
     """What the gateway logged, each line's JSON."""
     return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+
+def records(ctx: Context, op: str) -> list[dict]:
+    """The bodies of the audit's records of `op`, oldest first."""
+    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]

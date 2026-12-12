@@ -5,7 +5,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.executors.conductor import send_argv, match_replies
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records
 
 NOW = 1794090010
 STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
@@ -214,11 +214,6 @@ def launched(ctx, sub):
 
 def rows(ctx):
     return [dict(row) for row in ctx.db.execute("SELECT * FROM conductor_sends ORDER BY rowid")]
-
-
-def records(ctx, op):
-    found = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
-    return [json.loads(row["body"]) for row in found]
 
 
 def messages(ctx, chat_id=STEWARD_CHAT):

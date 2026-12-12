@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.server import startup
 from agent_inbox.store import put_item, get_item
 from agent_inbox.readers.routerstore import RouterRow
-from tests.helpers import run, make_ctx, router_row
+from tests.helpers import run, make_ctx, router_row, records
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -219,10 +219,6 @@ def test_a_submitting_rows_90_s_count_from_its_calls_start_never_from_the_rows_c
     run(startup(ctx))
     assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == (state, state)
 
-
-def records(ctx, op):
-    """The bodies of the audit's records of `op`, oldest first."""
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
 
 def test_a_cut_off_cards_call_is_recorded_once_whatever_its_row_says_yet(tmp_path):
     # §12.9: the call's result, cut off, so that the answer's trail does not end at its hold-apply. A later start that

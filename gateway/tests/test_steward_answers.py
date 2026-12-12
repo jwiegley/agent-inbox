@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.executors.steward import answer_text, send_steward_answer, settle
 from agent_inbox.readers.stewards import StewardReader, parse_status
 from agent_inbox.model import blank_item
-from tests.helpers import run, make_ctx, fake_runner
+from tests.helpers import run, make_ctx, fake_runner, records
 
 FIX = Path(__file__).parent / "fixtures/conductor"
 SENT_AT = 1794091300.0
@@ -161,9 +161,6 @@ def in_flight(ctx: Context, choice="A", condition=None, *, positron=False, row=T
 def answers_row(ctx):
     row = ctx.db.execute("SELECT state, receipt, payload FROM answers WHERE answer_id = ?", (ANSWER_ID,)).fetchone()
     return row["state"], json.loads(row["receipt"]), json.loads(row["payload"])
-
-def records(ctx, op):
-    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
 
 def fleet(tmp_path, **kw):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)

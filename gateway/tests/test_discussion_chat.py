@@ -6,7 +6,7 @@ from agent_inbox.executors.discussion import submit_payload
 from agent_inbox.model import blank_item
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import put_item, get_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher, records
 
 NOW = 1794090010
 CHAT = "chat:c3d4e5f6-1794010000"
@@ -172,10 +172,6 @@ def johns(ctx, chat_id=CHAT):
 def delivery(ctx, chat_id=CHAT):
     (m,) = johns(ctx, chat_id)
     return m["delivery"]
-
-def records(ctx, op):
-    rows = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
-    return [json.loads(row["body"]) for row in rows]
 
 def launcher_calls(ctx):
     return [call for call in ctx.calls if call[0][-1] == "discussion-submit"]
