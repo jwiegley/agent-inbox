@@ -7,6 +7,11 @@ TypeScript and Preact, built by Vite into `dist/`. The gateway serves the built
 files itself, under the real origin and the real headers. Nothing else serves
 them: there is no development server and no preview server.
 
+The plans by which it was built, which this file cites by a task's or a
+decision's number (the foundation's, those of W2 to W5, and the parity
+pass's, W7), are no part of this tree: they are kept at the tag
+`native-final`, under `docs/superpowers/plans/`.
+
 ## Set up
 
 ```sh
@@ -5201,7 +5206,7 @@ fifth of them writes down.
 
 ## W2: what is built
 
-W2 is the plan `docs/superpowers/plans/2026-11-17-web-client-stream-and-items.md`:
+W2 is the plan `2026-11-17-web-client-stream-and-items.md`:
 the stream of items, the item's screen and answering, on the foundation and
 the look. This is the phase as it was merged: the plan's thirty-four tasks,
 the four fix rounds that followed two reviews of the whole branch, and the
@@ -8411,7 +8416,7 @@ and `where a scroller stands once a kept bar is drawn` of
 
 ## W3: what is built
 
-W3 is the plan `docs/superpowers/plans/2026-11-17-web-client-chat.md`: the
+W3 is the plan `2026-11-17-web-client-chat.md`: the
 chat with a session, and the handover of what the chat showed, on W2. This
 is the phase as its twenty-two tasks left it, under the rulings that its
 pre-flight made of the plan against the code as W2 had built it. A chat is
@@ -8880,7 +8885,7 @@ of the parity pass's acceptance run, and read `not tripped` (below,
 
 ## W4: what is built
 
-W4 is the plan `docs/superpowers/plans/2026-11-17-web-client-fleet.md`: the
+W4 is the plan `2026-11-17-web-client-fleet.md`: the
 dashboard, on W2 and W3. This is the phase as its twenty-six tasks left it,
 under the rulings that its pre-flight made of the plan against the code as
 W2 and W3 had built it (E1 to E36). The Fleet is a root of its own, at
@@ -9653,7 +9658,7 @@ stops is let go on in one.
 ## W5 and W6: what is built
 
 W5 is the plan
-`docs/superpowers/plans/2026-11-17-web-client-history-health-app.md`, which
+`2026-11-17-web-client-history-health-app.md`, which
 builds phase W5 of the design's section 13 and the client's part of W6: the
 History, Health with the device's own alarms and the router review, Settings,
 the three checks a device still makes, the whole key map and the command
@@ -10827,7 +10832,7 @@ of these stores.
 ## The parity pass
 
 The phase W7, built on `work/web-app` by the plan
-`docs/superpowers/plans/2026-11-23-web-parity.md`: forty-nine tasks, and
+`2026-11-23-web-parity.md`: forty-nine tasks, and
 after them the plan's Part G, the fix wave of Tasks 50 to 59. The fix wave
 followed a review of the whole branch, nine seats, which found no Critical
 defect and thirteen Important ones; it mended those with what the pass's own
@@ -11719,8 +11724,8 @@ section, `JS5`, `J8.1` and `J8.2`.
 
 ## Rules
 
-These bind every later change. The plan's Global Constraints
-(`docs/superpowers/plans/2026-11-16-web-client-foundation.md`) hold them whole.
+These bind every later change. The foundation plan's Global Constraints
+(`2026-11-16-web-client-foundation.md`, at the tag `native-final`) hold them whole.
 
 - **The dependency list is fixed.** Run-time: `preact` and `@preact/signals`.
   Development: `typescript`, `vite`, `@preact/preset-vite`, `vitest`,

@@ -1,6 +1,6 @@
 # Agent Inbox Web Client, the Agenda Look Implementation Plan
 
-> **For agentic workers:** this plan is built stage by stage, one builder a stage, each stage ending in the checks it names. It follows the form of `2026-11-17-web-client-look.md` ("the look plan") and supersedes that plan's look: its values, its capitals, its cards. What the look plan fixed that is not named here still stands (the frame, the one navigation, the phone keyboard rule, the icons, the theme setting, the gallery, the scans).
+> **For agentic workers:** this plan is built stage by stage, one builder a stage, each stage ending in the checks it names. It follows the form of `2026-11-17-web-client-look.md` ("the look plan", kept at the tag `native-final`) and supersedes that plan's look: its values, its capitals, its cards. What the look plan fixed that is not named here still stands (the frame, the one navigation, the phone keyboard rule, the icons, the theme setting, the gallery, the scans).
 
 **Goal:** The page redrawn in the look John chose on 2026-12-02 (J113), "Agenda": dense ruled lists like an Org agenda, one sans family (IBM Plex Sans, bundled), lines in place of boxes, a green accent, quick answers on every row, a folding sidebar, one fixed status line. The source of intent is the mock-up `mockup-three-looks.html` (`body[data-look="agenda"]`); it is not markup to copy.
 
