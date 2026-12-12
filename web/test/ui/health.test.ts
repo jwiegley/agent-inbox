@@ -44,7 +44,7 @@ import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
 import { drawnInOrder } from "../support/parsed";
 import { CONNECTION, COUNTS, HEALTH } from "../support/session";
-import { all, byTestId, expand, textOf } from "../support/vnode";
+import { all, byTestId, expand, textOf, withId } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
 const LA = "America/Los_Angeles";
@@ -60,11 +60,6 @@ const ACKNOWLEDGED: DeviceAlarm[] = [{ ...chainBroken(40, AT, "ab".repeat(32)), 
 // The screen core makes of `health` at T0 in Los Angeles, with `alarms` standing and `acknowledged` listed under them.
 function model(health: Health | null, alarms: readonly DeviceAlarm[] = [], updateReady: boolean = false, acknowledged: readonly DeviceAlarm[] = []): HealthScreenModel {
   return healthScreen({ state: "live", connection: CONNECTION, health, counts: COUNTS, alarms, acknowledged, updateReady, nowMs: T0, timeZone: LA });
-}
-
-// Every element whose `data-testid` is `id`.
-function withId(nodes: Node[] | El, id: string): El[] {
-  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
 }
 
 // The test ids of `nodes`, in document order.

@@ -60,10 +60,10 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
-import { item, itemEvent, refusal } from "../../support/pages";
+import { item, itemEvent } from "../../support/pages";
 import { ORIGIN, ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
-import { DEVICE, accepted, answerOf, cancelled, holdOf, readOf, show, until } from "../../support/session";
+import { DEVICE, accepted, answerOf, cancelled, holdOf, readOf, refuses, show, until } from "../../support/session";
 
 // The items of stream-basic as a sync serves them (Fixtures.manifestItems).
 const STREAM: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {
@@ -110,11 +110,6 @@ const doneOf = (chatId: string): string => "/v1/chats/" + chatId + "/done";
 function held(holdId: string, target: string, over: Partial<HoldAccepted> = {}): HoldAccepted {
   return { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op: "message", target, answer_id: null, message_id: A, replayed: false, receipt: null,
     chat_id: null, ...over };
-}
-
-// hera's refusal of `status`, with C0.6's body for `code` and `reason`.
-function refuses(status: number, code: string, reason: string): Scripted {
-  return { status, json: refusal(code, reason) };
 }
 
 // What an open chat's composer was handed: the text, the line under it, and the id it came back under.

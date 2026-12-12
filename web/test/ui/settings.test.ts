@@ -43,7 +43,7 @@ import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
 import { dev } from "../support/security";
 import { HEALTH } from "../support/session";
-import { all, byTestId, expand, textOf } from "../support/vnode";
+import { all, byTestId, expand, textOf, withId } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
 const LA = "America/Los_Angeles";
@@ -54,11 +54,6 @@ const SHOWN: SettingsShown = { settings: DEFAULT_SETTINGS, roster: ROSTER, ownDe
 
 // The screen core makes of what is shown, with `over` in the place of some of it.
 const model = (over: Partial<SettingsShown> = {}): SettingsScreenModel => settingsScreen({ ...SHOWN, ...over });
-
-// Every element whose `data-testid` is `id`.
-function withId(nodes: Node[] | El, id: string): El[] {
-  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
-}
 
 // The test ids of `nodes`, in document order.
 const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));

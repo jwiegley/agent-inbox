@@ -81,3 +81,9 @@ export function scriptFleet(f: ScriptedFetch, name: "fleet-full" | "fleet-every-
     f.on("GET", "/v1/stewards/" + conductor.name, (request) => ({ status: 200, json: stewardBody(conductor.name, request.query === "digest=1") }));
   }
 }
+
+// A tick of the fleet's model: the clock moved, and then what is due is read.
+export async function tick(model: FleetModel, clock: TestClock): Promise<void> {
+  model.clockMoved();
+  await model.readDue(clock.now());
+}

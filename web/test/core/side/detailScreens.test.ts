@@ -38,7 +38,7 @@ import { parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import type { TestClock } from "../../support/clock";
-import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixture";
+import { OFFLINE_LINE, fleetFixture, scriptFleet, tick } from "../../support/fleetFixture";
 import { IDS, detailBody, fleetBody, stewardBody } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
@@ -80,12 +80,6 @@ function momentOf(stamp: JsonValue | undefined): number {
   const moment = typeof stamp === "string" ? parseWireTime(stamp) : null;
   if (moment === null) throw new Error("the sample holds no wire time there");
   return moment;
-}
-
-// The Swift's `tick(now:)`: the clock moved, and then what is due is read.
-async function tick(model: FleetModel, clock: TestClock): Promise<void> {
-  model.clockMoved();
-  await model.readDue(clock.now());
 }
 
 // The list `key` of a fleet's document, as it holds its rows.

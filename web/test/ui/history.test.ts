@@ -41,7 +41,7 @@ import { rules } from "../support/css";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
 import { drawnInOrder } from "../support/parsed";
-import { all, byTestId, expand, textOf } from "../support/vnode";
+import { all, byTestId, expand, textOf, withId } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
 const LA = "America/Los_Angeles";
@@ -58,11 +58,6 @@ const FOUR = (): Item[] => [sample("answered"), sample("history-decision"), samp
 // A view of `items` as the model composes it at T0, with `more` in place of what it would say.
 function viewOf(items: Item[], more: Partial<HistoryView> = {}): HistoryView {
   return { days: historyDays(items, T0, LA), today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
-}
-
-// Every element whose `data-testid` is `id`.
-function withId(nodes: Node[] | El, id: string): El[] {
-  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
 }
 
 // The test ids of `nodes`, in document order.

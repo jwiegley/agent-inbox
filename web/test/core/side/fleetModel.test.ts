@@ -29,8 +29,7 @@ import type { FleetState } from "../../../src/core/side/fleetModel";
 import { keyChat } from "../../../src/core/side/fleetScreen";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { settle } from "../../support/clock";
-import type { TestClock } from "../../support/clock";
-import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixture";
+import { OFFLINE_LINE, fleetFixture, scriptFleet, tick } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, fleetFull } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 import { readText } from "../../support/node";
@@ -56,12 +55,6 @@ const chatsAsked = (f: ScriptedFetch) => (): string[] => f.requests.filter((r) =
 // The sample `fleet-full` as hera serves it at another revision.
 function revision(n: number): JsonValue {
   return fleetBody("fleet-full", (raw) => { raw.fleet_rev = n; });
-}
-
-// The Swift's `tick(now:)`: the clock moved, and then what is due is read.
-async function tick(model: FleetModel, clock: TestClock): Promise<void> {
-  model.clockMoved();
-  await model.readDue(clock.now());
 }
 
 describe("FleetModelContractTests.swift", () => {

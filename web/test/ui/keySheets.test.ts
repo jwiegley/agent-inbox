@@ -26,15 +26,10 @@ import { IDS, fleetFull } from "../support/fleetSamples";
 import { T0 } from "../support/keys";
 import { readText } from "../support/node";
 import { POLL, STREAM } from "../support/session";
-import { all, byTestId, expand, textOf } from "../support/vnode";
+import { all, byTestId, expand, textOf, withId } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
 const LA = "America/Los_Angeles";
-
-// Every element whose `data-testid` is `id`.
-function withId(nodes: Node[] | El, id: string): El[] {
-  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
-}
 
 // The test ids of `nodes`, in document order.
 const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));

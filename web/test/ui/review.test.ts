@@ -38,7 +38,7 @@ import { expectDecls, rules } from "../support/css";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
 import { drawnInOrder } from "../support/parsed";
-import { all, byTestId, expand, textOf } from "../support/vnode";
+import { all, byTestId, expand, textOf, withId } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
 const LA = "America/Los_Angeles";
@@ -53,11 +53,6 @@ const NOTHING: ReviewView = { loaded: false, commits: [], files: [], head: null,
 
 // The screen core makes of `view` at T0.
 const model = (view: ReviewView): ReviewScreenModel => reviewScreen(view, T0);
-
-// Every element whose `data-testid` is `id`.
-function withId(nodes: Node[] | El, id: string): El[] {
-  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
-}
 
 // The test ids of `nodes`, in document order.
 const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));

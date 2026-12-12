@@ -51,10 +51,10 @@ import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
-import { from, item, manifest, refusal } from "../../support/pages";
+import { from, item, manifest } from "../../support/pages";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { DEVICE, answerOf, deletes, gate, holdOf, show, until } from "../../support/session";
+import { DEVICE, answerOf, deletes, gate, holdOf, refuses, show, until } from "../../support/session";
 
 const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic"), DECLARED = manifest("declared-basic"), FLEET = manifest("fleet-basic");
 
@@ -108,11 +108,6 @@ const heldReceipt = (text: string): Receipt => ({ state: "held", code: null, tex
 // The 200 of `DELETE /v1/holds/{id}`.
 function cancelled(holdId: string, target: string = POLL): Scripted {
   return { status: 200, json: { hold_id: holdId, state: "cancelled", op: "answer", target } };
-}
-
-// hera's refusal of `status`, with C0.6's body for `code` and `reason`.
-function refuses(status: number, code: string, reason: string): Scripted {
-  return { status, json: refusal(code, reason) };
 }
 
 // A flow over a scripted hera, a clock, and stores of its own.

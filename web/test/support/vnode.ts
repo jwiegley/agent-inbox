@@ -59,6 +59,11 @@ export function byTestId(nodes: Node[], id: string): El {
   return only;
 }
 
+// Every element whose `data-testid` is `id`.
+export function withId(nodes: Node[] | El, id: string): El[] {
+  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
+}
+
 // The text of a node, or of nodes, in document order, with nothing between the runs.
 export function textOf(node: Node | Node[]): string {
   if (typeof node === "string") return node;

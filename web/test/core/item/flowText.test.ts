@@ -62,10 +62,10 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
-import { from, item, manifest, refusal } from "../../support/pages";
+import { from, item, manifest } from "../../support/pages";
 import { ORIGIN, ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
-import { DEVICE, accepted, answerOf, cancelled, deletes, holdOf, readOf, show, until, wholeOf } from "../../support/session";
+import { DEVICE, accepted, answerOf, cancelled, deletes, holdOf, readOf, refuses, show, until, wholeOf } from "../../support/session";
 
 const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic");
 
@@ -140,11 +140,6 @@ function takes(op: "reply" | "chat", target: string, holdId: string, line: strin
 // with `replayed` true and the receipt the write has come to.
 function replays(op: "reply" | "chat", target: string, holdId: string, receipt: Receipt, over: Record<string, unknown> = {}): (request: SentRequest) => Scripted {
   return takes(op, target, holdId, "", { replayed: true, receipt, ...over });
-}
-
-// hera's refusal of `status`, with C0.6's body for `code` and `reason`.
-function refuses(status: number, code: string, reason: string): Scripted {
-  return { status, json: refusal(code, reason) };
 }
 
 // A flow over a scripted hera, a clock, and stores of its own.

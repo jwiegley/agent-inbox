@@ -30,7 +30,7 @@ import { TestClock, settle } from "./clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "./keys";
 import { TestChannel, TestLocks } from "./locks";
 import { fixture } from "./node";
-import { itemEvent } from "./pages";
+import { itemEvent, refusal } from "./pages";
 import { ORIGIN, ScriptedFetch } from "./scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "./scriptedFetch";
 
@@ -144,6 +144,11 @@ export function accepted(holdId: string, op: string, target: string, over: Recor
 // The 200 of `DELETE /v1/holds/{id}`.
 export function cancelled(holdId: string, op: string, target: string): Scripted {
   return { status: 200, json: { hold_id: holdId, state: "cancelled", op, target } };
+}
+
+// hera's refusal of `status`, with C0.6's body for `code` and `reason`.
+export function refuses(status: number, code: string, reason: string): Scripted {
+  return { status, json: refusal(code, reason) };
 }
 
 // C1.2's Answer of this device under `receipt`, with the keys of `over` in place of its own.

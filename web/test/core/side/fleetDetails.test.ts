@@ -42,7 +42,7 @@ import type { JsonValue } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
 import type { TestClock } from "../../support/clock";
-import { OFFLINE_LINE, fleetFixture } from "../../support/fleetFixture";
+import { OFFLINE_LINE, fleetFixture, tick } from "../../support/fleetFixture";
 import type { FleetFixture } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, fleetFull, readsBody, stewardBody } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
@@ -77,12 +77,6 @@ const digestAsks = (f: ScriptedFetch): number => queries(f, STEWARD).filter((que
 
 // The wire time of the test's clock.
 const wire = (clock: TestClock): string => formatWireTime(clock.now());
-
-// The Swift's `tick(now:)`: the clock moved, and then what is due is read.
-async function tick(model: FleetModel, clock: TestClock): Promise<void> {
-  model.clockMoved();
-  await model.readDue(clock.now());
-}
 
 // hera's 429, which names a wait of `seconds`, or none for null.
 function paced(seconds: number | null): Answer {
