@@ -63,7 +63,7 @@ import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, isPhone, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import {
-  AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, REPLY_WAIT_MS, said, touchScroll, wheel,
+  AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, reopened, REPLY_WAIT_MS, said, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, later, openForm, paneHolds, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
@@ -1193,10 +1193,14 @@ test("theChatIsLaidOutAtTheThreeWidths", async ({ fresh }, info) => {
 });
 
 // The design's 7.8 and D14: a chat's own address, by its tag, opens it in a
-// tab of its own, between turns too. dev-prose's chat is brought into the
-// unread stream first, by a question of the session's that a pass pages,
-// and back into it at the end, for the tests after this one, which open it
-// from its row.
+// tab of its own, between turns too. Since J210 a message sent in the first
+// tab, where the chat was opened from its row, parks the chat and takes that
+// tab's pane on (src/core/chat/goOn.ts, `repliesPark`); the second tab, at
+// the chat's own address, keeps the chat on screen, and the session's reply
+// joins there, and brings the chat back as a row in the first. dev-prose's
+// chat is brought into the unread stream first, by a question of the
+// session's that a pass pages, and back into it at the end, for the tests
+// after this one, which open it from its row.
 test("aChatOpensInASecondTabByItsTag", async ({ fresh }, info) => {
   test.setTimeout(LONG_TEST_MS);
   later(PROSE, "Which tab do you read this in, " + info.project.name + "?", { unposted: true });
@@ -1216,14 +1220,20 @@ test("aChatOpensInASecondTabByItsTag", async ({ fresh }, info) => {
   await second.goto(address);
   await expect(listedChat(second, id)).toBeVisible({ timeout: LIVE_WAIT_MS });
 
-  // A message sent in the first shows in the second. The session takes it in its pane, and its reply joins.
+  // A message sent in the first shows in the second. The session takes it in its pane, and its reply joins in the
+  // second, which shows the chat still; the first's pane went on from the chat as hera took the message.
   const typed = typedIn(PROSE);
   const text = "Read in both tabs, " + info.project.name + ".";
   const sent = await said(page, seen, text);
+  expect(member(seen.bodies("POST", "/messages")[0], "park"), "the message parks its chat").toBe(true);
   await expect(message(second, sent), "the message, in the second tab").toHaveCount(1, { timeout: SECOND_TAB_WAIT_MS });
   await expect(message(second, sent).getByTestId("message-text")).toHaveText(text);
+  await expect(listedChat(page, id), "the first tab's pane went on from the chat").toHaveCount(0);
   await typedOnce(PROSE, typed, "> " + text);
-  await expect.poll(() => agentsAfter(page, sent), { message: "the session's reply joins", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
+  await expect.poll(() => agentsAfter(second, sent), { message: "the session's reply joins, in the second tab", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
+  // The reply brought the chat back as a row in the first: opened from it, the reply stands after the message there too.
+  await reopened(page, id, REPLY_WAIT_MS);
+  await expect.poll(() => agentsAfter(page, sent), { message: "the session's reply joins, in the first tab", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
 
   // Done for now in the first, which the bottom offers again once the composer has changed (S7.2): the unread stream holds the chat no more.
   await composer.fill("x");
