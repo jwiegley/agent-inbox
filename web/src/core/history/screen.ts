@@ -251,10 +251,7 @@ export type HistoryKeyEffect = { type: "select"; id: string } | { type: "open"; 
 // - Escape with the focus in the search field empties and leaves it. With
 //   the focus elsewhere it comes to nothing: the key is not taken and stays
 //   the browser's, as on the Fleet's list and on the stream's root, the
-//   History being a root with nothing of its own to close. It used to go
-//   `back`, which, the History's entry carrying no sign of having been
-//   pushed, rewrote that entry to the stream: the browser's Forward was
-//   lost, and each use left a second entry of the stream behind. G then I,
+//   History being a root with nothing of its own to close. G then I,
 //   Cmd-1 and the navigation leave the History.
 //
 // Every other action comes to nothing: a row of the History has no answer

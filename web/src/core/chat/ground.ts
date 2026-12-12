@@ -1,12 +1,10 @@
 // The chat's bottom under a resting pointer (the lead's word of 2026-12-04,
 // on John's own: "If there is a button under my cursor, there should never,
 // ever, be any way in which the content under that cursor can change without
-// me explicitly changing it"). The bottom stood by the settle time alone
-// (still.ts): what came there by hera's word came at once, under whatever
-// rested there, and took no press for 300 ms. It now takes the Inbox's rule
-// of the resting pointer besides (stream/stillness.ts; stream/tools.ts): a
-// part of the bottom comes, goes or changes only where no pointer rests on
-// the ground that it would take, cover or move.
+// me explicitly changing it"). Beside the settle time (still.ts) the bottom
+// takes the Inbox's rule of the resting pointer (stream/stillness.ts;
+// stream/tools.ts): a part of the bottom comes, goes or changes only where
+// no pointer rests on the ground that it would take, cover or move.
 //
 // The parts are what hera's word alone can change there: each question
 // pinned over the composer, the chat's own chips, John's own quick replies,
