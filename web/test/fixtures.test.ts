@@ -1,4 +1,4 @@
-// The files of test/fixtures: the fifty wire samples (taken from the native
+// The files of test/fixtures: the forty-eight wire samples (taken from the native
 // app's fixtures before its archive, tag native-final), and the copies of the
 // gateway's two digest fixtures, each its source byte for byte. The two files
 // beside them, canonical_differential.json and digest_differential.json, are
@@ -7,7 +7,7 @@
 // digest.test.ts read them.
 //
 // test/fixtures/web holds the wire samples that are the web client's own: a
-// shape the gateway serves that none of the fifty holds. pi-goal-draft.json
+// shape the gateway serves that none of the forty-eight holds. pi-goal-draft.json
 // is Pi's goal draft as `shape_card` of gateway/agent_inbox/shape/cards.py
 // makes it of the snapshot of gateway/tests/test_cards.py's PI_GOAL (the
 // pane's rows 1, 2 and 3, of which 2, `Continue chatting`, is an escape): a
@@ -23,8 +23,8 @@ import { listFiles, readBytes, repoRoot, sha256Hex, webSample } from "./support/
 const DIGESTS = "gateway/tests/fixtures";
 
 describe("the copied fixtures", () => {
-  it("thereAreFiftySamples", () => {
-    expect(listFiles("test/fixtures/wire").length).toBe(50);
+  it("thereAreFortyEightSamples", () => {
+    expect(listFiles("test/fixtures/wire").length).toBe(48);
   });
 
   it("eachCopyIsItsSourceWhileTheSourceExists", () => {
