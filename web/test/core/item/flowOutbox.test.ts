@@ -481,7 +481,7 @@ describe("AnswerFlowTests.swift", () => {
     const sent = posts(w.f).map((i) => bodyOf(w.f, i));
     expect(sent.length).toBe(1);
     expect([sent[0]?.outbox, sent[0]?.answer_id, sent[0]?.given_at]).toEqual([true, A, "2026-11-07T22:19:05.000Z"]);
-    expect((await w.outbox.review(w.clock.now())).map((entry) => entry.target)).toEqual([STQ]);
+    expect((await w.outbox.reading(w.clock.now())).review.map((entry) => entry.target)).toEqual([STQ]);
   });
 });
 
@@ -851,7 +851,7 @@ describe("AnswerFlowContractTests.swift", () => {
     const id = await onlyId(w);
     await w.clock.advance(600_000);
     await w.flow.flush();
-    expect([posts(w.f).length, (await w.outbox.review(w.clock.now())).map((entry) => entry.id)]).toEqual([1, [id]]);
+    expect([posts(w.f).length, (await w.outbox.reading(w.clock.now())).review.map((entry) => entry.id)]).toEqual([1, [id]]);
     w.f.on("POST", ANSWER, accepted(H, { due_at: "2026-11-07T22:30:08.000Z" }));
     expect(await w.flow.sendReviewed(id)).toEqual({ type: "held", holdId: H });
     expect(bodyOf(w.f, posts(w.f).at(-1)!)).toMatchObject({ answer_id: id, outbox: true, given_at: "2026-11-07T22:20:05.000Z" });

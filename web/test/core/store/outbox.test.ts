@@ -155,7 +155,8 @@ async function records(over: IDBDatabase = db): Promise<[IDBValidKey, unknown][]
   return (await keys).map((key, index) => [key, kept[index]]);
 }
 
-// The number by run of the answers under the review at `now`, of one reading of `of`.
+// The answers under the review at `now`, and their number by run: each of one reading of `of`.
+const reviewAt = async (now: number, of: Outbox = outbox): Promise<OutboxEntry[]> => (await of.reading(now)).review;
 const notSentAt = async (now: number, of: Outbox = outbox): Promise<{ blocking: number; rest: number }> => (await of.reading(now)).notSent;
 
 const ids = (entries: OutboxEntry[]): string[] => entries.map((entry) => entry.id);
@@ -198,10 +199,10 @@ describe("the outbox's store", () => {
   it("theWindowIsSixHundredSecondsToTheMillisecond", async () => {
     await outbox.enqueueAnswer(shown(item("c17-poll")), given);                         // given at T0 + 123
     const at = T0 + 123;
-    expect([(await outbox.due(at + 599_999)).length, (await outbox.review(at + 599_999)).length]).toEqual([1, 0]);
-    expect([(await outbox.due(at + 600_000)).length, (await outbox.review(at + 600_000)).length]).toEqual([0, 1]);
-    expect([(await outbox.due(at - 600_000)).length, (await outbox.review(at - 600_000)).length]).toEqual([1, 0]);   // a clock set back
-    expect([(await outbox.due(at - 600_001)).length, (await outbox.review(at - 600_001)).length]).toEqual([0, 1]);   // and too far back to tell
+    expect([(await outbox.due(at + 599_999)).length, (await reviewAt(at + 599_999)).length]).toEqual([1, 0]);
+    expect([(await outbox.due(at + 600_000)).length, (await reviewAt(at + 600_000)).length]).toEqual([0, 1]);
+    expect([(await outbox.due(at - 600_000)).length, (await reviewAt(at - 600_000)).length]).toEqual([1, 0]);   // a clock set back
+    expect([(await outbox.due(at - 600_001)).length, (await reviewAt(at - 600_001)).length]).toEqual([0, 1]);   // and too far back to tell
     expect(await notSentAt(at + 600_000)).toEqual({ blocking: 1, rest: 0 });
   });
 });
@@ -219,7 +220,7 @@ describe("OutboxTests.swift", () => {
     await answer(sample(STEWARD), { key: "A", at: ago(600_000) });
     await message("hi", { at: ago(601_000) });
     expect(targets(await outbox.due(NOW))).toEqual([POLL]);
-    expect(targets(await outbox.review(NOW))).toEqual([STEWARD]);
+    expect(targets(await reviewAt(NOW))).toEqual([STEWARD]);
     expect(await notSentAt(NOW)).toEqual({ blocking: 1, rest: 0 });
     expect((await outbox.expiredMessages(NOW)).map((entry) => entry.text)).toEqual(["hi"]);
   });
@@ -230,7 +231,7 @@ describe("OutboxTests.swift", () => {
     await answer(sample(POLL), { at: ahead(601_000) });
     await answer(sample(STEWARD), { key: "A", at: ahead(599_000) });
     await answer(sample(MENU), { at: ago(599_000) });
-    expect(targets(await outbox.review(NOW))).toEqual([POLL]);
+    expect(targets(await reviewAt(NOW))).toEqual([POLL]);
     expect(targets(await outbox.due(NOW))).toEqual([MENU, STEWARD]);
   });
 
@@ -386,12 +387,12 @@ describe("OutboxContractTests.swift", () => {
     const farMessage = await message("far", { at: ahead(600_001) });
 
     expect(new Set(ids(await outbox.due(NOW)))).toEqual(new Set([young, near, youngMessage]));
-    expect(ids(await outbox.review(NOW))).toEqual([old, far]);
+    expect(ids(await reviewAt(NOW))).toEqual([old, far]);
     expect(ids(await outbox.expiredMessages(NOW))).toEqual([oldMessage, farMessage]);
 
     const aMillisecondLater = NOW + 1;
     expect(new Set(ids(await outbox.due(aMillisecondLater)))).toEqual(new Set([near, far, farMessage]));
-    expect(new Set(ids(await outbox.review(aMillisecondLater)))).toEqual(new Set([young, old]));
+    expect(new Set(ids(await reviewAt(aMillisecondLater)))).toEqual(new Set([young, old]));
     expect(new Set(ids(await outbox.expiredMessages(aMillisecondLater)))).toEqual(new Set([youngMessage, oldMessage]));
     expect(await notSentAt(NOW)).toEqual({ blocking: 1, rest: 1 });
     expect((await outbox.all()).length).toBe(7);
@@ -415,7 +416,7 @@ describe("OutboxContractTests.swift", () => {
     await message("hi", { id: uuid("d1"), at: ago(1_000) });
     await answer(sample(NIX), { key: "A", id: uuid("f1"), at: ago(1_000) });
 
-    expect(ids(await outbox.review(NOW))).toEqual(["b3", "c3", "a3"].map(uuid));
+    expect(ids(await reviewAt(NOW))).toEqual(["b3", "c3", "a3"].map(uuid));
     expect(ids(await outbox.expiredMessages(NOW))).toEqual(["c2", "a2", "b2"].map(uuid));
     expect(ids(await outbox.due(NOW))).toEqual(["e1", "d1", "f1"].map(uuid));
     expect(ids(await outbox.all())).toEqual(["b3", "c2", "c3", "a2", "a3", "b2", "e1", "d1", "f1"].map(uuid));
@@ -436,7 +437,7 @@ describe("OutboxContractTests.swift", () => {
 
     const counts = await notSentAt(NOW);
     expect(counts).toEqual({ blocking: 2, rest: 2 });
-    expect(counts.blocking + counts.rest).toBe((await outbox.review(NOW)).length);
+    expect(counts.blocking + counts.rest).toBe((await reviewAt(NOW)).length);
     expect(await notSentAt(NOW - 600_000)).toEqual({ blocking: 0, rest: 0 });
     // 1,000 s before `now`, the answer given 970 s after that is dated beyond
     // the window and counts; those given 100 s after it are due.
@@ -477,7 +478,7 @@ describe("OutboxContractTests.swift", () => {
     const reopened = new Outbox(again, DEVICE);
     expect(written.length).toBe(2);
     expect(await reopened.all()).toEqual(written);
-    expect(ids(await reopened.review(NOW))).toEqual(["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"]);
+    expect(ids(await reviewAt(NOW, reopened))).toEqual(["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"]);
     expect(ids(await reopened.due(NOW))).toEqual(["4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"]);
     expect(await records(again)).toEqual([
       ["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", { ...written[0], device_id: DEVICE }],
@@ -906,8 +907,7 @@ describe("the outbox, beside what the Swift holds", () => {
   // The review and the counts are made of the reading's own entries, at the
   // reading's one moment: an answer that crosses its 600 s between two
   // readings is in neither at the first, and in both at the second, with
-  // every entry listed at each. `review` says the same of that moment, by the
-  // same function.
+  // every entry listed at each.
   it("theReviewAndTheCountsAreOfTheSameReading", async () => {
     const crossing = await answer(sample(POLL), { at: ago(599_999) });
     const young = await answer(sample(MENU), { at: ago(30_000) });
@@ -918,7 +918,6 @@ describe("the outbox, beside what the Swift holds", () => {
     expect([ids(after.all), ids(after.review), after.notSent]).toEqual([[old, crossing, young], [crossing], { blocking: 1, rest: 0 }]);
     // The entry under the review is the reading's own, and no second read's copy of it.
     expect(after.review[0]).toBe(after.all[1]);
-    expect(await outbox.review(NOW + 1)).toEqual(reviewOf(after.all, NOW + 1));
     expect([reviewOf(after.all, NOW), notSentOf(after.all, NOW)]).toEqual([[], { blocking: 0, rest: 0 }]);
   });
 
@@ -981,7 +980,7 @@ describe("the outbox, beside what the Swift holds", () => {
       ["s", { ...whole, shown_message_id: 0 }],
     ];
     for (const [key, value] of strays) await plant(key, value);
-    expect([await outbox.all(), await outbox.due(NOW), await outbox.review(NOW), await outbox.expiredMessages(NOW)]).toEqual([[], [], [], []]);
+    expect([await outbox.all(), await outbox.due(NOW), await reviewAt(NOW), await outbox.expiredMessages(NOW)]).toEqual([[], [], [], []]);
     expect(await notSentAt(NOW)).toEqual({ blocking: 0, rest: 0 });
     const id = await answer(sample(POLL), { at: ago(0) });
     expect(ids(await outbox.all())).toEqual([id]);
@@ -1005,7 +1004,7 @@ describe("the outbox, beside what the Swift holds", () => {
     expect(ids(await outbox.all())).not.toContain(whole.id);
 
     const next = new Outbox(db, OTHER);
-    expect([await next.all(), await next.due(NOW), await next.review(NOW), await notSentAt(NOW, next)]).toEqual([[], [], [], { blocking: 0, rest: 0 }]);
+    expect([await next.all(), await next.due(NOW), await reviewAt(NOW, next), await notSentAt(NOW, next)]).toEqual([[], [], [], { blocking: 0, rest: 0 }]);
     const mine = await answer(sample(POLL), { at: ago(0) }, next);                       // the other device's answer to the poll is not in its way
     expect([ids(await next.all()), ids(await outbox.all()).includes(theirs), (await records()).length]).toEqual([[mine], true, 4]);
     await next.removeOthers();
@@ -1050,7 +1049,7 @@ describe("the outbox, beside what the Swift holds", () => {
     const said = await message("hi", { at: "yesterday" });
     for (const now of [NOW, 0, NOW + 86_400_000]) {
       expect(await outbox.due(now)).toEqual([]);
-      expect(ids(await outbox.review(now))).toEqual([answered.id]);
+      expect(ids(await reviewAt(now))).toEqual([answered.id]);
       expect(ids(await outbox.expiredMessages(now))).toEqual([said]);
       expect(await notSentAt(now)).toEqual({ blocking: 0, rest: 1 });
     }

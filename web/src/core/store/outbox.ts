@@ -19,7 +19,7 @@
 //
 // An entry given within 600 s of now, either way, goes by itself once hera
 // answers (`due`). Past that, older or dated further ahead, an answer waits
-// for John's review (`review`, `reading`) and a message goes back to
+// for John's review (`reading`) and a message goes back to
 // its composer (`expiredMessages`): into the open composer by whoever holds
 // it (`takeMessage`), or into the chat's stored draft while no screen shows
 // the chat (`moveMessageToDraft`). An entry dated more than 600 s ahead was
@@ -490,12 +490,6 @@ export class Outbox {
   // which go by themselves once hera answers; oldest first, then by id.
   async due(nowMs: number): Promise<OutboxEntry[]> {
     return (await this.all()).filter((entry) => goesByItself(entry, nowMs));
-  }
-
-  // The answers 600 s old or older, or dated more than 600 s after `nowMs`,
-  // which wait for John's review and go only on his tap (`reviewOf`).
-  async review(nowMs: number): Promise<OutboxEntry[]> {
-    return reviewOf(await this.all(), nowMs);
   }
 
   // The messages 600 s old or older, or dated more than 600 s after `nowMs`,
