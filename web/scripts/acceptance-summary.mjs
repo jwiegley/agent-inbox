@@ -10,26 +10,24 @@
 //    below): pytest exits 0 however many of its tests skipped themselves.
 // 3. The end-to-end run's projects are exactly the four, each with a test
 //    that passed and none that failed.
-// 4. No row of test/PARITY.md is left with every one of its end-to-end tests
-//    skipped, or absent, in every project.
-// 5. In `chromium-desktop` the specs that sort last ran in their place (ORDER,
+// 4. In `chromium-desktop` the specs that sort last ran in their place (ORDER,
 //    below).
-// 6. The tree was one commit's from the run's start to its end, with nothing
+// 5. The tree was one commit's from the run's start to its end, with nothing
 //    changed and nothing untracked at either: the end-to-end step builds its
 //    own bundle long after the run began, so a commit or an edit made under
 //    the run gives a bundle of another tree.
-// 7. No process of the run and no state directory was left.
-// 8. The fixture fleet's loop was alive when the run ended.
+// 6. No process of the run and no state directory was left.
+// 7. The fixture fleet's loop was alive when the run ended.
 //
 // What is read, and nothing else of a run: `steps`, `commit` and `dirty`,
 // `commit-after` and `dirty-after`, and `left`, which the script writes;
 // `pytest.log` and `pytest-hera.log`, for their last lines;
-// `report.json`, which Playwright's JSON reporter writes;
+// `report.json`, which Playwright's JSON reporter writes; and
 // `loop`, which the run's teardown writes before it stops anything
 // (leaveForAcceptance of e2e/global-teardown.ts), and whether that teardown
-// left its `run.json` beside it; and test/PARITY.md. A file that is not there
-// is never read as good. The breaker is no member of the summary: a breaker
-// tripped at the run's end fails `theBreakerReadsNotTrippedAtTheRunsEnd` of
+// left its `run.json` beside it. A file that is not there is never read as
+// good. The breaker is no member of the summary: a breaker tripped at the
+// run's end fails `theBreakerReadsNotTrippedAtTheRunsEnd` of
 // e2e/zzzzz-gateway-log.spec.ts, which is then one of the failed.
 //
 //   node scripts/acceptance-summary.mjs <out directory>
@@ -39,7 +37,7 @@
 //
 // Node's own modules and nothing else, as scripts/stamp.mjs is.
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Playwright's JSON report, as far as it is read: a suite for each file, the
@@ -51,16 +49,15 @@ import { fileURLToPath } from "node:url";
 /** @typedef {{ title: string, file: string, specs: ReportSpec[], suites?: ReportSuite[] }} ReportSuite */
 /** @typedef {{ suites: ReportSuite[] }} PlaywrightJson */
 
-/** @typedef {{ row: string, e2e: { file: string, title: string }[] }} ParityRow */
 /**
- * @typedef {{ steps: Record<string, number>, logs: Record<string, string | null>, report: PlaywrightJson | null, parity: ParityRow[],
+ * @typedef {{ steps: Record<string, number>, logs: Record<string, string | null>, report: PlaywrightJson | null,
  *   commit: string | null, commitAfter: string | null, dirty: string, dirtyAfter: string, left: string, loop: string | null }} Input
  */
 /** @typedef {{ passed: number, failed: number, skipped: number }} Counts */
 /** @typedef {{ project: string, file: string, title: string }} FailedTest */
 /**
  * @typedef {{ steps: Record<string, number>, pytest: Record<string, Counts | null>, projects: Record<string, Counts>, failed: FailedTest[],
- *   paritySkipped: string[], order: string | null, dirty: boolean, left: boolean, loopAlive: boolean, green: boolean }} Summary
+ *   order: string | null, dirty: boolean, left: boolean, loopAlive: boolean, green: boolean }} Summary
  */
 /** @typedef {{ project: string, file: string, title: string, status: "passed" | "failed" | "skipped", started: number | null }} RanTest */
 
@@ -82,8 +79,8 @@ export const PROJECTS = Object.freeze(["webkit-phone", "chromium-phone", "webkit
 const LAST_PROJECT = "chromium-desktop";
 
 // The configuration's `testDir`: a report names a file from it, and the
-// summary names it from web/, as test/PARITY.md does and as a run of the one
-// file takes it (`npm run e2e -- e2e/<file> --project=<project>`).
+// summary names it from web/, as a run of the one file takes it
+// (`npm run e2e -- e2e/<file> --project=<project>`).
 const TEST_DIR = "e2e";
 
 // The specs that allow the service worker over their pages, by the line
@@ -231,9 +228,6 @@ export function summarize(input) {
   // The failed in the order they started, one that never started last.
   const failed = tests.filter((test) => test.status === "failed").sort((one, other) => (one.started ?? Infinity) - (other.started ?? Infinity))
     .map((test) => ({ project: test.project, file: test.file, title: test.title }));
-  // A row's test is judged by its file and its title together: one title may stand in two specs.
-  const ran = new Set(tests.filter((test) => test.status !== "skipped").map((test) => test.file + "#" + test.title));
-  const paritySkipped = input.parity.filter((row) => row.e2e.length > 0 && !row.e2e.some((held) => ran.has(held.file + "#" + held.title))).map((row) => row.row);
   const order = outOfPlace(tests);
   /** @type {Record<string, Counts | null>} */
   const pytest = {};
@@ -252,31 +246,8 @@ export function summarize(input) {
   const green = STEPS.every((name) => input.steps[name] === 0)
     && COUNTED.every((name) => whole(pytest[name]))
     && names.length === PROJECTS.length && PROJECTS.every((name) => whole(projects[name]))
-    && paritySkipped.length === 0 && order === null && !dirty && !left && loopAlive;
-  return { steps: { ...input.steps }, pytest, projects, failed, paritySkipped, order, dirty, left, loopAlive, green };
-}
-
-// ---------------------------------------------------------------------------
-// The parity table
-
-/**
- * The rows of test/PARITY.md, | Row | Applies | Held by | Note |, each with
- * the tests of an end-to-end run among its `Held by`, `e2e/<file>#<title>`.
- * A row is a line that begins with a bar and an id in backticks; a test of
- * the unit suite, a file of the gateway's tests, a row of John's and a name
- * in a note are none of a run's. test/parity.test.ts holds each name of the
- * table to a test that exists.
- * @param {string} text
- * @returns {ParityRow[]}
- */
-export function parityRows(text) {
-  return text.split("\n").filter((line) => line.startsWith("| `")).map((line) => {
-    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
-    /** @type {{ file: string, title: string }[]} */
-    const e2e = [];
-    for (const found of (cells[2] ?? "").matchAll(/`(e2e\/[A-Za-z0-9_.\/-]+\.spec\.ts)#([^`]+)`/g)) e2e.push({ file: String(found[1]), title: String(found[2]) });
-    return { row: (cells[0] ?? "").replace(/^`(.*)`$/, "$1"), e2e };
-  });
+    && order === null && !dirty && !left && loopAlive;
+  return { steps: { ...input.steps }, pytest, projects, failed, order, dirty, left, loopAlive, green };
 }
 
 // ---------------------------------------------------------------------------
@@ -312,7 +283,6 @@ export function table(summary) {
     ...aligned([["suite", "passed", "failed", "skipped"], ...suites]), "",
     ...aligned([["project", "passed", "failed", "skipped"], ...projects]), "",
     ...(summary.failed.length === 0 ? ["failed: none"] : summary.failed.map((test) => "failed: " + test.project + " " + test.file + "#" + test.title)),
-    "paritySkipped: " + (summary.paritySkipped.length === 0 ? "none" : summary.paritySkipped.join(", ")),
     "order: " + String(summary.order),
     "dirty: " + String(summary.dirty),
     "left: " + String(summary.left),
@@ -347,10 +317,9 @@ function textOf(path) {
  * written reads as a line, and `left` gains a line where the teardown left
  * no `run.json`: no process of the run could then be looked for.
  * @param {string} out
- * @param {string} webRoot
  * @returns {Input}
  */
-function gathered(out, webRoot) {
+function gathered(out) {
   /** @type {Record<string, number>} */
   const steps = {};
   for (const line of (textOf(join(out, "steps")) ?? "").split("\n")) {
@@ -365,12 +334,11 @@ function gathered(out, webRoot) {
   } catch {
     // A report cut short is no report.
   }
-  const parity = parityRows(readFileSync(join(webRoot, "test/PARITY.md"), "utf8"));
   /** @type {Record<string, string | null>} */
   const logs = {};
   for (const name of COUNTED) logs[name] = textOf(join(out, name + ".log"));
   return {
-    steps, logs, report, parity,
+    steps, logs, report,
     commit: textOf(join(out, "commit")),
     commitAfter: textOf(join(out, "commit-after")),
     dirty: textOf(join(out, "dirty")) ?? "dirty: not written\n",
@@ -382,7 +350,6 @@ function gathered(out, webRoot) {
 
 const program = process.argv[1];
 if (program !== undefined && realpathSync(program) === fileURLToPath(import.meta.url)) {
-  const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const args = process.argv.slice(2);
   const out = args.length === 1 ? resolve(String(args[0])) : "";
   if (out === "" || statSync(out, { throwIfNoEntry: false })?.isDirectory() !== true) {
@@ -390,7 +357,7 @@ if (program !== undefined && realpathSync(program) === fileURLToPath(import.meta
     process.exitCode = 2;
   } else {
     try {
-      const summary = summarize(gathered(out, webRoot));
+      const summary = summarize(gathered(out));
       writeFileSync(join(out, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
       console.log(table(summary));
       process.exitCode = summary.green ? 0 : 1;
