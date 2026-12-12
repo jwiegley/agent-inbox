@@ -1131,7 +1131,8 @@ describe("the questions pinned over a chat's composer: DeclaredPollContractTests
 // The chat plan's Task 17 (row X5; the pre-flight's D4, D21 and D29): what a
 // chat's pinned panel offers of its question's bar, and what a press on its
 // Reply or its Chat opens. OpenQuestionsView.swift's `pinned(_:of:)` and
-// DetailPanels' `next`, carried; what W3 leaves out is said in each case.
+// DetailPanels' `next`, carried; what a pinned panel leaves off the bar is
+// said in each case.
 describe("the questions pinned over a chat's composer: what a pinned panel offers", () => {
   const STEWARD_QUESTION = "stq:ingest-steward:ingest-2";
   // The steward's chat: ares-pipeline's, named as the steward's own.
