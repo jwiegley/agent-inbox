@@ -103,7 +103,10 @@ function leftAtMs(item: Item): number | null {
 // `bMs`, as hera pages it (C3.2): the newest `reason.at` first, and of two
 // items that left at the same moment the one with the greater id first.
 function order(a: Item, aMs: number, b: Item, bMs: number): number {
-  return aMs !== bMs ? bMs - aMs : L.byCodeUnit(b.id, a.id);
+  if (aMs !== bMs) {
+    return bMs - aMs;
+  }
+  return L.byCodeUnit(b.id, a.id);
 }
 
 // The items that left the stream at a moment, each with it, in the history's order.
