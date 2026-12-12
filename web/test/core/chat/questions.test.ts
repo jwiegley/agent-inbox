@@ -737,7 +737,7 @@ describe("the questions pinned over a chat's composer: what a tap answers", () =
   it("aFilterOnTheStreamsListUnpinsNothing", async () => {
     const chat = chatItem();
     await drawn(chat);
-    session.stream.setFilter({ kinds: ["chat"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    session.stream.setFilter({ kinds: ["chat"], host: null, group: null, riskyOnly: false });
     expect(session.stream.orderedIds).toEqual([CHAT]);
     questions.refresh(chat, false);
     expect(bars()).toEqual([[POLL, "options"]]);

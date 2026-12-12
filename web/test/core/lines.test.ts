@@ -87,8 +87,6 @@ const constants: [string, string][] = [
   ["kind", "Kind"],
   ["host", "Host"],
   ["group", "Group"],
-  ["steward", "Steward"],
-  ["topic", "Topic"],
   ["riskyOnly", "Risky only"],
   // The owner's ruling of 2026-11-30: the button that opens a session's pane and its screen's title read `Terminal view`, where Lines.swift has `Pane`;
   // the screen says under its title what it is; and a terminal's raw capture stands under an item's options behind a label.
@@ -1023,7 +1021,7 @@ describe("SideScreenLinesTests.swift", () => {
     expect([L.openAction, L.markReadAction, L.doneForNowAction, L.chatAction, L.openPaneAction, L.notAQuestionAction, L.copyIdAction])
       .toEqual(["Open", "Mark read", "Done for now", "Chat", "Open terminal view", "Not a question", "Copy id"]);
     expect([L.replyWithCondition, L.chatAfterNo]).toEqual(["Reply (letter, condition)", "Chat (No, then chat)"]);
-    expect([L.riskyFilterWord, L.topicFilterWord("nix-config")]).toEqual(["risky", "+nix-config"]);
+    expect(L.riskyFilterWord).toBe("risky");
   });
 
   // The gateway notice's title, the chat row's dimmed line and the words of

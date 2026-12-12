@@ -338,7 +338,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
 
     // The filter's bar comes over the list, though the filter hides no row.
     const filtered = settled([first, second]);
-    filtered.model.setFilter({ kinds: ["poll"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    filtered.model.setFilter({ kinds: ["poll"], host: null, group: null, riskyOnly: false });
     filtered.drawn.update(filtered.model, false, () => null);
     filtered.draw();
     expect([filtered.model.orderedIds, filtered.waiting(POLL), filtered.waiting(SECOND)]).toEqual([[POLL, SECOND], true, true]);

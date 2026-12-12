@@ -124,7 +124,7 @@ describe("the stream's screen", () => {
     expect([gathering.sections, gathering.gathering, gathering.clear]).toEqual([[], true, null]);
     expect(streamScreen({ ...PLAIN, view: model.view.get(), list, settled: false, nowMs: T0 + GATHER_MS }).gathering).toBe(false);
     const filtered = listOf([item("c17-poll")]);
-    filtered.model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    filtered.model.setFilter({ kinds: ["notice"], host: null, group: null, riskyOnly: false });
     const screen = streamScreen({ ...PLAIN, view: filtered.model.view.get(), list: filtered.list });
     expect([screen.sections, screen.filterBar, screen.clear]).toEqual([[], "Filtered: NOTICE \u00B7 1 hidden (1 blocking) \u00B7 Clear", null]);
   });
@@ -496,7 +496,7 @@ describe("what the screen's parts take of it", () => {
     expect(returnStep(view, CLIO_MENU_TAG, new Set(["unreachable-questions-clio"]))).toEqual({ type: "arrive", itemId: CLIO_MENU });
     // The item was answered meanwhile, or a filter hides it: nothing.
     expect(returnStep(view, "0000000000000000", shut)).toEqual({ type: "none" });
-    model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    model.setFilter({ kinds: ["notice"], host: null, group: null, riskyOnly: false });
     expect(returnStep(model.view.get(), POLL_TAG, shut)).toEqual({ type: "none" });
   });
 });

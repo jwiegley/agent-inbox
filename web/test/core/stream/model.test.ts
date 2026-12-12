@@ -156,7 +156,7 @@ function arrival(id: string, newId: string, change: Partial<Item> = {}): Item {
 
 // A filter with these parts set and no other.
 function f(parts: Partial<StreamFilter> = {}): StreamFilter {
-  return { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false, ...parts };
+  return { kinds: [], host: null, group: null, riskyOnly: false, ...parts };
 }
 
 // The sample's questions, chats and notices on the hosts that are reached, each newest first.
@@ -233,7 +233,7 @@ describe("the stream's model: the plan's cases", () => {
 
   it("filtersNeverHideSilently", async () => {
     model.update([mk(1, "blocking", 3, "hera"), mk(2, "blocking", 4, "andoria-08"), mk(3, "rest", 5, "hera")], counts, null, NO_MARKS);
-    model.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
+    model.setFilter({ kinds: [], host: "andoria-08", group: null, riskyOnly: false });
     const v = model.view.get();
     expect(v.filterBar).toBe("Filtered: andoria-08 \u00B7 2 hidden (1 blocking) \u00B7 Clear");
     expect([numbers(v), v.listed]).toEqual([["Inbox 3", "QUESTIONS 3", "CHATS 0", "NOTICES 0"], 3]);   // the three listed: a filter changes no number
@@ -614,10 +614,6 @@ describe("StreamModelContractTests.swift", () => {
     expect(shown(f({ kinds: ["yesno", "chat"] }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", ...CHATS]);
     expect(shown(f({ group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2",
       "page:0123456789abcdef0123456789abcdef"]);
-    // A steward's name narrows to nothing: no item with a steward for its asker is a row (J125), and the test's own
-    // rows of the stewards' questions have that mark taken off (`listable`). Their topic they keep.
-    expect(shown(f({ steward: "nix-steward" }))).toEqual([]);
-    expect(shown(f({ topic: "ingest" }))).toEqual(["stq:ingest-steward:ingest-2"]);
     expect(shown(f({ riskyOnly: true }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f"]);
     expect(shown(f({ kinds: ["poll"], host: "hera", group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2"]);
     expect(shown(f())).toEqual(modelOf().orderedIds);
@@ -631,10 +627,8 @@ describe("StreamModelContractTests.swift", () => {
   });
 
   it("theLabelNamesEveryPartInOrder", () => {
-    const all: StreamFilter = { kinds: ["notice", "digest", "chat", "poll", "yesno"], host: "hera", group: "conductor", steward: "nix-steward",
-      topic: "nix-config", riskyOnly: true };
-    expect(filterLabel(all)).toBe("POLL, YES/NO, CHAT, NOTICE, DIGEST, hera, conductor, nix-steward, +nix-config, risky");
-    expect(filterLabel(f({ topic: "ingest" }))).toBe("+ingest");
+    const all: StreamFilter = { kinds: ["notice", "digest", "chat", "poll", "yesno"], host: "hera", group: "conductor", riskyOnly: true };
+    expect(filterLabel(all)).toBe("POLL, YES/NO, CHAT, NOTICE, DIGEST, hera, conductor, risky");
     expect(filterLabel(f({ riskyOnly: true }))).toBe("risky");
   });
 
@@ -881,13 +875,11 @@ describe("the stream's model: this client's own", () => {
     // The steward's question as hera serves it, which is no row of the Inbox now (J125): the filter's own reading of an item is held on it all the same.
     const steward = servedItems().find((one) => one.id === "stq:nix-steward:nix-4") ?? item("stq:nix-steward:nix-4");
     expect([steward.asker.steward, filterMatches(f(), steward)]).toEqual(["nix-steward", true]);
-    expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", steward: "nix-steward", topic: "nix-config" }), steward)).toBe(true);
-    for (const part of [{ kinds: ["chat"] }, { host: "clio" }, { group: "my-sessions" }, { steward: "ingest-steward" }, { topic: "ingest" }, { riskyOnly: true }])
-      expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", steward: "nix-steward", topic: "nix-config", ...part }), steward),
-        JSON.stringify(part)).toBe(false);
-    // An item with no group, steward or topic matches no filter on one.
-    const gateway: Item = { ...steward, asker: { ...steward.asker, group: null, steward: null, topic: null } };
-    expect([f({ group: "conductor" }), f({ steward: "nix-steward" }), f({ topic: "nix-config" })].map((one) => filterMatches(one, gateway)))
-      .toEqual([false, false, false]);
+    expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor" }), steward)).toBe(true);
+    for (const part of [{ kinds: ["chat"] }, { host: "clio" }, { group: "my-sessions" }, { riskyOnly: true }])
+      expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", ...part }), steward), JSON.stringify(part)).toBe(false);
+    // An item with no group matches no filter on one.
+    const gateway: Item = { ...steward, asker: { ...steward.asker, group: null } };
+    expect(filterMatches(f({ group: "conductor" }), gateway)).toBe(false);
   });
 });

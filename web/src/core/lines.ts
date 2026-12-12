@@ -327,23 +327,14 @@ export const host = "Host";
 
 export const group = "Group";
 
-export const steward = "Steward";
-
-export const topic = "Topic";
-
 export const riskyOnly = "Risky only";
 
 // Own (the audit of 2026-12-02 against the web guidance, its second part's row 15; to be entered in C11.7 with the ruling). The first choice of
-// each of the filter's four selects, a host, a group, a steward and a topic: that part narrows nothing. It had no word, and so no name.
+// each of the filter's two selects, a host and a group: that part narrows nothing. It had no word, and so no name.
 export const any = "Any";
 
 // The filter bar's word for a filter on risky items.
 export const riskyFilterWord = "risky";
-
-// The filter bar's word for a filter on a topic.
-export function topicFilterWord(topic: string): string {
-  return "+" + topic;
-}
 
 // The row (S5.2, S5.6)
 

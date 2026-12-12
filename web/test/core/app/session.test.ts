@@ -3108,7 +3108,7 @@ describe("InboxAppContractTests.swift", () => {
 
   it("eachTickEndsTheStripAndTheFilterOnTime", async () => {
     const b = await following();
-    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
+    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, riskyOnly: false });
     b.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
     await b.session.flow.write({ type: "read" }, show(sample(POLL)));
     expect(b.session.flow.strip.get()?.text).toBe(POLL_READ);
@@ -3119,7 +3119,7 @@ describe("InboxAppContractTests.swift", () => {
     b.session.tick(b.clock.now());
     expect(b.session.stream.view.get().filter).toBeNull();
     // A key or a pointer restarts the filter's idle clock.
-    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
+    b.session.stream.setFilter({ kinds: [], host: "andoria-08", group: null, riskyOnly: false });
     await b.clock.advance(599_000);
     b.session.inputNoted();
     await b.clock.advance(1_000);
