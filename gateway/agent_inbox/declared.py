@@ -930,32 +930,27 @@ class Declared:
             if stood is not None:
                 end(db, stood["id"], now)
 
-    async def _declared_evidence(self, snap: Snapshot) -> list[dict]:
+    async def _declared_evidence(self, snap: Snapshot) -> None:
         """C1.8's rule 5, its second half (C8.12, "How a declared question leaves"): each declaration that stands
         as an `ask:` item or on a chat, the oldest first, judged by the tick's snapshot, every time of it
         `snap.now`: ended, and its item closed, where John answered in his own words, where its session ended, and
-        where its session moved on (`_ask_evidence`, `_declared_chat_evidence`). It returns the items it wrote, as
-        each rule of withdrawal does. A card's decoration is not judged here: it lasts while its card's router row
-        is the one it matched. While hera's last listing failed nothing is judged, and no session is read. Each
-        declaration is judged in a guard of its own, which logs `withdraw.failed` with its item's id."""
+        where its session moved on (`_ask_evidence`, `_declared_chat_evidence`). A card's decoration is not judged
+        here: it lasts while its card's router row is the one it matched. While hera's last listing failed nothing
+        is judged, and no session is read. Each declaration is judged in a guard of its own, which logs
+        `withdraw.failed` with its item's id."""
         hera = snap.hosts.get(HERA)
         if hera is None or not hera.reachable:
-            return []
+            return
         rows = self.ctx.db.execute("SELECT * FROM declarations WHERE verdict IN ('item', 'chat') AND ended_at IS NULL "
                                    "ORDER BY judged_at, rowid").fetchall()
-        written = []
         for row in rows:
             try:
                 judge = self._ask_evidence if row["verdict"] == "item" else self._declared_chat_evidence
-                wrote = await judge(row, snap)
-                if wrote is not None:
-                    written.append(wrote)
-                left = self._supersede_asked_chat(row, snap.now) if row["verdict"] == "item" else None
-                if left is not None:
-                    written.append(left)
+                await judge(row, snap)
+                if row["verdict"] == "item":
+                    self._supersede_asked_chat(row, snap.now)
             except Exception as error:  # one declaration that cannot be judged is not the others'
                 log_event("withdraw.failed", item=row["item_id"], error=type(error).__name__.lower())
-        return written
 
     async def _ask_evidence(self, row: sqlite3.Row, snap: Snapshot) -> dict | None:
         """One tick's evidence for `row`, a declaration that stands with its `ask:` item: the item as written where

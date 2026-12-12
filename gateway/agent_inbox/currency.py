@@ -591,7 +591,7 @@ class Currency:
             self._note_taken_out(chat["id"], out=True)
         return held
 
-    def _question_back(self, snap: Snapshot) -> list[dict]:
+    def _question_back(self, snap: Snapshot) -> None:
         """Each chat that a question of its session kept out, back in the stream once no question of the session
         keeps it out (`_under_question`) and the ordinary rules have it current (`_kept_out`): its newest turn
         still asks, or answers a message of John's own. The chats are those noted in the store: one that the
@@ -608,9 +608,8 @@ class Currency:
         restart is not known after it, so none comes back until QUESTION_QUIET_S have passed since the first
         tick."""
         from agent_inbox.withdrawal import _BROUGHT_BACK  # which imports this module
-        written = []
         if self._questions_since is None or snap.now - self._questions_since < QUESTION_QUIET_S:
-            return written
+            return
         for chat_id in self._taken_out():
             try:
                 chat = get_item(self.ctx.db, chat_id)
@@ -624,7 +623,6 @@ class Currency:
                 with txn(self.ctx.db):
                     if code is None:
                         stored = self._store(back, chat, snap.now)
-                        written.append(stored)
                         if ((chat["reason"] or {}).get("code") != "superseded" and level_of(stored) is not None
                                 and answers_john(self.ctx.db, stored, discussions=(
                                     None if snap.discussions is None else snap.discussions[0]))):
@@ -632,13 +630,10 @@ class Currency:
                     self._note_taken_out(chat_id, out=False)
             except Exception as error:
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
-        return written
 
-    def _current(self, snap: Snapshot) -> list[dict]:
+    def _current(self, snap: Snapshot) -> None:
         """The rules of currency over the items that are `open` in the stream, each item in a guard of its own, and
-        then the return of what left with a session that is listed again (`_session_back`). It returns what it
-        wrote, as each rule of withdrawal does."""
-        written = []
+        then the return of what left with a session that is listed again (`_session_back`)."""
         for item in open_items(self.ctx.db):
             if item["state"] != "open" or item["stream"] is None:
                 continue
@@ -650,7 +645,7 @@ class Currency:
                     continue  # back for his message that did not go: a row until he or its session ends it
                 state, code = found
                 with txn(self.ctx.db):
-                    written.append(self._close(item, state, code, snap.now, None))
+                    self._close(item, state, code, snap.now, None)
                     # A discussion's chat that a question of its session took out comes back when the question
                     # has gone. A folded question's does not: what it asked was the question's own box, so it
                     # comes back as any chat does, with its session's next message or the scanner's next asking.
@@ -658,12 +653,11 @@ class Currency:
                         self._note_taken_out(item["id"], out=True)
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        written += self._session_back(snap)
-        written += self._question_back(snap)
-        written += self._reading_back(snap)
+        self._session_back(snap)
+        self._question_back(snap)
+        self._reading_back(snap)
         self._gone = {session_id: run for session_id, run in self._gone.items() if session_id in self._gone_judged}
         self._gone_judged = set()
-        return written
 
     def _stale(self, item: dict, snap: Snapshot) -> tuple[str, str] | None:
         """The state and C1.5's code that `item`, `open` in the stream, leaves with by the first rule of currency
@@ -811,28 +805,26 @@ class Currency:
         out["chat"]["parked"] = before["chat"]["parked"] and waits
         return out
 
-    def _reading_back(self, snap: Snapshot) -> list[dict]:
+    def _reading_back(self, snap: Snapshot) -> None:
         """While the model reads (`Context.asks`): each chat that left as `nothing_asked` in the last
         READING_BACK_S and that asks after all, by the verdict now kept for its newest agent turn, back in the
         stream where it is current. That is a chat stored closed while its reading was still to come, whose note
         a restart lost; its verdict is asked for again here where the store keeps none. With no reader nothing is
         read: a chat that the fixed rule took out comes back when its agent speaks again and asks."""
         if self.ctx.asks is None:
-            return []
+            return
         rows = self.ctx.db.execute(
             "SELECT data FROM items WHERE stream IS NULL AND state = 'resolved_elsewhere' AND id >= 'chat:' AND "
             "id < 'chat;' AND closed_at >= ? AND json_extract(data, '$.reason.code') = 'nothing_asked' ORDER BY seq",
             (snap.now - READING_BACK_S,)).fetchall()
-        written = []
         for row in rows:
             chat = json.loads(row["data"])
             try:
                 back = reopen(chat)
                 if self._kept_out(back, snap) == (None, False):
-                    written.append(self._store(back, chat, snap.now))
+                    self._store(back, chat, snap.now)
             except Exception as error:
                 log_event("withdraw.failed", item=chat["id"], error=type(error).__name__.lower())
-        return written
 
     def _session_gone(self, item: dict, snap: Snapshot) -> bool:
         """Whether the session of `item` is gone (rule 9): the catalog lacks it, or lists it archived, stopped or
@@ -858,7 +850,7 @@ class Currency:
         self._gone[session_id] = (first, counted, run)
         return run >= 2 and snap.now - first >= GONE_AFTER_S
 
-    def _session_back(self, snap: Snapshot) -> list[dict]:
+    def _session_back(self, snap: Snapshot) -> None:
         """Each item that left with its session, `session_ended`, whose session a listing of its host that was got
         names again, neither archived nor halted, and whose source still holds its question open
         (`Withdrawal._held_open`: a card's router row, a steward's ledger, the pass's pages, a session's menu, a
@@ -870,12 +862,10 @@ class Currency:
             "SELECT data FROM items WHERE stream IS NULL AND state IN (SELECT value FROM json_each(?)) AND session_id "
             "IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.reason.code') = 'session_ended' "
             "ORDER BY seq", (json.dumps(_LEFT_WITH_SESSION), json.dumps(listed))).fetchall()
-        written = []
         for row in rows:
             item = json.loads(row["data"])
             try:
                 if item["chat"] is None and self._held_open(item, snap):
-                    written.append(self._store(reopen(item), item, snap.now))
+                    self._store(reopen(item), item, snap.now)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-        return written
