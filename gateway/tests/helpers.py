@@ -1250,9 +1250,10 @@ def session_item(ctx: Context, item_id: str, kind: str, source: str, session_id:
 
 
 # C3.7's sessions, in its first example's order: four on hera, the director's and a steward's among them, one on
-# andoria-08 and one on clio. The first, the second and the fourth are also `fixtures/catalog_list.json`'s three.
-ARES, POSITRON, DIRECTOR = "0a1b2c3d-1794000000", "9b8a7c6d-1794005000", "3c4d5e6f-1794001200"
-NIX, LEDGER, PI = "5e6f7a8b-1794003600", "7f6e5d4c-1794002400", "1a2b3c4d-1794000600"
+# andoria-08 and one on clio. The first, the second and the fourth are also `fixtures/catalog_list.json`'s three,
+# and the first and the fourth are ARES and NIX above.
+POSITRON, DIRECTOR = "9b8a7c6d-1794005000", "3c4d5e6f-1794001200"
+LEDGER, PI = "7f6e5d4c-1794002400", "1a2b3c4d-1794000600"
 
 # `agent-mail channels` as it prints the example's two topics, with no name given (C3.7).
 CHANNELS_TEXT = (
