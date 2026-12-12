@@ -3,15 +3,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-/app/build/
-app/Config/Signing.local.xcconfig
 /gateway/build/
-.build/
-DerivedData/
-DerivedData/
-*.xcuserdata/
-*.xcuserdatad/
-xcuserdata/
-.build/
 result
 .DS_Store

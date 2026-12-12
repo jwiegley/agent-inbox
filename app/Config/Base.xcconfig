@@ -1,6 +1,0 @@
-// The commit the build was made from, which Info.plist carries as AIBuildCommit (C9.4). hera's refresh script passes the
-// approved commit on its command line; every other build says dev.
-AI_BUILD_COMMIT = dev
-
-// DEVELOPMENT_TEAM, which is never committed, lives in this optional file beside this one.
-#include? "Signing.local.xcconfig"

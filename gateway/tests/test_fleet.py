@@ -56,13 +56,10 @@ def test_the_collector_serves_c3_7s_first_example(tmp_path):                    
     assert list(body["conductors"][1]) == list(example["conductors"][1])
     assert [row["id"] for row in body["sessions"]] == [ARES, POSITRON, DIRECTOR, NIX, LEDGER, PI]
 
-APP_VECTOR = Path(__file__).resolve().parents[2] / "app/AgentInboxCore/Sources/AgentInboxFixtures/Resources/fleet-full.json"
-# The app's vector as the app's branch holds it (work/app-3, where its commit 96a3c69 last wrote fleet-full.json): the
-# SHA-256 of its JSON, keys sorted, no white space, ASCII (`canonical_sha256`). It stands for the file while the app's
-# dashboard is not in this tree, so that the test below can fail here (M30 of the dashboard's whole-branch review): a
-# change to C3.7's first example fails it until the app's vector has moved with it, and this digest after the vector.
-# Since CC-142 (2026-12-04) a session's row has `goal`, null in the example's every row: the vector's file in this
-# tree gained it with the example, and the digest is theirs (until then it was 341355cb...b264b17).
+APP_VECTOR = Path(__file__).resolve().parents[2] / "web/test/fixtures/wire/fleet-full.json"
+# The page's sample of the fleet (the vector that the native app's tests shared, kept by the web client's): the
+# SHA-256 of its JSON, keys sorted, no white space, ASCII (`canonical_sha256`). A change to C3.7's first example
+# fails the test below until the sample has moved with it, and this digest after the sample.
 APP_VECTOR_SHA256 = "2c96ea74542248119963043197b2987cbd525b2993884a4a3432735faac5f6f7"
 
 def canonical_sha256(doc):
@@ -70,10 +67,9 @@ def canonical_sha256(doc):
 
 def test_the_apps_vector_is_this_example_five_days_back():                      # ruling 22: one vector for both
     moved = json.loads(contract_blocks("3.7")[2].replace("2026-11-12", "2026-11-07").replace("2026-11-11", "2026-11-06"))
-    assert canonical_sha256(moved) == APP_VECTOR_SHA256                          # in any tree: nothing here is skipped
-    if APP_VECTOR.exists():                                                      # and by the file itself once it is here
-        vector = json.loads(APP_VECTOR.read_text(encoding="utf-8"))
-        assert vector == moved and canonical_sha256(vector) == APP_VECTOR_SHA256
+    assert canonical_sha256(moved) == APP_VECTOR_SHA256
+    vector = json.loads(APP_VECTOR.read_text(encoding="utf-8"))               # and by the file itself
+    assert vector == moved and canonical_sha256(vector) == APP_VECTOR_SHA256
 
 def test_the_digest_of_a_vector_is_of_its_values_and_not_of_its_layout():
     assert canonical_sha256({"b": [1, "é"], "a": None}) == canonical_sha256(json.loads('{"a": null,\n "b": [1, "\\u00e9"]}'))

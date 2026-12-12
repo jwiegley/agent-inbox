@@ -39,9 +39,9 @@ BODY = "The fix passes the ingest suite, and main has not moved since I rebased.
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIXTURES / "catalog_list.json").read_text()))}
 TRON = "9b8a7c6d-1794005000"                   # the fixture's other session of hera's own, in the group Positron
 HERA_UP = {"hera": HostState(True, 0.0, CTX_NOW)}
-# The app's fixture of a declared poll, C8.12's example on C1.7's first asker with its times alone moved, and the
-# display digest that the app's plan gives for it ("One vector for both"): the app's tests pin both on their side.
-APP_POLL = Path(__file__).resolve().parents[2] / "app/AgentInboxCore/Sources/AgentInboxFixtures/Resources/declared-poll.json"
+# The page's sample of a declared poll, C8.12's example on C1.7's first asker with its times alone moved, and its
+# display digest ("One vector for both"): the web client's tests read the same file.
+APP_POLL = Path(__file__).resolve().parents[2] / "web/test/fixtures/wire/declared-poll.json"
 APP_POLL_DIGEST = "f78048fae7442542339c3bcb8dc2509d1183336c165bce741dbea0aa0f380ff8"
 APP_POLL_AT, APP_POLL_SINCE = "2026-11-07T22:08:05.412Z", "2026-11-07T22:08:09.000Z"     # the fixture's times: declared, and said
 FAILED = {"test_a_judging_that_fails_is_logged_and_the_tick_goes_on": ["engine.declarations_failed"]}     # its judging is made to fail
@@ -157,14 +157,13 @@ def test_c8_12s_example_shaped_is_the_apps_fixture_one_vector_for_both_sides():
     record = {**json.loads(contract_blocks("8.12")[0]), "at": APP_POLL_AT, "deadline": "2026-11-08T00:08:05.412Z"}    # two hours on
     item = shape_ask(from_json(record), session=SESSIONS[ARES], since=parse_ts(APP_POLL_SINCE), body=BODY, positron_hosts=(),
                      bound=False, capped=False)
-    assert display_digest(item) == APP_POLL_DIGEST               # in any tree: a key that the two sides read differently fails here (M7)
-    if APP_POLL.exists():                                        # and by the app's own file, field for field, where the tree holds it
-        want = json.loads(APP_POLL.read_text(encoding="utf-8"))
-        filled = ("seq", "rev", "display_digest", "tag")         # what the store fills
-        assert want["display_digest"] == APP_POLL_DIGEST
-        mine = {key: value for key, value in item.items() if key not in filled}
-        # A key that the app's file does not name reads null there (C0.2), as `about` does, which J90 added (C8.21)
-        assert mine == {**dict.fromkeys(mine), **{key: value for key, value in want.items() if key not in filled}}
+    assert display_digest(item) == APP_POLL_DIGEST               # a key that the two sides read differently fails here (M7)
+    want = json.loads(APP_POLL.read_text(encoding="utf-8"))      # and by the sample itself, field for field
+    filled = ("seq", "rev", "display_digest", "tag")             # what the store fills
+    assert want["display_digest"] == APP_POLL_DIGEST
+    mine = {key: value for key, value in item.items() if key not in filled}
+    # A key that the sample does not name reads null there (C0.2), as `about` does, which J90 added (C8.21)
+    assert mine == {**dict.fromkeys(mine), **{key: value for key, value in want.items() if key not in filled}}
 
 def test_a_response_with_no_version_is_kept_by_its_contents_hash(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)
