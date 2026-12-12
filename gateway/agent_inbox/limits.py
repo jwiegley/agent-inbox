@@ -40,7 +40,7 @@ PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket t
 IN_FLIGHT_RETRY_S = 1  # the `retry_after_s` of a pane read refused while the device's capture is in flight
 BREAKER_MINUTE_MAX = 120  # typed operations across devices within 60 s; one more trips the breaker
 BREAKER_HOUR_MAX = 1200  # and within 3,600 s: above twenty minutes of a device's own rate, or it would undo that rate
-# Roster failures, digest mismatches, or answers from a notification refused for the secret or the source, that trip it
+# Digest mismatches, or answers from a notification refused for the secret or the source, that trip it
 STRIKES, STRIKES_WITHIN_S = 3, 600
 REFUSALS, REFUSALS_WITHIN_S = 3, 600  # the router's refusals for one session that pause answers to it
 TARGET_PAUSE_S = 600  # for this long from the refusal that made them three
@@ -202,7 +202,7 @@ class Switches:
     terminal's `agent-inbox breaker reset` (C3.6, CC-83). So every reset bumps the count `meta.breaker_resets`, in
     the transaction that clears the breaker, and the switches remember the count they last saw: wherever they are
     about to count toward a trip, and at every read of the breaker, they read it again, and where it has moved they
-    first forget what they hold toward a trip, the typed operations of the minute and the hour and the three kinds
+    first forget what they hold toward a trip, the typed operations of the minute and the hour and the two kinds
     of strikes (`_follow_resets`). Nothing of this asks what the breaker was last read as, so a reset is followed
     whether or not these switches ever read the breaker tripped. The count seen is the store's at the start: a
     gateway follows no reset made before it started, having counted nothing then."""
@@ -214,7 +214,6 @@ class Switches:
         self._risky: dict[str, TokenBucket] = {}
         self._minute = _Latest(BREAKER_MINUTE_MAX + 1, 60)
         self._hour = _Latest(BREAKER_HOUR_MAX + 1, 3600)
-        self._roster = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._digest = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._ha = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._resets_seen = _resets(db)  # the count of resets at the latest look (`_follow_resets`)
@@ -271,15 +270,9 @@ class Switches:
         elif over_hour:
             self._trip("rate-hour", now)
 
-    def note_roster_failure(self, now: float) -> None:
-        """Count a request whose `roster` signature failed; the third within 600 s trips the breaker (§13.9). A
-        reset made since the switches last looked is followed first, as before each count of a strike."""
-        self._follow_resets()
-        if self._roster.add(now):
-            self._trip("roster", now)
-
     def note_digest_mismatch(self, now: float) -> None:
-        """Count an answer refused for its display digest; the third within 600 s trips the breaker (§13.9)."""
+        """Count an answer refused for its display digest; the third within 600 s trips the breaker (§13.9). A
+        reset made since the switches last looked is followed first, as before each count of a strike."""
         self._follow_resets()
         if self._digest.add(now):
             self._trip("digest", now)
@@ -293,7 +286,7 @@ class Switches:
 
     def breaker(self) -> dict:
         """C10.1's `writes.breaker`, as `meta.breaker` keeps it: `tripped`, `since`, the C0.3 time of the trip, and
-        `cause`, `rate-minute`, `rate-hour`, `roster`, `digest` or `ha-refused`, the two null while it is not
+        `cause`, `rate-minute`, `rate-hour`, `digest` or `ha-refused`, the two null while it is not
         tripped. A reset made since the switches last looked is followed first (`_follow_resets`), here as before
         each count toward a trip."""
         self._follow_resets()
@@ -377,7 +370,7 @@ class Switches:
     def _follow_resets(self) -> None:
         """Follow the resets of the breaker made since these switches last looked, by this process or another: where
         `meta.breaker_resets` is not the count last seen, forget the counts toward a trip, the typed operations of
-        the minute and the hour and the three kinds of strikes, so that what tripped the breaker does not trip it at
+        the minute and the hour and the two kinds of strikes, so that what tripped the breaker does not trip it at
         once again after its reset; and take the count read as the one seen. The count moves only with a reset, in
         the reset's own transaction, so nothing is forgotten without one. It is compared for inequality: where a
         reset made inside a caller's transaction was read here and then rolled back with it, the count read next is
@@ -391,7 +384,7 @@ class Switches:
         resets = _resets(self.db)
         if resets != self._resets_seen:
             self._resets_seen = resets
-            for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
+            for latest in (self._minute, self._hour, self._digest, self._ha):
                 latest.clear()
 
     def _paused_paths(self) -> dict[str, dict]:

@@ -1303,7 +1303,7 @@ def test_a_router_approval_meets_the_switches_first(tmp_path, store, switch):
     ctx, a, b = app_ctx(tmp_path, store)
     d = enrol(ctx)
     approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
-    meta_set(ctx.db, "breaker", json.dumps({"tripped": True, "since": ts(NOW), "cause": "roster"}))
+    meta_set(ctx.db, "breaker", json.dumps({"tripped": True, "since": ts(NOW), "cause": "digest"}))
     if switch == "kill switch":
         ctx.cfg.kill_switch_path.touch()
     code = "writes_disabled" if switch == "kill switch" else "breaker_tripped"
