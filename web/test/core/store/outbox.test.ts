@@ -9,7 +9,7 @@
 // values; the first four are the stream plan's own (two of them under a name
 // the Swift has too), the block after the Swift's is the chat plan's own, and
 // the last group is this client's. Where the Swift reads `[.blocking: 1]`,
-// the counts here are both runs, a 0 for the one with none.
+// the count here is the one number of both runs.
 //
 // A chat message is entered with the value of its tap (the design, 7.7 point
 // 4), and the entering takes a tap and no id: where a Swift test names the
@@ -26,7 +26,7 @@ import type { Shown } from "../../../src/core/item/copies";
 import { Cache } from "../../../src/core/store/cache";
 import { committed, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { OUTBOX_WINDOW_MS, Outbox, OutboxRefused, notSentOf, reviewOf } from "../../../src/core/store/outbox";
+import { OUTBOX_WINDOW_MS, Outbox, OutboxRefused, reviewOf } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
@@ -155,9 +155,9 @@ async function records(over: IDBDatabase = db): Promise<[IDBValidKey, unknown][]
   return (await keys).map((key, index) => [key, kept[index]]);
 }
 
-// The answers under the review at `now`, and their number by run: each of one reading of `of`.
+// The answers under the review at `now`, and their number: each of one reading of `of`.
 const reviewAt = async (now: number, of: Outbox = outbox): Promise<OutboxEntry[]> => (await of.reading(now)).review;
-const notSentAt = async (now: number, of: Outbox = outbox): Promise<{ blocking: number; rest: number }> => (await of.reading(now)).notSent;
+const notSentAt = async (now: number, of: Outbox = outbox): Promise<number> => (await of.reading(now)).review.length;
 
 const ids = (entries: OutboxEntry[]): string[] => entries.map((entry) => entry.id);
 const targets = (entries: OutboxEntry[]): string[] => entries.map((entry) => entry.target);
@@ -203,7 +203,7 @@ describe("the outbox's store", () => {
     expect([(await outbox.due(at + 600_000)).length, (await reviewAt(at + 600_000)).length]).toEqual([0, 1]);
     expect([(await outbox.due(at - 600_000)).length, (await reviewAt(at - 600_000)).length]).toEqual([1, 0]);   // a clock set back
     expect([(await outbox.due(at - 600_001)).length, (await reviewAt(at - 600_001)).length]).toEqual([0, 1]);   // and too far back to tell
-    expect(await notSentAt(at + 600_000)).toEqual({ blocking: 1, rest: 0 });
+    expect(await notSentAt(at + 600_000)).toBe(1);
   });
 });
 
@@ -221,7 +221,7 @@ describe("OutboxTests.swift", () => {
     await message("hi", { at: ago(601_000) });
     expect(targets(await outbox.due(NOW))).toEqual([POLL]);
     expect(targets(await reviewAt(NOW))).toEqual([STEWARD]);
-    expect(await notSentAt(NOW)).toEqual({ blocking: 1, rest: 0 });
+    expect(await notSentAt(NOW)).toBe(1);
     expect((await outbox.expiredMessages(NOW)).map((entry) => entry.text)).toEqual(["hi"]);
   });
 
@@ -394,7 +394,7 @@ describe("OutboxContractTests.swift", () => {
     expect(new Set(ids(await outbox.due(aMillisecondLater)))).toEqual(new Set([near, far, farMessage]));
     expect(new Set(ids(await reviewAt(aMillisecondLater)))).toEqual(new Set([young, old]));
     expect(new Set(ids(await outbox.expiredMessages(aMillisecondLater)))).toEqual(new Set([youngMessage, oldMessage]));
-    expect(await notSentAt(NOW)).toEqual({ blocking: 1, rest: 1 });
+    expect(await notSentAt(NOW)).toBe(2);
     expect((await outbox.all()).length).toBe(7);
   });
 
@@ -422,11 +422,10 @@ describe("OutboxContractTests.swift", () => {
     expect(ids(await outbox.all())).toEqual(["b3", "c2", "c3", "a2", "a3", "b2", "e1", "d1", "f1"].map(uuid));
   });
 
-  // The counts are `review`'s answers by run: the blocking and the rest
-  // apart, nothing younger than 600 s, no message, and an answer to an item
-  // that was in no run under the rest, so that their sum is always `review`'s
-  // count.
-  it("notSentCountsAreTheReviewByRun", async () => {
+  // The count is of `review`'s answers, those of the blocking run, of the
+  // rest and of an item in no run alike: nothing younger than 600 s, and no
+  // message.
+  it("theAnswersNotSentAreCountedWhateverTheirRun", async () => {
     const old = ago(900_000);
     await answer(sample(POLL), { at: old });
     await answer(sample(STEWARD), { key: "A", at: old });
@@ -435,13 +434,11 @@ describe("OutboxContractTests.swift", () => {
     await answer(sample(MENU), { at: ago(30_000) });
     await message("hi", { at: old });
 
-    const counts = await notSentAt(NOW);
-    expect(counts).toEqual({ blocking: 2, rest: 2 });
-    expect(counts.blocking + counts.rest).toBe((await reviewAt(NOW)).length);
-    expect(await notSentAt(NOW - 600_000)).toEqual({ blocking: 0, rest: 0 });
+    expect(await notSentAt(NOW)).toBe(4);
+    expect(await notSentAt(NOW - 600_000)).toBe(0);
     // 1,000 s before `now`, the answer given 970 s after that is dated beyond
     // the window and counts; those given 100 s after it are due.
-    expect(await notSentAt(NOW - 1_000_000)).toEqual({ blocking: 1, rest: 0 });
+    expect(await notSentAt(NOW - 1_000_000)).toBe(1);
   });
 
   // `remove` takes only the entry it names, of either kind, and an id not
@@ -883,9 +880,8 @@ describe("the outbox, beside what the Swift holds", () => {
   });
 
   // What the flow reads at every tick of a visible tab (ruling A5) is one
-  // reading: every entry, the answers that wait for John's review and their
-  // number by run, of one `getAll` in one read-only transaction on the store
-  // `outbox`, where there were three.
+  // reading: every entry and the answers that wait for John's review, of one
+  // `getAll` in one read-only transaction on the store `outbox`.
   it("oneReadingIsOneTransaction", async () => {
     await answer(sample(POLL), { at: ago(900_000) });
     await answer(sample(MENU), { at: ago(30_000) });
@@ -901,24 +897,24 @@ describe("the outbox, beside what the Swift holds", () => {
     const reading = await outbox.reading(NOW);
     expect(opened.length).toBe(1);
     expect(opened.map((tx) => [tx.mode, Array.from(tx.objectStoreNames)])).toEqual([["readonly", ["outbox"]]]);
-    expect([reading.all.length, targets(reading.review), reading.notSent]).toEqual([3, [POLL], { blocking: 1, rest: 0 }]);
+    expect([reading.all.length, targets(reading.review)]).toEqual([3, [POLL]]);
   });
 
-  // The review and the counts are made of the reading's own entries, at the
-  // reading's one moment: an answer that crosses its 600 s between two
-  // readings is in neither at the first, and in both at the second, with
-  // every entry listed at each.
-  it("theReviewAndTheCountsAreOfTheSameReading", async () => {
+  // The review is made of the reading's own entries, at the reading's one
+  // moment: an answer that crosses its 600 s between two readings is not
+  // under it at the first, and is at the second, with every entry listed at
+  // each.
+  it("theReviewIsOfTheReadingsOwnEntries", async () => {
     const crossing = await answer(sample(POLL), { at: ago(599_999) });
     const young = await answer(sample(MENU), { at: ago(30_000) });
     const old = await message("hi", { at: ago(900_000) });
     const before = await outbox.reading(NOW);
-    expect([ids(before.all), ids(before.review), before.notSent]).toEqual([[old, crossing, young], [], { blocking: 0, rest: 0 }]);
+    expect([ids(before.all), ids(before.review)]).toEqual([[old, crossing, young], []]);
     const after = await outbox.reading(NOW + 1);
-    expect([ids(after.all), ids(after.review), after.notSent]).toEqual([[old, crossing, young], [crossing], { blocking: 1, rest: 0 }]);
+    expect([ids(after.all), ids(after.review)]).toEqual([[old, crossing, young], [crossing]]);
     // The entry under the review is the reading's own, and no second read's copy of it.
     expect(after.review[0]).toBe(after.all[1]);
-    expect([reviewOf(after.all, NOW), notSentOf(after.all, NOW)]).toEqual([[], { blocking: 0, rest: 0 }]);
+    expect(reviewOf(after.all, NOW)).toEqual([]);
   });
 
   // Only an answer waiting for an item stands in an answer's way: a message
@@ -981,7 +977,7 @@ describe("the outbox, beside what the Swift holds", () => {
     ];
     for (const [key, value] of strays) await plant(key, value);
     expect([await outbox.all(), await outbox.due(NOW), await reviewAt(NOW), await outbox.expiredMessages(NOW)]).toEqual([[], [], [], []]);
-    expect(await notSentAt(NOW)).toEqual({ blocking: 0, rest: 0 });
+    expect(await notSentAt(NOW)).toBe(0);
     const id = await answer(sample(POLL), { at: ago(0) });
     expect(ids(await outbox.all())).toEqual([id]);
     expect((await records()).length).toBe(strays.length + 1);
@@ -1004,7 +1000,7 @@ describe("the outbox, beside what the Swift holds", () => {
     expect(ids(await outbox.all())).not.toContain(whole.id);
 
     const next = new Outbox(db, OTHER);
-    expect([await next.all(), await next.due(NOW), await reviewAt(NOW, next), await notSentAt(NOW, next)]).toEqual([[], [], [], { blocking: 0, rest: 0 }]);
+    expect([await next.all(), await next.due(NOW), await reviewAt(NOW, next), await notSentAt(NOW, next)]).toEqual([[], [], [], 0]);
     const mine = await answer(sample(POLL), { at: ago(0) }, next);                       // the other device's answer to the poll is not in its way
     expect([ids(await next.all()), ids(await outbox.all()).includes(theirs), (await records()).length]).toEqual([[mine], true, 4]);
     await next.removeOthers();
@@ -1051,7 +1047,7 @@ describe("the outbox, beside what the Swift holds", () => {
       expect(await outbox.due(now)).toEqual([]);
       expect(ids(await reviewAt(now))).toEqual([answered.id]);
       expect(ids(await outbox.expiredMessages(now))).toEqual([said]);
-      expect(await notSentAt(now)).toEqual({ blocking: 0, rest: 1 });
+      expect(await notSentAt(now)).toBe(1);
     }
   });
 });

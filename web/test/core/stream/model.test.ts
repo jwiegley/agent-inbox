@@ -90,12 +90,12 @@ function healthWith(hosts: JsonValue[]): Health {
 }
 
 // A device's marks: NO_MARKS with these in place of its own.
-function marks(of: { sending?: string[]; queued?: string[]; notSent?: Partial<Record<Run, number>> }): LocalState {
+function marks(of: { sending?: string[]; queued?: string[]; notSent?: number }): LocalState {
   return {
     ...NO_MARKS,
     sending: new Set(of.sending ?? []),
     queued: new Set(of.queued ?? []),
-    notSent: { blocking: of.notSent?.blocking ?? 0, rest: of.notSent?.rest ?? 0 },
+    notSent: of.notSent ?? 0,
   };
 }
 
@@ -214,7 +214,7 @@ describe("the stream's model: the plan's cases", () => {
     const a = mk(1, "blocking", 3, "hera"), b = mk(2, "rest", 9, "hera", "yesno"), c = mk(3, "blocking", 5, "clio");
     const d = mk(4, "rest", 60, "hera", "chat"), e = mk(5, "blocking", 30, "hera", "chat");
     const g = mk(6, "rest", 120, "clio", "notice"), h = mk(7, "rest", 1, "hera", "notice"), u = mk(8, "rest", 2, "hera", "digest");
-    model.update([g, d, b, u, c, a, h, e], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
+    model.update([g, d, b, u, c, a, h, e], counts, down, { ...NO_MARKS, notSent: 3 });
     const v = model.view.get();
     expect(ids(v.sections.questions)).toEqual(["not-sent", a.id, b.id, "unreachable-questions-clio"]);
     expect(ids(v.sections.chats)).toEqual([e.id, d.id]);
@@ -264,7 +264,7 @@ describe("StreamModelTests.swift", () => {
   });
 
   it("localMarks", () => {
-    const m = modelOf({ local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"], notSent: { blocking: 2 } }) });
+    const m = modelOf({ local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"], notSent: 2 }) });
     expect(ids(view(m).sections.questions)[0]).toBe("notSent:2");
     expect(m.orderedIds).not.toContain("qna:2b3b5c56de32");
     expect(m.orderedIds).toContain("qna:4a5b6c7d8e9f");
@@ -374,7 +374,7 @@ describe("StreamModelContractTests.swift", () => {
   // the answers not sent are answers to questions, and one row over those of
   // both runs heads the questions.
   it("notSentHeadsTheQuestionsAsOneRowAndIsNoItem", () => {
-    const m = modelOf({ local: marks({ notSent: { blocking: 1, rest: 3 } }) });
+    const m = modelOf({ local: marks({ notSent: 4 }) });
     expect([rows(view(m).sections.questions)[0], rows(view(m).sections.chats)[0], rows(view(m).sections.notices)[0]])
       .toEqual(["notSent:4", "page:fedcba9876543210fedcba9876543210", "page:0123456789abcdef0123456789abcdef"]);
     expect(m.orderedIds).toEqual(modelOf().orderedIds);
@@ -382,16 +382,16 @@ describe("StreamModelContractTests.swift", () => {
     expect(rows(view(m).sections.questions)).toEqual(["notSent:4", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
     expect([view(m).sections.chats, view(m).sections.notices]).toEqual([[], []]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
-    // Those of one run alone are counted as they are, and with none there is no row; the row heads the questions though no question is left.
-    expect(rows(view(modelOf({ local: marks({ notSent: { rest: 3 } }) })).sections.questions)[0]).toBe("notSent:3");
+    // With none there is no row; the row heads the questions though no question is left.
+    expect(rows(view(modelOf({ local: marks({ notSent: 3 }) })).sections.questions)[0]).toBe("notSent:3");
     expect(rows(view(modelOf({ local: marks({}) })).sections.questions)[0]).toBe("stq:nix-steward:nix-4");
-    const none = modelOf({ items: basicItems().filter((one) => one.kind === "chat"), local: marks({ notSent: { blocking: 2 } }) });
+    const none = modelOf({ items: basicItems().filter((one) => one.kind === "chat"), local: marks({ notSent: 2 }) });
     expect([rows(view(none).sections.questions), rows(view(none).sections.chats)]).toEqual([["notSent:2"], CHATS]);
   });
 
   // The Swift's rowIdsAreUniqueAcrossBothRuns, under J82's rule.
   it("rowIdsAreUniqueAcrossTheSections", () => {
-    const m = modelOf({ local: marks({ notSent: { blocking: 1, rest: 2 } }) });
+    const m = modelOf({ local: marks({ notSent: 3 }) });
     const questions = view(m).sections.questions.map(rowId), chats = view(m).sections.chats.map(rowId), notices = view(m).sections.notices.map(rowId);
     expect(new Set([...questions, ...chats, ...notices]).size).toBe(questions.length + chats.length + notices.length);
     expect(questions.slice(0, 2)).toEqual(["not-sent", "stq:nix-steward:nix-4"]);

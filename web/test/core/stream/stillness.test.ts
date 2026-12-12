@@ -306,7 +306,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect(list.takes(SECOND, CLICK)).toBe(true);
     // The count is the list's places as placesOf counts them: the filter's bar, a group's row and the rows inside it while it is open, and the outbox's row.
     const counted = new List();
-    counted.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
+    counted.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: 1 });
     counted.drawn.update(counted.model, false, () => null);
     const screen = (open: string[]) => movingScreen({ view: counted.model.view.get(), drawn: counted.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), nowMs: T0, timeZone: LA });
     expect([placesIn(screen([])), placesIn(screen(["unreachable-questions-clio"]))]).toEqual([4, 5]);
@@ -333,7 +333,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
 
     // The outbox's row heads the run: every row under it moves down.
     const outbox = settled([first, second]);
-    outbox.update([first, second], { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
+    outbox.update([first, second], { ...NO_MARKS, notSent: 1 });
     expect([outbox.waiting(POLL), outbox.waiting(SECOND)]).toEqual([true, true]);
 
     // The filter's bar comes over the list, though the filter hides no row.
@@ -903,7 +903,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
 
   it("thePlacesCountDownTheListAsItIsDrawn", () => {
     const list = new List();
-    list.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
+    list.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: 1 });
     list.drawn.update(list.model, false, () => null);
     const screen = (open: string[]) => movingScreen({ view: list.model.view.get(), drawn: list.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), nowMs: T0, timeZone: LA });
     // The outbox's row, the poll, the group's row, and the notice of the other run.

@@ -311,9 +311,9 @@ interface KeptText extends TextBack { positron: boolean }
 // The device's own marks of its writes (stream/local.ts takes them as they
 // are): the items with a write on its way and the line each one's bar reads,
 // the items whose answer waits in the outbox, the line of each that waits
-// for John's review, and how many of those there are by run.
+// for John's review, and how many of those there are.
 export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<string>; sendingLines: ReadonlyMap<string, string>;
-  reviewLines: ReadonlyMap<string, string>; notSent: { blocking: number; rest: number };
+  reviewLines: ReadonlyMap<string, string>; notSent: number;
   // The items an answer of his to which did not go, and which he has neither opened nor answered since (`returned`, below).
   returned: ReadonlySet<string> }
 
@@ -455,7 +455,7 @@ const CHAT_OF = "chat:";
 // (`track`), and its end may have come before that.
 const ENDS_KEPT = 32;
 
-const NO_FLOW_MARKS: FlowMarks = { sending: new Set(), queued: new Set(), sendingLines: new Map(), reviewLines: new Map(), notSent: { blocking: 0, rest: 0 },
+const NO_FLOW_MARKS: FlowMarks = { sending: new Set(), queued: new Set(), sendingLines: new Map(), reviewLines: new Map(), notSent: 0,
   returned: new Set() };
 
 // The `{title}` of the strip's lines: the asker's title as hera sent it,
@@ -798,12 +798,11 @@ export function unsentLine(reply: Unsent, otherwise: string): string {
 }
 
 // What the outbox held when it was last read: its answers, those of them
-// that wait for John's review, their number by run, and its messages.
-interface Waiting { answers: readonly OutboxEntry[]; review: readonly OutboxEntry[]; notSent: { blocking: number; rest: number };
-  messages: readonly OutboxEntry[] }
+// that wait for John's review, and its messages.
+interface Waiting { answers: readonly OutboxEntry[]; review: readonly OutboxEntry[]; messages: readonly OutboxEntry[] }
 
 // The outbox as a flow holds it before its first reading, and once its pairing has ended.
-const NOTHING_WAITS: Waiting = { answers: [], review: [], notSent: { blocking: 0, rest: 0 }, messages: [] };
+const NOTHING_WAITS: Waiting = { answers: [], review: [], messages: [] };
 
 // What a tap came to before its first wait: an outcome there and then; an
 // answer on its way into the outbox; or a write begun, with the document its
@@ -898,7 +897,7 @@ function sameMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>)
 
 function sameMarks(a: FlowMarks, b: FlowMarks): boolean {
   return sameSet(a.sending, b.sending) && sameSet(a.queued, b.queued) && sameMap(a.sendingLines, b.sendingLines)
-    && sameMap(a.reviewLines, b.reviewLines) && a.notSent.blocking === b.notSent.blocking && a.notSent.rest === b.notSent.rest && sameSet(a.returned, b.returned);
+    && sameMap(a.reviewLines, b.reviewLines) && a.notSent === b.notSent && sameSet(a.returned, b.returned);
 }
 
 function sameDraft(a: SheetDraft | undefined, b: SheetDraft | undefined): boolean {
@@ -2450,7 +2449,7 @@ export class AnswerFlow {
   }
 
   // Reads the outbox again into the marks: the items queued, how many
-  // answers are not sent by run, and each waiting answer's line under the
+  // answers are not sent, and each waiting answer's line under the
   // review, `Answer {key}, given {HH:MM} offline`. Another tab may have
   // written to the outbox since the last reading. A reading that fails
   // leaves the marks as they were. The same reading keeps this device's
@@ -4177,7 +4176,7 @@ export class AnswerFlow {
       const line = this.#reviewLine(entry);
       if (line !== null) reviewLines.set(entry.target, line);
     }
-    return { sending, queued, sendingLines, reviewLines, notSent: { ...this.#waiting.notSent }, returned: new Set(this.#returned) };
+    return { sending, queued, sendingLines, reviewLines, notSent: this.#waiting.review.length, returned: new Set(this.#returned) };
   }
 
   // The line of an answer that waits for John's review, `Answer 1, given 14:02 offline`; null for an entry without its key or its time.
@@ -4877,13 +4876,12 @@ export class AnswerFlow {
   }
 
   // What the outbox holds now, of one reading in one transaction
-  // (`Outbox.reading`), so that its answers, those under the review and
-  // their number by run are of one state of the store; null when it cannot
-  // be read.
+  // (`Outbox.reading`), so that its answers and those under the review are
+  // of one state of the store; null when it cannot be read.
   async #readOutbox(): Promise<Waiting | null> {
     try {
-      const { all, review, notSent } = await this.#deps.outbox.reading(this.#deps.now());
-      return { answers: all.filter((entry) => entry.kind === "answer"), review, notSent, messages: all.filter((entry) => entry.kind === "message") };
+      const { all, review } = await this.#deps.outbox.reading(this.#deps.now());
+      return { answers: all.filter((entry) => entry.kind === "answer"), review, messages: all.filter((entry) => entry.kind === "message") };
     } catch {
       return null;
     }

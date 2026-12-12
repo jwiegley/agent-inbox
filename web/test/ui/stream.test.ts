@@ -321,7 +321,7 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
 
   // J82: one review row, over the answers not sent of both runs, and the first row of the page. It says no run.
   it("theReviewRowIsOneRowButtonOverBothRuns", () => {
-    const rows = rowsOf(ITEMS, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
+    const rows = rowsOf(ITEMS, { ...NO_MARKS, notSent: 3 });
     const review = rows.find((row) => row.type === "review");
     if (review?.type !== "review") throw new Error("no review row");
     expect([rows.filter((row) => row.type === "review").length, rows[0]]).toEqual([1, review]);

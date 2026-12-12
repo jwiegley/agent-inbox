@@ -57,7 +57,7 @@ const PLAIN = { local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups:
 describe("the stream's screen", () => {
   it("theScreenIsTheModelsRowsInTheirWords", () => {
     const model = new StreamModel(() => T0), list = new StableStream();
-    model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: { blocking: 0, rest: 1 } });
+    model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: 1 });
     const p = { ...PLAIN, view: model.view.get(), list };
     const screen = streamScreen(p);
     // J82 and J91: the sections that have a row, in the page's order, each under the number of its own items, an unreachable host's among them, and the

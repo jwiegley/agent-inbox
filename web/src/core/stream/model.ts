@@ -187,7 +187,7 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   const submits = answerable.filter((item) => submitOnly(whole(item)) !== null && !unsubmitted.has(item.id) && !cameBack(item));
   const inStream = answerable.filter((item) => !submits.includes(item));
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
-  const notSent = local.notSent.blocking + local.notSent.rest;
+  const notSent = local.notSent;
 
   const rowsOf = (section: Section): StreamRow[] => {
     const inSection = listed.filter((item) => sectionOf(item) === section);

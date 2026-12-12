@@ -520,11 +520,7 @@ describe("ages from a number of seconds", () => {
 describe("the device's own marks", () => {
   it("NO_MARKS is a device with no marks, and no caller can give it one", () => {
     expect([NO_MARKS.sending.size, NO_MARKS.queued.size, NO_MARKS.opened.size, NO_MARKS.sendingLines.size, NO_MARKS.reviewLines.size]).toEqual([0, 0, 0, 0, 0]);
-    expect(NO_MARKS.notSent).toEqual({ blocking: 0, rest: 0 });
-    // A state made from it by a spread shares its counts, so they are frozen.
-    const made: LocalState = { ...NO_MARKS };
-    expect(() => { made.notSent.blocking = 2; }).toThrow(TypeError);
-    expect(NO_MARKS.notSent.blocking).toBe(0);
+    expect(NO_MARKS.notSent).toBe(0);
   });
 
   it("an item's run is blocking only for the stream blocking, and the rest for any other", () => {
