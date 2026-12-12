@@ -339,8 +339,8 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   openForm("dev-menu");
   const next = page.locator('[data-testid="row"][data-kind="poll"]:not([data-item="' + first + '"])')
     .filter({ has: page.getByTestId("row-title").and(page.getByText("dev-menu", { exact: true })) }).last();
-  // It arrives while the list is on screen, and where the list stands away from its top it waits behind the pill.
-  await arrived(page, next);
+  // It arrives while the list is on screen.
+  await arrived(next);
   const second = await open(page, next);
   const discarded = await answeredLongAgo(page, "1");
   await backToTheStream(page);

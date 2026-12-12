@@ -537,7 +537,6 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   // inbox is empty, there should be no content on the right"; it read `End of stream \u00B7 1 skipped` there until then). K comes back from the end.
   await page.keyboard.press("j");
   await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
-  await expect(page.getByTestId("end-line")).toHaveCount(0);
   await page.keyboard.press("k");
   await expect(item).toHaveAttribute("data-item", id);
   await page.waitForTimeout(HAND_MS);
@@ -582,7 +581,7 @@ test("aHeldReplyGoesOnAndIsLoggedAnswered", async ({ fresh }) => {
   // hera holds the Reply: the sheet is closed, and the screen has gone on from the item, with no Next to press.
   await expect(sheet).toHaveCount(0);
   await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the pass has moved on, at his Send").toHaveCount(0);
-  await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]')).toHaveCount(0);
+  await expect(page.getByTestId("bar-next")).toHaveCount(0);
 
   // Undone inside its hold: the pass is back on the item, and hera has cancelled the hold.
   await undo.click();

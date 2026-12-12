@@ -1110,7 +1110,6 @@ test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile
   await expect(asked).toHaveText(MENU_QUESTION);
   await optionsStandInert(page);
   // An item that closed by another hand while he read it keeps its screen, and its bar's own Next goes on (J104).
-  await expect(page.getByTestId("band-next"), "the foot band holds no Next").toHaveCount(0);
   await page.getByTestId("bar-next").click();
   await expect(page.locator('[data-testid="item"][data-item="' + id + '"]')).toHaveCount(0);
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
@@ -1121,7 +1120,7 @@ test("aQuestionMarkedReadLeavesAndThePassEndsOnNoLine", async ({ page, guard, br
   openForm("dev-menu");
   try {
     await openStream(page);
-    const dialog = question(page, "dev-permission"), item = page.getByTestId("item"), end = page.getByTestId("end-line");
+    const dialog = question(page, "dev-permission"), item = page.getByTestId("item");
     await expect(dialog).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
     // The pass walks the stream under its filter, here its questions: unfiltered it would come to a session's chat
@@ -1151,8 +1150,7 @@ test("aQuestionMarkedReadLeavesAndThePassEndsOnNoLine", async ({ page, guard, br
     // The pass has ended, and the pane says nothing of it (J126, John's word of 2026-12-03: "If the inbox is empty, there should be no content on the
     // right"): no question, no option and no line. Until that day a line stood there and counted the question, `1 marked read, still waiting`.
     await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="panel-question"], [data-testid="option"], [data-testid="end-review"]')).toHaveCount(0);
-    await expect(end).toHaveCount(0);
+    await expect(page.locator('[data-testid="panel-question"], [data-testid="option"]')).toHaveCount(0);
     await takeSelectReports(guard, browserName, 1);
   } finally {
     // A question marked read is out of the stream for every test after this one: its dialog is answered in its pane.

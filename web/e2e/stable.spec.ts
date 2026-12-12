@@ -229,7 +229,7 @@ function standing(before: Record<string, Box>, now: Record<string, Box>): Record
 // No row of the item `id` is drawn, and none is greyed in its place: the list has no closed row at all (J100).
 async function gone(page: Page, id: string, timeout: number): Promise<void> {
   await expect(rowOf(page, id), "the row of " + id + " is gone").toHaveCount(0, { timeout });
-  await expect(page.locator('[data-testid="row-closed"], [data-closed], .row[aria-disabled="true"]'), "nothing greyed is kept in the list").toHaveCount(0);
+  await expect(page.locator('.row[aria-disabled="true"]'), "nothing greyed is kept in the list").toHaveCount(0);
 }
 
 // The number the page's heading reads after `Inbox`, the unread of the stream as John reads it; null where it reads none.
@@ -285,7 +285,6 @@ test("anArrivalComesAtTheEndAnAnswerTakesItsRowAtThePressAndAListOpenedAnewIsSor
   expect(withArrival.at(-1), "the arrival is the list's last row, under NEW").toEqual({ id: asked, section: "new" });
   await expect(page.getByTestId("section-new")).toHaveText(L.newRows);
   expect(moved(opened, await boxes(page)), "what was drawn before the arrival").toEqual([]);
-  await expect(page.getByTestId("pill")).toHaveCount(0);
 
   // John answers the menu from its row, hera's answer to the request held back: the row is gone at his press, the heading counts one fewer, the
   // rows above it and the list's head stand where they stood, and nothing greyed is left.
@@ -786,7 +785,7 @@ test("anAnswerOnTheItemsScreenShowsTheNextItemAndASecondPressAnswersNothing", as
   const id = await open(page, question(page, "dev-menu"));
   const follows = nextOf(rows, id);
   const item = page.getByTestId("item"), chosen = item.locator('[data-testid="option"][data-key="1"]');
-  const nexts = page.locator('[data-testid="bar-next"], [data-testid="band-next"], [data-testid="next-room"]');
+  const nexts = page.getByTestId("bar-next");
   const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line");
   // The frame's parts but what is the item's own, its scroller and its panel, which are another item's after the press.
   const frame = async (): Promise<Record<string, Box>> => Object.fromEntries(Object.entries(await page.evaluate(frameInPage))

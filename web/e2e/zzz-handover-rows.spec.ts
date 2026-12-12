@@ -365,17 +365,9 @@ test("row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage", async ({ fresh
   takeTheCut(guard);
 });
 
-// The chat's row, back in the stream after it had left: drawn at once where
-// the list stands at its top, and where the list is scrolled held behind
-// the pill, as every arrival is (S5.7), until the pill is pressed. The list
-// of a whole run is longer than its window, and the press that opened the
-// chat brought its row, the last, into view: so the pill is pressed where
-// it stands, as John presses it, and the row is awaited after.
+// The chat's row, back in the stream after it had left.
 async function theChatsRowIsBack(page: Page): Promise<void> {
-  const back = chatRow(page, PROSE), pill = page.getByTestId("pill");
-  await expect(back.or(pill).first(), "the chat's row is back in the stream, or waits behind the pill").toBeVisible({ timeout: BACK_WAIT_MS });
-  if (await pill.isVisible()) await pill.click();
-  await expect(back, "the chat's row is back in the stream").toBeVisible({ timeout: BACK_WAIT_MS });
+  await expect(chatRow(page, PROSE), "the chat's row is back in the stream").toBeVisible({ timeout: BACK_WAIT_MS });
 }
 
 // The gateway's row 3, seen apart; the app's row 3.

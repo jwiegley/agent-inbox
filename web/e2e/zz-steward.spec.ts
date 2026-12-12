@@ -288,7 +288,7 @@ test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard }) 
   expect(seen.bodies("POST", write("answer"))[1]).toEqual(expect.objectContaining({ choice: "A", condition: CONDITION, path: "screen", display_digest: heras }));
   await expect(sheet).toHaveCount(0);
   await expect(page.locator('[data-testid="item"][data-item="' + STEWARD_QUESTION + '"]'), "the pass has moved on from the question, at his Send").toHaveCount(0);
-  await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]')).toHaveCount(0);
+  await expect(page.getByTestId("bar-next")).toHaveCount(0);
   await expect.poll(() => loggedAnswers(page), "the time log's record of the answer").toEqual([{ key: "A", path: "screen" }]);
 
   // Undone inside its hold: back on the question, and nothing of either answer reaches the steward's pane.

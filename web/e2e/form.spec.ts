@@ -156,7 +156,7 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) =>
         await expect(page.getByTestId("panel-question"), "the form's step " + String(step) + ", shown by itself").toHaveText(ask, { timeout: ROW_WAIT_MS });
         await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
         await expect(page.getByTestId("bar-changed")).toHaveCount(0);
-        await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]'), "no Next between a form's questions").toHaveCount(0);
+        await expect(page.getByTestId("bar-next"), "no Next between a form's questions").toHaveCount(0);
       }
       const { answer, item } = await servedAt(seen, id, step), options = optionsOf(item), first = options[0];
       if (first === undefined) throw new Error("hera served step " + String(step) + " of the form with no option");

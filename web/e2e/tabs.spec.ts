@@ -258,7 +258,7 @@ test("eachTabHasItsOwnStreamAndItsOwnList", async ({ page, second }, info) => {
   await expect(first).toHaveCount(0, { timeout: ROW_WAIT_MS });
   await expect(other).toHaveCount(0, { timeout: ROW_WAIT_MS });
   // A pointer comes down in the first tab and stays down. Since J91 no tab holds an arrival back: the question
-  // comes at the end of each tab's list, under NEW, pointer or none, and neither tab draws a pill.
+  // comes at the end of each tab's list, under NEW, pointer or none.
   const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), info.project.name.endsWith("-phone"));
   try {
     openForm("dev-menu");
@@ -266,7 +266,6 @@ test("eachTabHasItsOwnStreamAndItsOwnList", async ({ page, second }, info) => {
     await expect(first).toBeVisible({ timeout: ROW_WAIT_MS });
     for (const tab of [page, second]) {
       expect(await sectionOf(question(tab, "dev-menu")), "the section the arrival stands in").toBe("new");
-      await expect(tab.getByTestId("pill")).toHaveCount(0);
       await expect(tab.getByTestId("stream")).not.toHaveAttribute("data-holding");
     }
   } finally {
