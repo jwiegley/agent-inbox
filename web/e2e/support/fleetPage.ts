@@ -13,7 +13,7 @@ import { expect } from "@playwright/test";
 import type { Locator, Page, Request, Response } from "@playwright/test";
 import { LIVE_WAIT_MS } from "../fixtures";
 import { fleet } from "./fleet";
-import { member, openStream } from "./page";
+import { member, openStream, pathOf } from "./page";
 
 // The browser's own line in the console for an answer of hera's of 429, the
 // same in both engines: a device's reads or writes beyond their pace, or an
@@ -64,10 +64,6 @@ export function restoreFleet(): void {
 // The snapshot's path, and a pane's.
 const FLEET_PATH = "/v1/fleet";
 const PANE_PATH = /^\/v1\/sessions\/[^/]+\/pane$/;
-
-function pathOf(url: string): string {
-  return URL.canParse(url) ? new URL(url).pathname : url;
-}
 
 // A session's row of a snapshot, as far as a test reads it.
 export interface ServedSession {

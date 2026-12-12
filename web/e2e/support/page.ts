@@ -155,7 +155,7 @@ function bodyOf(request: Request): unknown {
   }
 }
 
-function pathOf(url: string): string {
+export function pathOf(url: string): string {
   return URL.canParse(url) ? new URL(url).pathname : url;
 }
 

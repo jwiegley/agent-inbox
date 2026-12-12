@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { envPath, readEnv, writeEnv } from "./env";
-import { startServe, stopGateway } from "./gateway";
+import { signalled, sleep, startServe, stopGateway } from "./gateway";
 
 const TOML = "gateway.toml";
 const PS_WAIT_MS = 30_000;
@@ -24,10 +24,6 @@ const END_WAIT_MS = 60_000;
 // How long a process has to be gone after SIGKILL, and how often it is looked for.
 const KILLED_WAIT_MS = 10_000;
 const GONE_POLL_MS = 100;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((wake) => setTimeout(wake, ms));
-}
 
 // What `ps -p <pid>` shows of the process `pid`, its command line; null where it shows no such process. A process
 // that has ended and waits for its parent is shown still, by a line that holds none of its arguments.
@@ -43,17 +39,6 @@ function shown(pid: number): string | null {
 // that has ended, and another that was since given the same id, are each no.
 export function runsCommand(pid: number, words: readonly string[]): boolean {
   return (shown(pid) ?? "").includes(["--state-dir", readEnv().stateDir, ...words].join(" "));
-}
-
-// The signal `signal` sent to the process `pid`: whether the process was there to take it (gateway.ts has the same).
-function signalled(pid: number, signal: NodeJS.Signals): boolean {
-  try {
-    process.kill(pid, signal);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && Reflect.get(error, "code") === "ESRCH") return false;
-    throw error;
-  }
 }
 
 // The process `pid` ended, where `ps` shows it to be the command `words` of this run's state directory: continued

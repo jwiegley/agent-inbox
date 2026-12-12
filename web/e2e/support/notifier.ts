@@ -21,7 +21,7 @@ import { chromium } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { pairIn } from "../fixtures";
 import { envPath, readEnv, writeEnv } from "./env";
-import { freePort, inbox, repoRoot, revoke, uniqueName } from "./gateway";
+import { freePort, inbox, repoRoot, revoke, sleep, uniqueName } from "./gateway";
 import type { Done } from "./gateway";
 import { endById, runsCommand } from "./restart";
 
@@ -43,10 +43,6 @@ export interface FakeHa {
   lines: string[];        // the five lines, each as the fake printed it; none names the port
   port: number;           // the port of 127.0.0.1 it serves on
   stop(): Promise<void>;  // SIGINT to its process, awaited until it is gone; the run's file then names no fake
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((wake) => setTimeout(wake, ms));
 }
 
 function said(done: Done): string {
