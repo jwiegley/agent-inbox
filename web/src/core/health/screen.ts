@@ -66,7 +66,6 @@ export interface HealthAcknowledged { id: string; text: string; at: string }
 // The whole of Health but this device and the controls, which are the screen's.
 export interface HealthScreen {
   freshness: string; unreadable: string | null; asOf: string | null; alarms: HealthAlarm[]; acknowledged: HealthAcknowledged[]; sections: HealthSection[];
-  updateReady: boolean;
 }
 
 // The page's clock and the zone its times are read in.
@@ -238,7 +237,7 @@ function sectionsOf(health: Health, clock: Clock, titleOf: (sessionId: string) =
 // with and the time of its acknowledgement, the dash of an absent value
 // where that cannot be read. The line counts the alarms that stand and no
 // other. `sections` are the snapshot's, none with no snapshot.
-// `updateReady` is the caller's own, for the screen's Reload. `titleOf`
+// `updateReady` is the caller's own, for the line's `Update ready`. `titleOf`
 // gives the title of a session by its id where the page knows it, for the
 // block of the sessions hera cannot read; without it each is named by its
 // id.
@@ -259,6 +258,5 @@ export function healthScreen(p: {
       act: alarm.kind === "chainRewound" ? "pair" : "acknowledge" })),
     acknowledged: p.acknowledged.map((alarm) => ({ id: alarm.id, text: alarm.text, at: timeOf(alarm.acknowledged_at, clock) ?? L.noValue })),
     sections: p.health === null ? [] : sectionsOf(p.health, clock, p.titleOf ?? (() => null)),
-    updateReady: p.updateReady,
   };
 }

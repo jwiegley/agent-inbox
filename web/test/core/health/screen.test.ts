@@ -334,9 +334,8 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     expect(s.freshness).toBe("Live \u00B7 synced 4 s ago \u00B7 2 alarms \u00B7 Answers paused on hera \u00B7 Scanner silent 12 min: the stream may be incomplete"
       + " \u00B7 clio unreachable 2h \u00B7 Notifications down since 14:02 \u00B7 Update ready \u00B7 1 to check");
     expect(s.freshness).toBe(freshnessText(freshnessSegments({ state: "live", connection, alarms: 2, health, counts, updateReady: true, nowMs: T0, timeZone: LA })));
-    expect(s.updateReady).toBe(true);
     const quiet = screen(health, { connection, counts });
-    expect([quiet.updateReady, quiet.freshness.includes("Update ready"), quiet.freshness.includes("alarm")]).toEqual([false, false, false]);
+    expect([quiet.freshness.includes("Update ready"), quiet.freshness.includes("alarm")]).toEqual([false, false]);
     // Hera's refusal stands first, as in the frame's line, and the clock of the line is the one handed in.
     expect(screen(null, { connection: { ...CONNECTION, refusalLine: "Too many requests: wait 3 s." } }).freshness).toBe("Too many requests: wait 3 s.");
     expect(screen(null, { connection, nowMs: T0 + 6_000 }).freshness).toBe("Live \u00B7 synced 10 s ago");
@@ -378,7 +377,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     const first = screen(health, { alarms }), second = screen(health, { alarms });
     expect(JSON.stringify([health, alarms, CONNECTION])).toBe(before);
     expect(second).toEqual(first);
-    expect(Object.keys(first).sort()).toEqual(["acknowledged", "alarms", "asOf", "freshness", "sections", "unreadable", "updateReady"]);
+    expect(Object.keys(first).sort()).toEqual(["acknowledged", "alarms", "asOf", "freshness", "sections", "unreadable"]);
   });
 });
 
