@@ -55,12 +55,11 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture, sha256Hex } from "../../support/node";
 import { item, itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import type { Answer } from "../../support/scriptedFetch";
-import { CONNECTION, H, HEALTH, POLL, RECORDED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, change, fetchedPositron, following, frame, gate,
-  hold, live, page as pageOf, sample, sentTo, show, wholeOf } from "../../support/session";
+import { CONNECTION, DEVICE, H, HEALTH, POLL, RECORDED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, change, fetchedPositron, following,
+  frame, gate, hold, live, page as pageOf, sample, sentTo, show, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const LA = "America/Los_Angeles";
-const DEVICE = "7c1e2b9a40d3";
 // The bundle a cache was left with, and the one hera serves now; the page's own is BUNDLE, 64 times `a`.
 const CACHED = "b".repeat(64), SERVED = "c".repeat(64);
 // The one-time code of vector P1, and hera's answers to its pairing.

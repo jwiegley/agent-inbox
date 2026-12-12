@@ -57,9 +57,9 @@ import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
+import { DEVICE, answerOf, deletes, gate, holdOf, show, until } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 
 // The items of the sample `name` as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
@@ -100,8 +100,6 @@ function actable(of: Item): Item {
   return { ...of, marks: { ...of.marks, needs_pane: null } };
 }
 
-// The version of `of` a screen has shown: the first version a screen's copies keep of it.
-const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
 // `of` as hera serves an item whose options have no labels: each is named by its key.
 const unlabelled = (of: Item): Item => ({ ...of, options: (of.options ?? []).map((option) => ({ ...option, label: null })) });
 
@@ -120,10 +118,6 @@ const TOO_LATE = "Too late to undo: already sent.", RECORDED = "\u2713 Recorded"
 const KEY_LINE = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo";
 // What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
 const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
-
-// The path of the answer call of the item `id`, and of the Undo of the hold `id`.
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
-const holdOf = (id: string): string => "/v1/holds/" + id;
 
 // hera's 202 for an answer under the hold `holdId`, due 3 s after T0, with no receipt, and the keys of `over` in place of those.
 function accepted(holdId: string, over: Record<string, unknown> = {}): Scripted {
@@ -217,37 +211,13 @@ function bodyOf(f: ScriptedFetch, i: number): Record<string, unknown> {
   return JSON.parse(new TextDecoder().decode(f.requests[i]!.body)) as Record<string, unknown>;
 }
 
-// The POSTs `f` was sent, in order, as their places among its requests; the
-// paths of its DELETEs; and the answer id of its first POST.
+// The POSTs `f` was sent, in order, as their places among its requests, and
+// the answer id of its first POST.
 const posts = (f: ScriptedFetch): number[] => f.requests.flatMap((request, i) => (request.method === "POST" ? [i] : []));
-const deletes = (f: ScriptedFetch): string[] => f.requests.filter((request) => request.method === "DELETE").map((request) => request.path);
 function firstAnswerId(f: ScriptedFetch): string {
   const first = posts(f)[0];
   if (first === undefined) throw new Error("no POST was sent");
   return String(bodyOf(f, first).answer_id);
-}
-
-// Holds every request of `method` to `path` until `open` is called, then
-// answers each with `answer`: a test acts while a call is out, with no sleep.
-function gate(f: ScriptedFetch, method: string, path: string, answer: Scripted): { open: () => void } {
-  let open: () => void = () => {};
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  f.on(method, path, () => opened.then(() => answer));
-  return { open: () => open() };
-}
-
-// Waits until `ready` holds, a turn of Node's loop at a time, so that a test
-// acts once a request has gone and while its answer is on its way, with no
-// sleep. The bound, 10 s of the machine's own time, only ends a test that
-// would hang.
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + 10_000;
-  while (!ready()) {
-    if (performance.now() > deadline) throw new Error("waited 10 s");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 }
 
 // Waits until `f` has been sent `count` requests: the call is out, at its gate or answered.

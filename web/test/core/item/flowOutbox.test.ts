@@ -56,9 +56,9 @@ import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
+import { DEVICE, answerOf, deletes, gate, holdOf, show, until } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 const LA = "America/Los_Angeles";
 
 // The items of the sample `name` as a sync serves them, in the order of its
@@ -101,9 +101,6 @@ const YESNO = "qna:4a5b6c7d8e9f";
 // The session ares-pipeline asks in.
 const POLL_SESSION = "0a1b2c3d-1794000000";
 
-// The version of `of` a screen has shown: the first version a screen's copies keep of it.
-const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
-
 // The poll's answer call, the ids the cases name, and hera's 202 for the plan's answer.
 const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
 const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", B = "1a9f6b63-4d2e-4c9f-8b88-6e3d9f2a7c21";
@@ -117,10 +114,6 @@ const RECORDED = "\u2713 Recorded", POLL_LINE = "Answered 1 \u00B7 ares-pipeline
 const PAUSED_ON_HERA = "Answers paused on hera.", CLIO_UNREACHABLE = "clio unreachable: answer when it is back.";
 // What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
 const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
-
-// The path of the answer call of the item `id`, and of the Undo of the hold `id`.
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
-const holdOf = (id: string): string => "/v1/holds/" + id;
 
 // hera's 202 for an answer under the hold `holdId`, due 3 s after T0, with no receipt, and the keys of `over` in place of those.
 function accepted(holdId: string, over: Record<string, unknown> = {}): Scripted {
@@ -261,30 +254,6 @@ function bodyOf(f: ScriptedFetch, i: number): Record<string, unknown> {
 const posts = (f: ScriptedFetch): number[] => f.requests.flatMap((request, i) => (request.method === "POST" ? [i] : []));
 const postPaths = (f: ScriptedFetch): string[] => posts(f).map((i) => f.requests[i]!.path);
 const posted = (f: ScriptedFetch, path: string): number => postPaths(f).filter((one) => one === path).length;
-const deletes = (f: ScriptedFetch): string[] => f.requests.filter((request) => request.method === "DELETE").map((request) => request.path);
-
-// Holds every request of `method` to `path` until `open` is called, then
-// answers each with `answer`: a test acts while a call is out, with no sleep.
-function gate(f: ScriptedFetch, method: string, path: string, answer: Scripted): { open: () => void } {
-  let open: () => void = () => {};
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  f.on(method, path, () => opened.then(() => answer));
-  return { open: () => open() };
-}
-
-// Waits until `ready` holds, a turn of Node's loop at a time, so that a test
-// acts once a request has gone and while its answer is on its way, with no
-// sleep. The bound, 10 s of the machine's own time, only ends a test that
-// would hang.
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + 10_000;
-  while (!ready()) {
-    if (performance.now() > deadline) throw new Error("waited 10 s");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
 
 // Waits until `f` has been sent `count` requests: the call is out, at its gate or answered.
 const arrived = (f: ScriptedFetch, count: number): Promise<void> => until(() => f.requests.length >= count);

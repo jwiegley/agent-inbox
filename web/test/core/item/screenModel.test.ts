@@ -27,12 +27,11 @@ import * as L from "../../../src/core/lines";
 import { ConditionSheet, TextSheet } from "../../../src/core/item/sheets";
 import { ItemOver } from "../../../src/core/item/over";
 import { GatewayClient } from "../../../src/core/net/client";
-import type { Connection, SyncChange } from "../../../src/core/net/sync";
+import type { SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { presentRow } from "../../../src/core/stream/row";
 import { REST_MS } from "../../../src/core/stream/stillness";
 import { Cache } from "../../../src/core/store/cache";
-import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeHealth } from "../../../src/core/wire/health";
@@ -46,12 +45,11 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, readText, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { gate, listable } from "../../support/session";
+import { CONNECTION, DEVICE, NO_CACHE, change, gate, listable, wholeOf } from "../../support/session";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 
 // A decoded sample, with the keys of `overrides` in place of its own. The sample is taken as a row of the Inbox
 // (support/session.ts's `listable`): the cases' notice is notice-stall, which a conductor says, and their stewards'
@@ -73,20 +71,11 @@ function whole(name: string, context: string, over: Record<string, unknown> = {}
 // The three items of the cases, and the Positron poll.
 const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", NOTICE = "page:0123456789abcdef0123456789abcdef", POSITRON = "qna:7d0e4b1c9a2f";
 const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
-const wholeOf = (id: string): string => "/v1/items/" + id;
 const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
 const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: POLL, answer_id: null, message_id: null, replayed: false, receipt: null };
 const POLL_ASK = "Write the migration for file (2) only, or both?";
 
 const COUNTS = decodeCounts(parseJson(JSON.stringify({ unread: 3, blocking: 2, rest: 1, badge: 2, check: 0, unreachable: {} })));
-const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
-const CONNECTION: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
-
-// A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
-function change(part: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
-    resynced: false, revoked: false, ...part };
-}
 
 // The change whose one snapshot is `it`.
 function changeWith(it: Item): SyncChange {

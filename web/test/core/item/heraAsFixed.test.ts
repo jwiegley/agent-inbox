@@ -85,7 +85,8 @@ import { settle } from "../../support/clock";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
-import { DEVICE, H, H2, accepted, bench, bodiesTo, bodyOf, cancelled, gate, hold, holdOf, live, page, readOf, sending, sentTo, show, until } from "../../support/session";
+import { DEVICE, H, H2, accepted, answerOf, bench, bodiesTo, bodyOf, cancelled, gate, hold, holdOf, live, page, readOf, sending, sentTo, show, until,
+  wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 // The zone the Swift's suite shows its times in.
@@ -132,8 +133,6 @@ const H3 = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", H4 = "9d8c7b6a-5f4e-4d3c-8b2a
 // The paths of the calls of the item `id`.
 const replyOf = (id: string): string => "/v1/items/" + id + "/reply";
 const chatOf = (id: string): string => "/v1/items/" + id + "/chat";
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
-const wholeOf = (id: string): string => "/v1/items/" + id;
 // The path of a chat's messages, read and sent, and of a Send again under the message `messageId`.
 const messagesPath = (chatId: string): string => "/v1/chats/" + chatId + "/messages";
 const resendOf = (chatId: string, messageId: string): string => messagesPath(chatId) + "/" + messageId + "/resend";

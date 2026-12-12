@@ -30,11 +30,10 @@ import { TestLocks } from "../../support/locks";
 import { item, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { STREAM, bench, change, live, page, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
+import { DEVICE, STREAM, bench, change, live, page, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 const CHATS = "/v1/chats";
 
 // The Swift tests' sessions: `ingest-worker-5`, which hera's catalog lists, and one it does not list.

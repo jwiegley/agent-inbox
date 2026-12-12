@@ -38,8 +38,6 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { CallResult, FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
-import { ItemCopies } from "../../../src/core/item/copies";
-import type { Shown } from "../../../src/core/item/copies";
 import type { Strip, StripTone } from "../../../src/core/item/strip";
 import * as L from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -65,9 +63,9 @@ import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
+import { DEVICE, accepted, answerOf, cancelled, holdOf, readOf, show, until } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 
 // The items of stream-basic as a sync serves them (Fixtures.manifestItems).
 const STREAM: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {
@@ -82,9 +80,6 @@ function sample(id: string, overrides: Partial<Item> = {}): Item {
   if (found === undefined) throw new Error("stream-basic has no item " + id);
   return { ...structuredClone(found), ...overrides };
 }
-
-// The version of `of` a screen has shown.
-const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
 
 // The plan's chat, archive-migrate's, its message call, John's message and hera's hold of it.
 const CHAT = "chat:e6f7a8b9-1794060000", POST = "/v1/chats/" + CHAT + "/messages";
@@ -112,25 +107,11 @@ const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><cen
 
 const messagesOf = (chatId: string): string => "/v1/chats/" + chatId + "/messages";
 const doneOf = (chatId: string): string => "/v1/chats/" + chatId + "/done";
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
-const readOf = (id: string): string => "/v1/items/" + id + "/read";
-const holdOf = (id: string): string => "/v1/holds/" + id;
-
-// hera's 202 for the hold `holdId` of `op` on `target`, due 3 s after T0, with no receipt, and the keys of `over` in place of those.
-function accepted(holdId: string, op: string, target: string, over: Record<string, unknown> = {}): Scripted {
-  return { status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op, target, answer_id: null, message_id: null, replayed: false,
-    receipt: null, ...over } };
-}
 
 // The same 202 as the flow is handed it once a model has read it.
 function held(holdId: string, target: string, over: Partial<HoldAccepted> = {}): HoldAccepted {
   return { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op: "message", target, answer_id: null, message_id: A, replayed: false, receipt: null,
     chat_id: null, ...over };
-}
-
-// The 200 of `DELETE /v1/holds/{id}`.
-function cancelled(holdId: string, op: string, target: string): Scripted {
-  return { status: 200, json: { hold_id: holdId, state: "cancelled", op, target } };
 }
 
 // hera's refusal of `status`, with C0.6's body for `code` and `reason`.
@@ -239,15 +220,6 @@ function gate(of: ScriptedFetch, method: string, path: string, answer: Scripted)
   });
   of.on(method, path, () => waited.then(() => answer));
   return { open: () => open() };
-}
-
-// Waits until `ready` holds, a turn of Node's loop at a time; the bound only ends a test that would hang.
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + 10_000;
-  while (!ready()) {
-    if (performance.now() > deadline) throw new Error("waited 10 s");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 }
 
 // Waits until `of` has been sent `count` requests: the call is out, at its gate or answered.

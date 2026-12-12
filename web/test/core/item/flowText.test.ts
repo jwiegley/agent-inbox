@@ -66,9 +66,9 @@ import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
+import { DEVICE, accepted, answerOf, cancelled, deletes, holdOf, readOf, show, until, wholeOf } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 
 // The items of the sample `name` as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
@@ -119,9 +119,6 @@ const withChat = (of: Item, escape: Escape | null): Item => ({ ...of, escapes: {
 // `of` as another session's: its asker's title is `title`, which the digest covers.
 const retitled = (of: Item, title: string | null): Item => ({ ...of, asker: { ...of.asker, title } });
 
-// The version of `of` a screen has shown: the first version a screen's copies keep of it.
-const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
-
 // Hold ids, and hera's 202 for the plan's cases.
 const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", H3 = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
 const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -143,25 +140,13 @@ const POLL_DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc
 // What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
 const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
 
-// The paths of the calls of the item `id`, and of the Undo of the hold `id`.
+// The paths of the calls of the item `id`.
 const replyOf = (id: string): string => "/v1/items/" + id + "/reply";
 const chatOf = (id: string): string => "/v1/items/" + id + "/chat";
-const readOf = (id: string): string => "/v1/items/" + id + "/read";
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
-const wholeOf = (id: string): string => "/v1/items/" + id;
-const holdOf = (id: string): string => "/v1/holds/" + id;
 
 // The body of `request`, as the object its JSON spells, and as its text.
 const bodyOfRequest = (request: SentRequest): Record<string, unknown> => JSON.parse(new TextDecoder().decode(request.body)) as Record<string, unknown>;
 const textOf = (request: SentRequest): string => new TextDecoder().decode(request.body);
-
-// hera's 202 for a write other than an answer: the hold `holdId` of `op` on
-// `target`, due 3 s after T0, with no receipt, and the keys of `over` in
-// place of those.
-function accepted(holdId: string, op: string, target: string, over: Record<string, unknown> = {}): Scripted {
-  return { status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op, target, answer_id: null, message_id: null, replayed: false,
-    receipt: null, ...over } };
-}
 
 // hera's 202 for a Reply or a held Chat (C3.3), as it answers each request:
 // the hold `holdId` of `op` on `target`, due 3 s after T0, under the message
@@ -176,11 +161,6 @@ function takes(op: "reply" | "chat", target: string, holdId: string, line: strin
 // with `replayed` true and the receipt the write has come to.
 function replays(op: "reply" | "chat", target: string, holdId: string, receipt: Receipt, over: Record<string, unknown> = {}): (request: SentRequest) => Scripted {
   return takes(op, target, holdId, "", { replayed: true, receipt, ...over });
-}
-
-// The 200 of `DELETE /v1/holds/{id}`.
-function cancelled(holdId: string, op: string, target: string): Scripted {
-  return { status: 200, json: { hold_id: holdId, state: "cancelled", op, target } };
 }
 
 // hera's refusal of `status`, with C0.6's body for `code` and `reason`.
@@ -225,7 +205,6 @@ const bodyOf = (f: ScriptedFetch, i: number): Record<string, unknown> => bodyOfR
 const sentTo = (f: ScriptedFetch, path: string): Record<string, unknown>[] =>
   f.requests.filter((request) => request.method === "POST" && request.path === path).map(bodyOfRequest);
 const idsTo = (f: ScriptedFetch, path: string): string[] => sentTo(f, path).map((body) => String(body.message_id));
-const deletes = (f: ScriptedFetch): string[] => f.requests.filter((request) => request.method === "DELETE").map((request) => request.path);
 const posts = (f: ScriptedFetch): SentRequest[] => f.requests.filter((request) => request.method === "POST");
 
 // Holds every request of `method` to `path` until `open` is called, then
@@ -237,18 +216,6 @@ function gate(f: ScriptedFetch, method: string, path: string, answer: Scripted |
   });
   f.on(method, path, (request) => opened.then(() => (typeof answer === "function" ? answer(request) : answer)));
   return { open: () => open() };
-}
-
-// Waits until `ready` holds, a turn of Node's loop at a time, so that a test
-// acts once a request has gone and while its answer is on its way, with no
-// sleep. The bound, 10 s of the machine's own time, only ends a test that
-// would hang.
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + 10_000;
-  while (!ready()) {
-    if (performance.now() > deadline) throw new Error("waited 10 s");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 }
 
 // Waits until `f` has been sent `count` requests: the call is out, at its gate or answered.

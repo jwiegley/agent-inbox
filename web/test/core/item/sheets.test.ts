@@ -16,7 +16,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
-import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
 import { ConditionSheet, KeptLetters, TextSheet, withoutLoneSurrogates } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -30,12 +29,9 @@ import { TestLocks } from "../../support/locks";
 import { item, refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
+import { DEVICE, show } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
-
-// The version of `of` a screen has shown: the first version a screen's copies keep of it.
-const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
 
 // The body of `request`, as the object its JSON spells.
 const bodyOfRequest = (request: SentRequest): Record<string, unknown> => JSON.parse(new TextDecoder().decode(request.body)) as Record<string, unknown>;

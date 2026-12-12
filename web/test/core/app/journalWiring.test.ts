@@ -46,9 +46,8 @@ import { settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { itemEvent, refusal, syncPage } from "../../support/pages";
 import type { Answer, SentRequest } from "../../support/scriptedFetch";
-import { bodyOf, recordsOf } from "../../support/session";
+import { DEVICE, answerOf, bodyOf, recordsOf } from "../../support/session";
 
-const DEVICE = "7c1e2b9a40d3";
 // The items of the stream: the poll, the permission dialog, clio's menu and the chat.
 const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", MENU = "qna:c1c2c3c4c5c6", ARCHIVE = "chat:e6f7a8b9-1794060000";
 // John's held message of archive-migrate's chat, which offers Send again.
@@ -60,7 +59,6 @@ const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-
 const START = T0 + SETTLE_MS;
 
 // The paths of the table's writes, and of a chat's messages.
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
 const replyOf = (id: string): string => "/v1/items/" + id + "/reply";
 const heldChatOf = (id: string): string => "/v1/items/" + id + "/chat";
 const chatOf = (id: string): string => "/v1/chats/" + id + "/messages";

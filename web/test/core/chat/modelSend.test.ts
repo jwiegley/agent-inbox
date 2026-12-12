@@ -96,11 +96,10 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { item, refusal } from "../../support/pages";
 import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
-import { HEALTH } from "../../support/session";
+import { DEVICE, HEALTH, until } from "../../support/session";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 
 // The plan's chat, archive-migrate's, and its message call, which is also the call that reads its messages.
 const CHAT = "chat:e6f7a8b9-1794060000", POST = "/v1/chats/" + CHAT + "/messages";
@@ -296,15 +295,6 @@ function gate(method: string, path: string, answer: Scripted): { open: () => voi
   });
   f.on(method, path, () => waited.then(() => answer));
   return { open: () => release() };
-}
-
-// Waits until `ready` holds, a turn of Node's loop at a time; the bound only ends a test that would hang.
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + 10_000;
-  while (!ready()) {
-    if (performance.now() > deadline) throw new Error("waited 10 s");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 }
 
 // Waits until hera has been sent `count` POSTs: the call is out, at its gate or answered.

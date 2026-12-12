@@ -31,11 +31,10 @@ import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { shownScreen } from "../../../src/core/item/itemScreen";
 import { ConditionSheet } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
-import type { Connection, SyncChange } from "../../../src/core/net/sync";
+import type { SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { REST_MS } from "../../../src/core/stream/stillness";
 import { Cache } from "../../../src/core/store/cache";
-import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeEvent } from "../../../src/core/wire/events";
@@ -51,9 +50,9 @@ import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
+import { CONNECTION, DEVICE, NO_CACHE, change, wholeOf } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
 
 // `of` with the keys of `over` in place of its asker's.
 const withAsker = (of: Item, over: Partial<Asker>): Item => ({ ...of, asker: { ...of.asker, ...over } });
@@ -67,7 +66,6 @@ function whole(name: string, context: string, over: Record<string, unknown> = {}
 const SESSION = "0a1b2c3d-1794000000";
 const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", POSITRON = "qna:7d0e4b1c9a2f", CHAT = "chat:0a1b2c3d-1794000000";
 const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
-const wholeOf = (id: string): string => "/v1/items/" + id;
 const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
 // hera's 202 for an answer to the poll (W2's ACCEPTED), which the plan's case names ANSWERED.
 const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: POLL, answer_id: null, message_id: null, replayed: false, receipt: null };
@@ -75,14 +73,6 @@ const ANSWERED = ACCEPTED;
 const POLL_ASK = "Write the migration for file (2) only, or both?", POLL_DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
 
 const COUNTS = decodeCounts(parseJson(JSON.stringify({ unread: 2, blocking: 1, rest: 1, badge: 1, check: 0, unreachable: {} })));
-const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
-const CONNECTION: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
-
-// A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
-function change(part: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
-    resynced: false, revoked: false, ...part };
-}
 
 // The change whose one snapshot is `it`, as a frame of the stream brings it.
 function changeWith(it: Item): SyncChange {
