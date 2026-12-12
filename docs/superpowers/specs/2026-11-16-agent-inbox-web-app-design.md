@@ -4,6 +4,8 @@
 
 *Note of 2026-11-18. John decided that day (J39) that production is one proxy: a virtual host of hera's own nginx under `https://inbox.hera.lan`, with staging at `https://inbox-dev.hera.lan`, and no vhost on Vulcan. Wherever this document says `inbox.vulcan.lan`, `inbox-dev.vulcan.lan`, two hops, or Vulcan's nginx as part of the path, that decision stands in its place. What is true now is in the contracts' C0.7, in `gateway/README.md` under "The web mode", and in `docs/requests/2026-11-18-production-vhost-hera.md`. The text below is left as it was written.*
 
+*Note of 2026-12-11. Steps 1 and 2 of section 14 are carried out: the tag `native-final` and the branch `archive/native` hold the last commit with the native code, and `main` holds no `app/`, no `tools/agent_inbox_refresh.py` and no LaunchAgent of it. The native app's files that this document names, under the repository's `app/` (and so under `core/`, as the Marks below define it), and the refresh tool are read at that tag. The text below is left as it was written.*
+
 **Marks.** **John**: his decision, by its number. **Call**: the coordinator's, D1 to D17, his to reverse. **Drafter**: a call made here to close a gap, E1 to E28, listed in section 16, his to reverse. A sentence with no mark states a fact and cites it. "(browser fact)" marks a statement about browsers that no file of the repository proves; section 13's spikes name the ones the design leans on. Paths: `gw/` is `gateway/agent_inbox/`, `core/` is `app/AgentInboxCore/Sources/AgentInboxCore/`. Nothing was run to write this, and no network was used.
 
 ## 1. In short
