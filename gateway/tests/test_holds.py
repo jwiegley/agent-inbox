@@ -7,6 +7,7 @@ from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item, events_after
 from agent_inbox.vocab import GatewayError
 from tests.helpers import run, client_for, signed, make_ctx, enrol, kept_as
+from tests.helpers import events as logged
 
 import asyncio
 import json
@@ -549,9 +550,6 @@ GATEWAY = Path(__file__).parents[1]
 
 def holds_of(ctx):
     return dict(ctx.db.execute("SELECT hold_id, state FROM holds").fetchall())
-
-def logged(caplog):
-    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
 
 def test_the_hold_manager_imports_nothing_of_the_web_layer():
     code = "import sys, agent_inbox.holds; print(sorted(m for m in sys.modules if m.split('.')[0] in " \
