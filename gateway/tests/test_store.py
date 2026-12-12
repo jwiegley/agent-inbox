@@ -27,13 +27,6 @@ def test_open_store_modes_and_wal(tmp_path):
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Amended for the coordinator's rulings on Task 10d, on Task 29 (in 30c), on Tasks 32 to 34 (in 35c) and on
         # Tasks 36 and 37 (in 40c): the schema is version 5; amended for work/mac: version 6.
-        # amended for work/mac: version 6 adds roster_guard
-        # amended for phase 2C: version 7 adds the notifier's tables
-        # amended for phase 2D: version 8 adds steward_lines
-        # amended for phase 2D: version 9 adds declarations
-        # amended for the web plan: version 10 adds pair_codes.name
-        # amended for web push: version 11 adds the three push tables
-        # amended for the parity pass's Task 8: version 12 adds audit.write_id
         assert meta_get(db, "schema_version") == "12" and head_seq(db) == 0
 
 def test_put_item_revs_and_events(store):
@@ -106,13 +99,6 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
         for name in ("inbox.sqlite3", "inbox.sqlite3-wal", "inbox.sqlite3-shm"):  # the WAL holds item text too
             assert stat.S_IMODE((tmp_path / "s" / name).stat().st_mode) == 0o600
     with closing(open_store(path)) as db:
-        # amended for work/mac: version 6 adds roster_guard, and the version after it is refused
-        # amended for phase 2C: version 7 adds the notifier's tables
-        # amended for phase 2D: version 8 adds steward_lines, and the version after it is refused
-        # amended for phase 2D: version 9 adds declarations, and the version after that is the one refused
-        # amended for the web plan: version 10 adds pair_codes.name
-        # amended for web push: version 11 adds the three push tables, and the version after it is the one refused
-        # amended for the parity pass's Task 8: version 12 adds audit.write_id, and the version after it is refused
         assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "12"
         meta_set(db, "schema_version", "13")
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
@@ -365,13 +351,6 @@ ADDED_IN_4 = {"holds": ["note", "prior_state"], "conductor_sends": ["hold_id", "
 def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_last(store):
     # Amended for the coordinator's rulings on Tasks 36 and 37 (in 40c): the store is version 5, whose own column
     # follows version 4's in the sends; amended for work/mac: version 6, whose own column follows in the devices.
-    # amended for work/mac: version 6 adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines
-    # amended for phase 2D: version 9 adds declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
     assert meta_get(store, "schema_version") == "12"
     for table, added in ADDED_IN_4.items():
         names = [row[1] for row in store.execute(f"PRAGMA table_info({table})")]
@@ -599,16 +578,9 @@ AUDIT_INDEXES_OF_12 = [
 
 
 def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_audits_op_index(store):
-    # amended for work/mac: the name keeps version 5's introduction, and the assertions follow the current version, 6,
-    # which adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines
-    # amended for phase 2D: version 9 adds declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
+    # the name keeps version 5's introduction, and the assertions follow the current version
     assert meta_get(store, "schema_version") == "12"
-    # amended for work/mac: version 6 adds roster_guard, last in the devices
+    # roster_guard is last in the devices
     assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-3:] == ["build", "judged_build",
                                                                                    "roster_guard"]
     assert [row[1] for row in store.execute("PRAGMA table_info(conductor_sends)")][-1] == "created_at"

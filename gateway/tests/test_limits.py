@@ -763,12 +763,6 @@ def fail_at_commit(db):
 RECORD_FAILURES = {  # how the record fails, with the store open beside the command, and the line's account of it
     "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
-    # amended for work/mac: version 6 adds roster_guard
-    # amended for phase 2C: version 7 adds the notifier's tables
-    # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
-    # amended for the web plan: version 10 adds pair_codes.name
-    # amended for web push: version 11 adds the three push tables
-    # amended for the parity pass's Task 8: version 12 adds audit.write_id
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
                 "the store has schema version 0; this gateway reads version 12"),
 }
