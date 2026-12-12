@@ -69,7 +69,7 @@ Nothing is found by any means but an absolute path or `PATH`.
 | `git` | bare name on `PATH` (`gw/gitrepo.py`) | reading the conductor repository's objects; local only, 10 s each, with every `GIT_*` name taken out of its environment |
 | `<conductor_dir>/venv/bin/python3` | absolute, from `conductor_dir` (`gw/config.py`, `load_config`) | runs `python3 -I -B launcher.py --code <copy> --data <director> <subcommand>`, the approved router copy (`gw/launch.py`, `launcher_argv`). It is the conductor's own virtualenv, not this package's |
 | `/usr/bin/security` | absolute (`gw/config.py`, the three `*_KEYCHAIN_ARGV`) | reading the keychain items, once at each start, 30 s each |
-| `<state>/bin/hera-factor` | absolute, in the state directory (`gw/factor.py`) | hera's factor at `pair` and `breaker reset`, from John's terminal only, never from `serve` |
+| `<state>/bin/hera-factor` | absolute, in the state directory (`gw/factor.py`) | hera's factor at `pair` and `breaker reset`, only where `factor = "localauth"`; from John's terminal only, never from `serve` |
 | `ykman` | bare name on `PATH` | only where `factor = "yubikey"`; from John's terminal only |
 | `qrencode` | bare name on `PATH` | the pairing link's QR code; without it the link is printed and pairing goes on (`README`, "Pairing a browser") |
 
@@ -287,7 +287,7 @@ The file's keys are those of `KEYS` (`gw/config.py`); a key that is not listed i
 | `web_root` | required | an absolute path once a leading `~` is expanded | `"<bundle_dir>"` | no |
 | `forwarders` | required | a list of unicast IPv4 addresses, each in canonical spelling and named once: none to 4 of them from the commit 87e4207 (section 7.1); before it production asked 1 to 4 | `[]`, the empty list written on purpose: no proxy stands before hera's nginx | no |
 | `port` | may be written or left out: `<P_gw>` is 7443, the default | an integer, 1 to 65535 | `<P_gw>` | no |
-| `factor` | default `"localauth"` | `"localauth"` or `"yubikey"`; `"none"` is refused | `"localauth"` (John's decision of 2026-11-08; `README`, "What hera offers") | no |
+| `factor` | default `"localauth"` | `"localauth"`, `"yubikey"` or `"none"`; `"none"` only where the file names it | `"none"` (John's decision of 2026-11-29, J80 and J81; `README`, "No factor (`none`)") | no |
 | `factor_helper_sha256` | written by `agent-inbox factor install`, never by hand | 64 lowercase hex | | no |
 | `positron_hosts` | default `[]` | a list of host names | the hosts that run Positron work alone, John's to name | host names |
 | `name` | default `"hera"` | text | left out | no |
@@ -317,7 +317,7 @@ port = <P_gw>
 origin = "https://inbox.hera.lan"
 web_root = "<bundle_dir>"
 forwarders = []
-factor = "localauth"
+factor = "none"
 ```
 
 As written here the file is refused, a placeholder being no value of its key's form. With the values chosen on 2026-11-17 its second line is `port = 7443`, which may also be left out, and its fourth is `web_root = "~/.local/share/agent-inbox-web"`, written with the leading `~` that the gateway expands.
@@ -365,11 +365,11 @@ Activation may install the package and the unit and may restart the agent. It ne
 | the state directory and `gateway.toml` | section 3.2 | his file, his private values |
 | the keychain items | section 3.3 | his secrets, typed by him |
 | the switch, and the first start | his word for the switch of hera, given in the nix-config session, which then publishes and switches, as is practised; he is at hera's screen for the first start | he watches for a keychain prompt, answers it with Always Allow, and restarts until a start asks nothing (`README`, "Setting up hera", step 5) |
-| hera's factor | `agent-inbox factor install <the built helper>`; then `~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"` | records a hash in `gateway.toml`; the check needs him and his Watch (`README`, "Hera's factor") |
-| pairing each browser | `agent-inbox pair --name <name>` | hera's factor twice, and the comparison code confirmed at the terminal. No browser approves another; there is no second-device approval in the web mode |
+| hera's factor, only where `factor` is `"localauth"`: with `"none"`, as hera's file has it, there is no helper to install | `agent-inbox factor install <the built helper>`; then `~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"` | records a hash in `gateway.toml`; the check needs him and his Watch (`README`, "Hera's factor") |
+| pairing each browser | `agent-inbox pair --name <name>` | the comparison code confirmed at the terminal, with hera's factor twice where `factor` names one. No browser approves another; there is no second-device approval in the web mode |
 | revoking a device | `agent-inbox revoke <device id>` | the terminal's alone; it takes no factor |
 | the router copy | `agent-inbox approve-router <commit>` | approves the director's code that types into his sessions. It comes only after the live director is reloaded on that commit's line (below) |
-| the breaker | `agent-inbox breaker reset` | the terminal's alone, after hera's factor |
+| the breaker | `agent-inbox breaker reset` | the terminal's alone, after hera's factor where `factor` names one |
 | the kill switch | `agent-inbox disable`, `agent-inbox enable` | the terminal's alone |
 | web push, only when it is wanted | `agent-inbox vapid new`, the keychain item, `push_contact`, a restart | his key, his address |
 | everything of Home Assistant | `homeassistant/README.md`, steps 1 to 10 | his host, his secrets |
@@ -495,7 +495,7 @@ The development gateway stays outside nix: it is run from the checkout, in termi
 | agent-deck, agent-mail | from `gateway.toml` or `PATH` | always `gateway/devbin/`'s stand-ins, whatever the file says |
 | tmux | the agent's environment, left as it is | children get `TMUX_TMPDIR=<state>/tmux` and an empty `TMUX` (`gw/launch.py`, `development_env`) |
 | spool | `~/.local/state/agent-inbox/declarations` | `<state>/declarations` |
-| factor | `localauth` or `yubikey`; `none` is refused | always `none` |
+| factor | `localauth`, `yubikey`, or `none` where the file names it | always `none` |
 | bundle | `web_root`, read once at the start | the checkout's `web/dist`, looked up at each request |
 
 The guards behind the table: either environment given the other's own state directory is refused before anything is read or made (`gw/config.py`, `StatePaths.of`); a store remembers its environment and refuses the other; and each state directory has its own `serve.lock`.
