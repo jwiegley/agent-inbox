@@ -432,27 +432,3 @@ export function offersContext(bar: AnswerBar, compactHeight: boolean): boolean {
   const laid = bar.type === "unreachable" ? bar.answers : bar;
   return laid !== null && laid.type === "options" && (laid.style === "fullWidth" || compactHeight);
 }
-
-// Whether the pinned panel keeps the bar under its scrolling region, never in
-// it: a bar that offers Next, one whose answer has settled, one whose question
-// has left the stream, and a notice's.
-//
-// A panel offered less height than it wants, at the large size or with the
-// keyboard up, scrolls what does not fit (S6.2), and a Next inside that region
-// would be cut at its edge. Such a bar is a line and one row of buttons, so
-// the panel gives it its own height first, and the question and the command
-// over it take what is left and scroll there. Every other bar scrolls with
-// the panel, as a bar of options does when it is taller than the screen.
-export function standsUnderTheScroll(bar: AnswerBar): boolean {
-  switch (bar.type) {
-    case "settled":
-    case "resolved":
-    case "notice": return true;
-    case "options":
-    case "unreachable":
-    case "stewardNotReady":
-    case "needsPane":
-    case "changed":
-    case "loading": return false;
-  }
-}
