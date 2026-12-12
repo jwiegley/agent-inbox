@@ -77,13 +77,16 @@ class CodexPane:
                         else output(self.call_id, self.says), other(), complete()]
         self.save()
 
+    def row_count(self):
+        return len(self.question["options"]) + 1
+
     def press(self, key):
         self.keys.append(key)
         if self.on_key is not None and self.on_key(key):
             return
         if not self.open or self.tmux_mode != "0":
             return
-        rows = len(self.question["options"]) + 1
+        rows = self.row_count()
         if key == "Down":
             self.pointer = self.pointer % rows + 1
         elif key == "Up":
@@ -284,17 +287,5 @@ class ApprovalPane(CodexPane):
             self.record += [*(output(call_id, RAN) for call_id, _ in self.asked), other(), complete()]
             self.save()
 
-    def press(self, key):
-        self.keys.append(key)
-        if self.on_key is not None and self.on_key(key):
-            return
-        if not self.open or self.tmux_mode != "0":
-            return
-        rows = len(approval_rows(self.arguments(), None))
-        if key == "Down":
-            self.pointer = self.pointer % rows + 1
-        elif key == "Up":
-            self.pointer = (self.pointer - 2) % rows + 1
-        elif key == "Enter":
-            return self.choose(self.pointer)
-        self.rows.append(self.pointer)
+    def row_count(self):
+        return len(approval_rows(self.arguments(), None))
