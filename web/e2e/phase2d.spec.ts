@@ -61,7 +61,7 @@ import { firstLine } from "../src/core/stream/row";
 import { parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, chatRow, openChat, ownDevice, pinnedOf, pinnedOption, say } from "./support/chat";
+import { agentIds, chatRow, openChat, ownDevice, pinnedOf, pinnedOption, REPLY_WAIT_MS, say } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce,
@@ -70,7 +70,7 @@ import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS,
-  rowOf, rowReadsOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
+  rowOf, rowReadsOf, saidBy, SECOND_WORD_MS, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -133,8 +133,6 @@ const CLOCK = /^\d\d:\d\d$/;
 const ROW_TEST_MS = 300_000;
 // How long hera has to record an answer that it held for HOLD_S first.
 const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
-// How long the session has to reply to what was typed into it.
-const REPLY_WAIT_MS = 60_000;
 // How long after an Undo a pane is read again: longer than the hold.
 const AFTER_HOLD_MS = 8_000;
 // How long row 9's card stands before its menu is answered in the pane. hera lists its own sessions every 10 s and
@@ -155,10 +153,6 @@ const AFTER_DOUBLED_HOLD_MS = DOUBLED_HOLD_MS + 3_000;
 const LOOP_STILL_MS = 5_000;
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, and a Positron row whose text was read at the first is drawn withheld again at the second
-// (web/README.md, "The waits a spec respects"; the time that e2e/positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 
 // The words a row's declaration asks, each project's and each row's its own.
 function askOf(row: number, project: string): string {

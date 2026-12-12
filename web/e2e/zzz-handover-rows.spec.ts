@@ -42,7 +42,7 @@ import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, resent, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, REPLY_WAIT_MS, resent, said, say, taps } from "./support/chat";
 import type { Recorded } from "./support/chat";
 import { readEnv } from "./support/env";
 import { bind, later, paneText, pauseLoop, restartFleet, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
@@ -93,8 +93,6 @@ const ANSWERED_IN_THE_PANE = "Answered at the terminal";
 
 // How long hera and the discussion's worker have to type a turn or to hold it: the worker runs every 5 s.
 const TURN_WAIT_MS = 30_000;
-// How long the session has to reply, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // Within how long a later message brings the chat's row back (the runbook's row 3).
 const BACK_WAIT_MS = 15_000;
 // For how long row 7's held message is read: the runbook's fifteen seconds.

@@ -29,7 +29,7 @@
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, rowLeft, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, REPLY_WAIT_MS, rowLeft, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
 import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeTheCut, WRITE_WAIT_MS } from "./support/page";
@@ -44,8 +44,6 @@ const REPLY = "Noted, go on.";
 const OFFLINE_OPENS = "Offline: opens when hera answers";
 // How often a message is sent while one of the session's is on its way.
 const ROUNDS = 3;
-// How long the session has to reply, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // How long a test looks for a request that must not have gone, and for a second send of a message that went once.
 const NOTHING_SENT_MS = 2_000;
 const QUIET_MS = 5_000;

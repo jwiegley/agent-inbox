@@ -12,14 +12,12 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, LIST_SETTLE_MS, longStream, middleOf, open, openListAnew, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
 // A routine poll of the test's own.
 const KEEP_OR_NOT: readonly string[] = ["--option", "A|Keep", "--option", "B|Let go", "--blocking"];
-// How long hera has to say a question just asked a second time (stream.spec.ts, SECOND_WORD_MS).
-const SECOND_WORD_MS = 12_000;
 // How long the list is read after the page is shown again, or finds hera again: past the list's own waits (GATHER_MS, READY_WAIT_MS of src/core/stream/stable.ts).
 const AFTER_MS = 5_000;
 

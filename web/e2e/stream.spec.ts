@@ -59,7 +59,7 @@ import {
   ACT_WAIT_MS, alter, answeredLongAgo, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join,
   letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED, RECORDED_WAIT_MS,
   ROW_START,
-  ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
+  ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
 import { dump, openListAnew, sectionOf } from "./support/page";
@@ -104,9 +104,6 @@ const KEPT = "> Keep";
 const WAITING = { disabled: true, busy: "true" }, LIVE = { disabled: false, busy: null };
 // The title of dev-menu's asker in the version that hera does not hold.
 const LATER = "dev-menu (later)";
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, in the runs seen within some ten of the declaration.
-const SECOND_WORD_MS = 12_000;
 // The least height a test gives its window while it makes the list longer than its scroller.
 const LEAST_WINDOW_PX = 240;
 // The most turns of the wheel a test makes to bring such a list to its top, and how long the list must stand

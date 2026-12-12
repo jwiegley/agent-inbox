@@ -59,13 +59,13 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { seenKey } from "../src/core/store/marks";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { agentsAfter, answered, listedChat, message, ownDevice, pinnedOf, pinnedOption, posted, recordLines, said, taps } from "./support/chat";
+import { agentsAfter, answered, listedChat, message, ownDevice, pinnedOf, pinnedOption, posted, recordLines, REPLY_WAIT_MS, said, taps } from "./support/chat";
 import { digestOf, HEX64 } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { openSession } from "./support/fleetPage";
 import {
-  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, stringsOf, takeTheCut, wholeReadsOf,
+  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SECOND_WORD_MS, setVisibility, stopClock, stringsOf, takeTheCut, wholeReadsOf,
   WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -115,12 +115,6 @@ const HIDDEN_SETTLE_MS = 2_500;
 
 // How long a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, and a row whose text was read at the first is drawn withheld again at the second, until its
-// text is read anew (web/README.md, "The waits a spec respects"; the same time as e2e/positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
-// How long the session has to reply to a message, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
 // A test waits for the fleet to page its question, for hera to say it twice, for the pane and for the session's reply.

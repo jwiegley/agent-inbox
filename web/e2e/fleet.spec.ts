@@ -40,7 +40,7 @@
 import type { Locator, Page, Request } from "@playwright/test";
 import { ROWS_AGAIN_MS, ROWS_MOST, ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { agentsAfter, answered, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
+import { agentsAfter, answered, message, ON_ITS_WAY, ownDevice, recordLines, REPLY_WAIT_MS, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, section, SESSION_ID, sessionRow, setFleet, state, topicRow } from "./support/fleetPage";
 import { coloursOf, idle, leastTarget, ratioOf } from "./support/look";
@@ -116,8 +116,7 @@ const ROW13_TEXT = "Hold the fixture pins as they are.";
 // hera's line for a send that it held with nothing sent (C11.4; vocab.py's row `held_unsent`), and the client's word beside it.
 const HELD_UNSENT = "Held: nothing sent";
 const SEND_AGAIN = "Send again";
-// How long the session has to reply to a message, and a case that pairs a device, opens the Fleet and waits for a reply.
-const REPLY_WAIT_MS = 60_000;
+// A case that pairs a device, opens the Fleet and waits for a reply.
 const CHAT_TEST_MS = 240_000;
 
 // Every said line that hera served a page of this file (GET /v1/sessions), by its session's id: row 17 looks for

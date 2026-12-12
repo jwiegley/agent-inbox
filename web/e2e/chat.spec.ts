@@ -71,7 +71,7 @@ import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, resent, rowLeft, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, REPLY_WAIT_MS, resent, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STEWARD_QUESTION, STRICT_TAKEN, times, typedIn,
@@ -117,8 +117,7 @@ const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a
 
 // The least weight of type that reads as bold.
 const BOLD = 600;
-// How long the session has to reply to a message, and how long a test looks for a request that must not have gone.
-const REPLY_WAIT_MS = 60_000;
+// How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
 // How long after an Undo a pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;

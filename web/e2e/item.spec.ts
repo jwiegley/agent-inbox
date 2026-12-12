@@ -47,7 +47,7 @@ import { declare, fleet, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, 
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
+  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
   standInClipboard,
   stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
@@ -81,9 +81,6 @@ const NOTICE_GONE_MS = 8_000;
 const LONG_ROWS = 30;
 // How many questions the case of the double tap joins above its own poll, so that the list can be scrolled either way to bring the poll's row where an option stands (longStream).
 const ABOVE_ROWS = 6;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, in the runs seen within some ten of the declaration.
-const SECOND_WORD_MS = 12_000;
 // How far apart the two taps of a double tap are, of the page's clock: half the item's wait, and well inside the
 // interval within which a system takes two taps for one double tap.
 const DOUBLE_TAP_MS = 150;

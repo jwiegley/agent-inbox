@@ -423,6 +423,15 @@ export const ACT_WAIT_MS = 20_000;
 // How long a row has to come or to go after the fleet was asked: a pass by
 // hand is made at once, and the fleet's loop scans every 60 s.
 export const ROW_WAIT_MS = 90_000;
+// How long hera has to say a question just asked or declared a second time
+// (web/README.md, "The waits a spec respects", "hera says a question just
+// declared twice"): its item comes at one revision and goes to the next
+// within seconds, in the runs seen within some ten of the asking, and a
+// Positron row whose text was read at the first is drawn withheld again at
+// the second, until its text is read anew. A case that follows one
+// question's row lets hera say all of it first, and takes the row that
+// stands then.
+export const SECOND_WORD_MS = 12_000;
 // The hold of a test that undoes, in seconds; how long hera has to take a
 // write; and how long an applied write has to be recorded and typed.
 export const HOLD_S = 5;

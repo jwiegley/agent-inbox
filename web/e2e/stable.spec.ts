@@ -32,7 +32,7 @@ import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, live, middleOf, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
-  rowButton, rowOf, setVisibility, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
+  rowButton, rowOf, SECOND_WORD_MS, setVisibility, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { lastTyped } from "./support/typed";
 
@@ -49,10 +49,6 @@ const AFTER_UNDO_MS = 6_000;
 const CLOSED_UP_MS = 600;
 // How long a case of this file may take: the fleet's own times, a card's and a pass's, more than once.
 const STABLE_TEST_MS = 300_000;
-// How long hera has to say a question just asked a second time (web/README.md, "hera says a question just declared twice"): the card of a fresh
-// menu is withdrawn and made again under another id within seconds, and then served once more. A case that follows one question's row lets hera
-// say all of it first, and takes the row that stands then.
-const SECOND_WORD_MS = 12_000;
 // How long hera has to say that it keeps an answer whose hold fell due under its switch: the hold itself, and a pass.
 const KEPT_WAIT_MS = 30_000;
 // How long hera's own tries have to land a kept answer once the switch is lifted: 5, 15 and 30 s lie between its first tries (C8.21).

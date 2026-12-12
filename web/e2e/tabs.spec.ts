@@ -33,7 +33,7 @@ import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText,
 import { uniqueName } from "./support/gateway";
 import {
   answerPath, answersOf, answerWaits, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
-  openListAnew, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
+  openListAnew, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SECOND_WORD_MS, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack, lose } from "./support/parity";
 
@@ -54,9 +54,6 @@ const test = paired.extend<{ second: Page }>({
 const SECOND_TAB_MS = 5_000;
 // How long both pages are watched for a second request of the one answer.
 const QUIET_MS = 5_000;
-// How long hera has to say a question just asked a second time: its card comes, goes and comes again within seconds,
-// in the runs seen within some ten of the menu's opening.
-const SECOND_WORD_MS = 12_000;
 
 // The lock that every visible tab holds, shared (src/core/ports.ts, LOCK_FRONT).
 const FRONT = "front";

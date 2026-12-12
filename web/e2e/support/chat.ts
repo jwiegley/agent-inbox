@@ -167,6 +167,9 @@ export function agentIds(page: Page): Promise<string[]> {
   return messagesFrom(page, "agent").evaluateAll((messages) => messages.map((message) => message.getAttribute("data-message-id") ?? ""));
 }
 
+// How long a session of the fleet has to reply to a message, and the reply to join its chat.
+export const REPLY_WAIT_MS = 60_000;
+
 // hera's lines under a message of John's that is on its way (C11.4), each as hera composed it: taken into the
 // outbox, saved for the director, typed with no reply matched yet, and sent, with its time. The chat's specs and the
 // dashboard's read this one expression.

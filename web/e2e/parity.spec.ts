@@ -44,7 +44,7 @@ import { logEvents } from "./support/log";
 import { atRest, screen, screensFor } from "./support/look";
 import type { Screen } from "./support/look";
 import {
-  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, keysOf, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, keysOf, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SECOND_WORD_MS,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -76,8 +76,6 @@ const POLLS_WORDS: readonly string[] = ["lane nine", "Retry it", "Skip it"];
 const RETRIED = "> Retry it";
 // For how long a page that was loaded hidden is watched.
 const HIDDEN_MS = 5_000;
-// How long hera has to say a question just declared a second time (web/README.md, "The waits a spec respects"; the same time as e2e/positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 
 // What John types into the Reply's sheet before the window changes its width, and the widths with the layout each has (the design, section 8).
 const KEPT = "kept across a resize";

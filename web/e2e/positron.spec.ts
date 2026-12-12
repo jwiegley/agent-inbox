@@ -49,7 +49,7 @@ import { declare, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, TOO_MANY_LINE } from "./support/fleetPage";
 import {
   actionsOf, alter, answersOf, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, rowReadsOf, setVisibility, stringsOf, takeCutLines, waitedOut, watch, wholeReadsOf, WRITE_WAIT_MS,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, rowReadsOf, SECOND_WORD_MS, setVisibility, stringsOf, takeCutLines, waitedOut, watch, wholeReadsOf, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { refuse } from "./support/parity";
@@ -67,10 +67,6 @@ const POSITRON_ITEM = "Positron item";
 
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, and a row whose text was read at the first is drawn withheld again at the second, until its
-// text is read anew (web/README.md, "The waits a spec respects"; the same time as e2e/stream.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 // A test waits for the fleet to page its question, for hera to say it twice, and for the pane to take the answer.
 const POSITRON_TEST_MS = 240_000;
 // The pointer id of the finger that swipes.
