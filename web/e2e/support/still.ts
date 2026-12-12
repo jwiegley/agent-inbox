@@ -1,7 +1,7 @@
 // What John sees does not change under him (his word of 2026-12-03, from his phone: "If I see an option presented
 // to me on the screen, what I see should never ever change until I've answered or moved on. This means that any new
 // or changed items should always be inserted at the end, never at the position I'm currently viewing"). A watch on
-// the Inbox's list, read at every animation frame, as the flicker probe reads the page: each row's box in the
+// the Inbox's list, read at every animation frame: each row's box in the
 // window, its words and the label of each of its controls; and what became of the rows that stood when the watch
 // began. A row's controls may be drawn waiting meanwhile, or disabled in a row of what was (src/ui/stream/Row.tsx's
 // WasRow), which changes no label and moves nothing, and is not read as a change.
