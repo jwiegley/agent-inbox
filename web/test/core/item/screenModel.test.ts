@@ -790,7 +790,7 @@ describe("the item screen's model: the plan's own cases", () => {
   it("aPassThatAChevronEndsDidNotEndAtAnActThatClosedItsItem", async () => {
     const m = await opened(POLL);
     m.skip(); m.skip(); m.skip();
-    expect([m.view.get().id, m.view.get().closedOut, m.view.get().endLine]).toEqual([null, false, "End of stream \u00B7 3 skipped"]);
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().ended]).toEqual([null, false, true]);
     m.close(); await settle();
   });
 
@@ -807,7 +807,7 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, session.stream.orderedIds.includes(STEWARD), [...session.local.get().sending], session.flow.strip.get()?.undoable]).toEqual([NOTICE, false, [STEWARD], true]);
     // The question has no row, and the pass does not come to it again: going on from the notice ends the pass.
     m.skip();
-    expect([m.view.get().id, m.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    expect([m.view.get().id, m.view.get().ended]).toEqual([null, true]);
     await clock.advance(SETTLE_MS);
     m.refresh();
     expect(m.view.get().id).toBeNull();
@@ -820,14 +820,14 @@ describe("the item screen's model: the plan's own cases", () => {
 
   it("thePassEndsOnTheLineThatAccountsForEverything", async () => {
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
-    expect(m.view.get().endLine).toBeNull();
+    expect(m.view.get().ended).toBe(false);
     m.skip();
     expect([m.view.get().id, m.view.get().position]).toEqual([PERMISSION, "2 of 3"]);
     m.skip(); m.skip();
-    expect([m.view.get().id, m.view.get().screen, m.view.get().endLine]).toEqual([null, null, "End of stream \u00B7 3 skipped"]);
+    expect([m.view.get().id, m.view.get().screen, m.view.get().ended]).toEqual([null, null, true]);
     // The up chevron comes back from the end, to the order's last.
     m.previous();
-    expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
+    expect([m.view.get().id, m.view.get().ended]).toEqual([NOTICE, false]);
   });
 
   // The up chevron has an item to show wherever one stands before the item shown, and at a pass's end on a list that holds one; on the list's
@@ -871,15 +871,15 @@ describe("the item screen's model: the plan's own cases", () => {
     let lastSynced = T0;
     const m = new ItemScreenModel(session, POLL, { ...deps, lastSyncedMs: () => lastSynced }); m.refresh(); await settle();
     m.skip();
-    expect([m.view.get().id, m.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    expect([m.view.get().id, m.view.get().ended]).toEqual([null, true]);
     await session.changed(change({ resynced: true }));
     m.refresh();
-    expect([session.stream.orderedIds, session.synced.get(), live, m.view.get().endLine]).toEqual([[], false, true, null]);
+    expect([session.stream.orderedIds, session.synced.get(), live, m.view.get().ended]).toEqual([[], false, true, false]);
     lastSynced = T0 + 4_000;
     await session.changed(change({ counts: decodeCounts(parseJson(JSON.stringify({ unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} }))),
       serverTime: formatWireTime(T0 + 4_000) }));
     m.refresh();
-    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Nothing waiting \u00B7 synced 22:20:09"]);
+    expect([session.synced.get(), m.view.get().ended]).toEqual([true, true]);
     m.close();
   });
 
@@ -1278,7 +1278,7 @@ describe("the item screen's model: going on from a chat", () => {
     await passOver([chat()]);
     const alone = await opened(CHAT);
     alone.next();
-    expect([alone.view.get().id, alone.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    expect([alone.view.get().id, alone.view.get().ended]).toEqual([null, true]);
     alone.close();
 
     // A pass begins again at the top: the poll stands before the chat, and the chat goes on to it.

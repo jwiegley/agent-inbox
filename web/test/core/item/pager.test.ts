@@ -2,8 +2,8 @@
 // walks, without what is sending, queued or just answered on its screen; the
 // item that comes next, the one drawn ahead of time and the one before; the
 // moves the stream calls for, back to an undone item and on from a pass that
-// had ended when an item comes back or arrives; and the line the pass ends
-// on and when it shows. Three groups of tests.
+// had ended when an item comes back or arrives; and when the pass has
+// ended. Three groups of tests.
 //
 // The first is ItemPagerContractTests.swift translated, each test under its
 // Swift name, but for the seven on what the pager keeps of the items it draws,
@@ -99,13 +99,6 @@ interface Given { order?: readonly string[]; items?: readonly Item[]; sending?: 
 function walk(pager: ItemPager, given: Given = {}): Walk {
   return pager.walk(given.order ?? ORDER, given.items ?? ITEMS, new Set(given.sending ?? []), new Set(given.queued ?? []),
     given.unreachable ?? UNREACHABLE);
-}
-
-// The line `pager` ends its pass on over `w`, the stored items read from the
-// sample; `syncedMs` is the time of the sync that ended on what the stream
-// shows, null while none has.
-function lineOf(pager: ItemPager, w: Walk, syncedMs: number | null): string | null {
-  return pager.endLine(w, (id) => ITEMS.find((one) => one.id === id) ?? null, syncedMs, LA);
 }
 
 // A pager whose pass has ended with every item John can act on skipped, one after the other with the down chevron.
@@ -279,7 +272,6 @@ describe("ItemPagerContractTests.swift", () => {
     const w = walk(pager);
     expect(pager.hasEnded(w)).toBe(true);
     expect(pager.due(w)).toBeNull();
-    expect(lineOf(pager, w, T0)).toBe("End of stream \u00B7 2 on clio \u00B7 9 skipped");
   });
 
   it("theUnreachableHostsAreTheOnesTheGatewayCountsItemsOn", () => {
@@ -323,8 +315,7 @@ describe("ItemPagerContractTests.swift", () => {
   // The moves the stream calls for
 
   // An answer to the last item ends the pass, and hera's refusal brings the
-  // item back (S4.7, S6.5): the pager goes on to it, and no line claims the
-  // stream is clear.
+  // item back (S4.7, S6.5): the pager goes on to it.
   it("aPassThatEndedGoesOnToAnItemHeraRefusedAndReturned", () => {
     const pager = new ItemPager(poll);
     pager.leave(poll);
@@ -333,7 +324,6 @@ describe("ItemPagerContractTests.swift", () => {
     const clear = walk(pager, { order: [poll] });
     expect(pager.hasEnded(clear)).toBe(true);
     expect(pager.due(clear)).toBeNull();
-    expect(lineOf(pager, clear, T0)).toBe("Nothing waiting \u00B7 synced 14:20:05");
 
     // The flow has sent it, and it is sending: the pass stays ended.
     pager.settled(poll);
@@ -343,15 +333,13 @@ describe("ItemPagerContractTests.swift", () => {
     const returned = walk(pager, { order: [poll] });
     expect(pager.due(returned)).toEqual(on(poll));
     expect(pager.hasEnded(returned)).toBe(false);
-    expect(lineOf(pager, returned, T0)).toBeNull();
     pager.show(poll);
     expect(pager.due(walk(pager, { order: [poll] }))).toBeNull();
     expect(pager.slots(walk(pager, { order: [poll] }))).toEqual([poll]);
   });
 
   // A blocking item that arrives after the pass has ended comes next (S5.7);
-  // one the pass would pass over leaves it ended, and its line accounts for
-  // it.
+  // one the pass would pass over leaves it ended.
   it("aPassThatEndedGoesOnToAnArrivalItCanActOnAndToNothingElse", () => {
     const pager = skippedThrough();
     expect(pager.hasEnded(walk(pager))).toBe(true);
@@ -360,7 +348,6 @@ describe("ItemPagerContractTests.swift", () => {
     const arrived = walk(pager, { order: [arrival.id, ...ORDER], items: [...ITEMS, arrival] });
     expect(pager.due(arrived)).toEqual(on(arrival.id));
     expect(pager.hasEnded(arrived)).toBe(false);
-    expect(lineOf(pager, arrived, T0)).toBeNull();
 
     // On a host the gateway counts unreachable, or a chat whose turn is the agent's: the pass stays ended.
     const base = item(poll);
@@ -368,11 +355,9 @@ describe("ItemPagerContractTests.swift", () => {
     const clio = walk(pager, { order: [onClio.id, ...ORDER], items: [...ITEMS, onClio], unreachable: { clio: 3 } });
     expect(pager.due(clio)).toBeNull();
     expect(pager.hasEnded(clio)).toBe(true);
-    expect(lineOf(pager, clio, T0)).toBe("End of stream \u00B7 3 on clio \u00B7 9 skipped");
     const agents = withTurn(item(chat, { id: "chat:0c0c0c0c-0000000000" }), "agent");
     const held = walk(pager, { order: [...ORDER, agents.id], items: [...ITEMS, agents] });
     expect(pager.due(held)).toBeNull();
-    expect(lineOf(pager, held, T0)).toBe("End of stream \u00B7 1 chat waiting on an agent \u00B7 2 on clio \u00B7 9 skipped");
 
     // The agent gives the turn back: John can act on the chat, and the pager goes on to it.
     const turned = withTurn(item(chat, { id: agents.id }), "john");
@@ -455,58 +440,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.due(walk(pager, { order: [arrival.id, poll, positron], items: [...ITEMS, arrival] }))).toBeNull();
   });
 
-  // The line the pass ends on
-
-  it("theLineCountsTheQuestionsMarkedReadWhoseAskersStillWait", () => {
-    const pager = skippedThrough();
-    for (const id of [poll, notice, yesno]) pager.noteMarkedRead(id);
-    const stored = new Map<string, Item>([
-      [poll, item(poll, { state: "marked_read" })],
-      // A notice marked read has no asker that waits.
-      [notice, item(notice, { state: "marked_read" })],
-      // Answered in the pane since.
-      [yesno, item(yesno, { state: "answered" })],
-    ]);
-    const left = walk(pager, { order: [clioPoll, clioNotice] });
-    expect(pager.endLine(left, (id) => stored.get(id) ?? null, T0, LA)).toBe("End of stream \u00B7 2 on clio \u00B7 1 marked read, still waiting");
-    // The pass notes what John marked read whatever the store says; the line reads the store.
-    expect(pager.pass.markedRead).toEqual(new Set([poll, notice, yesno]));
-    expect(pager.endLine(left, () => null, T0, LA)).toBe("End of stream \u00B7 2 on clio");
-  });
-
-  it("theLineWaitsForHeraToHaveBeenHeardAndShowsOnlyOnceThePassHasEnded", () => {
-    const pager = new ItemPager(poll);
-    expect(lineOf(pager, walk(pager), T0)).toBeNull();
-    expect(pager.hasEnded(walk(pager))).toBe(false);
-    pager.show(null);
-    // Nothing in the stream and hera never heard: the stream is not known to be clear.
-    const empty = walk(pager, { order: [] });
-    expect(pager.hasEnded(empty)).toBe(true);
-    expect(lineOf(pager, empty, null)).toBeNull();
-    expect(lineOf(pager, empty, T0)).toBe("Nothing waiting \u00B7 synced 14:20:05");
-    expect(pager.endLine(empty, () => null, T0, "Europe/Zurich")).toBe("Nothing waiting \u00B7 synced 23:20:05");
-    // Something is left: the line needs no time.
-    const left = walk(pager, { order: [clioPoll, clioNotice] });
-    expect(lineOf(pager, left, null)).toBe("End of stream \u00B7 2 on clio");
-  });
-
-  // W7's Task 15 (M7): the pager is told of a sync that ended on what the
-  // stream shows, and of nothing else. An ended pass over an empty order,
-  // with no such sync, reads nothing, however lately hera was heard: its
-  // caller hands null while the session's `synced` is false (screenModel.ts),
-  // as after a resync that emptied the cache. With the time of the sync that
-  // ended, the line, which reads that time.
-  it("streamClearWaitsForASyncToHaveEnded", () => {
-    const pager = new ItemPager(poll);
-    pager.show(null);
-    const empty = walk(pager, { order: [] });
-    expect([pager.hasEnded(empty), lineOf(pager, empty, null)]).toEqual([true, null]);
-    expect(lineOf(pager, empty, T0 + 4_000)).toBe("Nothing waiting \u00B7 synced 14:20:09");
-    // While the pass goes on there is no line, whatever sync has ended.
-    const going = new ItemPager(poll);
-    expect(lineOf(going, walk(going, { order: [] }), T0)).toBeNull();
-  });
-
   // W7's Task 15 (M9): the hosts the gateway counts items on as unreachable
   // are one rule, the pass's (unreachableHosts), which the pager's walk and
   // the line the pass ends on both take: a host whose count is zero is none,
@@ -519,11 +452,6 @@ describe("ItemPagerContractTests.swift", () => {
     const counted = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 2 } });
     const cleared = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 0 } });
     expect([pager.next(counted), pager.next(cleared)]).toEqual([notice, clioPoll]);
-    // And the line counts by the same hosts: none for a count of zero.
-    pager.show(null);
-    pager.pass.skip(notice);
-    pager.pass.skip(clioPoll);
-    expect([lineOf(pager, counted, T0), lineOf(pager, cleared, T0)]).toEqual(["End of stream \u00B7 2 on clio \u00B7 1 skipped", "End of stream \u00B7 2 skipped"]);
   });
 
   // What the pager keeps of the items it draws
@@ -605,8 +533,7 @@ describe("the pager, on what no Swift test holds", () => {
     const pager = new ItemPager(poll), other = new ItemPager(poll);
     expect(stateOf(pager)).toEqual({ current: poll, pass: new Pass() });
     pager.skip();
-    pager.noteMarkedRead(yesno);
-    expect([pager.pass.skipped, pager.pass.markedRead]).toEqual([new Set([poll]), new Set([yesno])]);
+    expect(pager.pass.skipped).toEqual(new Set([poll]));
     expect(other.pass).toEqual(new Pass());
     // Once the pass has ended there is no item to skip.
     other.show(null);

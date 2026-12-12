@@ -194,8 +194,9 @@ export interface ItemView {
   shown: Shown<Item> | null;
   // The key of the answer a key has armed, while the screen still offers that option to be armed (S6.7).
   armedKey: string | null;
-  // The line the pass ended on, once it has ended (S5.7).
-  endLine: string | null;
+  // Whether the pass has ended (S5.7), and is known to have: not while the order is empty and no sync has ended on
+  // what the stream shows, when the stream is not known to be clear, however lately hera was heard (the design, 7.4).
+  ended: boolean;
   // Whether the item on screen is a Positron item, its text fetched or not.
   positron: boolean;
   // Whether the controls that start a write wait: what can be answered here changed less than SETTLE_MS ago, and the model takes no write meanwhile.
@@ -265,7 +266,7 @@ export interface ScreenDeps {
 }
 
 const NOTHING_SHOWN: ItemView = { id: null, position: null, hasPrevious: false, screen: null, shown: null, armedKey: null,
-  endLine: null, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null };
+  ended: false, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -584,7 +585,7 @@ export class ItemScreenModel {
       id,
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
       screen, shown, armedKey: armed,
-      endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
+      ended: this.#pager.hasEnded(walk) && !(walk.order.length === 0 && this.#syncedMs() === null),
       positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
       unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
     });
@@ -683,12 +684,12 @@ export class ItemScreenModel {
     return this.#covered || this.#waiting();
   }
 
-  // The time of the sync that ended on what the stream shows, which the line
-  // of a clear stream reads (ItemPager.endLine); null while none has: while
-  // the session's `synced` is false, as from a resync that replaced or
-  // emptied the cache until the next sync reaches hera's head, and while no
-  // sync's time is known. The stream's own screen takes the two for the same
-  // line (streamScreen of stream/screen.ts).
+  // The time of the sync that ended on what the stream shows, without which
+  // an empty stream is not known to be clear (`ItemView.ended`); null while
+  // none has: while the session's `synced` is false, as from a resync that
+  // replaced or emptied the cache until the next sync reaches hera's head,
+  // and while no sync's time is known. The stream's own screen takes the two
+  // for its line of a clear stream (streamScreen of stream/screen.ts).
   #syncedMs(): number | null {
     return this.#session.synced.get() ? this.#deps.lastSyncedMs() : null;
   }
@@ -971,7 +972,6 @@ export class ItemScreenModel {
     const version = id === null ? null : this.#copies.versionOf(id);
     const stored = id === null ? null : this.#session.stored(id);
     if (this.#holds() || id === null || version === null || stored === null || stored.stream === null) return Promise.resolve(null);
-    if (!noise) this.#pager.noteMarkedRead(id);
     return this.#made(id, () => this.#session.flow.write(noise ? { type: "noise" } : { type: "read" }, version), "read", null, null, false);
   }
 

@@ -19,11 +19,11 @@
 // (`due`): back to the item whose write John undid, once the stream has it
 // again (S6.6), and, after the pass has ended, on to the item the pass comes
 // to now, one that arrived or that hera refused and returned to the stream
-// among them (S4.7, S6.5). So the line the pass ends on shows only while
-// advanceNext has no item to give (`hasEnded`).
+// among them (S4.7, S6.5). So the pass has ended only while advanceNext has
+// no item to give (`hasEnded`).
 //
 // Each move, John's or the stream's, is shown at once (`show`).
-import { Pass, advanceNext, advancePrevious, endLine, onwardFrom, unreachableHosts } from "../stream/pass";
+import { Pass, advanceNext, advancePrevious, onwardFrom, unreachableHosts } from "../stream/pass";
 import type { Item } from "../wire/item";
 
 // The stream as the pass walks it now (S5.7).
@@ -40,8 +40,8 @@ export interface Walk {
   // (`leave`).
   excluded: ReadonlySet<string>;
   // The gateway's count of the items on each unreachable host
-  // (`counts.unreachable`), which both advanceNext and endLine take, so that
-  // an item the one passes over is counted by the other.
+  // (`counts.unreachable`), by which advanceNext passes over an item on
+  // such a host.
   unreachable: Readonly<Record<string, number>>;
   // The ids of the items that wait in the stream and are no rows of the
   // Inbox (the stream model's `unlisted`: a steward's or a conductor's, one
@@ -177,32 +177,9 @@ export class ItemPager {
   }
 
   // Whether the pass has ended and stays so: no item is shown and no move is
-  // due, so that the line it ends on can account for everything left (S5.7).
+  // due (S5.7).
   hasEnded(walk: Walk): boolean {
     return this.#current === null && this.due(walk) === null;
-  }
-
-  // The line the pass ends on while it has ended (endLine of pass.ts over the
-  // walk): the askers that still wait are the questions John marked read in
-  // the pass that are not notices and whose stored item (`stored`) is still
-  // `marked_read`, and a clear stream reads the time of the sync that ended
-  // on what the stream shows (`syncedMs`), which is null while no sync has:
-  // before the first on a cache no sync confirmed, and from a resync that
-  // replaced or emptied the cache until the next sync reaches hera's head
-  // (the session's `synced`). Null while the pass goes on, and while the
-  // order is empty and no such sync has ended: the stream is then not known
-  // to be clear, however lately hera was heard, and `Stream clear` is never
-  // read off a cache that was just emptied (the design, 7.4).
-  endLine(walk: Walk, stored: (id: string) => Item | null, syncedMs: number | null, timeZone: string): string | null {
-    if (!this.hasEnded(walk) || (walk.order.length === 0 && syncedMs === null)) return null;
-    let stillWaiting = 0;
-    for (const id of this.#pass.markedRead) {
-      const item = stored(id);
-      if (item !== null && item.kind !== "notice" && item.state === "marked_read") stillWaiting += 1;
-    }
-    // The time is read only for an empty order, and a sync has ended then.
-    return endLine({ order: walk.order, items: walk.items, pass: this.#pass, unreachable: walk.unreachable, stillWaiting,
-      syncedAtMs: syncedMs ?? 0, timeZone });
   }
 
   // What John does, and the moves
@@ -233,12 +210,6 @@ export class ItemPager {
   // unread, skipped for the rest of the pass (S5.7).
   skip(): void {
     if (this.#current !== null) this.#pass.skip(this.#current);
-  }
-
-  // John marked `id` read in the pass: the line the pass ends on counts it
-  // while its asker still waits (S4.7, S5.7).
-  noteMarkedRead(id: string): void {
-    this.#pass.noteMarkedRead(id);
   }
 
   // Undo on the strip undid John's write to `id`: the pager goes back to it
