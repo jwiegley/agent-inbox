@@ -606,7 +606,7 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
         named = stop.why in nativetext._WALKED if text is not None else True
         if boxes is not None:
             # A step of boxes: its stops name no row. After a digit boxes may stand checked, and the line says how
-            # many were seen (`nativechecks.LEFT`); an Up that brought the pointer to the options checked none.
+            # many were seen (`boxes_left`); an Up that brought the pointer to the options checked none.
             pointer = sent.checked if why == "boxes_left" else None
         elif named and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
                 and terminal.pointer not in way.unnamed(stood, stood if text is not None else wanted):

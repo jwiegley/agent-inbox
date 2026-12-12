@@ -124,7 +124,6 @@ the session`. Nothing is ever sent again.
 """
 import asyncio
 import contextvars
-import json
 import re
 import sqlite3
 import unicodedata
@@ -148,6 +147,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
+from agent_inbox.receipts import kept_receipt as _kept  # under the name that the dialogs' executors call it by
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
 from agent_inbox.shape import claudeask, codexask, escapes, goalask, goaldraft, limitmenu, wardendialog, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
@@ -1171,12 +1171,6 @@ def _unsettled(db: sqlite3.Connection, item_id: str, answer: dict) -> bool:
     stored = get_item(db, item_id)
     return (stored is not None and stored["state"] == "sending"
             and holds_answer(stored, answer["device_id"], answer["answer_id"]))
-
-
-def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None:
-    row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
-                     (device_id, answer_id)).fetchone()
-    return None if row is None else json.loads(row["receipt"])
 
 
 def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: int | None = None,

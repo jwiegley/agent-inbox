@@ -62,13 +62,11 @@ from collections.abc import Callable
 
 from agent_inbox.context import Context
 from agent_inbox.executors import codexbox, native
-from agent_inbox.executors.codexbox import Box
+from agent_inbox.executors.codexbox import Approval, Box
 from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN, Terminal, _Stop, read_now, unseen
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import codexnative
+from agent_inbox.readers import codexnative, codexscreen, pinative
 from agent_inbox.readers.catalog import Session
-from agent_inbox.executors.codexbox import Approval
-from agent_inbox.readers import codexscreen, pinative
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexAsked
 from agent_inbox.shape import codexask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask

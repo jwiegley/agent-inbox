@@ -82,7 +82,6 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.shape import claudeask
 from agent_inbox.shape.piask import native_id, served
 
-LEFT = ("boxes_left", "box_unseen")  # the stops after a key: boxes may stand checked in the dialog
 # Between the two looks that must show the dialog the same before the first key (the module's step 4). The pane
 # of a dialog that Escape had closed still showed it 0.8 s later (the capture run1, its last screen, read as the
 # dialog of boxes whole), so one look ties no key to a dialog that is live: a digit sent after it could land in
@@ -344,7 +343,7 @@ async def send_choices(ctx: Context, item: dict, answer: dict, session: Session,
                 await terminal.enter()
                 outcome = await native._confirmed(ctx, session, destination, asked, said, _Witness)
     except _Stop as stop:
-        why = stop.why  # after a key of the gateway's, every stop that sent nothing more is one of LEFT
+        why = stop.why  # after a key of the gateway's, every stop that sent nothing more is `boxes_left` or `box_unseen`
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
                   digits=terminal.digits, arrows=terminal.arrows)
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why,
