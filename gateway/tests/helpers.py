@@ -1437,3 +1437,10 @@ def kept_as(receipt: dict, why: str, n: int | None = None) -> tuple:
     assert receipt["state"] == "retrying" and receipt["text"].startswith("Answered ") \
         and receipt["text"].endswith(f", not delivered yet: {reason}; trying again"), receipt
     return "delivering", None, None
+
+
+# What many test modules read in the same way.
+
+def events(caplog) -> list[dict]:
+    """What the gateway logged, each line's JSON."""
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]

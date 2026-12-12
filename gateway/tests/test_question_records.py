@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from agent_inbox.readers.questionrecords import FAILURES, KEYS, MAX_BYTES, MAX_FILES, failure, parse
 from agent_inbox.readers.stewards import StewardReader
-from tests.helpers import CTX_NOW, contract_blocks, record_file
+from tests.helpers import CTX_NOW, contract_blocks, record_file, events
 from tests.test_vocab import contract_table, quoted
 
 # Test helpers
@@ -85,9 +85,6 @@ def cases(vectors):
         found.append(Case(entry["what"], raw, entry.get("q", vectors["q"]), entry.get("steward", vectors["steward"]),
                           entry["expect"]))
     return found
-
-def events(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
 
 def malformed(caplog):
     return [(e["steward"], e["q"], e["field"]) for e in events(caplog) if e["event"] == "steward.record_malformed"]

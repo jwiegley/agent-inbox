@@ -27,7 +27,7 @@ from agent_inbox.shape.risk import _entries
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item
 from tests.fakes import FIXTURES, FakeSources
-from tests.helpers import ARES, CTX_NOW, contract_blocks, declare, fake_runner, make_ctx, open_ids, run
+from tests.helpers import ARES, CTX_NOW, contract_blocks, declare, fake_runner, make_ctx, open_ids, run, events
 
 # Test helpers
 from tests.test_engine_register import live as live_sources                    # a LiveSources under tmp_path
@@ -102,9 +102,6 @@ def question_calls(sources):
 def message_count(ctx, chat_id, sender):
     return ctx.db.execute("SELECT COUNT(*) FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = ?",
                           (chat_id, sender)).fetchone()[0]
-
-def events(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
 
 def page_pass(sources, *, where, question, at):
     """A new pass, begun at `at` and read cleanly, whose one page is a prose question at `where`, ARES's location;

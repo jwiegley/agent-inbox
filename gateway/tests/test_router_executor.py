@@ -7,7 +7,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import put_item, get_item
 from agent_inbox import redelivery
-from tests.helpers import run, make_ctx, fake_runner, kept_as, router_row
+from tests.helpers import run, make_ctx, fake_runner, kept_as, router_row, events
 
 FIX = Path(__file__).parent / "fixtures"
 SIG = {"keyid": "7c1e2b9a40d3.sig", "signature_input": "inbox=(...)", "signature": "inbox=:x:", "content_digest": "sha-256=:y:"}
@@ -116,10 +116,6 @@ def answers_row(ctx):
 
 def engine_over(ctx, rows, now):
     return Engine(ctx, FakeSources(now=now, router_rows=[RouterRow(**row) for row in rows], stewards={}))
-
-def events(caplog):
-    """What the gateway logged, each line's JSON."""
-    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
 
 def router_calls(ctx):
     """The bodies of the audit's `router-call` records, oldest first."""
