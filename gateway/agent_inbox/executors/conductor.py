@@ -328,7 +328,7 @@ def send_argv(cfg: Config, session: Session, *, guarded: bool = True) -> list[st
     session (§7.4 step 7), with `--` before the session's id (SEC-10). Never `--wait`, whose output can be the previous
     turn's (§7.5). Not `guarded`, it is sent without agent-deck's own guard of the input prompt, for a Pi session
     by the gateway's own way alone, whose composer agent-deck 1.16.40 takes for no input prompt and so refuses
-    every send to (`_own_guard` stands in for it)."""
+    every send to (the first checks of `_own_way` stand in for it)."""
     prefix = [] if session.remote is None else ["remote", session.remote]
     return [cfg.agent_deck, *prefix, "session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
             *(["--require-input-prompt"] if guarded else []), "--", session.id]
