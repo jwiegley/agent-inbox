@@ -194,7 +194,7 @@ export function Inspector({ session, item, top, now, timeZone }: InspectorProps)
   const row = detailed === null ? null : detailRow(fleet, detailed, nowMs, timeZone);
   const response = detailed === null ? null : lastResponseView(fleet, detailed, nowMs, timeZone);
   // The pane, unless the detail shows that very session's pane already. It is the one view of it here, so it is shown for as long as it is drawn.
-  const pane = detailed !== null && item !== null && inspectorShowsPane(detailed, top) ? <PaneBody session={session} sessionId={detailed} itemId={item.id} shown={true} /> : null;
+  const pane = detailed !== null && item !== null && inspectorShowsPane(detailed, top) ? <PaneBody session={session} sessionId={detailed} itemId={item.id} /> : null;
   // The detail's line. That the page is idle it says only while the inspector draws no pane: the pane's body says it in its own line otherwise, under this one's place, and the one pane says it once.
   const line = detailed === null ? null : shownLine(fleet, { type: "session", id: detailed }, idle && pane === null);
 

@@ -21,8 +21,8 @@
 // - the session's one model of this pane in the tab, taken while the screen
 //   stands and given back when it goes (the session's openPane and
 //   closePane): the screen makes no model and names no client;
-// - whether it is shown: on top, and the page may show text (the session's
-//   `shows`), told again at each change of either and at each purge. A hidden
+// - whether it is shown: the page may show text (the session's
+//   `shows`), told again at each change of that and at each purge. A hidden
 //   page and a screen that has gone each end the reads, let
 //   the device's one lock go and drop the text, and the return begins them
 //   again;
@@ -169,10 +169,10 @@ export function PaneBodyDrawn({ view, atFoot, box, onScroll, onLatest, onShowHer
 // opened the pane, null where none did, as it stands when the model is
 // taken: the session reads the pane's host of it.
 //
-// The model is told whether the screen is shown: `onTop`, and the page may
-// show text. It is told again at each change of either and at each purge of
-// the page's text, after which the model reads nothing until it is told so.
-function usePane(session: InboxSession, sessionId: string, itemId: string | null, onTop: boolean): PaneScreenModel | null {
+// The model is told whether the screen is shown: whether the page may show
+// text. It is told again at each change of that and at each purge of the
+// page's text, after which the model reads nothing until it is told so.
+function usePane(session: InboxSession, sessionId: string, itemId: string | null): PaneScreenModel | null {
   const taken = useSignal<{ session: InboxSession; sessionId: string; model: PaneScreenModel } | null>(null);
   const opener = useRef(itemId);
   opener.current = itemId;
@@ -187,8 +187,8 @@ function usePane(session: InboxSession, sessionId: string, itemId: string | null
   const model = held !== null && held.session === session && held.sessionId === sessionId ? held.model : null;
   const shows = signalOf(session.shows).value, purges = signalOf(session.purges).value;
   useEffect(() => {
-    model?.setShown(onTop && shows);
-  }, [model, onTop, shows, purges]);
+    model?.setShown(shows);
+  }, [model, shows, purges]);
   return model;
 }
 
@@ -229,15 +229,13 @@ export interface PaneBodyProps {
   sessionId: string;
   // The item whose screen opened the pane; null where none did.
   itemId: string | null;
-  // Whether this view of the pane is the one to show it, as its screen judges.
-  shown: boolean;
 }
 
 // The pane's text alone, with its time and its lines, for a place that has
 // its own bar: the inspector's. It takes the session's model while it
 // stands, as the pane's screen does.
-export function PaneBody({ session, sessionId, itemId, shown }: PaneBodyProps): VNode {
-  return <PaneBodyOf model={usePane(session, sessionId, itemId, shown)} />;
+export function PaneBody({ session, sessionId, itemId }: PaneBodyProps): VNode {
+  return <PaneBodyOf model={usePane(session, sessionId, itemId)} />;
 }
 
 export interface PaneScreenDrawnProps {
@@ -316,7 +314,7 @@ export interface PaneScreenProps {
 export function PaneScreen(props: PaneScreenProps): VNode {
   const { session, sessionId, now } = props;
   // The page draws this screen only while the entry in front names it: it is on top for as long as it stands.
-  const model = usePane(session, sessionId, props.itemId, true);
+  const model = usePane(session, sessionId, props.itemId);
   const view = model === null ? null : signalOf(model.view).value;
 
   // The session's host may be learned of the fleet after the view was last
