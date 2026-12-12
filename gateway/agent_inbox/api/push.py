@@ -1,5 +1,5 @@
 """A browser's calls for its own push subscription (C7.10, "The calls"; CC-89; the design of 2026-11-16, 10.2). Each
-is signed with the device's `sig` key, as any call is, in both listener modes, and each reads, changes or tries the
+is signed with the device's `sig` key, as any call is, and each reads, changes or tries the
 signing device's subscription and no other's. The three that write name a `write_id` of the device's making (C3.1;
 John's decision J54), the `PUT` and the test in their bodies and the `DELETE` in its query, and one that names none in
 its form, or one that a record of the device's names already, is 400 `malformed`, the first of its refusals; each
@@ -80,7 +80,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         `push_host_refused` in that order. The same subscription put again changes nothing and answers the same. Of the
         body the three keys and `write_id` are read, and any other is not (CC-3). The write looks at the device again,
         in its own transaction: one revoked since the request was authenticated, as at the terminal meanwhile, is
-        `device_revoked` with nothing written (`push.subscribe`; S3 of the whole-branch review)."""
+        `device_revoked` with nothing written (`push.subscribe`)."""
         body = json_body(request)
         sig = signed_write(ctx, request, body.get("write_id"))
         endpoint = parse_endpoint(body.get("endpoint"), ctx.cfg.env)

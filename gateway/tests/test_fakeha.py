@@ -7,13 +7,11 @@ review).
 Each test stands on a development configuration of its own under `tmp_path` (`make_ctx(tmp_path, "dev").cfg`), which
 reads nothing of production and takes no commit from the live conductor. The fake is served through `client_for` on
 127.0.0.1, and what it posts goes to a stand-in of the test's own (`Gateway`) or to the gateway's own app
-(`build_app`); where no `post` is given, to a stand-in that presents the test's own development certificate on a
-port the test's configuration names, or for a configuration in `loopback` mode to one in plain HTTP on such a port,
+(`build_app`); where no `post` is given, to a stand-in in plain HTTP on a port the test's configuration names,
 never the development gateway's 7444. Nothing here binds 7445 either: `serve` is run on a free port that the test
 finds, given to it or, in the tests that were written before it took one, set as the module's `PORT`."""
 import ast
 import asyncio
-import dataclasses
 import functools
 import hashlib
 import json
@@ -43,8 +41,7 @@ from agent_inbox.health import Notices
 from agent_inbox.notify import webhook
 from agent_inbox.notify.compose import encode
 from agent_inbox.store import get_item, notification
-from agent_inbox.tlsid import ensure_tls, server_context
-from tests.helpers import CTX_NOW, WEB_ORIGIN, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until
+from tests.helpers import REQUIRED_KEYS, WEB_ORIGIN, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -159,7 +156,7 @@ def test_a_file_that_is_there_is_kept_and_read_and_the_gateway_reads_the_address
     secret, address = fakeha.prepare(cfg)
     assert secret == HA_SECRET and (cfg.state_dir / "ha-secret").read_text() == HA_SECRET
     lines = "\n".join(fakeha.toml_lines(cfg)[:5]) + '\nha_iphone = "0123456789ab"\n'
-    (cfg.state_dir / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n' + lines)
+    (cfg.state_dir / "gateway.toml").write_text(lines)
     served = load_config("dev", state_dir=tmp_path)                         # the five lines are a whole configuration,
     assert served.ha.secret_sha256 == hashlib.sha256(HA_SECRET.encode()).hexdigest()
     hook = load_webhook(served)                                             # and the address is one the gateway takes
@@ -519,7 +516,6 @@ def test_the_packages_literal_is_the_production_link_and_the_fake_supplies_every
     literal = r"^https://inbox\.hera\.lan/(?:item/[0-9a-f]{16}|stream)\Z"
     assert f"link_re: '{literal}'" in hapackage.PACKAGE.read_text(encoding="utf-8")
     assert hapackage.link_re_for(WEB_ORIGIN) == literal
-    assert hapackage.link_re_for(None) == hapackage.NATIVE_LINK_RE == r"^agentinbox://(?:item/[0-9a-f]{16}|stream)\Z"
     assert hapackage.link_re_for("http://127.0.0.1:7444") == r"^http://127\.0\.0\.1:7444/(?:item/[0-9a-f]{16}|stream)\Z"
 
     def taken(url, **kw):
@@ -536,16 +532,11 @@ def test_the_packages_literal_is_the_production_link_and_the_fake_supplies_every
     dev = hapackage.link_re_for("http://127.0.0.1:7444")
     assert taken("http://127.0.0.1:7444/stream", link_re=dev) == []
     assert taken(WEB_ORIGIN + "/stream", link_re=dev) == ["url", "button 1"]
-    assert taken("agentinbox://stream", link_re=hapackage.NATIVE_LINK_RE) == []
     assert json.loads(hapackage.refusal_payload({**EXAMPLE, "url": "agentinbox://stream"}))["detail"] == "refused: url"
-    assert hapackage.refusal_payload({**EXAMPLE, "url": "agentinbox://stream",
-                                      "buttons": EXAMPLE["buttons"][:3]}, hapackage.NATIVE_LINK_RE) is None
 
 
 def test_the_served_fake_reads_a_link_by_its_own_configurations_origin(tmp_path):
-    native = make_ctx(tmp_path / "native", "dev").cfg                       # no origin: the native app's links
     staged = replace(make_ctx(tmp_path / "staged", "dev").cfg, origin="http://127.0.0.1:7444")
-    assert fakeha.link_re(native) == hapackage.NATIVE_LINK_RE
     assert fakeha.link_re(staged) == hapackage.link_re_for("http://127.0.0.1:7444")
 
     def linked(base):
@@ -559,8 +550,6 @@ def test_the_served_fake_reads_a_link_by_its_own_configurations_origin(tmp_path)
             assert (await c.post(path, data=encode(linked(base)), headers=JSON)).status == 200
         return fakeha.calls(cfg)[-1]["problems"], [report["detail"] for report in reports]
 
-    assert run(go(native, "agentinbox:/")) == ([], [])
-    assert run(go(native, WEB_ORIGIN)) == (["url", "button 4"], ["refused: url, button 4"])
     assert run(go(staged, "http://127.0.0.1:7444")) == ([], [])
     assert run(go(staged, WEB_ORIGIN)) == (["url", "button 4"], ["refused: url, button 4"])
 
@@ -594,26 +583,16 @@ def free_port():
         return probe.getsockname()[1]
 
 
-async def tls_gateway(cfg, gateway, tls_dir=None):
-    """`gateway` served on a free port of 127.0.0.1 with the development certificate of `cfg`'s state directory, or
-    of `tls_dir`; the server, to be closed, and `cfg` with that port for its own."""
-    paths = ensure_tls(tls_dir or cfg.tls_dir, (cfg.lan, cfg.wg), CTX_NOW)
-    server = TestServer(gateway.app(), host="127.0.0.1")
-    await server.start_server(ssl=server_context(paths))
-    return server, replace(cfg, port=server.port)
-
-
-def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_through_its_own_certificate(tmp_path, capsys):
+def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_in_plain_http(tmp_path, capsys):
     cfg = dev(tmp_path)
     secret, _ = fakeha.prepare(cfg)
-    with pytest.raises(FleetError, match="ca.pem"):                         # no certificate yet: no gateway has started
-        run(fakeha.tap(cfg, "f" * 16, "1", action="AINBOX:x"))
-    gateway, stranger = Gateway(), Gateway()
+    gateway = Gateway()
     command = ["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "tap"]
 
     async def go():
-        server, served = await tls_gateway(cfg, gateway)
-        other, _ = await tls_gateway(cfg, stranger, tmp_path / "another-tls")   # a leaf of another CA's
+        server = TestServer(gateway.app(), host="127.0.0.1")                 # plain HTTP on 127.0.0.1, a free port
+        await server.start_server()
+        served, nowhere = replace(cfg, port=server.port), replace(cfg, port=free_port())
         try:
             show(cfg, EXAMPLE)
             assert await fakeha.tap(served, TAG, "1") == (202, ACCEPTED, None)
@@ -622,12 +601,11 @@ def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_through_its_own
             gateway.status, gateway.body = 200, {"ok": True}
             assert await fakeha.report(served, "notify_failed") == 200
             assert gateway.posted[1][:2] == ("/v1/ha/report", [secret])
-            show(cfg, EXAMPLE)                                              # a certificate that `ca.pem` did not sign
-            assert await fakeha.tap(replace(cfg, port=other.port), TAG, "1") == (
-                None, None, "Not sent: hera did not answer")
-            assert stranger.posted == [] and await fakeha.report(replace(cfg, port=other.port), "notify_failed") == 0
+            show(cfg, EXAMPLE)                                              # a port that no gateway listens on
+            assert await fakeha.tap(nowhere, TAG, "1") == (None, None, "Not sent: hera did not answer")
+            assert await fakeha.report(nowhere, "notify_failed") == 0
             # and the command, on a gateway.toml that names the stand-in's port
-            (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nport = {server.port}\n')
+            (tmp_path / "gateway.toml").write_text(f'port = {server.port}\n')
             gateway.status, gateway.body = 202, ACCEPTED
             show(cfg, EXAMPLE)
             capsys.readouterr()
@@ -652,23 +630,10 @@ def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_through_its_own
             assert gateway.answers()[-1] == {"v": 1, "kind": "rate_limited", "detail": RATE_LIMIT, "tag": None}
         finally:
             await server.close()
-            await other.close()
     run(go())
 
 
-def test_in_the_loopback_mode_the_fake_posts_plain_http_to_the_loopback_listener(tmp_path):
-    cfg = dev(tmp_path)
-    fakeha.prepare(cfg)
-    gateway = Gateway(200, {})
-    async def go():
-        async with TestServer(gateway.app()) as served:                      # plain HTTP on 127.0.0.1, a free port
-            loop = dataclasses.replace(cfg, listen="loopback", port=served.port)
-            return await fakeha.report(loop, "notify_failed")
-    assert run(go()) == 200
-    assert [posted[0] for posted in gateway.posted] == ["/v1/ha/report"] and not cfg.tls_dir.exists()
-
-
-def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_has_a_certificate(tmp_path, monkeypatch):
+def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_one_listens(tmp_path, monkeypatch):
     cfg = replace(dev(tmp_path), port=free_port())                          # never the development gateway's 7444
     monkeypatch.setattr(fakeha, "PORT", free_port())                        # nor 7445, which a running fleet may hold
     secret, address = fakeha.prepare(cfg)
@@ -685,12 +650,12 @@ def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_ha
                     assert not serving.done(), serving.exception()
                     with suppress(aiohttp.ClientConnectionError):
                         async with session.post(address, data=refused, headers=JSON) as reply:
-                            assert reply.status == 200                      # no certificate yet, so no gateway: the
-                            break                                           # report is let go, as the script lets it
+                            assert reply.status == 200                      # no gateway listens yet: the report
+                            break                                           # is let go, as the script lets it
                     await asyncio.sleep(0.01)
-                assert not cfg.tls_dir.exists() and gateway.posted == []
+                assert gateway.posted == []
                 server = TestServer(gateway.app(), host="127.0.0.1", port=cfg.port)
-                await server.start_server(ssl=server_context(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), CTX_NOW)))
+                await server.start_server()
                 for data in (encode(EXAMPLE), refused):
                     async with session.post(address, data=data, headers=JSON) as reply:
                         assert reply.status == 200
@@ -762,7 +727,7 @@ def test_the_served_fake_answers_before_its_report_goes_and_a_stop_waits_for_the
 def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tmp_path, monkeypatch):
     # C7.5, as production orders it: the gateway's own notifier posts through its sender, and the webhook's own
     # transport, to the served fake a body that the script refuses; the fake answers, the sender records the body as
-    # accepted, and the fake's report, taken by the gateway's own intake through its certificate, then turns the
+    # accepted, and the fake's report, taken by the gateway's own intake, then turns the
     # notification `failed`. A report that came before the answer would find nothing accepted and leave it `sent`.
     ctx, _ = ha_ctx(tmp_path)
     (ctx.cfg.state_dir / "ha-secret").write_text(HA_SECRET)                 # the secret whose hash `ha_ctx` configured
@@ -781,7 +746,7 @@ def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tm
 
     async def go():
         server = TestServer(build_app(ctx), host="127.0.0.1")               # the gateway, on a port of the test's own
-        await server.start_server(ssl=server_context(ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), CTX_NOW)))
+        await server.start_server()
         served = replace(ctx.cfg, port=server.port)
         serving = asyncio.create_task(fakeha.serve(served))
         try:
@@ -930,7 +895,7 @@ def test_the_lines_the_app_and_the_serving_leave_a_given_port_in_the_file(tmp_pa
 
 
 def test_ha_with_a_port_leaves_that_port_in_the_file_after_its_lines(tmp_path, capsys, monkeypatch):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text('')
     cfg = load_config("dev", state_dir=tmp_path)
     port, other = two_free_ports()
     served = []
@@ -993,14 +958,14 @@ ENTRIES = [fakeha.prepare, fakeha.toml_lines, fakeha.ready, fakeha.calls, fakeha
 
 @pytest.mark.parametrize("entry", ENTRIES)
 def test_every_entry_of_the_fake_refuses_productions_configuration_and_writes_nothing(tmp_path, entry):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     with pytest.raises(FleetError, match="--env dev"):
         entry(load_config("prod", state_dir=tmp_path))
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
 
 
 def test_the_two_commands_refuse_production_and_ha_prints_its_lines_then_serves(tmp_path, capsys, monkeypatch):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     for words in (["ha"], ["tap"], ["tap", TAG, "1"], ["tap", "--report", "notify_failed"], ["tap", TAG],
                   ["tap", TAG, "1", "--detail", "d"]):
         assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *words]) == 1

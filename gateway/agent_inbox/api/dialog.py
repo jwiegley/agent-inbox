@@ -66,7 +66,7 @@ from aiohttp import web
 
 from agent_inbox import ids, redelivery
 from agent_inbox.api.app import request_sig
-from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _fixture_cause,
+from agent_inbox.api.writes import (_DIGEST, _again, _already_answered, _check_switches, _evidence, _fixture_cause,
                                     _hold_body, _hold_ms, _paused_line, _row_of, _sending, _taken, bind_write,
                                     binding_sha256, held_to_its_first_record, replay_bound)
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
@@ -589,7 +589,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
     by the app, his device and the call's `message_id`: `sent`, `Sent; no reply matched yet`, when R8 typed the text,
     or, with no baseline kept, `held_no_reply`, `Held: no reply yet; check the session`, at once, since no poll could
     match a reply to it; `sending` when it goes by the direct route; and `held_uncertain` when the row that settled it
-    cannot tell (`body_typed` None; the coordinator's ruling on Task 8), never sent by the gateway itself. Its
+    cannot tell (`body_typed` None), never sent by the gateway itself. Its
     delivery stays on the message alone: the row of `answers` under that id is the held Chat's, which keeps its
     receipt. The chat takes the question as its newest agent message, back in the stream, its turn the agent's while a
     continuation waits, else John's; that message is stored with no `ask` of its own, so the chat serves no question
@@ -731,23 +731,5 @@ async def _send_after(ctx: Context, item: dict) -> None:
 
 
 HOLD_APPLIERS["reply"] = Applier(_apply_reply)
-
-
-async def _reply_again(ctx: Context, wait: dict) -> None:
-    """`redelivery.SENDERS["reply"]`: John's own words for a question's box, kept and tried again by the Reply's
-    own path, from `delivering` (C8.21); nothing is called while the kill switch or the breaker stands."""
-    try:
-        ctx.switches.check_writes(ctx.clock.now())
-    except GatewayError as refusal:
-        with txn(ctx.db):
-            item = get_item(ctx.db, wait["target"])
-            if item is not None and item["state"] == "delivering" \
-                    and holds_answer(item, wait["device_id"], wait["answer_id"]):
-                redelivery.keep(ctx, item, wait, refusal.code, ctx.clock.now())
-        ctx.bus.notify()
-        return
-    await _apply_reply(ctx, wait, state="delivering")
-
-
-redelivery.SENDERS["reply"] = _reply_again
+redelivery.SENDERS["reply"] = _again(_apply_reply)  # John's own words for a question's box, kept and tried again
 HOLD_APPLIERS["chat"] = Applier(_apply_chat)

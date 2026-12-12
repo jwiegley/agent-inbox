@@ -565,9 +565,9 @@ def test_a_gateway_notice_is_the_gateways_own_and_names_the_host_it_runs_on():
         "andoria-08", "agent-inbox", None, False)  # no session, and nothing of a session's words, is Positron's
 
 
-@pytest.mark.parametrize("action", [None, "review-router", "review-builds"])
-def test_a_notice_may_offer_the_review_of_a_router_or_a_build(action):
-    assert shape_pipe("build-unapproved", 1, "x", T0, "hera", notice_action=action)["notice_action"] == action
+@pytest.mark.parametrize("action", [None, "review-router"])
+def test_a_notice_may_offer_the_review_of_a_router(action):
+    assert shape_pipe("router-changed", 1, "x", T0, "hera", notice_action=action)["notice_action"] == action
 
 
 def test_a_notice_action_outside_c1_1s_list_is_refused_rather_than_sent():

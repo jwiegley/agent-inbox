@@ -65,7 +65,7 @@ def whole(chat):
 
 def test_his_undo_of_a_parked_message_brings_back_the_chat_that_was_a_row_as_it_stood(tmp_path):
     ctx, d = opened(tmp_path)
-    other = enrol(ctx, 3, 4)
+    other = enrol(ctx, 3)
     own = {"enabled": True, "via": "conductor", "reason": None}  # its own escape, as a shaper gives a chat one
     with txn(ctx.db):
         chat = in_the_stream(ctx)

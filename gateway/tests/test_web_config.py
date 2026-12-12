@@ -7,7 +7,6 @@ from pathlib import Path
 from agent_inbox import config
 from agent_inbox.config import DEV_WEB_ROOT, KEYS, WEB_KEYS, load_config
 
-NATIVE = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
 # Production's file as John's decision of 2026-11-18 has it: one proxy, hera's own nginx, and so no forwarder (C0.7).
 PROD = ('listen = "loopback"\norigin = "https://inbox.hera.lan"\nweb_root = "/srv/inbox-web"\n'
         'forwarders = []\n')
@@ -22,22 +21,11 @@ def without(key):
     return "".join(line + "\n" for line in PROD.splitlines() if not line.startswith(key + " "))
 
 
-def test_addresses_is_the_default_and_takes_none_of_the_web_keys(tmp_path):
-    cfg = cfg_of(tmp_path, NATIVE)
-    assert (cfg.listen, cfg.origin, cfg.origins, cfg.web_root, cfg.forwarders) == ("addresses", None, (), None, ())
-    assert cfg_of(tmp_path, 'listen = "addresses"\n' + NATIVE) == cfg
-    for line in ('origin = "https://inbox.hera.lan"', 'web_root = "/srv/w"', 'forwarders = ["192.168.1.2"]'):
-        with pytest.raises(ValueError) as refused:
-            cfg_of(tmp_path, NATIVE + line + "\n")
-        assert str(refused.value) == f'gateway.toml: {line.split(" = ")[0]} stands only with listen = "loopback"'
-
-
-def test_production_loopback_requires_its_three_keys_and_reads_neither_lan_nor_wg(tmp_path):
+def test_production_requires_its_three_keys_and_loopback_is_the_one_listener(tmp_path):
     cfg = cfg_of(tmp_path, PROD)
-    assert (cfg.listen, cfg.lan, cfg.wg, cfg.port) == ("loopback", "127.0.0.1", "127.0.0.1", 7443)
+    assert cfg.port == 7443 and cfg_of(tmp_path, without("listen")) == cfg     # `listen` left out is `loopback`
     assert (cfg.origin, cfg.origins, cfg.web_root, cfg.forwarders) == (
         "https://inbox.hera.lan", ("https://inbox.hera.lan",), Path("/srv/inbox-web"), ())
-    assert cfg_of(tmp_path, PROD + 'lan = "not an address"\nwg = 7\n') == cfg          # neither required nor read
     for key in WEB_KEYS:
         with pytest.raises(ValueError) as refused:
             cfg_of(tmp_path, without(key))
@@ -103,17 +91,16 @@ OUT_OF_RANGE = "gateway.toml: address_per_minute must be a whole number from 60 
 
 
 def test_production_refuses_address_per_minute(tmp_path):
-    assert cfg_of(tmp_path, PROD).address_per_minute == 1200 and cfg_of(tmp_path, NATIVE).address_per_minute == 1200
-    for text in (PROD, NATIVE):
-        for value in ("3000", "300", "59", '"many"'):       # the key is refused, in its form or out of it
-            with pytest.raises(ValueError) as refused:
-                cfg_of(tmp_path, text + f"address_per_minute = {value}\n")
-            assert str(refused.value) == ALONE
+    assert cfg_of(tmp_path, PROD).address_per_minute == 1200
+    for value in ("3000", "300", "59", '"many"'):           # the key is refused, in its form or out of it
+        with pytest.raises(ValueError) as refused:
+            cfg_of(tmp_path, PROD + f"address_per_minute = {value}\n")
+        assert str(refused.value) == ALONE
 
 
 def test_development_reads_address_per_minute(tmp_path):
     assert "address_per_minute" in KEYS
-    for text in ('listen = "loopback"\n', NATIVE):          # in either listener mode
+    for text in ('listen = "loopback"\n', ""):              # `listen` written, or left out
         assert cfg_of(tmp_path, text, "dev").address_per_minute == 1200   # production's number, the default (CC-146)
         for number in (60, 300, 3000, 6000):
             assert cfg_of(tmp_path, text + f"address_per_minute = {number}\n", "dev").address_per_minute == number
@@ -130,7 +117,7 @@ def test_each_refusal_of_a_value_out_of_its_form_says_its_rule_whole(tmp_path):
     # the sentences of C0.7's table, word for word; a `web_root` under the home of a user the machine does not know
     # cannot be expanded, and is refused as no absolute path rather than left to raise as it stands
     said = {
-        'listen = "both"': 'listen must be "addresses" or "loopback"',
+        'listen = "both"': 'listen must be "loopback"',
         'origin = "https://inbox.hera.lan/"': "origin must be of the form https://host[:port]",
         'web_root = "~no-such-user-of-this-machine/dist"': "web_root must be an absolute path",
         'forwarders = ["192.168.1.2", "192.168.1.2"]':

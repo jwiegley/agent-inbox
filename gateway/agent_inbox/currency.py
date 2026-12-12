@@ -102,8 +102,8 @@ NOTICE_DAY_S = 86400.0  # rule 12: an event's notice, and one whose condition is
 # The gateway's notices that never expire (the coordinator's ruling 5, and for `ha-refused`, the one sign of a forged
 # call, the ruling on this module's first report): each says that something John did not do was done in his name
 # or to his gateway, and stays until he reads it or its condition clears.
-SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift", "ha-refused")
-# Every notice of the gateway's that never expires: the six, and `not-applied`, which says that an answer of John's
+SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "breaker", "router-drift", "ha-refused")
+# Every notice of the gateway's that never expires: the five, and `not-applied`, which says that an answer of John's
 # own did not take (the coordinator's ruling on the review of 8c4abc88): he must come to know it, however late.
 NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied", "not-delivered")
 _SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)

@@ -11,7 +11,7 @@ from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_item
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
-                               already_answered_line, BREAKER_TRIPPED_WEB, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
+                               already_answered_line, CONTROL_EFFECTS,
                                DELIVERY, NOTICE_ASKS, NOTICE_ASKS_ONE, REASONS, REPLY_MOST, SENDING_LINE,
                                AUTOMATION_LINES, BREAKER_CAUSES, HA_REFUSED_WORDS, KIND_LABELS, NOTIFICATION,
                                REPLACEMENTS)
@@ -24,7 +24,7 @@ def test_refusal_table_is_c11_1():
     # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
     # and `placeholder_text`; phase 2B's `session_not_listed`; phase 2C's nine of the notification answer intake; web
     # push's three
-    assert len(REFUSALS) == 89  # CC-179: page_outdated
+    assert len(REFUSALS) == 81  # CC-179: page_outdated
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -41,8 +41,6 @@ def test_error_body_shape():
 def test_device_pending_lines():
     status, body = error_body(GatewayError("device_pending", awaiting=["terminal", "device"]), TZ)
     assert (status, body["error"]["reason"]) == (403, "Confirm the code on hera.")
-    status, body = error_body(GatewayError("device_pending", awaiting=["device"]), TZ)
-    assert body["error"]["reason"] == DEVICE_PENDING_APPROVE == "Approve this device from an enrolled one."
 
 def test_times_print_in_heras_zone():
     assert line("Sending {key}, given {time} offline", TZ, key="A",
@@ -106,39 +104,19 @@ def test_refusals_are_c11_1_row_for_row():
     # session_not_listed; phase 2C: the intake's nine (ha_action to ha_device, unknown_tag, the three nonce refusals);
     # web push: push_off, push_host_refused, no_subscription
     # a typed answer's two (C8.19): secret_text, unseen_text; a hold's Reply (C8.25): command_reply
-    assert len(rows) == 89
+    assert len(rows) == 81
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
     assert {status for status, _ in REFUSALS.values()} == {400, 401, 403, 404, 409, 410, 413, 422, 429, 500, 503}
 
-def test_device_pending_has_the_two_lines_of_c11_1():
-    row = contract_row("11.1", "`device_pending`")
-    assert quoted(row[2]) == [REFUSALS["device_pending"][1], DEVICE_PENDING_APPROVE]
-
-def test_breaker_tripped_has_the_two_lines_of_c11_1_and_the_second_is_the_web_modes():
-    # The whole-branch review of the web gateway (the coordinator's ruling): a web device has no roster key, so in
-    # the web mode the line names the reset there is, the terminal's (C3.6, CC-83). The first line is the native
-    # one, kept byte for byte.
-    row = contract_row("11.1", "`breaker_tripped`")
-    assert quoted(row[2]) == [REFUSALS["breaker_tripped"][1], BREAKER_TRIPPED_WEB]
+def test_breaker_tripped_names_the_terminals_reset():
+    # No device clears the breaker: the line names the reset there is, the terminal's (C3.6, CC-83).
     assert REFUSALS["breaker_tripped"][1] == (
-        "Answers paused: too many in a short time. Clear it from a paired device's roster.")
-    assert BREAKER_TRIPPED_WEB == (
         "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.")
-    native = error_body(GatewayError("breaker_tripped"), TZ)
-    assert native == (503, {"error": {"code": "breaker_tripped", "reason": REFUSALS["breaker_tripped"][1], "args": {},
-                                      "retry_after_s": None}})
-    assert error_body(GatewayError("breaker_tripped"), TZ, web=False) == native
-    web = error_body(GatewayError("breaker_tripped"), TZ, web=True)
-    assert web == (503, {"error": {**native[1]["error"], "reason": BREAKER_TRIPPED_WEB}})
-
-
-@pytest.mark.parametrize("code", [code for code in REFUSALS if code != "breaker_tripped"])
-def test_no_other_refusals_line_is_another_in_the_web_mode(code):
-    status, template = REFUSALS[code]
-    args = {name: SAMPLE[name] for name in placeholders(template)}
-    assert error_body(GatewayError(code, **args), TZ, web=True) == error_body(GatewayError(code, **args), TZ)
+    assert error_body(GatewayError("breaker_tripped"), TZ) == (
+        503, {"error": {"code": "breaker_tripped", "reason": REFUSALS["breaker_tripped"][1], "args": {},
+                        "retry_after_s": None}})
 
 
 @pytest.mark.parametrize("by,n", [("pane", 0), ("discord", 1), ("app", 2), ("ha", 3), ("policy", 4),
@@ -255,14 +233,13 @@ def test_notice_asks_are_c11_8_for_every_check():
 
 def test_placeholders_are_the_python_names_the_callers_pass():
     # the tables' own; `already_answered_line` fills the `{device}` of C11.1's winner lines
-    templates = ([text for _, text in REFUSALS.values()] + [DEVICE_PENDING_APPROVE, BREAKER_TRIPPED_WEB]
-                 + list(RECEIPTS.values())
+    templates = ([text for _, text in REFUSALS.values()] + list(RECEIPTS.values())
                  + [text for texts in REASONS.values() for text in texts] + list(DELIVERY.values())
                  + list(NOTICE_ASKS.values()) + list(CONTROL_EFFECTS.values())
                  + list(REPLACEMENTS.values()) + [text for texts in NOTIFICATION.values() for text in texts])
     assert set().union(*map(placeholders, templates)) == {
         "key", "secs", "via", "default", "hhmm", "time", "time_s", "title", "n", "m", "where", "host", "effect", "age",
-        "decision", "steward", "topic", "name", "q_id", "cause", "date", "what", "reason", "kind", "label", "by"}
+        "decision", "steward", "topic", "name", "q_id", "cause", "what", "reason", "kind", "label", "by"}
 
 def test_gateway_error_carries_its_parts():
     err = GatewayError("rate_limited", {"receipt": None}, 7, n=7)
@@ -322,9 +299,8 @@ def test_confirm_control_shows_the_effect():
 
 @pytest.mark.parametrize("awaiting,reason", [
     (["terminal"], "Confirm the code on hera."), (["device", "terminal"], "Confirm the code on hera."),
-    ([], "Confirm the code on hera."), (None, "Confirm the code on hera."),
-    (("device",), DEVICE_PENDING_APPROVE), (["device"], DEVICE_PENDING_APPROVE)])
-def test_device_pending_asks_for_an_approval_only_when_that_is_all_it_awaits(awaiting, reason):
+    ([], "Confirm the code on hera."), (None, "Confirm the code on hera.")])
+def test_device_pending_has_its_one_line_whatever_it_awaits(awaiting, reason):
     err = GatewayError("device_pending") if awaiting is None else GatewayError("device_pending", awaiting=awaiting)
     assert error_body(err, TZ)[1]["error"]["reason"] == reason
 
@@ -513,15 +489,12 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 
 def test_phase_2a_refusals():
     # 69 in phase 2A; phase 2B: session_not_listed; phase 2C: the intake's nine; web push: its three
-    assert len(REFUSALS) == 89 and len(contract_table("11.1")) == 89
+    assert len(REFUSALS) == 81 and len(contract_table("11.1")) == 81
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
     assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
-    assert REFUSALS["roster_required"] == (
-        403, "This needs the roster key (Face ID, Touch ID, Apple Watch or the login password).")
-    assert REFUSALS["sig_required"] == (403, "The roster key is only for approvals.")
     assert REFUSALS["breaker_tripped"] == (
-        503, "Answers paused: too many in a short time. Clear it from a paired device's roster.")
+        503, "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.")
     assert REPLY_MOST == 2000
 
 
@@ -582,7 +555,7 @@ def test_doing_lines_are_c11_9_row_for_row():
 
 
 def test_session_not_listed_is_c11_1s_row():
-    assert len(REFUSALS) == 89 and len(contract_table("11.1")) == 89  # phase 2C: the intake's nine; web push's three
+    assert len(REFUSALS) == 81 and len(contract_table("11.1")) == 81  # phase 2C: the intake's nine; web push's three
     assert REFUSALS["session_not_listed"] == (404, "Session not listed.")
     assert list(REFUSALS)[list(REFUSALS).index("not_a_steward") + 1] == "session_not_listed"
 
@@ -603,7 +576,7 @@ def test_the_fleet_headers_failure_lines_name_the_sources_health_serves():
 # checks, the three words of `ha-refused`, C11.5's replacements, C11.11's notification lines and the breaker's causes.
 
 def test_the_intakes_refusals_are_c11_1s_rows():
-    assert len(REFUSALS) == 89 == len(contract_table("11.1"))
+    assert len(REFUSALS) == 81 == len(contract_table("11.1"))
     assert {code: REFUSALS[code] for code in ("ha_action", "ha_secret", "ha_source", "ha_user", "ha_device",
                                               "unknown_tag", "nonce_invalid", "nonce_used", "nonce_expired")} == {
         "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
@@ -626,7 +599,7 @@ def test_pipe_checks_are_c0_5s_seventeen():
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
     assert (PIPE_CHECKS[-7:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>",
-                                 "not-delivered") and len(PIPE_CHECKS) == 18)  # J90: `not-delivered`
+                                 "not-delivered") and len(PIPE_CHECKS) == 16)  # J90: `not-delivered`
 
 
 def test_ha_unsent_counts_one_notification_in_the_singular():

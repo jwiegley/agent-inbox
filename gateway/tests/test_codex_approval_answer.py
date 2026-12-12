@@ -281,7 +281,7 @@ def test_a_patch_of_400_lines_and_40000_characters_is_served_whole_by_the_real_h
     events = [json.loads(row["data"]) for row in ctx.db.execute("SELECT data FROM events WHERE type = 'item'")]
     assert events and all(event["context"] is None for event in events if event["id"] == ID)
     note = compose_item(get_item(ctx.db, ID), level="active", key=b"k" * 32, tz="UTC", issue=lambda *button: "t" * 22,
-                        later=lambda: "L" * 22)
+                        later=lambda: "L" * 22, origin=ctx.cfg.origin)
     assert "made-up made-up" not in json.dumps(note) and "Begin Patch" not in json.dumps(note)
     answer(ctx, item, "1")
     assert pane.keys == ["Enter"] and pane.took == {"call_a": "yes"} and receipt(ctx)["state"] == "recorded"

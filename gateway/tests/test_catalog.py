@@ -6,7 +6,7 @@ from agent_inbox.clock import FakeClock
 from agent_inbox.config import load_config
 from agent_inbox.readers.run import run_json, RunResult
 from agent_inbox.readers.catalog import parse_session, parse_time, parse_envelope, Catalog, is_positron
-from tests.helpers import run
+from tests.helpers import REQUIRED_KEYS, run
 
 FIX = Path(__file__).parent / "fixtures"
 ROWS = json.loads((FIX / "catalog_list.json").read_text())
@@ -27,7 +27,7 @@ def test_envelope():
     assert parse_envelope({"sessions": [], "errors": [{"name": "clio", "host": "clio", "error": "ssh: timed out"}]}) == ([], "ssh: timed out")
 
 def test_refresh_lists_hosts_and_marks_failures(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     replies = {("list",): ROWS, ("remote", "list"): [{"name": "andoria-08"}, {"name": "clio"}],
                ("remote", "sessions", "andoria-08"): {"sessions": [ROWS[1]], "errors": []},
                ("remote", "sessions", "clio"): {"sessions": [], "errors": [{"name": "clio", "host": "clio", "error": "x"}]},
@@ -123,7 +123,7 @@ def own_listing(words) -> bool:
 
 
 def make_catalog(tmp_path, runner, **changes):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     clock = FakeClock(T0)
     return Catalog(dataclasses.replace(load_config("prod", state_dir=tmp_path), **changes), clock, run=runner), clock
 
@@ -1271,7 +1271,7 @@ def test_stopping_or_cancelling_the_loop_ends_every_call_in_flight(tmp_path, how
 def test_heras_sessions_and_state_are_keyed_by_hera_whatever_the_gateway_is_named(tmp_path):
     # M12 of the whole-branch review: every item's host for a `local/` location is the literal `hera`
     # (`scanstate.host_of`), so hera's listing and its sessions are keyed by it, and `name` is for display only.
-    (tmp_path / "gateway.toml").write_text('name = "athena"\nlan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + 'name = "athena"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     assert cfg.name == "athena"
     replies = {("list",): ROWS, ("remote", "list"): [{"name": "andoria-08"}],

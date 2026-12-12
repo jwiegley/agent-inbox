@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fleet, fake_cli
-from tests.helpers import approved_copy, dev_config
+from tests.helpers import REQUIRED_KEYS, WEB_ORIGIN, approved_copy, dev_config
 from tests.test_launcher import STUBS
 
 def dev(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text('')
     return load_config("dev", state_dir=tmp_path)
 
 def test_dev_configuration_points_at_the_fixtures(tmp_path):
@@ -28,7 +28,7 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
         {"name": "dev-remote"}]
 
 # amended for Task 6 of the handover plan: `dev-later` joins the development subcommands
-@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind", "dev-later"])
+@pytest.mark.parametrize("sub", ["init-stores", "dev-bind", "dev-later"])
 def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
     home = tmp_path / "home"
     live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
@@ -204,7 +204,7 @@ from tests.helpers import until_sync  # the whole-branch review's M64
 # The configuration.
 
 def test_production_keeps_gateway_toml_s_agent_deck_and_development_its_stand_in_whatever_the_file_says(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\nagent_deck = "/opt/bin/agent-deck"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + 'agent_deck = "/opt/bin/agent-deck"\n')
     prod, dev_cfg = load_config("prod", state_dir=tmp_path), load_config("dev", state_dir=tmp_path)
     assert (prod.agent_deck, prod.tmux_tmpdir) == ("/opt/bin/agent-deck", None)
     assert (dev_cfg.agent_deck, dev_cfg.tmux_tmpdir) == (str(Path(__file__).resolve().parents[1] / "devbin/agent-deck"),
@@ -224,22 +224,6 @@ def test_init_stores_makes_both_stores_empty_with_the_copy_s_own_connect(tmp_pat
         with closing(sqlite3.connect(data / name)) as db:
             assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
     assert sorted(path.name for path in code.iterdir()) == sorted(DEV_STUBS)  # no bytecode in the copy
-
-
-# amended for Task 13 of the dialog plan: the stub registers a menu that it reads on the pane, as the copy does, since a
-# scan offers it every question the fleet asks
-@pytest.mark.parametrize("text,question_id", [(MENU, ROUTER_ID), ("no menu", None)])
-def test_dev_register_calls_the_copy_s_register_as_the_scanner_does(tmp_path, text, question_id):
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    session = {"id": MENU_ID, "title": "dev-menu", "tool": "claude"}
-    out = launcher(code, data, "dev-register", {"where": "local/dev-menu", "session": session, "text": text,
-                                                "question": panes.MENU_QUESTION})
-    assert out.returncode == 0 and json.loads(out.stdout) == {"question_id": question_id}
-    assert [json.loads(line) for line in (tmp_path / "copy/registered.jsonl").read_text().splitlines()] == [
-        ["local/dev-menu", session, text, panes.MENU_QUESTION]]
-    if question_id is not None:  # the copy's own store, under --data
-        with closing(sqlite3.connect(data / "discord-qna.sqlite3")) as db:
-            assert db.execute("SELECT * FROM questions").fetchall() == [(ROUTER_ID, "local/dev-menu")]
 
 
 def test_dev_bind_saves_through_the_copy_and_leaves_the_discussion_active(tmp_path):
@@ -321,7 +305,7 @@ def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
 
 # amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands; and for Task 6
 # of the handover plan: `dev-later`
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-later", "dev-scan", "dev-tick")
+DEV_ONLY = ("init-stores", "dev-bind", "dev-later", "dev-scan", "dev-tick")
 
 
 def dev_runs(tmp_path, home, data):
@@ -564,6 +548,7 @@ def test_the_switch_is_armed_only_in_a_fixture_fleet_for_a_pane_of_its_own_and_a
     fleet.write_fleet(cfg)
     with pytest.raises(fleet.FleetError, match="no fixture session"):       # a session the fleet only lists has no pane
         fleet.fail_next_send(cfg, fleet.LISTED[0].title)
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)             # the keys that production's file must hold
     prod = load_config("prod", state_dir=tmp_path)
     for refused in (fleet.fail_next_send, fleet.send_failure_armed):
         with pytest.raises(fleet.FleetError, match="--env dev"):            # never the live conductor's fleet
@@ -639,7 +624,7 @@ def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_que
                                   lambda cfg: fleet.later(cfg, "dev-prose", "Only said.", unposted=True),
                                   lambda cfg: fleet.own_discussion(cfg, "local/dev-prose", "One more thing.")])
 def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(tmp_path, call):
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "c"}"\n')
     with pytest.raises(fleet.FleetError, match="--env dev"):
         call(load_config("prod", state_dir=tmp_path))
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
@@ -659,7 +644,7 @@ def test_the_fleet_runs_no_copy_until_one_is_approved_and_writes_none_of_its_fil
 
 
 def test_the_dev_fleet_commands_refuse_production_and_say_what_runs(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     for sub in (["up"], ["down"], ["register"], ["status"], ["menu", "dev-menu"]):
         assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
         assert "--env dev" in capsys.readouterr().err
@@ -846,7 +831,7 @@ def scratch_production(tmp_path):
     """A production configuration whose state directory is `tmp_path`, its store holding the stub commit as the
     approved copy, closed by its last writer, so that it has no `-wal` or `-shm` file beside it."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     cfg = load_config("prod", state_dir=tmp_path)
     record = {"commit": STUB_COMMIT, "sha256": {}, "approved_at": ts(time.time()), "approved_by": "terminal",
               "audit_seq": 0}
@@ -879,7 +864,7 @@ def test_approved_copy_reads_a_store_a_writer_holds_open_through_its_sidecar_fil
 
 
 def test_approved_copy_skips_saying_whether_the_store_is_not_there_or_cannot_be_read(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     cfg = load_config("prod", state_dir=tmp_path)
     with pytest.raises(pytest.skip.Exception, match="no production store"):
         approved_copy(cfg)
@@ -1647,7 +1632,7 @@ SEVEN_ANSWERED = ('User has answered your questions: "Which lane should the eval
 def test_the_seven_option_menu_is_claudes_layout_with_seven_rows_and_one_call_names_them_all():
     assert panes.MENU_SEVEN == SEVEN_DRAWN
     assert panes.labels(SEVEN_DRAWN) == {**dict(enumerate(SEVEN_LABELS, 1)), 8: "Type something.", 9: "Chat about this"}
-    assert panes.input_row(SEVEN_DRAWN) == 8 and panes.input_row(MENU) == panes.MENU_DRAFT_ROW == 3
+    assert panes.input_row(SEVEN_DRAWN) == 8 and panes.input_row(MENU) == 3
     assert panes.asked("seven", None) == panes.asked("seven", 2) == "Which lane should the evaluation run first?"
     name, ask = fleet._call(fleet._fixture("dev-menu"), "seven")
     (question,) = ask["questions"]
@@ -1919,7 +1904,7 @@ GOES_ON = "dev-fleet run: a pass failed and the loop goes on: "
 
 
 def test_dev_fleet_commands_refuse_production(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     (tmp_path / "fleet").mkdir()
     (tmp_path / "fleet/keep").write_text("kept")  # what a reset would remove: it refuses before it deletes
     for sub in NEW_COMMANDS:
@@ -2952,7 +2937,7 @@ def test_dev_fleet_declare_passes_the_tools_refusals_on_and_is_refused_in_produc
     assert (code, out) == (1, "") and "--ask" in err and not list((cfg.state_dir / "declarations").glob("*"))
     code, out, err = declared(cfg, capsys, "no-such-session", *SHIP)
     assert (code, out) == (1, "") and not list((cfg.state_dir / "declarations").glob("*"))
-    (tmp_path / "prod").mkdir(); (tmp_path / "prod" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    (tmp_path / "prod").mkdir(); (tmp_path / "prod" / "gateway.toml").write_text(REQUIRED_KEYS)
     assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "declare", PROSE_TITLE, *SHIP]) == 1
     assert "development" in capsys.readouterr().err and not (tmp_path / "prod" / "declarations").exists()
 
@@ -2981,7 +2966,7 @@ def test_declare_refuses_before_it_writes_anything_and_names_the_tool_it_cannot_
     with pytest.raises(fleet.FleetError, match="development"):
         fleet.declare(scratch_production(tmp_path / "prod"), PROSE_TITLE, list(SHIP))
     # and a fleet that was never written has no session to declare for
-    (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('')
     with pytest.raises(fleet.FleetError, match="not written"):
         fleet.declare(load_config("dev", state_dir=tmp_path / "bare"), PROSE_TITLE, list(SHIP))
     assert not (tmp_path / "bare" / "declarations").exists()
@@ -3020,7 +3005,7 @@ def test_dev_fleet_set_rewrites_fleet_json_whole_in_its_three_forms(tmp_path, ca
     # and against a production state directory, set up as test_dev_fleet_commands_refuse_production sets one: exit 1,
     # its refusal on stderr, nothing written
     prod = tmp_path / "prod"; (prod / "fleet").mkdir(parents=True); capsys.readouterr()
-    (prod / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (prod / "gateway.toml").write_text(REQUIRED_KEYS)
     (prod / "fleet/keep").write_text("kept")
     for words in (["dev-idle", "status=running"], ["--remote", "dev-remote", "reachable=false"], ["--mail", "paused=true"],
                   ["dev-idle"], ["dev-idle", "colour"], ["--mail", "paused=1"], ["--mail", "--remote", "x"], []):
@@ -3174,7 +3159,7 @@ def test_set_remote_and_set_mail_write_their_one_value_and_nothing_else(tmp_path
                                   lambda cfg: fleet.set_words(cfg, ["dev-idle", "status=running"]),
                                   lambda cfg: fleet.set_words(cfg, ["dev-idle", "colour"])])
 def test_the_setters_refuse_production_s_configuration_before_they_read_a_word(tmp_path, call):
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "c"}"\n')
     with pytest.raises(fleet.FleetError, match="--env dev"):
         call(load_config("prod", state_dir=tmp_path))
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
@@ -3477,7 +3462,7 @@ def test_production_takes_no_undelivered_and_reads_none_whatever_a_file_under_it
     assert fleet.set_words(dev, ["dev-menu", "undelivered=at_terminal"])["undelivered"] == "at_terminal"
     prod_dir = tmp_path / "prod"
     shutil.copytree(tmp_path / "dev" / "fleet", prod_dir / "fleet")               # the very file, under production's state
-    (prod_dir / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    (prod_dir / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "c"}"\n')
     prod = load_config("prod", state_dir=prod_dir)
     assert fleet.undelivered(dev, menu) == "at_terminal" and fleet.undelivered(prod, menu) is None
     held = (prod_dir / "fleet" / "fleet.json").read_bytes()
@@ -3489,7 +3474,7 @@ def test_production_takes_no_undelivered_and_reads_none_whatever_a_file_under_it
 
 def test_a_hold_is_refused_by_production_s_configuration(tmp_path, capsys):
     # development-only code has no path in production: exit 1, the reason on stderr, and nothing written
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "c"}"\n')
     for words in (["dev-limited", "hold=a draft"], ["dev-limited", "hold=none"], ["dev-limited", "status=waiting", "hold=x"],
                   ["--remote", "dev-remote", "hold=x"], ["--mail", "hold=x"]):
         assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", "set", *words]) == 1
@@ -3767,7 +3752,7 @@ BIND = {"where": "local/dev-prose", "identity": IDENTITY, "context": panes.PROSE
 CHANNEL = {**BIND, "surface": "channel", "human": "t:r"}
 LATER = {"where": "local/dev-prose", "identity": IDENTITY, "context": "One more thing.", "request": "t:r", "human": "t:r"}
 ASKED = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "q"}
-PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None, "dev-register": ASKED,
+PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None,
             "dev-scan": {"questions": [{**ASKED, "kind": "question"}], "sessions": {}}}
 
 
@@ -4229,7 +4214,7 @@ def test_the_dev_fleet_later_and_bind_commands(tmp_path, monkeypatch, capsys):
                                    ["later", "--unposted", "dev-prose", "Only", "said."],
                                    ["later", "dev-prose", "--unposted", "Only", "said."]])
 def test_the_dev_fleet_later_and_bind_commands_are_refused_by_production(tmp_path, capsys, words):
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "c"}"\n')
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *words]) == 1
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
@@ -4674,7 +4659,7 @@ def test_ask_and_its_drop_refuse_production_and_a_fleet_that_is_not_written(tmp_
         assert capsys.readouterr() == ("", "the fixture fleet is not written: run dev-fleet up first\n")
     assert not (tmp_path / "fleet").exists()
     prod = tmp_path / "prod"; prod.mkdir()
-    (prod / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (prod / "gateway.toml").write_text(REQUIRED_KEYS)
     for words in ([], ["--drop"]):
         assert main(["--env", "prod", "--state-dir", str(prod), "dev-fleet", "ask", *words]) == 1
         assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
@@ -4713,6 +4698,8 @@ def test_a_queue_is_a_panes_alone_takes_on_or_off_and_leaves_the_row_and_the_liv
     assert set_cli(tmp_path, capsys, "dev-prose", "queue=on")[0] == 0 and (queued / PROSE_ID).exists()
     fleet.write_fleet(cfg)
     assert list(queued.iterdir()) == []
+    with (tmp_path / "gateway.toml").open("a") as toml:      # the keys that production's file must hold
+        toml.write(f'origin = "{WEB_ORIGIN}"\nforwarders = []\n')
     with pytest.raises(fleet.FleetError, match="--env dev"):
         fleet.set_session(load_config("prod", state_dir=tmp_path), "dev-prose", {}, queue=True)
 

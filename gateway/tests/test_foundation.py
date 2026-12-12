@@ -7,18 +7,17 @@ import pytest
 from agent_inbox import cli, ids
 from agent_inbox.config import (HA_KEYS, HaConfig, load_config, ensure_state_dir, load_tag_key, load_webhook,
                                 parse_webhook)
-from agent_inbox.config import DEV_AGENT_DECK, DEV_AGENT_MAIL, HA_OPTIONS, KEYS, load_config, ensure_state_dir, load_tag_key
-from agent_inbox.config import WEB_KEYS
+from agent_inbox.config import DEV_AGENT_DECK, DEV_AGENT_MAIL, HA_OPTIONS, KEYS
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
 from agent_inbox.clock import CARRIED_FROM, CARRIED_BEFORE, carried, zoned_seconds
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
 from agent_inbox.store import open_store
-from tests.helpers import run
+from tests.helpers import REQUIRED_KEYS, run
 
 GATEWAY = Path(__file__).resolve().parents[1]
 
-def write_toml(d, text='lan = "192.168.1.20"\nwg = "10.6.0.1"\n'):
+def write_toml(d, text=REQUIRED_KEYS):
     (d / "gateway.toml").write_text(text)
 
 def plain(text):
@@ -42,8 +41,7 @@ def pristine_logging():
 def test_config_values_and_paths(tmp_path):
     write_toml(tmp_path)
     cfg = load_config("prod", state_dir=tmp_path)
-    assert (cfg.port, cfg.lan, cfg.wg, cfg.tz, cfg.name, cfg.factor) == (
-        7443, "192.168.1.20", "10.6.0.1", "America/Los_Angeles", "hera", "localauth")
+    assert (cfg.port, cfg.tz, cfg.name, cfg.factor) == (7443, "America/Los_Angeles", "hera", "localauth")
     assert cfg.store_path == tmp_path / "inbox.sqlite3"
     assert cfg.kill_switch_path == tmp_path / "WRITES-DISABLED"
     assert cfg.conductor_dir == Path.home() / ".local/share/agent-deck/conductor"
@@ -51,12 +49,6 @@ def test_config_values_and_paths(tmp_path):
     assert cfg.positron_hosts == ()
     dev = load_config("dev", state_dir=tmp_path)
     assert (dev.env, dev.port, dev.factor) == ("dev", 7444, "none")
-
-@pytest.mark.parametrize("lan,wg", [("0.0.0.0", "10.6.0.1"), ("192.168.1.20", "fe80::1"), ("hera", "10.6.0.1")])
-def test_config_refuses_anything_but_two_unicast_ipv4(tmp_path, lan, wg):
-    write_toml(tmp_path, f'lan = "{lan}"\nwg = "{wg}"\n')
-    with pytest.raises(ValueError):
-        load_config("prod", state_dir=tmp_path)
 
 def test_state_dir_mode_and_dev_tag_key(tmp_path):
     d = tmp_path / "s"; d.mkdir(mode=0o755); write_toml(d)
@@ -132,26 +124,23 @@ def test_default_state_directories_and_derived_paths(tmp_path, monkeypatch):
         d.mkdir(parents=True); write_toml(d)
         cfg = load_config(env)
         assert cfg.state_dir == d
-        assert (cfg.tls_dir, cfg.router_copy_dir, cfg.refresh_dir, cfg.builds_dir, cfg.bin_dir, cfg.log_path) == (
-            d / "tls", d / "router", d / "refresh", d / "builds", d / "bin", d / "gateway.log")
+        assert (cfg.router_copy_dir, cfg.bin_dir, cfg.log_path) == (d / "router", d / "bin", d / "gateway.log")
     with pytest.raises(dataclasses.FrozenInstanceError):
         cfg.port = 1
 
 def test_optional_keys_and_their_defaults(tmp_path):
     write_toml(tmp_path)
     defaults = load_config("prod", state_dir=tmp_path)
-    assert (defaults.app_repo, defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == (
-        Path("/Users/johnw/src/sys/agent-inbox"), "agent-deck", None, False)
+    assert (defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == ("agent-deck", None, False)
     assert defaults.agent_mail == "agent-mail"
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera-test"\nport = 8443\ntz = "UTC"\n'
+    write_toml(tmp_path, REQUIRED_KEYS + 'name = "hera-test"\nport = 8443\ntz = "UTC"\n'
                          'positron_hosts = ["andoria-08", "andoria-t2"]\nconductor_dir = "~/conductor"\n'
-                         'app_repo = "/srv/agent-inbox"\nagent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
+                         'agent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
     cfg = load_config("prod", state_dir=tmp_path)
     assert (cfg.name, cfg.port, cfg.tz, cfg.positron_hosts) == ("hera-test", 8443, "UTC", ("andoria-08", "andoria-t2"))
     assert cfg.conductor_dir == Path.home() / "conductor"
     assert cfg.conductor_python == cfg.conductor_dir / "venv/bin/python3"
-    assert (cfg.app_repo, cfg.agent_deck, cfg.remote_delivery_proven) == (
-        Path("/srv/agent-inbox"), "/opt/bin/agent-deck", True)
+    assert (cfg.agent_deck, cfg.remote_delivery_proven) == ("/opt/bin/agent-deck", True)
 
 # The dashboard's Task 6 (C3.7): `agent_mail` is the agent-mail command, gateway.toml's in production and the fixture
 # fleet's stand-in in development whatever the file says, as `agent_deck` is agent-deck's.
@@ -159,7 +148,7 @@ def test_agent_mail_is_the_files_in_production_and_always_the_stand_in_in_develo
     write_toml(tmp_path)
     assert load_config("prod", state_dir=tmp_path).agent_mail == "agent-mail"
     assert load_config("dev", state_dir=tmp_path).agent_mail == str(DEV_AGENT_MAIL)
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nagent_mail = "/opt/bin/agent-mail"\n')
+    write_toml(tmp_path, REQUIRED_KEYS + 'agent_mail = "/opt/bin/agent-mail"\n')
     assert load_config("prod", state_dir=tmp_path).agent_mail == "/opt/bin/agent-mail"
     dev = load_config("dev", state_dir=tmp_path)
     assert (dev.agent_mail, dev.agent_deck) == (str(DEV_AGENT_MAIL), str(DEV_AGENT_DECK))
@@ -169,15 +158,7 @@ def test_agent_mail_is_the_files_in_production_and_always_the_stand_in_in_develo
                                   'port = "7443"', 'port = true', 'port = 70000', 'name = 7', 'tz = false',
                                   'agent_mail = 7', 'agent_mail = ["agent-mail"]'])
 def test_config_refuses_values_of_the_wrong_type(tmp_path, line):
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + line + "\n")
-    with pytest.raises(ValueError):
-        load_config("prod", state_dir=tmp_path)
-
-@pytest.mark.parametrize("text", ['lan = "192.168.1.20"\n', 'wg = "10.6.0.1"\n', 'lan = 7\nwg = "10.6.0.1"\n',
-                                  'lan = "224.0.0.1"\nwg = "10.6.0.1"\n', 'lan = "192.168.1.20"\nwg = "224.0.0.251"\n',
-                                  'lan = "192.168.1.20"\nwg = "0.0.0.0"\n'])
-def test_config_needs_two_unicast_addresses_that_are_named(tmp_path, text):
-    write_toml(tmp_path, text)
+    write_toml(tmp_path, REQUIRED_KEYS + line + "\n")
     with pytest.raises(ValueError):
         load_config("prod", state_dir=tmp_path)
 
@@ -187,17 +168,17 @@ def test_config_refuses_an_unknown_environment(tmp_path):
         load_config("staging", state_dir=tmp_path)
 
 def test_factor_is_none_in_development_and_none_in_production_only_when_named(tmp_path):
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "yubikey"\n')
+    write_toml(tmp_path, REQUIRED_KEYS + 'factor = "yubikey"\n')
     assert load_config("prod", state_dir=tmp_path).factor == "yubikey"
     assert load_config("dev", state_dir=tmp_path).factor == "none"
     # John's J80 and J81: production takes no factor where gateway.toml says so in as many words.
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "none"\n')
+    write_toml(tmp_path, REQUIRED_KEYS + 'factor = "none"\n')
     assert load_config("prod", state_dir=tmp_path).factor == "none"
     # Left unsaid, production's factor is still `localauth`, never `none`.
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    write_toml(tmp_path, REQUIRED_KEYS)
     assert load_config("prod", state_dir=tmp_path).factor == "localauth"
     for refused in ("touchid", "", "None", "off"):
-        write_toml(tmp_path, f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "{refused}"\n')
+        write_toml(tmp_path, REQUIRED_KEYS + f'factor = "{refused}"\n')
         with pytest.raises(ValueError):
             load_config("prod", state_dir=tmp_path)
         assert load_config("dev", state_dir=tmp_path).factor == "none"
@@ -426,34 +407,32 @@ def test_the_projects_pytest_settings_make_a_warning_an_error():
                                         ('[positron]\nhosts = ["andoria-08"]', "positron"),
                                         ('lan_address = "192.168.1.21"\nfactors = "yubikey"', "factors, lan_address")])
 def test_config_refuses_a_key_that_is_not_listed_by_its_name(tmp_path, line, named):
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + line + "\n")
+    write_toml(tmp_path, REQUIRED_KEYS + line + "\n")
     for env in ("prod", "dev"):
         with pytest.raises(ValueError) as exc:
             load_config(env, state_dir=tmp_path)
         assert str(exc.value) == f"gateway.toml: {'keys' if ',' in named else 'key'} not listed: {named}"
 
 def test_config_takes_every_key_it_lists(tmp_path):
-    write_toml(tmp_path, 'listen = "addresses"\n'
-                         'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
+    write_toml(tmp_path, 'listen = "loopback"\n' + REQUIRED_KEYS + 'name = "hera"\nport = 7443\ntz = "UTC"\n'
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
-                         'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
+                         'conductor_dir = "~/c"\nagent_deck = "agent-deck"\n'
                          'agent_mail = "agent-mail"\nremote_delivery_proven = false\nasks_model = "off"\n'
                          'pi_idle_send = "hold"\n')
     config = load_config("prod", state_dir=tmp_path)
     assert (config.factor_helper_sha256, config.pi_idle_send) == ("a" * 64, "hold")
     keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
     # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
-    # absent together and have their own tests below (C7.6), and the web mode's three and web push's `push_contact`,
-    # which stand only with `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7) and
+    # absent together and have their own tests below (C7.6), and web push's `push_contact`, which has its in
     # tests/test_push_config.py (C7.10); and `address_per_minute`, which this file, production's, is refused for and
-    # the development gateway's alone takes, with its tests in tests/test_web_config.py too (C3.1, C4.6; amended
+    # the development gateway's alone takes, with its tests in tests/test_web_config.py (C3.1, C4.6; amended
     # for Task 6 of the parity plan)
-    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS) - {"push_contact", "address_per_minute"}
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - {"push_contact", "address_per_minute"}
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})
     cli.command("probe", "a probe")(lambda args, cfg: 0)
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\npositron_host = ["andoria-08"]\n')
+    write_toml(tmp_path, REQUIRED_KEYS + 'positron_host = ["andoria-08"]\n')
     assert main(["--state-dir", str(tmp_path), "probe"]) == 2
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "agent-inbox: gateway.toml: key not listed: positron_host\n")
@@ -474,10 +453,10 @@ def test_report_refuses_days_out_of_its_range_by_naming_the_range(tmp_path, caps
 # that is missing, unreadable, not TOML or refused is one line on stderr and exit 2, never a traceback, and for `serve`
 # a `server.failed` line in the log first, where the log can be opened and no other gateway serves the directory; and
 # `disable` and `enable` read no gateway.toml at all, the kill switch's path being the state directory's.
-BROKEN = {"missing": None, "not TOML": 'lan = "192.168.1.20\n',
-          "not unicast": 'lan = "192.168.1.300"\nwg = "10.6.0.1"\n', "a directory": "dir",
+BROKEN = {"missing": None, "not TOML": 'name = "hera\n',
+          "refused": 'port = 70000\n', "a directory": "dir",
           # the residual round's ruling on the re-review of slice D: a file of bytes that are no UTF-8 names the file
-          "not UTF-8": b'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "\xff"\n'}
+          "not UTF-8": b'name = "\xff"\n'}
 
 
 def broken_toml(tmp_path, case):
@@ -495,7 +474,7 @@ def broken_toml(tmp_path, case):
     path.write_text(text)
     if case == "not TOML":
         return f"agent-inbox: {path} is not TOML: "  # then tomllib's own words, which name the line and the column
-    return "agent-inbox: gateway.toml: lan must be an IPv4 address, not '192.168.1.300'"
+    return "agent-inbox: gateway.toml: port must be between 1 and 65535, not 70000"
 
 
 @pytest.mark.parametrize("case", BROKEN)
@@ -521,7 +500,7 @@ def test_serve_logs_a_gateway_toml_it_cannot_take_as_server_failed_before_its_li
     monkeypatch.setattr(sys, "stderr", Stderr())
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "serve"]) == 2
     assert lines.getvalue().startswith(said) and lines.getvalue().count("\n") == 1
-    error = {"missing": "filenotfounderror", "not TOML": "tomldecodeerror", "not unicast": "valueerror",
+    error = {"missing": "filenotfounderror", "not TOML": "tomldecodeerror", "refused": "valueerror",
              "a directory": "isadirectoryerror", "not UTF-8": "unicodedecodeerror"}[case]
     assert [(line["event"], line["error"], set(line)) for line in failed()] == [
         ("server.failed", error, {"at", "event", "error"})]
@@ -564,7 +543,7 @@ def test_disable_and_enable_take_the_switch_from_the_state_directory_whatever_ga
 @pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
 def test_a_store_made_by_one_environment_is_refused_by_the_other(tmp_path, monkeypatch, capsys, made, opened):
     # a conductor of the test's own, so that no refusal that failed could lead approve-router to the live one
-    write_toml(tmp_path, f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{tmp_path / "conductor"}"\n')
+    write_toml(tmp_path, REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "conductor"}"\n')
     assert main(["--env", made, "--state-dir", str(tmp_path), "audit", "verify"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: pytest.fail("the factor was asked for"))
@@ -595,7 +574,7 @@ def test_the_store_names_its_environment_from_its_making_and_one_made_unnamed_ta
 def test_build_context_refuses_a_store_of_the_other_environment(tmp_path):
     from agent_inbox import server
     from agent_inbox.store import WrongEnvironment
-    write_toml(tmp_path, 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    write_toml(tmp_path)
     open_store(tmp_path / "inbox.sqlite3", "prod").close()  # production's store, given to the development gateway
     with pytest.raises(WrongEnvironment):
         server.build_context(load_config("dev", state_dir=tmp_path))
@@ -641,26 +620,25 @@ def test_an_environments_own_default_and_any_other_directory_stay_its_own(tmp_pa
 
 
 # The residual round's ruling on the re-review of slice D (M29's README sentence): `serve` checks the store's
-# environment right after it takes serve.lock, before the TLS identity and the tag key, so that a serve of the other
+# environment right after it takes serve.lock, before the tag key, so that a serve of the other
 # environment's store leaves nothing of its own there but the lock and its `server.failed` line, and never reaches
 # production's keychain.
 
 @pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
-def test_serve_refuses_a_store_of_the_other_environment_before_its_tls_identity_and_its_tag_key(tmp_path, monkeypatch,
-                                                                                               capsys, made, opened):
+def test_serve_refuses_a_store_of_the_other_environment_before_its_tag_key(tmp_path, monkeypatch, capsys, made,
+                                                                          opened):
     from agent_inbox import server
     def reached(*args, **kwargs):
         raise AssertionError("the serve went past the store's environment")
-    monkeypatch.setattr(server, "tls_identity", reached)
     monkeypatch.setattr(server, "load_tag_key", reached)
-    write_toml(tmp_path, 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    write_toml(tmp_path)
     open_store(tmp_path / "inbox.sqlite3", made).close()
     assert main(["--env", opened, "--state-dir", str(tmp_path), "serve"]) == 1
     assert capsys.readouterr().err.startswith(f"agent-inbox serve: WrongEnvironment: the store {tmp_path}")
     logged = [json.loads(line) for line in (tmp_path / "gateway.log").read_text().splitlines()]
     assert [(line["event"], line["error"]) for line in logged] == [("server.failed", "wrongenvironment")]
     left = {path.name for path in tmp_path.iterdir() if not path.name.startswith("inbox.sqlite3-")}  # WAL's files
-    assert left == {"gateway.log", "gateway.toml", "inbox.sqlite3", "serve.lock"}  # no tls/, no tag.key
+    assert left == {"gateway.log", "gateway.toml", "inbox.sqlite3", "serve.lock"}  # no tag.key
 
 
 @pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
@@ -681,7 +659,7 @@ def test_disable_sets_the_switch_and_enable_leaves_it_on_over_a_store_of_the_oth
 # The notifier's configuration (C7.6): seven keys of gateway.toml, the first five whole or absent, and the webhook's
 # address, which is no key: the login keychain's in production, through a runner that every test here injects, and
 # the file `ha-webhook-url` in development. The secret's hash is the plan's fixed value; every address is made up.
-BASE = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+BASE = REQUIRED_KEYS
 FIVE = ('ha_host = "192.168.1.20"\n'
         'ha_secret_sha256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"\n'
         'ha_user_id = "0123456789abcdef0123456789abcdef"\nha_watch_id = ""\nha_iphone = "7c1e2b9a40d3"\n')
@@ -799,14 +777,6 @@ def test_a_refusal_never_says_the_value_of_a_hash_or_of_the_user_id(tmp_path, ke
     said = str(refused.value)
     assert said.startswith(f"gateway.toml: {key} must be ") and value not in said and value[:8] not in said
     assert value[:8] not in "".join(traceback.format_exception(refused.value))        # nor in a traceback's chain
-
-
-def test_the_gateways_own_addresses_are_still_said_in_their_refusals(tmp_path):
-    # `lan` and `wg` are hera's own addresses and no secret's neighbours: their refusals say what was written.
-    with pytest.raises(ValueError, match=r"gateway\.toml: lan must be an IPv4 address, not 'hera\.local'"):
-        cfg_of(tmp_path, 'lan = "hera.local"\nwg = "10.6.0.1"\n')
-    with pytest.raises(ValueError, match=r"gateway\.toml: wg must be a unicast address, not '0\.0\.0\.0'"):
-        cfg_of(tmp_path, 'lan = "127.0.0.1"\nwg = "0.0.0.0"\n')
 
 
 def test_the_webhooks_form():

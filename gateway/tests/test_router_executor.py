@@ -793,7 +793,7 @@ def test_a_claimed_or_not_pending_receipt_is_the_winners_line(tmp_path, reason, 
 
 def test_a_claimed_receipt_names_an_enrolled_winners_device(tmp_path):
     ctx = make_ctx(tmp_path); answered(ctx)
-    other = enrol(ctx, 4, 5)
+    other = enrol(ctx, 4)
     reply = f"app:{other}:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
     ctx.run = recording([r1("refused", "claimed", winner=reply)], [])
     ctx.read_row = lambda qid: RouterRow(**router_row(status="submitting", reply=reply, choice=2))

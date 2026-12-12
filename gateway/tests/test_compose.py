@@ -16,6 +16,7 @@ from agent_inbox.vocab import positron_line
 from tests.helpers import contract_blocks, make_ctx, poll
 
 ORIGIN = "https://inbox.hera.lan"
+SHORT = "https://a.bc"  # an origin 10 characters shorter, for what is measured with the link
 
 # The composer as this module calls it: for production's origin, whose links the package's own pattern takes (C7.2).
 compose_item = partial(compose.compose_item, origin=ORIGIN)
@@ -472,25 +473,21 @@ def at(origin, item=None, **kw):
                                 later=lambda: "L" * 22, origin=origin, **kw)
 
 
-def test_links_are_built_from_the_origin_and_with_none_they_are_the_native_apps():
+def test_links_are_built_from_the_origin():
     made = at(ORIGIN)
     assert made["url"] == made["buttons"][-1]["uri"] == "https://inbox.hera.lan/item/2805c8d5d9dfcc11"
     assert compose.compose_replacement(D1(), "Not sent", key=KEY, origin=ORIGIN)["url"] == made["url"]
     summary = compose.compose_summary(KEY, n=2, host=None, level="active", origin=ORIGIN)
     assert summary["url"] == summary["buttons"][0]["uri"] == "https://inbox.hera.lan/stream"
     assert at("http://127.0.0.1:7444")["url"] == "http://127.0.0.1:7444/item/2805c8d5d9dfcc11"
-    native = at(None)
-    assert native == compose.compose_item(D1(), level="active", key=KEY, tz=TZ, issue=counter(), later=lambda: "L" * 22)
-    assert native["url"] == native["buttons"][-1]["uri"] == "agentinbox://item/2805c8d5d9dfcc11"
-    assert compose.compose_summary(KEY, n=2, host=None, level="active")["url"] == "agentinbox://stream"
-    assert (len(encode(native)), len(encode(made))) == (1003, 1023)          # computed: the link stands twice
-    assert (compose.item_url("2805c8d5d9dfcc11"), compose.stream_url()) == (
-        "agentinbox://item/2805c8d5d9dfcc11", "agentinbox://stream")
+    assert (len(encode(at(SHORT))), len(encode(made))) == (1003, 1023)       # computed: the link stands twice
+    assert (compose.item_url("2805c8d5d9dfcc11", ORIGIN), compose.stream_url(ORIGIN)) == (
+        "https://inbox.hera.lan/item/2805c8d5d9dfcc11", "https://inbox.hera.lan/stream")
 
 
 def test_the_fit_rule_measures_the_link_that_is_sent():
-    edge = D1(ask=E_ACUTE * 1000 + "x" * 44)                # computed: 3,000 bytes with the native link
-    assert len(encode(at(None, edge))) == 3000 and len(shown(at(None, edge))) == 4
+    edge = D1(ask=E_ACUTE * 1000 + "x" * 44)                # computed: 3,000 bytes with the link under SHORT
+    assert len(encode(at(SHORT, edge))) == 3000 and len(shown(at(SHORT, edge))) == 4
     longer = at(ORIGIN, edge)                               # 20 bytes more: it does not fit
     assert shown(longer) == [LATER, OPEN] and longer["body"] == "Open it in the app to read it whole."
     assert longer["url"].startswith(ORIGIN) and fits(longer)
@@ -501,9 +498,9 @@ def test_the_fit_rule_measures_the_link_that_is_sent():
 def test_a_replacements_line_is_measured_with_the_link_it_goes_out_under():
     spare = lambda origin: 3000 - len(encode({**compose.compose_replacement(D1(), "x", key=KEY, origin=origin),
                                               "body": ""}))
-    assert spare(None) == spare(ORIGIN) + 10                # the link stands once in a replacement
-    line = E_ACUTE * (spare(None) // 2) + "x" * (spare(None) % 2)
-    assert compose.line_or_not_sent(D1(), line) == line
+    assert spare(SHORT) == spare(ORIGIN) + 10               # the link stands once in a replacement
+    line = E_ACUTE * (spare(SHORT) // 2) + "x" * (spare(SHORT) % 2)
+    assert compose.line_or_not_sent(D1(), line, SHORT) == line
     assert compose.line_or_not_sent(D1(), line, ORIGIN) == "Not sent"
     assert compose.replacement_text(D1(), "answered_in_pane", TZ, origin=ORIGIN, key="2") == (
         "Not sent: already answered at the terminal (2)")

@@ -7,7 +7,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item
 from agent_inbox.cli import main
 from tests.fakes import FakeSources
-from tests.helpers import run, make_ctx, router_row, open_ids
+from tests.helpers import REQUIRED_KEYS, run, make_ctx, router_row, open_ids
 
 T0 = 1794090010.0
 
@@ -45,7 +45,7 @@ def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
-                         "notifier", "executors", "builds", "reconciliation", "auto_approve", "web", "proxy"}
+                         "notifier", "executors", "reconciliation", "auto_approve", "web", "proxy"}
     assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
 
 def test_report_command(tmp_path, capsys):
@@ -84,7 +84,7 @@ from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
 from agent_inbox.store import meta_get, meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
-from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, as_loopback, contract_blocks, enrol,
+from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, contract_blocks, enrol,
                            fake_runner)
 
 TZ = "America/Los_Angeles"
@@ -476,7 +476,7 @@ def test_a_device_paired_and_a_build_approved_over_a_year_ago_stay_seen_and_appr
                                                                                          "build-approve"]
     h = Health(ctx)
     check(h, T0)
-    assert notices(ctx) == {} and h.snapshot(T0)["builds"][0]["approved"] is True
+    assert notices(ctx) == {}
 
 
 def test_a_check_that_fails_is_logged_and_keeps_no_other_from_its_turn(tmp_path, caplog, monkeypatch):
@@ -532,7 +532,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
-                          "notifier", "executors", "builds", "reconciliation", "auto_approve", "web", "proxy"]
+                          "notifier", "executors", "reconciliation", "auto_approve", "web", "proxy"]
     assert snap["unread_sessions"] == []                                                 # no reader, and so none
     assert list(snap) == list(json.loads(contract_blocks("10.1")[0]))                    # C10.1's keys, in its order
     assert snap["auto_approve"] == json.loads(contract_blocks("10.1")[0])["auto_approve"]   # off, and never set
@@ -553,14 +553,14 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
                                                                         "r8": False, "no_then_chat": False,
                                                                         "handover": False}
     assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
-    assert (snap["builds"], snap["reconciliation"]) == ([], None) and floats(snap) == []
-    assert (snap["web"], snap["proxy"]) == (None, None)                 # the web mode's two keys, in `addresses` mode
+    assert snap["reconciliation"] is None and floats(snap) == []
+    assert (snap["web"], snap["proxy"]) == ({"bundle": None, "origin": WEB_ORIGIN}, "ok")   # before the app is built
 
 
 # The web mode's two keys (C10.1, C0.7), and the gateway's commit from its environment.
 
 def test_the_snapshot_names_the_web_bundle_its_origin_and_the_proxys_state(tmp_path):
-    ctx = as_loopback(make_ctx(tmp_path / "web"))
+    ctx = make_ctx(tmp_path / "web")
     assert Health(ctx).snapshot(T0)["web"] == {"bundle": None, "origin": WEB_ORIGIN}     # before the app is built
     build_app(ctx)
     snap = Health(ctx).snapshot(T0)
@@ -568,12 +568,10 @@ def test_the_snapshot_names_the_web_bundle_its_origin_and_the_proxys_state(tmp_p
     assert (snap["web"], snap["proxy"]) == ({"bundle": BUNDLE_ID, "origin": WEB_ORIGIN}, "ok")
     ctx.unforwarded = True
     assert Health(ctx).snapshot(T0)["proxy"] == "no_forwarded_address"
-    dev = as_loopback(make_ctx(tmp_path / "dev", "dev"))
+    dev = make_ctx(tmp_path / "dev", "dev")
     (dev.cfg.web_root / "build.json").unlink()
     build_app(dev)
     assert Health(dev).snapshot(T0)["web"] == {"bundle": None, "origin": "http://127.0.0.1:7444"}
-    native = Health(make_ctx(tmp_path / "native")).snapshot(T0)
-    assert (native["web"], native["proxy"]) == (None, None)
 
 
 def test_the_gateways_commit_is_its_environments_when_that_is_40_hex_and_gits_otherwise(monkeypatch, caplog):
@@ -675,12 +673,8 @@ def test_session_output_is_unreadable_while_heras_last_three_reads_failed(tmp_pa
     run(ctx.fleet.said.aclose())
 
 
-def test_the_snapshot_reports_the_switches_the_executors_and_the_builds(tmp_path):
+def test_the_snapshot_reports_the_switches_and_the_executors(tmp_path):
     ctx = make_ctx(tmp_path)
-    iphone, ipad = enrol(ctx), enrol(ctx, 3, 4)
-    ctx.db.execute("UPDATE devices SET build = ? WHERE device_id = ?",
-                   (json.dumps({"commit": "a" * 40, "profile_expires_at": ts(T0 + 7 * DAY)}), ipad))
-    append_audit(ctx.db, audit_body("build-approve", T0, commit="a" * 40, by="terminal", verdict="accepted"), T0)
     make_kill_switch(ctx.cfg)
     ctx.switches.pause_path("conductor", "router_drift", T0)
     stored(ctx, "qna:" + "a" * 12, state="sending")
@@ -693,14 +687,6 @@ def test_the_snapshot_reports_the_switches_the_executors_and_the_builds(tmp_path
     assert got["writes"] == {"enabled": False, "kill_switch": True, "breaker": UNTRIPPED,
                              "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}]}
     assert got["executors"] == {"router": 1, "discussion": 1, "conductor": 1}
-    assert got["builds"] == [
-        {"device_id": iphone, "name": "iPhone", "commit": "dev", "profile_expires_at": None, "approved": False,
-         "last_refresh": None},
-        {"device_id": ipad, "name": "iPad", "commit": "a" * 40, "profile_expires_at": ts(T0 + 7 * DAY),
-         "approved": True, "last_refresh": None}]
-    dev = make_ctx(tmp_path / "dev", "dev")
-    enrol(dev)
-    assert Health(dev).snapshot(T0)["builds"][0]["approved"] is True  # a development build, on the development gateway
 
 
 def test_the_snapshot_changes_with_what_it_reports_and_not_with_the_clock_alone(tmp_path):
@@ -949,7 +935,7 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
 
 
 def test_the_report_says_when_the_store_cannot_be_read_and_makes_none(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "report"]) == 1
     assert capsys.readouterr().err.startswith(f"cannot read {tmp_path / 'inbox.sqlite3'}: ")
     assert not (tmp_path / "inbox.sqlite3").exists()

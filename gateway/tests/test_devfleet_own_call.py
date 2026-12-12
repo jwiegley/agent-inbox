@@ -241,7 +241,7 @@ def gateway_over(cfg, monkeypatch):
     monkeypatch.setattr(native, "SETTLE_S", 0)
     monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0.05)
     db = open_store(cfg.store_path)
-    ctx = Context(cfg=cfg, db=db, clock=Clock(), tag_key=bytes(range(32)), pin=None, switches=Switches(db, cfg),
+    ctx = Context(cfg=cfg, db=db, clock=Clock(), tag_key=bytes(range(32)), switches=Switches(db, cfg),
                   addresses=AddressLimiter())
     session = parse_session(row_of(cfg), "hera", None)
     ctx.catalog = Catalog(session)

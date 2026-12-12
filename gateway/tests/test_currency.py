@@ -757,8 +757,7 @@ def test_an_events_notice_leaves_as_expired_once_it_is_a_day_old(tmp_path):
 
 
 @pytest.mark.parametrize("check,args", [("scanner-silent", {}), ("host-clio", {"host": "clio", "n": 3}),
-                                        ("ha-down", {"time": "2026-11-07T22:20:05.000Z"}),
-                                        ("refresh-failed", {"cause": "exit 1", "name": "phone", "date": "12 Nov"})])
+                                        ("ha-down", {"time": "2026-11-07T22:20:05.000Z"})])
 def test_a_condition_that_is_still_open_never_expires_and_one_that_was_settled_has_a_day_from_then(tmp_path, check,
                                                                                                args):
     ctx, engine, notices = noticed(tmp_path)
@@ -781,12 +780,12 @@ def test_a_condition_that_cleared_keeps_its_own_reason(tmp_path):
 
 
 @pytest.mark.parametrize("check,args,event", [
-    ("answer-unsigned", {"name": "iPhone"}, True), ("build-unapproved", {}, True),
+    ("answer-unsigned", {"name": "iPhone"}, True),
     ("roster-unseen", {"name": "Tablet"}, False), ("breaker", {"cause": "rate-minute"}, False),
     ("router-drift", {"what": "cards"}, False),  # its line names what is answered at the terminal (CC-113)
     ("ha-refused", {"what": "secret"}, False)])   # the one sign of a forged call: the coordinator's later ruling
 def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, check, args, event):
-    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 6
+    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 5
     ctx, engine, notices = noticed(tmp_path)
     notice = notices.once(check, T0, **args) if event else notices.open(check, T0, **args)
     ticks(engine, listing(T0 + 5), listing(T0 + 2 * DAY))

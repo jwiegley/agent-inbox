@@ -158,14 +158,6 @@ def result(block: dict, response: dict | None, now: float) -> dict:
                             content=[{"type": "text", "text": said}], details=details, isError=False)
 
 
-def _idle(said: str) -> None:
-    """A Pi pane with no question, below what the session said, for as long as its terminal stands."""
-    tty.setraw(0)
-    panes._draw(wardenpanes.prompt_screen(said))
-    while os.read(0, 1024):
-        pass
-
-
 def _read(decode) -> list[str]:
     data = os.read(0, 1024)
     if not data:
@@ -230,7 +222,7 @@ def ask(state: Path, title: str, mode: str = "list") -> None:
     record = panes.goal_record(state, row["id"])
     block = None if record is None else waiting(record)
     if block is None:
-        return _idle(IDLE if record is None else wardenpanes.last_said(record))
+        return wardenpanes._idle(IDLE if record is None else wardenpanes.last_said(record))
     tty.setraw(0)
     decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
     response = _box(block, decode, mode) if block["arguments"].get("options") else _form(block, decode)
@@ -239,7 +231,7 @@ def ask(state: Path, title: str, mode: str = "list") -> None:
                              panes.pi_message(now, role="assistant", content=[{"type": "text", "text": DONE}],
                                               stopReason="stop")])
     talkback.write_live(state, row["id"], status="waiting", response=DONE)
-    _idle(DONE)
+    wardenpanes._idle(DONE)
 
 
 if __name__ == "__main__":

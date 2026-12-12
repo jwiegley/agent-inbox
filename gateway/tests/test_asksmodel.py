@@ -21,7 +21,7 @@ from agent_inbox.asksmodel import (ASKS_AT_LEAST, AUTH_ENTRY, CALLS_A_MINUTE, CA
                                    asks_probability, digest_of, keep_verdict, kept_verdict, request_body)
 from agent_inbox.config import KEYS, load_config
 from agent_inbox.store import meta_get, meta_set
-from tests.helpers import make_ctx, run
+from tests.helpers import REQUIRED_KEYS, make_ctx, run
 
 CANARY_KEY = "sk-or-v1-CANARYKEYcanarykey0123456789abcdef"
 CANARY_TEXT = "CANARY-TURN the migration is done; shall I drop the old table for the ledger?"
@@ -46,7 +46,7 @@ def answer(asks):
 
 def test_the_model_is_off_unless_gateway_toml_says_jev_and_development_never_has_it(tmp_path):
     assert "asks_model" in KEYS
-    base = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    base = REQUIRED_KEYS
     (tmp_path / "gateway.toml").write_text(base)
     assert (load_config("prod", state_dir=tmp_path).asks_model, load_config("dev", state_dir=tmp_path).asks_model) == (
         "off", "off")
@@ -59,7 +59,7 @@ def test_the_model_is_off_unless_gateway_toml_says_jev_and_development_never_has
 
 @pytest.mark.parametrize("value", ['"on"', '"Jev"', "true", "1", '""'])
 def test_any_other_value_of_the_key_is_refused_in_both_environments(tmp_path, value):
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nasks_model = {value}\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'asks_model = {value}\n')
     for env in ("prod", "dev"):
         with pytest.raises(ValueError) as refused:
             load_config(env, state_dir=tmp_path)

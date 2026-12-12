@@ -171,6 +171,17 @@ class FleetError(Exception):
     """What the fixture fleet cannot do, said for the terminal."""
 
 
+_PORT_MOST = 65535
+
+
+def _a_port(port: int) -> int:
+    """`port`, where it is one that a listener of a fake's can have and its address can name, 1 to 65535; a FleetError
+    for any other."""
+    if not 1 <= port <= _PORT_MOST:
+        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
+    return port
+
+
 @dataclass(frozen=True)
 class Fixture:
     title: str
@@ -419,7 +430,7 @@ def write_fleet(cfg: Config) -> None:
             _write(stewards_dir(cfg) / steward / name, text)
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     conductors = {session.conductor: session for session in (*FLEET, *LISTED) if session.conductor is not None}
-    posted = _stamp(now)
+    posted = fixture_steward._stamp(now)
     _write_doc(cfg, {
         "sessions": [*(_row(cfg, fixture, at) for fixture in FLEET), *(_listed_row(listed, at) for listed in LISTED)],
         "remotes": [{"name": REMOTE, "reachable": True,
@@ -1840,11 +1851,6 @@ def _records(fixture: Fixture, now: float) -> list[dict]:
                      "stop_reason": "tool_use" if call is not None else "end_turn"}}]
 
 
-def _stamp(at: float) -> str:
-    """A steward's stamp of `at`, `date -u +%Y%m%dT%H%M%SZ`."""
-    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(at))
-
-
 # LEDGER.md's three tables, each its heading, its header and the separator row under it (steward/CLAUDE.md section
 # 11); a steward's rows follow each.
 _ITEMS = ("## Items\n| slug | owner | what | writes | holds | state | first-seen | updated | waiting on | refs |\n"
@@ -1867,7 +1873,7 @@ def _steward_files(now: float) -> dict[str, str]:
     decisions, a worker's and the steward's own default, neither of them dev-1's, both stamped now, the topic's first
     second, so that they stay the topic's own (a line stamped before `topic_since` is another topic's, C8.5) and the
     steward's detail still serves them; and its digest, a heading and three lines of Markdown."""
-    stamp = _stamp(now)
+    stamp = fixture_steward._stamp(now)
     hhmm = time.strftime("%H:%MZ", time.gmtime(now))
     purpose = "Keep the fixture fleet's pins agreed"
     record = fixture_steward.record(fixture_steward.Q_ID, stamp, f"conductor-{STEWARD}")
@@ -1905,7 +1911,7 @@ def _quiet_steward_files(now: float) -> dict[str, str]:
     before, more than two of its ticks old, so that it reads stale, its doorbell missing; steward-state.json at
     text_version 1 that has held `paused` for an hour (C8.5's S4); a ledger whose three tables have no row; and no
     decision."""
-    stamp = _stamp(now - 3 * 3600)
+    stamp = fixture_steward._stamp(now - 3 * 3600)
     purpose = "A topic nobody posts on"
     return {
         "CLAUDE.md": "# The development fleet's quiet steward\n\nText version: 1\n",
@@ -1913,7 +1919,8 @@ def _quiet_steward_files(now: float) -> dict[str, str]:
                      f"{QUIET}:\n\n## Purpose\n{purpose} (John, in this pane, {stamp})\n\n## Purpose history\n\n"
                      "## Members\n| name | host | harness |\n|---|---|---|\n| dev-idle | hera | claude |\n"),
         "STATUS": f"{stamp} tick=15 open=0 active=0 waiting-john=0 last-post={stamp} doorbell=missing\n",
-        "steward-state.json": json.dumps({"next_q": 1, "text_version": 1, "paused": _stamp(now - 3600)}) + "\n",
+        "steward-state.json": json.dumps({"next_q": 1, "text_version": 1,
+                                          "paused": fixture_steward._stamp(now - 3600)}) + "\n",
         "LEDGER.md": (f"# +dev-quiet ledger (conductor-{QUIET} on hera)\nPurpose: {purpose}\n"
                       f'Goal: "{purpose}" (John, in this pane, {stamp})\n\n{_ITEMS}{_QUESTIONS}{_WORKERS}'),
         "DECISIONS.md": "",

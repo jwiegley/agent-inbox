@@ -2,11 +2,10 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.ids import new_token
-from agent_inbox.limits import AddressLimiter, DeviceRequests
+from agent_inbox.limits import DeviceRequests
 from agent_inbox.vocab import GatewayError
-from tests.helpers import (CTX_NOW, as_loopback, b64url, client_for, enrol, forwarded, make_ctx, point_of, run,
-                           sign_headers)
-from tests.test_app import second_device
+from tests.helpers import (CTX_NOW, b64url, client_for, enrol, enrol_web, forwarded,
+                           make_ctx, point_of, run, sign_headers)
 
 D = "7c1e2b9a40d3"
 
@@ -35,8 +34,7 @@ def test_a_device_has_600_requests_a_minute_in_bursts_of_120():
 
 def test_the_device_limit_counts_verified_requests_whatever_address_each_came_by(tmp_path):
     ctx = make_ctx(tmp_path)
-    d, other = enrol(ctx), enrol(ctx, 4, 5)
-    as_loopback(ctx)
+    d, other = enrol(ctx), enrol(ctx, 4)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for i in range(200):                 # another key's signatures under the device's key id spend nothing
@@ -51,19 +49,8 @@ def test_the_device_limit_counts_verified_requests_whatever_address_each_came_by
     run(go())
 
 
-def test_the_addresses_mode_has_no_device_limit(tmp_path):
-    ctx = make_ctx(tmp_path)
-    d = enrol(ctx)
-    ctx.addresses = AddressLimiter(per_minute=6000, burst=6000)                 # the address limit out of the way
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            for i in range(130):
-                assert await refused(await call(c, i, d + ".sig", 1)) == (404, "not_found")
-    run(go())
-
-
 def test_a_pairings_own_key_is_no_devices_and_is_not_counted(tmp_path):
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = make_ctx(tmp_path)
     keyid = "pair:" + b64url(point_of(1))
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -77,8 +64,7 @@ def test_a_pairings_own_key_is_no_devices_and_is_not_counted(tmp_path):
 def test_a_pending_devices_requests_are_counted_before_its_refusal(tmp_path):
     ctx = make_ctx(tmp_path)
     enrol(ctx)
-    pending = second_device(ctx)
-    as_loopback(ctx)
+    pending = enrol_web(ctx, 4, "iPad", confirm=False)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for i in range(120):                 # the one call a pending device signs, verified and then refused (C6.3)
@@ -92,7 +78,6 @@ def test_the_devices_count_is_taken_after_the_nonce_so_a_replay_spends_nothing(t
     # whose nonce was seen before is refused `nonce_replayed` and is no request of the device's budget.
     ctx = make_ctx(tmp_path)
     d = enrol(ctx)
-    as_loopback(ctx)
     path = "/v1/nothing-here"
     async def go():
         async with client_for(build_app(ctx)) as c:

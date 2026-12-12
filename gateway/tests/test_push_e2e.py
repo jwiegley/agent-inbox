@@ -58,7 +58,7 @@ def test_a_browser_is_pushed_what_the_phone_is_sent_until_it_is_revoked(tmp_path
             await step(); await step(20)
             assert pushes(ctx)[-1][1]["tag"] == third["tag"]
             assert get_item(ctx.db, third["id"])["notified"]["result"] == "sent"
-            revoke_device(ctx.db, mac, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+            revoke_device(ctx.db, mac, ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
             r = await call(c, "GET", "/v1/push")
             assert (r.status, (await r.json())["error"]["code"]) == (403, "device_revoked")
             assert ctx.db.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0] == 0

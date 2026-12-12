@@ -7,7 +7,7 @@ from agent_inbox.copycaps import NONE, Capabilities, of, parse
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, NO_COPY, CopyGuard, CopyInfo
 from agent_inbox.server import startup
 from agent_inbox.store import meta_get, meta_set, open_store, txn
-from tests.helpers import APPROVED_COPY, CTX_NOW, make_ctx, run, set_capabilities
+from tests.helpers import REQUIRED_KEYS, APPROVED_COPY, CTX_NOW, make_ctx, run, set_capabilities
 import pytest
 from agent_inbox.engine import Engine
 from agent_inbox.readers.run import RunResult
@@ -204,7 +204,7 @@ def test_a_refresh_leaves_alone_a_copy_approved_while_it_read(tmp_path, monkeypa
 
 def test_read_runs_the_launcher_on_the_copy_and_fails_closed(tmp_path):
     conductor = tmp_path / "conductor"
-    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{conductor}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{conductor}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     copy = tmp_path / "router" / "abc"
     (copy / "director").mkdir(parents=True)

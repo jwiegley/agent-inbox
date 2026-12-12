@@ -161,7 +161,7 @@ def test_a_report_is_refused_in_the_intakes_order_with_no_notified_and_never_tri
     assert open_of(ctx) == set()
 
 
-def test_with_no_configuration_or_through_wireguard_a_report_is_404_before_the_body_is_read(tmp_path):
+def test_with_no_configuration_a_report_is_404_before_the_body_is_read(tmp_path):
     plain = make_ctx(tmp_path / "plain")
 
     async def go(ctx):
@@ -170,14 +170,8 @@ def test_with_no_configuration_or_through_wireguard_a_report_is_404_before_the_b
             return reply.status, await reply.json()
     status, body = run(go(plain))
     assert (status, body["error"]["code"]) == (404, "not_found") and "notified" not in body
-    ctx, _ = ha_ctx(tmp_path / "ha")
-    served = ctx.cfg
-    for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):   # the socket's address is WireGuard's
-        ctx.cfg = replace(served, lan=lan, wg=wg)                             # listener's, and then no listener's
-        status, body = run(go(ctx))
-        assert (status, body["error"]["code"]) == (404, "not_found") and "notified" not in body
-    assert ha_reports(ctx) == [] and Notices(ctx).open_checks() == set()    # no check of the report's was reached
-    ctx.cfg = served                                                        # and through the LAN's, its checks begin
+    assert ha_reports(plain) == [] and Notices(plain).open_checks() == set()   # no check of the report's was reached
+    ctx, _ = ha_ctx(tmp_path / "ha")                                        # and with one, its checks begin
     status, body = run(go(ctx))
     assert (status, body["error"]["code"]) == (400, "malformed")
 
@@ -199,7 +193,7 @@ def down(tmp_path):
 def test_revoking_the_iphone_ends_an_open_ha_down(tmp_path):
     ctx, posts = down(tmp_path / "revoked")
     sender, iphone = ctx.notifier.sender, ctx.cfg.ha.iphone
-    revoke_device(ctx.db, iphone, "terminal", ctx.clock.now(), ha_iphone=iphone)
+    revoke_device(ctx.db, iphone, ctx.clock.now(), ha_iphone=iphone)
     assert sender.queued() == []
     ha_step(ctx)                                                            # the notifier is now off
     notice = get_item(ctx.db, "pipe:ha-down:1")
@@ -226,7 +220,7 @@ def test_revoking_the_iphone_ends_an_open_ha_down(tmp_path):
     reported(ctx, "notify_failed", "Timeout sending to device")
     at = ctx.clock.now()
     ctx.clock.t += 10
-    revoke_device(ctx.db, iphone, "terminal", ctx.clock.now(), ha_iphone=iphone)
+    revoke_device(ctx.db, iphone, ctx.clock.now(), ha_iphone=iphone)
     ha_step(ctx)
     assert get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None and episode(ctx, "ha-down")
     assert ctx.notifier.health(ctx.clock.now()) == NOTIFIER_OFF
@@ -393,7 +387,7 @@ def test_a_limit_notice_that_john_has_read_is_not_raised_again_that_day(tmp_path
 def test_a_report_is_taken_while_the_iphone_is_not_active(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     iphone = ctx.cfg.ha.iphone
-    revoke_device(ctx.db, iphone, "terminal", ctx.clock.now(), ha_iphone=iphone)
+    revoke_device(ctx.db, iphone, ctx.clock.now(), ha_iphone=iphone)
     assert not ctx.notifier.on()
     reported(ctx, "notify_failed", "Timeout sending to device")
     reported(ctx, "rate_limited", RATE_LIMIT)

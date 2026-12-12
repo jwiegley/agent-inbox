@@ -17,7 +17,6 @@ from functools import partial
 from pathlib import Path
 
 from agent_inbox.audit import append_audit, audit_body, verify_chain
-from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
 from agent_inbox.devfleet import askfleet, codexfleet, fakeha, fakepush, fleet, review, wardenfleet
@@ -30,9 +29,9 @@ from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  phone_id, revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import DEV_REPO, PATHSPECS, _blob, _hashes, approve, repo_of, router_status
+from agent_inbox.routercopy import DEV_REPO, STORES, _blob, _hashes, approve, repo_of, router_status
 from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
-from agent_inbox.server import AlreadyServing, pin_of, serve, serving
+from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
 from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
@@ -183,55 +182,36 @@ def factor_install(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("pair", "pair a device, or with --rekey register an enrolled device's new roster key; in the web mode, pair "
-         "a browser under --name",
-         (("--name",), {"required": True, "help": "the device, as hera's factor names it"}),
-         (("--rekey",), {"metavar": "DEVICE", "help": "the active device whose roster key is replaced (C6.4)"}))
+@command("pair", "pair a browser under --name",
+         (("--name",), {"required": True, "help": "the device, as hera's factor names it"}))
 def pair(args: argparse.Namespace, cfg: Config) -> int:
-    """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
-    the device's request until the code expires, then the comparison code, which John confirms at the terminal and
-    with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
-    factor is asked for when its device is not active, or is a web device, which has no roster key to replace
-    whatever mode the store is served in, and so is any pairing while no gateway serves the state
-    directory (`server.serving`), since the device's request reaches the store only through one. A factor helper
-    refused for its SHA-256 is recorded in the audit as `factor-mismatch`. A second device is confirmed here and
-    approved on an enrolled one within 10 minutes of its request (C6.4).
+    """Pair a browser (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for the
+    device's request until the code expires, then the comparison code, which John confirms at the terminal and with
+    the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. Any pairing is refused before the
+    factor is asked for while no gateway serves the state directory (`server.serving`), since the device's request
+    reaches the store only through one. A factor helper refused for its SHA-256 is recorded in the audit as
+    `factor-mismatch`.
 
-    In the web mode, `listen = "loopback"`, it pairs a browser (C6.1's web link): `--name` is the device's name, kept
-    as the sanitizer leaves it with each run of whitespace one space, and one that keeps nothing visible is refused
-    before the factor, as is one that is then longer than WEB_NAME_MOST characters, and as `--rekey` is, a web
-    device having no roster key. The link is the web link, a development
-    gateway's loopback link on the line after it where its origin is another, and no TLS identity is made
-    (`server.pin_of`). The terminal's confirmation makes the browser active, and then each older active web device of
+    `--name` is the device's name, kept as the sanitizer leaves it with each run of whitespace one space, and one
+    that keeps nothing visible is refused before the factor, as is one that is then longer than WEB_NAME_MOST
+    characters. The link is the web link (C6.1), a development gateway's loopback link on the line after it where its
+    origin is another. The terminal's confirmation makes the browser active, and then each older active web device of
     its name is offered for revocation (`_offer_older`), which changes no exit."""
     db = open_store(cfg.store_path, cfg.env)
     try:
-        return _pair(db, cfg, args.name, args.rekey)
+        return _pair(db, cfg, args.name)
     finally:
         db.close()
 
 
-def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
-    web = cfg.listen == "loopback"
-    if web:
-        name = pairing_name(name)  # the device's name, which the code's row keeps (C6.2)
-        if not name:
-            print("--name must hold something visible", file=sys.stderr)
-            return 1
-        if len(name) > WEB_NAME_MOST:
-            print(f"--name must be at most {WEB_NAME_MOST} characters", file=sys.stderr)
-            return 1
-        if rekey is not None:
-            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
-            return 1
-    if rekey is not None:
-        device = next((d for d in roster(db) if d["device_id"] == rekey and d["state"] == "active"), None)
-        if device is None:
-            print(f"no active device {rekey} to rekey", file=sys.stderr)
-            return 1
-        if device["platform"] == "web":  # one paired while this store served the web mode (C6.4)
-            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
-            return 1
+def _pair(db: sqlite3.Connection, cfg: Config, name: str) -> int:
+    name = pairing_name(name)  # the device's name, which the code's row keeps (C6.2)
+    if not name:
+        print("--name must hold something visible", file=sys.stderr)
+        return 1
+    if len(name) > WEB_NAME_MOST:
+        print(f"--name must be at most {WEB_NAME_MOST} characters", file=sys.stderr)
+        return 1
     # The device's request reaches the store only through a gateway that serves it: none asks nothing and issues no
     # code, rather than waiting the code out (F17 of the whole-branch review, ruled by the coordinator).
     try:
@@ -248,8 +228,7 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
     if not factor.confirm(reason):
         print("hera's factor was not given: nothing paired", file=sys.stderr)
         return 1
-    now = time.time()
-    ticket = issue_pair_code(db, cfg, pin_of(cfg, now), now, rekey=rekey, name=name if web else None)
+    ticket = issue_pair_code(db, cfg, time.time(), name=name)
     _show_links(ticket.urls)
     used = _wait_for_device(db, ticket)
     if used is None:
@@ -257,29 +236,22 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         return 1
     device_id, shown = used
     try:
-        answer = input(pair_confirm_prompt(shown, *awaiting_terminal(db, device_id)))
+        answer = input(pair_confirm_prompt(shown, awaiting_terminal(db, device_id)))
     except EOFError:
         answer = ""
-    # An unconfirmed rekey leaves its device active with the roster key it had (the coordinator's ruling on Task 10)
     if answer.strip().lower() not in CONFIRMATIONS:
-        left = "keeps its old roster key" if rekey is not None else "stays pending until it is dropped"
-        print(f"not confirmed: {device_id} {left}", file=sys.stderr)
+        print(f"not confirmed: {device_id} stays pending until it is dropped", file=sys.stderr)
         return 1
     if not factor.confirm(reason):
-        left = "keeps its old roster key" if rekey is not None else "stays pending"
-        print(f"hera's factor was not given: {device_id} {left}", file=sys.stderr)
+        print(f"hera's factor was not given: {device_id} stays pending", file=sys.stderr)
         return 1
     try:
         device = confirm_pairing(db, device_id, time.time())
     except GatewayError as err:  # the device was revoked, or dropped, while John looked
         print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
         return 1
-    if device["state"] == "active":
-        print(f"paired {device_id}")
-        if web:
-            _offer_older(db, cfg, device)
-    else:
-        print(f"confirmed {device_id}: approve it from an enrolled device within 10 minutes of its request")
+    print(f"paired {device_id}")
+    _offer_older(db, cfg, device)
     return 0
 
 
@@ -298,9 +270,9 @@ def _record_factor_mismatch(db: sqlite3.Connection, cfg: Config, found: str | No
 
 def _show_links(urls: tuple[str, ...]) -> None:
     """The first link as a QR code, when qrencode can draw it, then every link on its own line, in their order, in any
-    case (C6.1), for a device without a camera, such as the Simulator: the one link of `addresses` mode, or the web
-    link and, for a development gateway whose origin is another, its loopback link after it. All are flushed before
-    the wait that follows, as output to a pipe is otherwise held back."""
+    case (C6.1), for a device without a camera: the web link and, for a development gateway whose origin is another,
+    its loopback link after it. All are flushed before the wait that follows, as output to a pipe is otherwise held
+    back."""
     try:
         drawn = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", urls[0]], stdout=subprocess.PIPE,
                                encoding="utf-8", timeout=QRENCODE_TIMEOUT_S)
@@ -349,7 +321,7 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
         if answer.strip().lower() not in CONFIRMATIONS:
             continue
         named = phone_id(db, ha_iphone)
-        revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
+        revoke_device(db, older_id, time.time(), ha_iphone=ha_iphone)
         print(f"revoked {older_id}")
         _say_ha_iphone_revoked(cfg, older_id, named, phone_id(db, ha_iphone))
 
@@ -385,7 +357,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     try:
         named = phone_id(db, ha_iphone)
-        device = revoke_device(db, args.device, "terminal", time.time(), ha_iphone=ha_iphone)
+        device = revoke_device(db, args.device, time.time(), ha_iphone=ha_iphone)
         left = phone_id(db, ha_iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
@@ -508,8 +480,8 @@ def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
 
 @command("breaker reset", "clear the tripped breaker at hera, after hera's factor")
 def breaker_reset(args: argparse.Namespace, cfg: Config) -> int:
-    """Clear the tripped breaker as the terminal (C3.6, CC-83; the design of 2026-11-16, 16.3 item 1): the reset that
-    a web device's gateway has, since a web device has no roster key, and it stands in both listener modes. In this
+    """Clear the tripped breaker as the terminal (C3.6, CC-83; the design of 2026-11-16, 16.3 item 1): the one reset
+    there is, since no device clears the breaker. In this
     order: a breaker that is not tripped is said on stderr by its refusal's line, the factor not asked, and returns 1;
     hera's factor, without which the breaker stays tripped, 1; then the reset, recorded as the terminal's with no
     signature (`Switches.reset_breaker`), `breaker reset: tripped since <since> for <cause>` printed, and 0. It needs
@@ -562,8 +534,7 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     except GitFailed as err:  # whether a stand-in stands could not be told: nothing is read in its place
         print(f"cannot read {cfg.state_dir / DEV_REPO}: {err}", file=sys.stderr)
         return 1
-    return _approve_commit(cfg, args.commit, repo, "router copy", "", router_status, approve, PATHSPECS,
-                           files_at=_copy_files, lacking=_lacking_r1r2)
+    return _approve_commit(cfg, args.commit, repo)
 
 
 # What a router copy needs of R1 and R2 for the app's answers and messages to be sent through it (F14 of the
@@ -585,42 +556,14 @@ def _lacking_r1r2(repo: Path, commit: str) -> list[tuple[str, str, str, str]]:
     return found
 
 
-@command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
-         (("commit",), {"metavar": "COMMIT", "help": "the commit to approve: its id, or a name such as HEAD"}))
-def approve_build_command(args: argparse.Namespace, cfg: Config) -> int:
-    """Approve COMMIT of the app repository for hera's refresh to install, as the terminal (design §14.3): show the
-    approved build and the commits since it that change the app, up to COMMIT, ask `Approve <commit>? [y/N]`, and on
-    a yes approve it, which writes `builds/approved.json` and asks the refresh script to run (C9). Print `approved
-    <commit>` and return 0, or say why not and return 1. The terminal may approve any commit the repository holds;
-    the phone only the HEAD that its review shows, while its diff is not one the sanitizer altered, of which the
-    review here warns."""
-    return _approve_commit(cfg, args.commit, cfg.app_repo, "build", " that change the app", app_status,
-                           _approve_build_at_terminal, APP_PATHSPECS)
-
-
-def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *,
-                               listed_only: bool) -> dict:
-    """`builds.approve_build`, at the terminal: an approval whose refresh could not be asked for stands, and stderr
-    says so."""
-    try:
-        return approve_build(db, cfg, commit, by, now, listed_only=listed_only)
-    except RefreshUnasked as unasked:
-        print(f"the refresh was not asked for: {_why(unasked.error)}; the script builds {commit} at its next run",
-              file=sys.stderr)
-        return unasked.approved
-
-
-def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, status: Callable[..., dict],
-                    approve_fn: Callable[..., dict], pathspecs: tuple[str, ...], *,
-                    files_at: Callable[[Path, str], dict[str, str | None]] | None = None,
-                    lacking: Callable[[Path, str], list[tuple[str, str, str, str]]] | None = None) -> int:
-    """approve-router's and approve-build's dialogue, as the terminal: the commit that `rev` names in `repo`; the
-    review that `status` gives up to it of `pathspecs` (`_show_review`), and before the first approval the commit
-    itself and, with `files_at`, its files, or why git could not list it, as when the approved commit is gone from the
-    repository, after which John may approve all the same; with `lacking`, a warning of what the commit lacks
-    (`_warn_lacking`); `Approve <commit>? [y/N]`, and after a yes, when the commit lacks anything, `Approve <commit>
-    without <what>? [y/N]`; and on a yes the approval, `approve_fn`, with `listed_only` false, since the terminal may
-    approve any commit. `approved <commit>` and 0, or why not on stderr and 1."""
+def _approve_commit(cfg: Config, rev: str, repo: Path) -> int:
+    """approve-router's dialogue, as the terminal: the commit that `rev` names in `repo`; the router copy's review up
+    to it (`routercopy.router_status`, `_show_review`), and before the first approval the commit itself and its
+    files, or why git could not list it, as when the approved commit is gone from the repository, after which John
+    may approve all the same; a warning of what the commit lacks (`_warn_lacking`); `Approve <commit>? [y/N]`, and
+    after a yes, when the commit lacks anything, `Approve <commit> without <what>? [y/N]`; and on a yes the approval
+    (`routercopy.approve`), with `listed_only` false, since the terminal may approve any commit. `approved <commit>`
+    and 0, or why not on stderr and 1."""
     with closing(open_store(cfg.store_path, cfg.env)) as db:
         try:
             commit = resolve_commit(repo, rev)
@@ -631,10 +574,10 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
             print(f"no commit {rev} in {repo}", file=sys.stderr)
             return 1
         try:
-            _show_review(status(db, cfg, upto=commit), commit, noun, scope, repo, pathspecs, files_at)
+            _show_review(router_status(db, cfg, upto=commit), commit, repo)
         except GitFailed as err:
-            print(f"cannot list the changes since the approved {noun}: {err}", file=sys.stderr)
-        missing = [] if lacking is None else _warn_lacking(lacking, repo, commit)
+            print(f"cannot list the changes since the approved router copy: {err}", file=sys.stderr)
+        missing = _warn_lacking(repo, commit)
         questions = [f"Approve {commit}? [y/N] "]
         if missing:
             questions.append(f"Approve {commit} without {' and '.join(change[0] for change in missing)}? [y/N] ")
@@ -647,7 +590,7 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
                 print(f"not approved: {commit}", file=sys.stderr)
                 return 1
         try:
-            approved = approve_fn(db, cfg, commit, "terminal", time.time(), listed_only=False)
+            approved = approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
         except GatewayError as err:  # approved already, or not a commit that may be approved
             print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
             return 1
@@ -658,13 +601,12 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
     return 0
 
 
-def _warn_lacking(lacking: Callable[[Path, str], list[tuple[str, str, str, str]]], repo: Path,
-                  commit: str) -> list[tuple[str, str, str, str]]:
-    """What `commit` lacks of R1 and R2 (`lacking`), each by its marker in its file, with a warning line, before the
-    question, of what goes unsent through a copy of it: John's answers to cards without R1, his messages to discussions
-    without R2. A commit whose files git cannot give is taken to lack both, and the line says why."""
+def _warn_lacking(repo: Path, commit: str) -> list[tuple[str, str, str, str]]:
+    """What `commit` lacks of R1 and R2 (`_lacking_r1r2`), each by its marker in its file, with a warning line, before
+    the question, of what goes unsent through a copy of it: John's answers to cards without R1, his messages to
+    discussions without R2. A commit whose files git cannot give is taken to lack both, and the line says why."""
     try:
-        missing = lacking(repo, commit)
+        missing = _lacking_r1r2(repo, commit)
     except GitFailed as err:
         print(f"cannot tell whether {commit} carries R1 and R2: {err}", file=sys.stderr)
         missing = list(R1R2)
@@ -676,46 +618,39 @@ def _warn_lacking(lacking: Callable[[Path, str], list[tuple[str, str, str, str]]
     return missing
 
 
-def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, pathspecs: tuple[str, ...],
-                 files_at: Callable[[Path, str], dict[str, str | None]] | None = None) -> None:
-    """What approve-router and approve-build show before they ask, from C3.2's review: the approved {noun}; its drift,
-    when the review has one (the router copy's); the commits since it{scope}, up to `commit`, each subject as the
-    sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
-    line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
-    that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
-    review's finding on gitrepo.py:79): from the approved commit, and in a line of its own from the empty tree for
-    each file that the approved copy lacks, which the review shows whole (ruling Z3). Before the first approval, which
-    has nothing to compare, `commit` itself: its committer time and its subject, as the sanitizer leaves it, and, with
-    `files_at`, each file at it with its SHA-256, `missing` for one it lacks (the router copy's six), so that John
-    sees what he approves (F15 of the whole-branch review)."""
+def _show_review(review: dict, commit: str, repo: Path) -> None:
+    """What approve-router shows before it asks, from C3.2's review: the approved router copy; its drift; the commits
+    since it, up to `commit`, each subject as the sanitizer leaves it; the files changed (the router copy's six); and,
+    last, a warning line when a file's diff is one the sanitizer altered (`diff_altered`), which the phone cannot
+    approve, with the git command that shows it whole (the whole-branch review's finding on gitrepo.py:79): from the
+    approved commit, and in a line of its own from the empty tree for each file that the approved copy lacks, which
+    the review shows whole (ruling Z3). Before the first approval, which has nothing to compare, `commit` itself: its
+    committer time and its subject, as the sanitizer leaves it, and each file at it with its SHA-256 (`_copy_files`),
+    `missing` for one it lacks, so that John sees what he approves (F15 of the whole-branch review)."""
     approved = review["approved"]
     if approved is None:
-        print(f"No {noun} is approved yet.")
+        print("No router copy is approved yet.")
         seconds, _, subject = git_text(repo, "log", "-1", "--no-show-signature", "--format=%ct%x09%s", commit,
                                        "--").removesuffix("\n").partition("\t")
         print(f"Commit {commit}: {ts(float(seconds))} {sanitize(subject)}")
-        if files_at is not None:
-            print(f"Files at {commit[:12]}:")
-            for path, digest in files_at(repo, commit).items():
-                print(f"  {path} {digest or 'missing'}")
+        print(f"Files at {commit[:12]}:")
+        for path, digest in _copy_files(repo, commit).items():
+            print(f"  {path} {digest or 'missing'}")
         return
     print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
     drifted = [kind for kind, drifting in review.get("drift", {}).items() if drifting]
     if drifted:
         print(f"Drift: {', '.join(drifted)}")
-    print(f"Commits since{scope}, up to {commit}: {len(review['commits'])}")
+    print(f"Commits since, up to {commit}: {len(review['commits'])}")
     for entry in review["commits"]:
         print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
-    if "files" in review:
-        changed = [entry["path"] for entry in review["files"] if entry["head_sha256"] != entry["approved_sha256"]]
-        print(f"Files changed: {len(changed)}")
-        for path in changed:
-            print(f"  {path}")
-        altered = [entry for entry in review["files"] if entry["diff_altered"]]
-        whole = [entry["path"] for entry in altered if entry["approved_sha256"] is None]  # diffed from the empty tree
-        altered = [entry["path"] for entry in altered if entry["approved_sha256"] is not None]
-    else:
-        altered, whole = list(pathspecs) if review["diff_altered"] else [], []
+    changed = [entry["path"] for entry in review["files"] if entry["head_sha256"] != entry["approved_sha256"]]
+    print(f"Files changed: {len(changed)}")
+    for path in changed:
+        print(f"  {path}")
+    altered = [entry for entry in review["files"] if entry["diff_altered"]]
+    whole = [entry["path"] for entry in altered if entry["approved_sha256"] is None]  # diffed from the empty tree
+    altered = [entry["path"] for entry in altered if entry["approved_sha256"] is not None]
     for since, paths in ((approved["commit"], altered), (empty_tree(repo) if whole else None, whole)):
         if paths:
             print(f"Warning: the diff of {', '.join(paths)} holds masked or invisible content, which the phone cannot "
@@ -762,7 +697,7 @@ def _days(text: str) -> int:
 @command("serve", "run the gateway: settle what a stop left in flight, then serve the app until SIGTERM")
 def serve_command(args: argparse.Namespace, cfg: Config) -> int:
     """Run the gateway (`server.serve`), as its LaunchAgent does: what a stop left in flight settled from its owners'
-    records, then the app on hera's two addresses from gateway.toml and the loops, until SIGTERM, or SIGINT at a
+    records, then the app on hera's loopback address and the loops, until SIGTERM, or SIGINT at a
     terminal; with `--env dev`, the development gateway, in its own state directory. Return 0 once it has stopped.
     A gateway that cannot start, or that stops on a fault, is logged as `server.failed` by the fault's class alone,
     through the one handler, which is set up on the state directory's log here when the fault came before `serve` set
@@ -793,7 +728,7 @@ def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
     the most frequent first, then a line for the protected share and, when rows out of form were left out, a last
     line that counts them, and return 0. When the store cannot be read, say why on stderr and return 1. A negative
     --limit is a usage error, exit 2."""
-    path = data_dir(cfg) / "discord-qna.sqlite3"
+    path = data_dir(cfg) / STORES["router"]
     try:
         report = risk_report(path, args.limit)
     except RouterUnavailable as err:

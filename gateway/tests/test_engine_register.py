@@ -9,7 +9,7 @@ from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.store import get_item, head_seq, meta_get, put_item
 from tests.fakes import FakeSources
-from tests.helpers import run, router_row, make_ctx
+from tests.helpers import REQUIRED_KEYS, run, router_row, make_ctx
 import asyncio
 import dataclasses
 import gc
@@ -815,7 +815,7 @@ def live(tmp_path, runner):
     conductor = tmp_path / "conductor"
     shutil.copytree(FIX / "conductor", conductor)
     (conductor / "director").mkdir()
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "{conductor}"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{conductor}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     catalog = Catalog(cfg, FakeClock(T0), run=runner)
     return cfg, LiveSources(cfg, catalog, Transcripts(cfg, lambda: tmp_path / "router", run=runner), run=runner,
@@ -895,7 +895,7 @@ def test_live_sources_read_a_last_response_by_its_content_version(tmp_path):
 def test_the_stewards_are_the_conductors_in_production_and_the_fleets_in_development(tmp_path):
     for env in ("prod", "dev"):
         (tmp_path / env).mkdir()
-        (tmp_path / env / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "/c"\n')
+        (tmp_path / env / "gateway.toml").write_text(REQUIRED_KEYS + 'conductor_dir = "/c"\n')
     assert stewards_dir(load_config("prod", state_dir=tmp_path / "prod")) == Path("/c")
     assert stewards_dir(load_config("dev", state_dir=tmp_path / "dev")) == tmp_path / "dev" / "fleet" / "conductor"
 

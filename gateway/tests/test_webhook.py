@@ -18,7 +18,7 @@ from agent_inbox.notify import webhook
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.webhook import NotAccepted, post, spki_sha256
 from agent_inbox.store import get_item
-from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
+from tests.tlsid import ensure_tls, leaf_pin, server_context
 from tests.helpers import ha_ctx, ha_due, ha_step, poll, run, until
 
 HA = HaConfig("127.0.0.1", "0" * 64, "u", "", "7c1e2b9a40d3", None, False)

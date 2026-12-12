@@ -219,5 +219,6 @@ def test_the_body_begins_with_the_line_of_an_answer_that_was_not_delivered_only_
 def test_a_body_that_the_line_makes_too_long_falls_back_as_any_does(tmp_path, fits):
     ctx, pane, item = made(tmp_path)
     long = receipted(item, text="Not delivered: " + "x" * (40 if fits else 4000))
-    post = compose.compose_item(long, level="active", key=ctx.tag_key, tz=ctx.cfg.tz, issue=lambda *a: "n" * 22)
+    post = compose.compose_item(long, level="active", key=ctx.tag_key, tz=ctx.cfg.tz, issue=lambda *a: "n" * 22,
+                                origin=ctx.cfg.origin)
     assert post["body"].startswith("Not delivered: x") is fits

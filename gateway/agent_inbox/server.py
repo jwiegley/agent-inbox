@@ -1,12 +1,11 @@
 """The gateway's process (design §4.7, §12.1, §12.2, §12.11, §18; contracts C2.3, C2.4, C3.1, C6.3, C8.2, C8.4; UX-16):
 its context, the recovery at its start of what a stop left in flight, and its serving under launchd.
 
-`build_context` makes the one context that every part shares: the store, the tag key read once, the TLS identity and
-its pin, the switches, the router copy's guard, the catalog, the transcripts, the engine's sources (which the context
+`build_context` makes the one context that every part shares: the store, the tag key read once, the switches, the
+router copy's guard, the catalog, the transcripts, the engine's sources (which the context
 takes too, so that the fleet reads the stewards' files through the engine's reader), the engine, the holds, attached to
 the engine as its listener, the health with its notices, and, where gateway.toml holds a carrier's configuration, Home
-Assistant's or web push's, the notifier, with the webhook's address and the VAPID key, each read once (C7.6, C7.10). In
-`loopback` mode (C0.1, CC-76) there is no TLS identity and no pin (`pin_of`).
+Assistant's or web push's, the notifier, with the webhook's address and the VAPID key, each read once (C7.6, C7.10).
 
 `startup` settles, before any hold is applied and before anything is served, what the stop left in flight, each thing
 from its owner's record and never by a new call (§4.7, UX-16), in this order:
@@ -31,7 +30,7 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
 3. Each item still `held` is settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
    wrote nothing, dropped as a restart, `Not sent: gateway restarted`, the item back; or `uncertain` alone when no hold
    held or applied names it; and each applied steward call that no send names is dropped so too.
-4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
+4. Then the pending devices past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
 5. Last, the notifier, in the four parts of its start (`_start_notifier`), each where it applies: `home_assistant`,
@@ -47,20 +46,20 @@ only for a call in flight at the stop, its `calling` record with no outcome afte
 a message with no call in flight is settled exactly and takes no record), `conductor-send` and `steward-answer` with
 the code `cut_off`, and `hold-drop` with the code `restart`, so that no trail of an answer, a message or a hold ends at
 its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped,
-the items and messages that it took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
+the items and messages that it took out of `sending`, and the devices that `expire_pending` dropped.
 
 `serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
 and, once the catalog has listed hera's sessions and the conductors (`first_listing`), serves one app, so one set of
-reads with one read budget for each device, on each of hera's two addresses that can be bound, trying one that cannot
-again every LISTEN_RETRY_S, and failing at once, before the recovery, when neither can (`api.app.start_listeners`,
-`api.app.check_bindable`), or in `loopback` mode on 127.0.0.1 alone, in plain HTTP, with no TLS identity made or read
-(C0.1, CC-76), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
+reads with one read budget for each device, on 127.0.0.1 alone, in plain HTTP (C0.1, CC-76), trying the address
+again every LISTEN_RETRY_S where it could not be bound, and failing at once, before the recovery, when it cannot be
+at the start (`api.app.start_listeners`, `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s,
+which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
 holds; the reader of the Pi and the Claude sessions' own files (`readers.pinative.PiNative.run`, C8.13, C8.14); the
 notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
-where gateway.toml holds Home Assistant's keys; the refresh results and the pending devices every minute;
-compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
+where gateway.toml holds Home Assistant's keys; the pending devices every minute;
+compaction and pruning every hour; and the listener's retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
 work among them, the holds beginning no further hold, and with them the tasks that carry the answers and replies
@@ -75,7 +74,6 @@ import json
 import os
 import signal
 import sqlite3
-import ssl
 from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 
@@ -86,7 +84,6 @@ from agent_inbox.api import chats, dialog, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.asksmodel import AsksReader
 from agent_inbox.audit import verify_chain
-from agent_inbox.builds import read_results
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
@@ -116,7 +113,6 @@ from agent_inbox.receipts import writer_sql
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
-from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
 from agent_inbox.vocab import RECEIPTS
 
 # The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35, and the dialog
@@ -125,9 +121,9 @@ from agent_inbox.vocab import RECEIPTS
 # 30c, 31 and 33).
 APPLIER_MODULES = (writes, chats, dialog)
 
-RESULTS_S = 60.0  # the refresh results are read, and the pending devices dropped, this often
+RESULTS_S = 60.0  # the pending devices are dropped this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
-LISTEN_RETRY_S = 30.0  # a listener whose address could not be bound is tried again this often (M25 and M69)
+LISTEN_RETRY_S = 30.0  # the listener, where its address could not be bound, is tried again this often (M25 and M69)
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
 # At a stop, the loops are given this long to end before what is left is cut off, within ExitTimeOut's 60 s beside the
 # listeners' 12 s (M40 of the whole-branch review): a discussion submit, whose R2 is given 25 s, ends within it, and so
@@ -181,24 +177,10 @@ def serving(paths: StatePaths) -> bool:
     return False
 
 
-def tls_identity(cfg: Config, now: float) -> TlsPaths:
-    """The gateway's TLS identity in its state directory, made where it is missing, its leaf issued again when hera's
-    addresses in gateway.toml have changed (`tlsid.ensure_tls`, CC-2): its pin is the context's, and its leaf the one
-    that the listeners present."""
-    return ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now)
-
-
-def pin_of(cfg: Config, now: float) -> str | None:
-    """The pin of the gateway's TLS identity (CC-2), the identity made where it is missing (`tls_identity`), in
-    `addresses` mode; None in `loopback` mode (C0.1, CC-76), where the gateway has no TLS identity, and nothing is made
-    or read."""
-    return None if cfg.listen == "loopback" else leaf_pin(tls_identity(cfg, now))
-
-
-def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | None = None) -> Context:
+def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     """The gateway's one context over `cfg` (design §12.2): the state directory made mode 0700; the store; the tag key,
-    read once, from the login keychain in production (`config.load_tag_key`); the TLS identity and the pin of its leaf
-    (`tls_identity`); the switches and the address limiter; the router copy's guard; the catalog; the router's row and
+    read once, from the login keychain in production (`config.load_tag_key`); the switches and the address limiter;
+    the router copy's guard; the catalog; the router's row and
     the discussion store's turn read from the live director directory (`launch.data_dir`); the transcripts, read
     through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
     (CC-22: the fleet reads the stewards' files through them); the fleet collector, which the engine feeds (C3.7);
@@ -212,26 +194,15 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     neither there is no notifier, and the store forgets that
     one was ever on, so that a later start with the keys turns it on afresh (C7.8); what else a notifier left in the
     store is the startup's to end (`_start_notifier`). Nothing is run: the context's
-    subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a
-    caller that has made the state directory and the identity itself, as `serve` does, once each a start (the
-    coordinator's ruling on Task 38, in 40c): neither is made again here.
-
-    In `loopback` mode (C0.1, CC-76) there is no TLS identity: the state directory is made where `tls` is None, no
-    identity is made or read whatever `tls` is, and the context's pin is None."""
+    subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given."""
     clock = clock or Clock()
-    loopback = cfg.listen == "loopback"
-    if tls is None:
-        ensure_state_dir(cfg)
-        if not loopback:
-            tls = tls_identity(cfg, clock.now())
+    ensure_state_dir(cfg)
     tag_key = load_tag_key(cfg)
     hook = load_webhook(cfg)
     vapid_key = load_vapid_key(cfg)
-    pin = None if loopback else leaf_pin(tls)
     db = open_store(cfg.store_path, cfg.env)
     switches = Switches(db, cfg)
-    ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, pin=pin, switches=switches,
-                  addresses=AddressLimiter.of(cfg))
+    ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, switches=switches, addresses=AddressLimiter.of(cfg))
     ctx.copy = CopyGuard(db, cfg, switches)
     ctx.catalog = Catalog(cfg, clock)
     director = data_dir(cfg)
@@ -520,9 +491,9 @@ def _settle_held(ctx: Context, now: float) -> int:
 
 
 def _upkeep(ctx: Context, now: float) -> int:
-    """The pending devices and rekeys dropped 10 minutes after their POST (C6.3), the log compacted (C2.5) and the
+    """The pending devices dropped 10 minutes after their POST (C6.3), the log compacted (C2.5) and the
     store pruned (§12.9), each guarded so that one that fails is logged and keeps no other from its turn; how many
-    pending devices and rekeys went, 0 when that failed."""
+    pending devices went, 0 when that failed."""
     expired = 0
     for name, work in (("expire_pending", expire_pending), ("compact", compact), ("prune", prune)):
         try:
@@ -619,20 +590,18 @@ async def serve(cfg: Config) -> None:
     while it serves (`serve_lock`), before anything of a stop is recovered or the store opened, so that a second serve
     of the same directory is AlreadyServing and touches nothing, not even the log of the one that serves; the store's
     environment, checked at once, so that a store of the other environment's is refused, WrongEnvironment, before the
-    TLS identity or the tag key is made or read (the residual round's ruling on M29's README sentence); its log
-    (`logrule.setup_logging`); the TLS identity, made once, in `addresses` mode alone; the context (`build_context`);
-    and then `serve_context` with the identity's leaf, or in `loopback` mode with none, its listener plain HTTP (C0.1,
+    tag key is made or read (the residual round's ruling on M29's README sentence); its log
+    (`logrule.setup_logging`); the context (`build_context`);
+    and then `serve_context`, its listener plain HTTP (C0.1,
     CC-76), until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
     wind-down cut off among it, is cancelled and waited for, so that nothing touches the store once it is closed."""
     ensure_state_dir(cfg)
     with serve_lock(cfg):
         open_store(cfg.store_path, cfg.env).close()  # the store's environment, `store.WrongEnvironment` when not ours
         setup_logging(cfg.log_path)
-        clock = Clock()
-        tls = None if cfg.listen == "loopback" else tls_identity(cfg, clock.now())
-        ctx = build_context(cfg, clock, tls=tls)
+        ctx = build_context(cfg)
         try:
-            await serve_context(ctx, None if tls is None else server_context(tls))
+            await serve_context(ctx)
         finally:
             rest = asyncio.all_tasks() - {asyncio.current_task()}
             for task in rest:
@@ -641,18 +610,17 @@ async def serve(cfg: Config) -> None:
             ctx.db.close()
 
 
-async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext | None) -> None:
+async def serve_context(ctx: Context) -> None:
     """Serve `ctx`, made by `build_context`, until SIGTERM or SIGINT: the app built first, so that every held op has its
-    applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); a check that one of
-    hera's addresses at least can be bound, before anything is recovered, so that a start that could serve nothing
+    applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); a check that
+    hera's loopback address can be bound, before anything is recovered, so that a start that could serve nothing
     fails at once, an OSError, and launchd starts it again at no cost (`api.app.check_bindable`; M25 of the
     whole-branch review); the start's recovery (`startup`); the catalog's first listing of hera's sessions and the
-    conductors (`first_listing`); then the app on each of hera's two addresses that can be bound, one app for both
-    (`api.app.start_listeners`), presenting `ssl_ctx`, or in `loopback` mode on 127.0.0.1 alone, in plain HTTP,
-    `ssl_ctx` None (C0.1, CC-76), logged as `server.started` with the recovery's counts; and the
-    loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a listener whose address could
-    not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard from before the startup, and a
-    stop heard during it or during the first listing serves nothing. At a stop the listeners close
+    conductors (`first_listing`); then the app on 127.0.0.1 alone, in plain HTTP
+    (`api.app.start_listeners`; C0.1, CC-76), logged as `server.started` with the recovery's counts; and the
+    loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of the listener where its address
+    could not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard from before the startup,
+    and a stop heard during it or during the first listing serves nothing. At a stop the listener closes
     first, so that no request is taken while the loops wind down, and no further answer from a notification is
     accepted, so that the tasks that carry those accepted are all there to be waited for (`_wind_down`). A loop that
     ends before the stop, which none does unless it fails, ends the serving too, logged as `server.loop_failed`, and
@@ -671,7 +639,7 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext | None) -> None:
         await first_listing(ctx)
         if stop.is_set():
             return
-        listeners = await start_listeners(app, ctx.cfg, ssl_ctx)
+        listeners = await start_listeners(app, ctx.cfg)
         log_event("server.started", **report)
         loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop, listeners).items()}
         try:
@@ -714,13 +682,10 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     context has one (`readers.pinative.PiNative.run`, C8.13, C8.14); the
     notifier's step, where the context has a notifier (`Notifier.run`); the answer intake's look at what its tasks
     left, every `api.ha.LOOK_S` (`api.ha.run`), only where gateway.toml holds Home Assistant's keys, a notifier of
-    web push alone having no intake; every minute the refresh script's results
-    (C9.3) and the pending devices and rekeys past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and
-    the store's pruning (§12.9); and every LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried
-    again (`_rebind`)."""
-    def results(now: float) -> None:
-        read_results(ctx.db, ctx.cfg, ctx.health_checks.notices, now)
-
+    web push alone having no intake; every minute the pending devices past their 10 minutes (C6.3);
+    every hour the log's compaction (C2.5) and
+    the store's pruning (§12.9); and every LISTEN_RETRY_S the listener of `listeners`, where its address could not be
+    bound, tried again (`_rebind`)."""
     def expire(now: float) -> None:
         expire_pending(ctx.db, now)
 
@@ -734,7 +699,7 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
             "holds": ctx.holds.run(stop),
             # the tries of the answers of John's that were not delivered, each when it is due (C8.21)
             "redelivery": Redelivery(ctx).run(stop),
-             "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
+             "minute": _every(stop, RESULTS_S, ctx.clock, {"expire_pending": expire}),
              "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
              "listeners": _rebind(stop, listeners)}
     if ctx.pinative is not None:
@@ -747,8 +712,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
 
 
 async def _rebind(stop: asyncio.Event, listeners: Listeners) -> None:
-    """Every LISTEN_RETRY_S until `stop` is set, each listener whose address could not be bound, WireGuard's while its
-    tunnel is down, tried again, each try logged (`api.app.Listeners.retry`), until it binds. A try that fails other
+    """Every LISTEN_RETRY_S until `stop` is set, the listener whose address could not be bound
+    tried again, each try logged (`api.app.Listeners.retry`), until it binds. A try that fails other
     than by its bind is logged as `server.work_failed`, and the next period tries again."""
     while True:
         with contextlib.suppress(TimeoutError):

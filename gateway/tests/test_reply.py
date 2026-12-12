@@ -152,7 +152,7 @@ def test_reply_checks_in_order(tmp_path, change, status, code):
     async def go():
         async with client_for(build_app(ctx)) as c:
             if change == "held_by_another":
-                ipad = enrol(ctx, sig=4, roster=5)
+                ipad = enrol(ctx, sig=4)
                 assert (await reply(c, ipad, {**payload, "message_id": OTHER_MID}, scalar=4)).status == 202
             return await answered(await reply(c, d, payload, item_id))
     got_status, body = run(go())

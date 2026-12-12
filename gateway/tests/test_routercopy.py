@@ -57,7 +57,7 @@ def setup(tmp_path, store):
     # The coordinator's ruling on Task 10c: the store is the `store` fixture's, at cfg.store_path, closed when the
     # test ends, rather than one opened here and left to the garbage collector under -W error.
     repo, a, b = conductor(tmp_path)
-    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{repo}"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path) + f'conductor_dir = "{repo}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     return store, cfg, a, b
 
@@ -122,7 +122,6 @@ BY_DEVICE = "device:7c1e2b9a40d3"
 SIG = {"keyid": "7c1e2b9a40d3.sig", "signature": "inbox=:x:", "signature_input": "inbox=(...)",
        "content_digest": "sha-256=:y:"}
 R2_COLUMNS = ["turns.wait", "turns.wait_at", "turns.sent_at", "turns.hold"]  # what R2's migration adds (C8.4)
-PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
 EMPTY = "0" * 64
 # C8.9's markers of a copy whose capabilities were not read (amended for Task 2 of the dialog plan)
@@ -896,8 +895,7 @@ def test_a_copy_gone_from_the_repository(tmp_path, store, monkeypatch, capsys):
     assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
 
 def test_approve_router_says_when_the_copy_cannot_be_written(tmp_path, store, monkeypatch, capsys):
-    # approve-router's dialogue is approve-build's (the Task 37 review): a copy that cannot be written is said on
-    # stderr, not raised, and nothing is recorded.
+    # A copy that cannot be written is said on stderr, not raised, and nothing is recorded.
     db, cfg, a, b = setup(tmp_path, store)
     monkeypatch.setattr(builtins, "input", lambda prompt: "y")
     def full(path, data, mode):
@@ -933,7 +931,7 @@ def stub_conductor(tmp_path):
 
 def test_guard_with_the_real_launcher(tmp_path, store):
     repo = stub_conductor(tmp_path)
-    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{repo}"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path) + f'conductor_dir = "{repo}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     approve(store, cfg, git(repo, "rev-parse", "HEAD"), "terminal", T0, listed_only=False)
     switches = Switches(store, cfg)
@@ -960,11 +958,11 @@ def app_ctx(tmp_path, store):
     switches = Switches(db, cfg)
     live_stores(cfg, r2=True)
     copy = CopyGuard(db, cfg, switches, run=fake_runner({"schema": copy_schema(tmp_path)}, []))
-    ctx = Context(cfg=cfg, db=db, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)), pin=PIN,
+    ctx = Context(cfg=cfg, db=db, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)),
                   switches=switches, addresses=AddressLimiter(), copy=copy)
     return ctx, a, b
 
-from tests.helpers import enrol  # its first device, the context's iPhone (the whole-branch review's M64)
+from tests.helpers import enrol, web_toml  # its first device, the context's iPhone (the whole-branch review's M64)
 
 def test_the_review_and_an_approval_over_http(tmp_path, store):
     ctx, a, b = app_ctx(tmp_path, store)
@@ -997,9 +995,6 @@ def test_the_review_and_an_approval_over_http(tmp_path, store):
                                 ({"commit": 1}, (400, "malformed"))):
                 status, body = await post(c, given)
                 assert (status, body["error"]["code"]) == want
-            r = await signed(c, "POST", "/v1/router/approve", keyid=d + ".roster", scalar=2, created=NOW,
-                             body=json.dumps({"commit": b}).encode())
-            assert (r.status, (await r.json())["error"]["code"]) == (403, "sig_required")
     run(go())
     accepted = approvals(ctx.db, "router-approve")
     assert [(body["commit"], body["by"], body.get("keyid")) for body in accepted] == [
@@ -1302,7 +1297,7 @@ def test_the_router_review_takes_no_head(tmp_path, store, monkeypatch):
 
 
 @pytest.mark.parametrize("switch", ["kill switch", "breaker"])
-def test_a_router_approval_meets_the_switches_first_and_a_roster_call_does_not(tmp_path, store, switch):
+def test_a_router_approval_meets_the_switches_first(tmp_path, store, switch):
     ctx, a, b = app_ctx(tmp_path, store)
     d = enrol(ctx)
     approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
@@ -1314,10 +1309,8 @@ def test_a_router_approval_meets_the_switches_first_and_a_roster_call_does_not(t
         async with client_for(build_app(ctx)) as c:
             r = await signed(c, "POST", "/v1/router/approve", keyid=d + ".sig", scalar=1, created=NOW,
                              body=json.dumps({"commit": b}).encode())
-            refused = (r.status, (await r.json())["error"]["code"])
-            r = await signed(c, "POST", "/v1/breaker/reset", keyid=d + ".roster", scalar=2, created=NOW, body=b"{}")
-            return refused, r.status
-    assert run(go()) == ((503, code), 200)  # the breaker's reset, a roster call, stays exempt (§13.8, §13.10)
+            return r.status, (await r.json())["error"]["code"]
+    assert run(go()) == (503, code)
     assert current(ctx.db, ctx.cfg).commit == a
     (body,) = [body for body in records(ctx.db, "router-approve") if body["verdict"] == "refused"]
     assert (body["code"], body["commit"], body["by"], body["keyid"]) == (code, b, f"device:{d}", f"{d}.sig")
@@ -1407,7 +1400,7 @@ def test_a_review_lists_the_optional_files_the_copy_or_head_holds(tmp_path, stor
 
 def test_an_approval_through_the_real_launcher_keeps_the_copys_markers(tmp_path, store):
     repo = stub_conductor(tmp_path)
-    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{repo}"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path) + f'conductor_dir = "{repo}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     approve(store, cfg, git(repo, "rev-parse", "HEAD"), "terminal", T0, listed_only=False)
     assert current_record(store)["capabilities"] == NONE_CAPS  # the stubs carry no marker

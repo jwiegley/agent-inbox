@@ -12,9 +12,8 @@ from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 # C11.0, CC-24, CC-50: the most characters of a Reply's and a No, then chat's text, the `{n}` of their `text_too_long`.
 REPLY_MOST = 2000
 
-# C11.1: each code's status and the first line of its row. The row of `device_pending` has a second line,
-# DEVICE_PENDING_APPROVE, the row of `breaker_tripped` a second, BREAKER_TRIPPED_WEB, and the row of
-# `already_answered` has six, which are `_WINNER_LINES`.
+# C11.1: each code's status and the first line of its row. The row of `already_answered` has six, which are
+# `_WINNER_LINES`.
 REFUSALS: dict[str, tuple[int, str]] = {
     "malformed": (400, "Malformed request."),
     "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
@@ -29,11 +28,6 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "ha_secret": (401, "Notification answer refused: wrong secret."),
     "device_pending": (403, "Confirm the code on hera."),
     "device_revoked": (403, "This device was revoked."),
-    "roster_required": (403, "This needs the roster key (Face ID, Touch ID, Apple Watch or the login password)."),
-    "sig_required": (403, "The roster key is only for approvals."),
-    "software_key_refused": (403, "This gateway takes Secure Enclave keys only."),
-    "simulator_refused": (403, "Pair the Simulator with the development gateway."),
-    "self_revoke": (403, "Revoke this device from another one, or at hera."),
     "ha_source": (403, "Notification answer refused: not from Home Assistant's host."),
     "ha_user": (403, "Notification answer refused: not your Home Assistant user."),
     "ha_device": (403, "Notification answers are off: the iPhone is not an active device."),
@@ -53,8 +47,6 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "breaker_not_tripped": (409, "The breaker is not tripped."),
     "already_approved": (409, "Already approved."),
     "review_stale": (409, "The review changed: look again."),
-    "not_home": (409, "Refresh needs the home Wi-Fi."),
-    "refresh_running": (409, "A refresh is already running."),
     "nonce_invalid": (409, "That button no longer works."),
     "nonce_used": (409, "That button was already used."),
     "nonce_expired": (409, "That button has expired."),
@@ -110,21 +102,19 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "no_subscription": (422, "Web push is not on for this browser."),
     "rate_limited": (429, "Too many requests: wait {n} s."),
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
-    "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
     "internal": (500, "Gateway error: nothing sent."),
     # John's J99 of 2026-12-01: each says in plain words what happened and what he should do, and none names a
     # refresh, a copy or a path. `router_drift` takes `path` in its error's args alone.
     "writes_disabled": (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox "
                              "enable."),
-    "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it from a paired device's roster."),
+    "breaker_tripped": (503, "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox "
+                             "breaker reset."),
     "router_drift": (503, "This cannot be sent from the inbox: the director's router is not approved on hera. "
                           "Use the session's terminal."),
     "target_paused": (503, "Answers to {title} are paused for ten minutes: three in a row were refused. Answer at "
                            "its terminal."),
     "host_unreachable": (503, "{host} unreachable: answer when it is back."),
 }
-# The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
-DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."
 def where_of(asker: dict, positron: bool) -> str:
     """An item's session and its host, as a line names them, from its `asker` and its Positron flag: `<title> on
     <host>`; `the session on <host>` for a Positron item, whose title no served form carries (C1.6), and for one
@@ -144,11 +134,6 @@ def not_answerable(item: dict) -> "GatewayError":
     """The refusal `not_answerable` of a call on `item`, its line naming the terminal to answer at."""
     return GatewayError("not_answerable", where=where_of(item["asker"], item["positron"]))
 
-
-# The second line of `breaker_tripped`'s row, the web mode's (C0.7): a web device has no roster key, so no device
-# clears the breaker there, and the line names the reset that there is, the terminal's (C3.6, CC-83).
-BREAKER_TRIPPED_WEB = ("Answers paused: too many in a short time. "
-                       "Reset it at hera's terminal: agent-inbox breaker reset.")
 
 # The lines of `not_answerable` and `needs_pane` without their closing period, which is how an item's own fields carry
 # them: the reason of a disabled escape (C1.2's own example) and `marks.needs_pane`. Each is taken from its refusal, so
@@ -468,8 +453,6 @@ NOTICE_ASKS: dict[str, str] = {
     "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
                      "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
-    "refresh-failed": "Refresh failed on hera: {cause} · the {name}'s build expires {date}",
-    "build-unapproved": "Installed build matches no approved commit",
     "reconcile": "Reconciliation: {n} pages reached Discord but not the app",
     "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",
     "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",
@@ -650,31 +633,10 @@ class GatewayError(Exception):
         self.retry_after_s = retry_after_s
 
 
-# The terminal's question before it confirms a pairing or a rekey (C6.3), which no other device approves: the device as
-# it named itself, on one line, its platform, and the guard of the roster key the confirmation gives it, with the guard
-# a rekey replaces when it changes it (C4.4, C6.2), named as the app's roster names them.
-_ROSTER_GUARD_WORDS = {"companion": "Apple Watch", "user-presence": "login password"}
-
-
-def roster_guard_words(guard: str, platform: str) -> str:
-    """The words for a roster guard (C4.4): `Touch ID` for a Mac's biometry and `Face ID` for any other's, `Apple
-    Watch` and `login password`."""
-    if guard == "biometry":
-        return "Touch ID" if platform == "macos" else "Face ID"
-    return _ROSTER_GUARD_WORDS[guard]
-
-
-def pair_confirm_prompt(shown: str, name: str, platform: str, guard: str, was: str | None = None) -> str:
-    """`Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N] `: `was` is the
-    guard a rekey replaces, named only when it differs from `guard`. For the guard `none`, a `web` device's, which
-    has no roster key and no rekey (C6.3): `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N] `."""
-    if guard == "none":
-        key = "no roster key"
-    else:
-        key = f"roster key: {roster_guard_words(guard, platform)}"
-        if was is not None and was != guard:
-            key += f", was {roster_guard_words(was, platform)}"
-    return f"Confirm on {' '.join(name.split())} ({platform}, {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
+def pair_confirm_prompt(shown: str, name: str) -> str:
+    """The terminal's question before it confirms a pairing (C6.3), the device named as the terminal named it, on one
+    line: `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N] `."""
+    return f"Confirm on {' '.join(name.split())} (web, no roster key): {shown[:3]} {shown[3:]} matches? [y/N] "
 
 
 def line(template: str, tz: str, **args: object) -> str:
@@ -720,24 +682,17 @@ def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, *
     return line(template, tz, **values)
 
 
-def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None, *,
-               web: bool = False) -> tuple[int, dict]:
+def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None) -> tuple[int, dict]:
     """The status and the body of C0.6 for `err`, with `err.extra` beside `error`. `args` repeats `err.args_`, save a
     Positron item's title and default (`args.positron` true): C1.6 lets a Positron item's words out in four calls
     only, and a refusal is none of them (the coordinator's ruling on Task 3). `reason` is the code's line of REFUSALS
     filled from those same args, a Positron item's `{title}` reading `Positron item`, so that neither word reaches a
-    line either (the coordinator's ruling on Task 12). A `device_pending` that awaits only an enrolled device's
-    approval (C6.4) takes the line for that, and an `already_answered` with a `winner` takes the winner's own line,
-    naming a device by `device_names`. With `web`, for a gateway in the web mode (C0.7), a `breaker_tripped` takes
-    its row's second line, BREAKER_TRIPPED_WEB, and every other code its line as ever. A code that REFUSALS lacks,
-    or a line with a placeholder that has no value, is a KeyError."""
+    line either (the coordinator's ruling on Task 12). An `already_answered` with a `winner` takes the winner's own
+    line, naming a device by `device_names`. A code that REFUSALS lacks, or a line with a placeholder that has no
+    value, is a KeyError."""
     status, template = REFUSALS[err.code]
     args, positron = err.args_, err.args_.get("positron")
     shown = {name: value for name, value in args.items() if not (positron and name in _POSITRON_WORDS)}
-    if err.code == "device_pending" and tuple(args.get("awaiting") or ()) == ("device",):
-        template = DEVICE_PENDING_APPROVE
-    if err.code == "breaker_tripped" and web:
-        template = BREAKER_TRIPPED_WEB
     winner = err.extra.get("winner")
     if err.code == "already_answered" and winner:
         reason = already_answered_line(winner, device_names or {}, tz, **shown)

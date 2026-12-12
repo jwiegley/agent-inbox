@@ -154,9 +154,9 @@ def decided(call_id: str, turn: str, yes: bool, now: float, applied: bool = Fals
             line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": DONE}, now)]
 
 
-def waiting(record: Path) -> tuple[str, str, dict] | None:
-    """The record's waiting command: the id of its newest turn's `exec_command` call with no output, that
-    turn's id, and the call's arguments; None where it has none."""
+def _open_call(record: Path, tool: str) -> tuple[str, str, dict] | None:
+    """The id of the newest turn's call of `tool` that the record holds with no output, that turn's id, and the call's
+    arguments; None where it has none."""
     turn, calls = "", {}
     for raw in record.read_text(encoding="utf-8").splitlines():
         entry = json.loads(raw) if raw.strip() else {}
@@ -164,11 +164,17 @@ def waiting(record: Path) -> tuple[str, str, dict] | None:
         if entry.get("type") == "event_msg" and payload.get("type") in ("task_started", "task_complete",
                                                                        "turn_aborted"):
             turn, calls = payload.get("turn_id") or "", {}
-        elif payload.get("type") == "function_call" and payload.get("name") == EXEC_TOOL:
+        elif payload.get("type") == "function_call" and payload.get("name") == tool:
             calls[payload["call_id"]] = json.loads(payload["arguments"])
         elif payload.get("type") == "function_call_output":
             calls.pop(payload.get("call_id"), None)
     return next(((call_id, turn, arguments) for call_id, arguments in calls.items()), None)
+
+
+def waiting(record: Path) -> tuple[str, str, dict] | None:
+    """The record's waiting command: the id of its newest turn's `exec_command` call with no output, that
+    turn's id, and the call's arguments; None where it has none."""
+    return _open_call(record, EXEC_TOOL)
 
 
 def approval_rows(arguments: dict) -> list[str]:
@@ -211,18 +217,8 @@ def record_of(state: Path, row: dict) -> Path | None:
 def pending(record: Path) -> tuple[str, str, dict] | None:
     """The record's open question: the id of its newest turn's `request_user_input` call with no output, that
     turn's id, and the call's one question; None where it has none."""
-    turn, calls = "", {}
-    for raw in record.read_text(encoding="utf-8").splitlines():
-        entry = json.loads(raw) if raw.strip() else {}
-        payload = entry.get("payload") or {}
-        if entry.get("type") == "event_msg" and payload.get("type") in ("task_started", "task_complete",
-                                                                       "turn_aborted"):
-            turn, calls = payload.get("turn_id") or "", {}
-        elif payload.get("type") == "function_call" and payload.get("name") == ASK_TOOL:
-            calls[payload["call_id"]] = json.loads(payload["arguments"])["questions"][0]
-        elif payload.get("type") == "function_call_output":
-            calls.pop(payload.get("call_id"), None)
-    return next(((call_id, turn, question) for call_id, question in calls.items()), None)
+    asked = _open_call(record, ASK_TOOL)
+    return None if asked is None else (asked[0], asked[1], asked[2]["questions"][0])
 
 
 def rows_of(question: dict) -> list[tuple[str, str]]:

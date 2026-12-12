@@ -4,7 +4,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item
 from agent_inbox.cli import main
-from tests.helpers import run, client_for, signed, make_ctx, enrol
+from tests.helpers import REQUIRED_KEYS, run, client_for, signed, make_ctx, enrol
 
 NOW = 1794090010
 
@@ -892,7 +892,7 @@ def test_the_noise_command_lists_the_reports_in_time_order_since_a_time(tmp_path
     assert e.value.code == 2 and "--since: not a timestamp" in capsys.readouterr().err
 
 def test_the_noise_command_reads_only_and_makes_no_store(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "noise", "--json"]) == 1
     assert "cannot read" in capsys.readouterr().err and not (tmp_path / "inbox.sqlite3").exists()
 
@@ -1029,12 +1029,9 @@ from agent_inbox.devfleet import fakepush, review
 from agent_inbox.executors.conductor import conductor_session, new_chat
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.store import open_store
-from agent_inbox.builds import approve_build
 from tests.helpers import push_ctx
-from tests.test_builds import app_repo, commit_to
 from tests.test_conductor_route import setup as steward_ctx
 from tests.test_devfleet_review import approved
-from tests.test_routercopy import PIN
 
 WRITE = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"
 READ_ITEM = "qna:000000000002"
@@ -1047,9 +1044,8 @@ WRITES = {  # each write, by the name John knows it by: how it is staged, and th
     "the undo of a hold": ("steward", "hold-cancel"), "approve": ("review", "router-approve"),
     "a push subscription put": ("push", "push-subscribe"),
     "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test"),
-    # the fix wave's Task 50: a chat opened with no hold, by its session and from an item, and the build's approval
+    # the fix wave's Task 50: a chat opened with no hold, by its session and from an item
     "a chat opened": ("steward", "chat"), "chat on an item": ("steward", "chat"),
-    "a build approved": ("build", "build-approve"),
     # Auto-approve set (C3.8, C8.22): the gateway's own setting, set in the signing device's name
     "auto-approve set": ("setting", "auto-approve-set")}
 
@@ -1067,16 +1063,10 @@ def staged(tmp_path, name):
     if rig == "review":
         store = open_store(tmp_path / "inbox.sqlite3")
         _, _, cfg = approved(tmp_path, store)
-        ctx = Context(cfg=cfg, db=store, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)), pin=PIN,
+        ctx = Context(cfg=cfg, db=store, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)),
                       switches=Switches(store, cfg), addresses=AddressLimiter())
         d = enrol(ctx)
         return ctx, d, ("POST", "/v1/router/approve", {"commit": review.change(cfg)["head"]})
-    if rig == "build":
-        repo, first = app_repo(tmp_path)
-        ctx = make_ctx(tmp_path / "s", app_repo=repo)
-        d = enrol(ctx)
-        approve_build(ctx.db, ctx.cfg, first, "terminal", float(NOW), listed_only=False)
-        return ctx, d, ("POST", "/v1/builds/approve", {"commit": commit_to(repo, "app/Main.swift", "// 2\n", "two")})
     if rig == "setting":
         ctx = make_ctx(tmp_path / "s")
         return ctx, enrol(ctx), ("POST", "/v1/settings/auto-approve", {"enabled": True})

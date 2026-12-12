@@ -13,15 +13,13 @@ the collector's snapshot (`fleet.FleetCollector`); the stream carries its revisi
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
 was written with its text before its item was known to be Positron's is never served with it again. A gone item's
-event is withheld as it stands, its `positron` as it was written, so that it says nothing false of the item (the
-coordinator's ruling on Task 27).
+event is withheld as it stands, its `positron` as it was written, so that it says nothing false of the item.
 
-A cursor below the highest seq that compaction deleted has missed events, whatever older event an open item kept (the
-coordinator's ruling on Task 5), and one above the head names no event of this store: either is 410 `resync` (C2.5),
-from the sync, and from the stream before it starts. A compaction that overtakes a stream's cursor once it has begun,
-during a long replay or across `prepare()`, ends the stream instead, logged as `stream.ended` with the code `resync`, so
-that the app's sync before it reconnects meets the 410 and nothing is passed over unseen (the coordinator's ruling on
-Task 27).
+A cursor below the highest seq that compaction deleted has missed events, whatever older event an open item kept, and
+one above the head names no event of this store: either is 410 `resync` (C2.5), from the sync, and from the stream
+before it starts. A compaction that overtakes a stream's cursor once it has begun, during a long replay or across
+`prepare()`, ends the stream instead, logged as `stream.ended` with the code `resync`, so that the app's sync before it
+reconnects meets the 410 and nothing is passed over unseen.
 
 A stream ends when its device is revoked, and sends no event written at or after the revocation (`_send_live`): before
 its next frame when this process revoked it (`Bus.close_device`), and when the terminal did, since `agent-inbox revoke`
@@ -35,8 +33,7 @@ The reads write nothing and record nothing. The pane is looked up in the catalog
 then the device's capture in flight and its pace, so that only a capture that will be tried spends a read; the item
 reads and the history check their query before they spend one. A page of the history is read in a thread, on a
 read-only connection of its own (`_history`), since a search reads every item out of the stream: the event loop, and
-with it every stream, goes on meanwhile, and the store's writers are not held back (the coordinator's ruling on Task
-28).
+with it every stream, goes on meanwhile, and the store's writers are not held back.
 """
 import asyncio
 import json
@@ -50,10 +47,8 @@ from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, KEYID, json_body, json_response
 from agent_inbox.audit import audit_summaries
-from agent_inbox.builds import check_report
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.health import Notices
 from agent_inbox.ids import TAG
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
@@ -87,8 +82,7 @@ class _Overtaken(Exception):
 
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def sync(request: web.Request) -> web.Response:
-        """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row and
-        checked when it is not the last one checked for the device (C9.4)."""
+        """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row."""
         after = _count(request, "after")
         limit = _count(request, "limit", default=PAGE, low=1, high=PAGE)
         audit_after = _count(request, "audit_after")
@@ -165,8 +159,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         """C3.2: a page of the history (`store.history_page`) as snapshots (C1.6), with the head read beside it, both
         in a thread (`_history`). `since` is a C0.3 timestamp, no bound when it is not given; `q` is searched on hera,
         Positron text included; `limit` is 1 to 200, 100 when not given; `cursor` is a `next_cursor` this call gave, and
-        a text that cannot be one is `malformed`, the only fault of the read that is the device's (the coordinator's
-        ruling on Task 28). Then the device's pace."""
+        a text that cannot be one is `malformed`, the only fault of the read that is the device's. Then the device's
+        pace."""
         since = _since(request)
         q, cursor = _one(request, "q"), _one(request, "cursor")
         limit = _count(request, "limit", default=HISTORY_PAGE, low=1, high=HISTORY_MOST)
@@ -220,23 +214,21 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
 def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: int) -> dict:
     """C2.4's body for `device`, C6.5's Device as it reports itself, from the cursor `after`: at most `limit` events,
-    the audit's summaries after `audit_after`, the roster, the counts and the health. The device's `build` is kept on
+    the audit's summaries after `audit_after`, the roster, every device as C6.5 shows it, as every roster event
+    carries it too (`pairing.device_json`), so that a device can alarm on one it did not see approved (§13.3), the
+    counts and the health. The device's `build` is kept on
     its row, as the device last reported it (C6.5), so the roster shows it; a report is no change that C2.1 announces
-    (pairing, approval, revocation), so no roster event is appended and no audit record (the coordinator's ruling on
-    Task 27). A build that is not the last one checked for the device is checked (`builds.check_report`, Task 37):
-    the one it paired with at its first sync, though the row holds it already, and each other at the first sync that
-    reports it (§14.4); one that no one approved raises its notice, whose event this sync serves. What the store holds
-    is read in one transaction, so that `head` is the head of the events served and the audit's base, records and head
-    are read together (the coordinator's ruling on Task 6). A cursor that cannot be served is 410 `resync`
-    (`_check_cursor`), and then nothing is kept or checked. `server_time` is the gateway's clock at the response."""
+    (pairing, approval, revocation), so no roster event is appended and no audit record. What the store holds is read in
+    one transaction, so that `head` is the head of the events served and the audit's base, records and head are read
+    together. A cursor that cannot be served is 410 `resync` (`_check_cursor`), and then nothing is kept. `server_time`
+    is the gateway's clock at the response."""
     with txn(ctx.db):
         _check_cursor(ctx.db, after)
         _keep_build(ctx.db, device)
-        check_report(ctx.db, Notices(ctx), device, ctx.clock.now())
-        head = head_seq(ctx.db)  # after the check, whose notice this sync serves
+        head = head_seq(ctx.db)
         events = _served(ctx.db, events_after(ctx.db, after, limit))
         audit = audit_summaries(ctx.db, audit_after)
-        devices = _roster(ctx.db)
+        devices = roster(ctx.db)
         tally = current_counts(ctx)
     last = events[-1]["seq"] if events else after
     return {"events": events, "next": last, "head": head, "more": last < head, "audit": audit, "roster": devices,
@@ -265,7 +257,7 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
     """The stream's frames until its device is revoked (`_Revoked`), or a compaction overtakes its cursor
     (`_Overtaken`). Each round sends the events after the cursor, in pages of PAGE, the first round's being the replay;
     then a `counts` frame and a `health` frame, each when it differs from the last one sent, the health compared without
-    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay;
+    its `at`, which moves with every snapshot, so that both follow the replay;
     then a `fleet` frame when one is due (below); and a `: keepalive <time>` comment when the round sent nothing. Then
     it waits for the bus, or `keepalive_s` at most, unless an event was written while its frames went out, whose word
     on the bus came before the wait.
@@ -354,7 +346,7 @@ def _check_cursor(db: sqlite3.Connection, after: int) -> None:
     """Refuse a cursor `after` that the log cannot be served from, 410 `resync`, whose `oldest` is the lowest cursor
     served (C2.5): one below the highest seq that compaction deleted, below which events were missed whatever older
     event an open item kept, and one above the head, above which this store wrote none. It returns nothing: the sync
-    reads its head after its build's check, whose notice it serves (`sync_body`), and the stream from each page."""
+    reads its head itself (`sync_body`), and the stream from each page."""
     head, oldest = head_seq(db), compacted_through(db)
     if not oldest <= after <= head:
         raise GatewayError("resync", oldest=oldest, head=head)
@@ -424,13 +416,6 @@ def _withheld_now(db: sqlite3.Connection, events: list[dict]) -> tuple[set[str],
     return {item_id for item_id, positron in stored.items() if positron}, named - stored.keys()
 
 
-def _roster(db: sqlite3.Connection) -> list[dict]:
-    """Every device as C6.5 shows it, `rekey_pending` included (the coordinator's ruling on Task 10d), as every roster
-    event carries it too (`pairing.device_json`): so that a device can alarm on one it did not see approved (§13.3),
-    and the app's rekey ends when its own entry's turns false."""
-    return roster(db)
-
-
 def _keep_build(db: sqlite3.Connection, device: dict) -> None:
     """Keep `device`'s `build` on its row, as `begin_pairing` writes it there, unless the row has it already."""
     build = None if device["build"] is None else json.dumps(device["build"])
@@ -465,13 +450,11 @@ def _count(request: web.Request, name: str, *, default: int | None = None, low: 
 
 
 def _reported_build(request: web.Request) -> dict:
-    """C6.5's `build` as the query reports it (C2.4), read as a pairing body's is (`pairing.build_report`): `build`,
-    the app's commit or `dev` (C9.4), and `profile_expires`, its profile's expiry, which the Simulator leaves out;
-    anything else, a missing `build` included, is `malformed`. A device of platform `web` reports its bundle's id, 64
-    hex, as `build` and no `profile_expires` (CC-80): for it a `profile_expires`, like a missing `build`, is
+    """C6.5's `build` as the query reports it (C2.4), read as a pairing body's is (`pairing.build_report`): a
+    device reports its bundle's id, 64
+    hex, as `build` and no `profile_expires` (CC-80): a `profile_expires`, like a missing `build`, is
     `malformed`."""
-    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")},
-                        web=request[DEVICE]["platform"] == "web")
+    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")})
 
 
 def _open_items_body(db: sqlite3.Connection) -> dict:

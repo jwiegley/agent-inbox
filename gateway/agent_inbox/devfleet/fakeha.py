@@ -15,7 +15,7 @@ or the keychain.
   package's script takes it (`hapackage.problems`), answers 200 whatever the result, as Home Assistant's webhook
   does, and for a body with problems posts the script's own `invalid_call` report (`hapackage.refusal_payload`) and
   shows nothing. A body's link is read by the configuration's origin (`link_re`), `<origin>/item/<tag>` or
-  `<origin>/stream`, and with no origin as the native app's, since the package's own pattern takes production's
+  `<origin>/stream`, since the package's own pattern takes production's
   origin alone (C7.2); every other pattern is the package's own. A body is read as JSON only where the request's
   Content-Type holds `json`, as the webhook's trigger gives the script `trigger.json` only then: under any other
   type it is no call (C7.2). The served fake answers first and reports afterwards, as the webhook answers at once
@@ -29,9 +29,8 @@ or the keychain.
 - **A tap** (`tap`) posts to `/v1/ha/answer` what the package's answer automation would post
   (`hapackage.answer_payload`), and applies the automation's rule to the response (C7.3), whose body it reads as
   `rest_command` does, as JSON only where its content type is `application/json` (`_body`); **a report** (`report`)
-  posts C7.4's body as the package would (`hapackage.report_payload`). Both carry the header secret and go to the
-  gateway's LAN listener, its certificate verified against the development `ca.pem` as `rest_command` verifies it
-  (CC-2); to a gateway in `loopback` mode, which has no certificate, in plain HTTP to its one listener,
+  posts C7.4's body as the package would (`hapackage.report_payload`). Both carry the header secret and go in
+  plain HTTP to the gateway's one listener,
   `http://127.0.0.1:<port>` (C4.6, CC-82); or through the `post` a test gives.
 - **What is written here by hand**, from C7.3, and not rendered from the package: which taps the automation keeps
   (`tap`: every button's but Later's and Open's, where the automation asks its condition), its reading of the
@@ -49,7 +48,6 @@ import inspect
 import json
 import os
 import secrets
-import ssl
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -80,16 +78,6 @@ Report = Callable[[dict], Awaitable[None] | None]
 # A call's status and its body, where that is a JSON object served as `application/json`; no response: None.
 Reply = tuple[int | None, dict | None]
 
-_PORT_MOST = 65535
-
-
-def _a_port(port: int) -> int:
-    """`port`, where it is one that a listener can have and an address can name, 1 to 65535; a FleetError for any
-    other."""
-    if not 1 <= port <= _PORT_MOST:
-        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
-    return port
-
 
 def _address(port: int, path: str) -> str:
     """The fake's webhook's address on `port` of hera's loopback, at `path`, `/api/webhook/<id>`."""
@@ -108,7 +96,7 @@ def prepare(cfg: Config, port: int | None = None) -> tuple[str, str]:
     as it is. With no port a kept file is never rewritten, whatever port it names. A FleetError, with nothing made
     and nothing rewritten, for a port that is not 1 to 65535."""
     fleet._development(cfg)
-    listen = _a_port(PORT if port is None else port)
+    listen = fleet._a_port(PORT if port is None else port)
     made = (secrets.token_urlsafe(32), _address(listen, f"/api/webhook/{secrets.token_urlsafe(32)}"))
     kept = []
     for name, value in zip((SECRET_FILE, WEBHOOK_FILE), made):
@@ -150,7 +138,7 @@ def _rendered(render: Callable, *given: object):
 
 def link_re(cfg: Config) -> str:
     """The pattern the fake reads a body's link by (C4.6): that of the links which a gateway of this configuration
-    composes, under its `origin`, or the native app's where it has none (`hapackage.link_re_for`). It stands in the
+    composes, under its `origin` (`hapackage.link_re_for`). It stands in the
     place of the package's own, which takes production's origin alone (C7.2)."""
     return hapackage.link_re_for(cfg.origin)
 
@@ -259,10 +247,8 @@ def _secret(cfg: Config) -> str:
 
 async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Reply:
     """Post `payload`, a `rest_command`'s rendered payload, to the gateway's `path` as the package's `rest_command`
-    does: as JSON, with the header secret, 20 s at most. In `addresses` mode to the LAN listener over TLS, its
-    certificate verified against the development `ca.pem`, a FleetError where there is none yet; in `loopback` mode
-    to the one listener, `http://127.0.0.1:<port>`, in plain HTTP, since that gateway makes no certificate: no
-    `ca.pem` is read and none verified (C4.6, CC-82); or through `post`, a test's client (`TestClient.post`). The
+    does: as JSON, with the header secret, 20 s at most, to the one listener, `http://127.0.0.1:<port>`, in plain
+    HTTP (C4.6, CC-82); or through `post`, a test's client (`TestClient.post`). The
     status and the body, None where it is no JSON object served as JSON (`_body`); `(None, None)` where no response
     came."""
     data, headers = payload.encode("utf-8"), {SECRET_HEADER: secret, "Content-Type": "application/json"}
@@ -272,16 +258,9 @@ async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Repl
             return reply.status, await _body(reply)
         except (aiohttp.ClientError, OSError, TimeoutError):
             return None, None
-    if cfg.listen == "loopback":
-        address, tls = f"http://{LOOPBACK}:{cfg.port}{path}", {}  # plain HTTP: no context is given, and none is made
-    else:
-        ca = cfg.tls_dir / "ca.pem"
-        if not ca.is_file():
-            raise FleetError(f"no {ca}: the development gateway makes its certificate at its first start")
-        address, tls = f"https://{cfg.lan}:{cfg.port}{path}", {"ssl": ssl.create_default_context(cafile=ca)}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as session:
-            async with session.post(address, data=data, headers=headers, **tls) as reply:
+            async with session.post(f"http://{LOOPBACK}:{cfg.port}{path}", data=data, headers=headers) as reply:
                 return reply.status, await _body(reply)
     except (aiohttp.ClientError, OSError, TimeoutError):
         return None, None
@@ -420,9 +399,8 @@ async def serve(cfg: Config, port: int | None = None) -> None:
     it is given, or with none the module's `PORT` as it stands at the call. It reads the secret and the webhook's
     path as the two files give them and rewrites neither (`prepare`, with no port): whoever gives it a port has put
     that port into `ha-webhook-url` first, as `dev-fleet ha` does, or the gateway posts elsewhere. Its
-    reports go to the gateway's `/v1/ha/report` as the package's do (`_post`), and one that gets no answer, or that
-    finds no certificate because no gateway in `addresses` mode has started yet, is let go, as the script lets it
-    (`continue_on_error`).
+    reports go to the gateway's `/v1/ha/report` as the package's do (`_post`), and one that gets no answer is let
+    go, as the script lets it (`continue_on_error`).
 
     A report goes after the webhook has answered the call it is about, as Home Assistant's webhook answers at once
     and the script runs from there: the handler starts the report as a task of its own and answers without waiting
@@ -434,13 +412,12 @@ async def serve(cfg: Config, port: int | None = None) -> None:
     20 s at most (`TIMEOUT_S`): what the fake took before it was stopped is reported. A FleetError where the package
     cannot be rendered (`ready`), and for a port that is not 1 to 65535."""
     ready(cfg)
-    listen = _a_port(PORT if port is None else port)
+    listen = fleet._a_port(PORT if port is None else port)
     secret, _ = prepare(cfg)
     sending: set[asyncio.Task] = set()  # the reports on their way: a task that nothing held could be collected
 
     async def send(body: dict) -> None:
-        with suppress(FleetError):
-            await _post(cfg, REPORT_PATH, json.dumps(body, ensure_ascii=False, separators=(",", ":")), secret, None)
+        await _post(cfg, REPORT_PATH, json.dumps(body, ensure_ascii=False, separators=(",", ":")), secret, None)
 
     def to_gateway(body: dict) -> None:
         task = asyncio.get_running_loop().create_task(send(body))

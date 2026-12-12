@@ -86,7 +86,7 @@ from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.store import events_after, get_item, head_seq, history_page, put_message
 from tests.fakes import FIXTURES
-from tests.helpers import CTX_NOW, as_loopback, enrol_web, fixture_catalog, fixture_sources, session_item
+from tests.helpers import CTX_NOW, enrol_web, fixture_catalog, fixture_sources, session_item
 
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
 UNKNOWN_TAG = {"code": "unknown_tag", "reason": "No item for that notification.", "args": {}, "retry_after_s": None}
@@ -188,7 +188,7 @@ def test_an_items_query_that_names_neither_both_one_twice_or_more_than_50_ids_is
 
 def test_item_reads_are_paced_for_each_device_at_30_a_minute_and_a_malformed_one_spends_nothing(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
-    e = enrol(ctx, 4, 5)  # active: the first device approves it (Task 31)
+    e = enrol(ctx, 4)  # active: the first device approves it (Task 31)
     keep(ctx, item(1))
     reads = [("/v1/items", "state=open"), ("/v1/items", "ids=qna:000000000001"), ("/v1/items/qna:000000000001", ""),
              ("/v1/items/qna:00000000000f", "")]
@@ -252,7 +252,7 @@ def test_a_read_by_tag_spends_an_item_read_and_a_malformed_one_none(tmp_path):
 
 
 def test_the_web_mode_serves_the_read_by_tag_to_a_browser_as_the_addresses_mode_does(tmp_path):
-    ctx = as_loopback(make_ctx(tmp_path)); d = enrol_web(ctx)                                # its one key signs it
+    ctx = make_ctx(tmp_path); d = enrol_web(ctx)                                # its one key signs it
     (made,) = keep(ctx, item(1, positron=True))
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -780,7 +780,7 @@ def test_the_history_is_read_in_a_thread_on_a_read_only_connection_while_the_loo
 
 def test_the_history_is_paced_at_10_pages_a_minute_for_each_device_and_a_malformed_page_spends_nothing(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
-    e = enrol(ctx, 4, 5)  # active: the first device approves it (Task 31)
+    e = enrol(ctx, 4)  # active: the first device approves it (Task 31)
     keep(ctx, closed(1))
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -817,7 +817,7 @@ def test_a_fault_in_the_stored_history_is_the_gateways_and_only_a_cursor_is_malf
 
 def test_a_second_pane_read_while_the_devices_capture_is_in_flight_is_refused_and_spends_nothing(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    e = enrol(ctx, 4, 5)  # active: the first device approves it (Task 31)
+    e = enrol(ctx, 4)  # active: the first device approves it (Task 31)
     gate = {}
     async def runner(argv, *, stdin=None, timeout, env=None):
         gate["started"].set()

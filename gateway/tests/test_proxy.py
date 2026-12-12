@@ -10,10 +10,9 @@ from aiohttp import web
 
 from agent_inbox.api.app import PAIR_BODY_MAX, build_app, client_of
 from agent_inbox.health import Health
-from agent_inbox.limits import AddressLimiter
 from agent_inbox.logrule import log_event
 from agent_inbox.proxy import FORWARDED, client_address, limit_key, own_authority
-from tests.helpers import (ASSET, CTX_NOW, FORWARDER, SET_UPS, WEB_ORIGIN, as_loopback, client_for, enrol, forwarded,
+from tests.helpers import (ASSET, CTX_NOW, FORWARDER, SET_UPS, WEB_ORIGIN, with_config, client_for, enrol, forwarded,
                            make_ctx, run, sign_headers)
 
 V = FORWARDER  # a further proxy in front of hera's nginx, as hera sees it: the one address that `forwarders` names
@@ -92,7 +91,7 @@ def test_with_no_forwarder_named_the_last_entry_is_the_client():
 def test_the_unsigned_limit_is_by_the_clients_address_and_a_forged_list_moves_no_bucket(tmp_path, forwarders, through):
     # Review Focus 2, behind hera's nginx alone and with a further proxy in front: one peer of hera's nginx, each time
     # under another forged list, is one client, the last entry, which hera's nginx appended.
-    ctx = as_loopback(make_ctx(tmp_path), forwarders=forwarders)
+    ctx = with_config(make_ctx(tmp_path), forwarders=forwarders)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for i in range(ctx.addresses.burst):                               # the address's burst (C3.1; CC-146)
@@ -118,7 +117,7 @@ def test_the_limits_key_of_an_ipv6_address_is_its_64_and_of_any_other_the_addres
 def test_an_ipv6_client_is_limited_by_its_64_whatever_address_of_it_each_request_names(tmp_path):
     # The whole-branch review's probe: a machine that holds a /64 sends each unsigned request from another address
     # of it, and each was a full bucket of its own.
-    ctx, seen = as_loopback(make_ctx(tmp_path)), []
+    ctx, seen = make_ctx(tmp_path), []
     @web.middleware
     async def watch(request, handler):
         try:
@@ -149,7 +148,7 @@ def test_a_production_request_with_no_forwarded_address_is_its_peers_and_is_logg
     # In either set-up hera's nginx writes the header on every request it hands on, so one without it says the same:
     # something on hera reached the listener itself, or hera's nginx no longer sets the header.
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path), forwarders=forwarders)
+    ctx = with_config(make_ctx(tmp_path), forwarders=forwarders)
     assert ctx.cfg.env == "prod" and ctx.cfg.forwarders == forwarders
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -170,7 +169,7 @@ def test_a_production_request_with_no_forwarded_address_is_its_peers_and_is_logg
 
 def test_development_takes_a_request_with_no_forwarded_address_as_the_direct_way_in(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path, "dev"))
+    ctx = make_ctx(tmp_path, "dev")
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert await refused(await c.get("/v1/sync")) == (401, "signature_missing")
@@ -212,7 +211,7 @@ def proxy_lines(caplog):
 def test_in_production_a_browsers_own_request_with_no_forwarded_address_says_nothing_of_the_proxies(
         tmp_path, caplog, method, path, marks, status):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = make_ctx(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert proxy_state(ctx) == (False, "ok")
@@ -231,7 +230,7 @@ def test_in_production_a_browsers_own_request_with_no_forwarded_address_says_not
 def test_in_production_the_same_request_without_sec_fetch_site_turns_the_latch_as_before(
         tmp_path, caplog, method, path, marks, status):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = make_ctx(tmp_path)
     bare = {name: value for name, value in marks.items() if name != "Sec-Fetch-Site"}
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -271,7 +270,7 @@ def seeing_origins(ctx):
 
 def test_in_production_a_post_of_the_names_own_page_with_no_forwarded_address_turns_the_latch(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = make_ctx(tmp_path)
     assert ctx.cfg.origin == WEB_ORIGIN
     app, seen = seeing_origins(ctx)
     async def go():
@@ -296,7 +295,7 @@ def test_in_production_a_post_of_the_names_own_page_with_no_forwarded_address_tu
 def test_in_production_any_other_origin_or_two_of_them_with_no_forwarded_address_turns_nothing(
         tmp_path, caplog, origins):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = make_ctx(tmp_path)
     app, seen = seeing_origins(ctx)
     async def go():
         async with client_for(app) as c:
@@ -317,7 +316,7 @@ def test_in_production_any_other_origin_or_two_of_them_with_no_forwarded_address
 
 def test_in_production_one_of_home_assistants_calls_turns_nothing_whatever_origin_it_names(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = make_ctx(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for headers in (of_the_page(WEB_ORIGIN), [("Origin", WEB_ORIGIN)]):
@@ -332,7 +331,7 @@ def test_in_production_one_of_home_assistants_calls_turns_nothing_whatever_origi
 
 def test_in_development_the_names_own_origin_with_no_forwarded_address_turns_nothing(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path, "dev"), origin=WEB_ORIGIN)
+    ctx = with_config(make_ctx(tmp_path, "dev"), origin=WEB_ORIGIN)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert await refused(await c.post("/v1/pair", headers=of_the_page(WEB_ORIGIN))) == (
@@ -345,18 +344,8 @@ def test_in_development_the_names_own_origin_with_no_forwarded_address_turns_not
     assert events == ["test.listening"]
 
 
-def test_the_addresses_mode_never_reads_the_header(tmp_path):
-    ctx = make_ctx(tmp_path)
-    ctx.addresses = AddressLimiter(per_minute=300, burst=2)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            codes = [await refused(await c.get("/v1/sync", headers={FORWARDED: f"10.0.0.{i}"})) for i in range(3)]
-            assert codes == [(401, "signature_missing")] * 2 + [(429, "rate_limited")]   # all three are the peer's
-    run(go())
-
-
 def test_client_of_is_the_address_the_caps_counted_by_and_the_peers_where_they_refused_before_reading_it(tmp_path):
-    ctx, seen = as_loopback(make_ctx(tmp_path)), []
+    ctx, seen = make_ctx(tmp_path), []
     @web.middleware
     async def watch(request, handler):                 # outside the caps: it looks once they have passed or refused
         try:
@@ -458,7 +447,7 @@ def counted(ctx):
 
 @pytest.mark.parametrize("env", ["prod", "dev"])
 def test_in_the_loopback_mode_a_request_is_served_only_under_the_listeners_own_authority(tmp_path, env):
-    ctx = as_loopback(make_ctx(tmp_path, env))
+    ctx = make_ctx(tmp_path, env)
     async def go():
         async with client_for(build_app(ctx)) as c:
             port, via = c.port, forwarded("192.168.1.50")
@@ -510,7 +499,6 @@ def test_in_the_loopback_mode_a_request_is_served_only_under_the_listeners_own_a
 def test_under_another_name_no_page_no_file_and_no_signed_call_is_reached_and_nothing_is_counted(tmp_path):
     ctx = make_ctx(tmp_path)
     d = enrol(ctx)
-    as_loopback(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
             there = {"Host": f"evil.example:{c.port}", FORWARDED: f"192.168.1.50, {V}"}     # as a rebound page sends
@@ -531,14 +519,4 @@ def test_under_another_name_no_page_no_file_and_no_signed_call_is_reached_and_no
             assert set(ctx.addresses._buckets) == {"192.168.1.50"} and set(ctx.device_requests._buckets) == {d}
             r = await c.get("/v1/nothing-here", headers={**once, **forwarded("192.168.1.50")})
             assert await refused(r) == (401, "nonce_replayed")
-    run(go())
-
-
-def test_the_addresses_mode_asks_nothing_of_the_host(tmp_path):
-    ctx = make_ctx(tmp_path)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            for host in ("evil.example", "hera.lan:7443", f"127.0.0.1:{c.port}"):
-                assert await refused(await c.get("/v1/sync", headers={"Host": host})) == (401, "signature_missing")
-                assert await refused(await c.get("/pair", headers={"Host": host})) == (401, "signature_missing")
     run(go())

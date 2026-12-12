@@ -15,6 +15,7 @@ from agent_inbox.cli import main
 from agent_inbox.config import StatePaths, replace_file
 from agent_inbox.server import serve_lock
 from agent_inbox.store import open_store
+from tests.helpers import REQUIRED_KEYS
 
 def test_localauth_runs_the_helper_with_the_reason(tmp_path):
     helper = tmp_path / "hera-factor"
@@ -33,7 +34,7 @@ def test_yubikey_needs_a_touch_response():
     assert YubiKeyFactor(run=lambda argv, **kw: Fail()).confirm("x") is False
 
 def test_factor_for(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "yubikey"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + 'factor = "yubikey"\n')
     assert isinstance(factor_for(load_config("prod", state_dir=tmp_path)), YubiKeyFactor)
     assert isinstance(factor_for(load_config("dev", state_dir=tmp_path)), NoFactor)
 
@@ -58,7 +59,7 @@ def recorded(helper):
 
 def config(tmp_path, env="prod", factor="localauth", helper_sha256=None):
     record = "" if helper_sha256 is None else f'factor_helper_sha256 = "{helper_sha256}"\n'
-    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "{factor}"\n{record}')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'factor = "{factor}"\n{record}')
     return load_config(env, state_dir=tmp_path)
 
 
@@ -293,7 +294,7 @@ def test_gateway_toml_records_the_helpers_sha256_in_lowercase_hex_or_nothing(tmp
     assert config(tmp_path).factor_helper_sha256 is None
     assert config(tmp_path, helper_sha256="0" * 64).factor_helper_sha256 == "0" * 64
     for value in ('"' + "A" * 64 + '"', '"' + "0" * 63 + '"', '"' + "0" * 65 + '"', '""', "7", "true"):
-        toml = f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor_helper_sha256 = {value}\n'
+        toml = REQUIRED_KEYS + f'factor_helper_sha256 = {value}\n'
         (tmp_path / "gateway.toml").write_text(toml)
         with pytest.raises(ValueError):
             load_config("prod", state_dir=tmp_path)
@@ -303,7 +304,7 @@ def test_factor_install_copies_the_helper_into_bin_then_records_its_sha256(tmp_p
     state, build = tmp_path / "state", tmp_path / "build"
     state.mkdir()
     build.mkdir()
-    toml = '# hera\nlan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "localauth"\n'
+    toml = '# hera\n' + REQUIRED_KEYS + 'factor = "localauth"\n'
     (state / "gateway.toml").write_text(toml)
     mode = stat.S_IMODE((state / "gateway.toml").stat().st_mode)
     helper = script(build / "hera-factor", '[ "$1" = "Pair iPhone with the agent inbox" ]\n')
@@ -330,9 +331,9 @@ def test_factor_install_copies_the_helper_into_bin_then_records_its_sha256(tmp_p
 # none of them a table, so `factor install` on a file with a table is refused before it runs; the writer still puts
 # its line before the first table of a file written by hand (the two tests after this one).
 @pytest.mark.parametrize("before,after", [
-    ('lan = "192.168.1.20"\nfactor_helper_sha256 = "' + "0" * 64 + '" # by hand\nwg = "10.6.0.1"\n',
-     'lan = "192.168.1.20"\nfactor_helper_sha256 = "{}"\nwg = "10.6.0.1"\n'),
-    ('lan = "192.168.1.20"\nwg = "10.6.0.1"', 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor_helper_sha256 = "{}"\n')],
+    ('name = "hera"\nfactor_helper_sha256 = "' + "0" * 64 + '" # by hand\n' + REQUIRED_KEYS,
+     'name = "hera"\nfactor_helper_sha256 = "{}"\n' + REQUIRED_KEYS),
+    (REQUIRED_KEYS[:-1], REQUIRED_KEYS + 'factor_helper_sha256 = "{}"\n')],
     ids=["in place of the one there", "after a last line with no newline"])
 def test_factor_install_writes_the_one_line_among_the_top_level_keys(tmp_path, capsys, before, after):
     (tmp_path / "gateway.toml").write_text(before)
@@ -343,17 +344,17 @@ def test_factor_install_writes_the_one_line_among_the_top_level_keys(tmp_path, c
 
 def test_the_helpers_line_goes_before_the_first_table_of_a_file_written_by_hand(tmp_path):
     from agent_inbox.config import record_factor_helper_sha256
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     cfg = load_config("prod", state_dir=tmp_path)
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n[later]\nnote = "a table"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + '\n[later]\nnote = "a table"\n')
     record_factor_helper_sha256(cfg, "a" * 64)
-    assert (tmp_path / "gateway.toml").read_text() == ('lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n'
+    assert (tmp_path / "gateway.toml").read_text() == (REQUIRED_KEYS + '\n'
                                                       'factor_helper_sha256 = "' + "a" * 64 + '"\n'
                                                       '[later]\nnote = "a table"\n')
 
 
 def test_factor_install_refuses_a_gateway_toml_with_a_table_and_changes_nothing(tmp_path, capsys):
-    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n[later]\nnote = "a table of its own"\n'
+    toml = REQUIRED_KEYS + '\n[later]\nnote = "a table of its own"\n'
     (tmp_path / "gateway.toml").write_text(toml)
     helper = script(tmp_path / "built", "exit 0\n")
     assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 2
@@ -364,7 +365,7 @@ def test_factor_install_refuses_a_gateway_toml_with_a_table_and_changes_nothing(
 def test_factor_install_writes_nothing_it_cannot_read_back_as_written(tmp_path, capsys):
     # A line that only looks like the key, inside a multi-line string, would change the string if it were replaced.
     # Amended for the coordinator's ruling on the whole-branch review's triage: the string is a listed key's, `name`.
-    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = """\nfactor_helper_sha256 = "mine"\n"""\n'
+    toml = REQUIRED_KEYS + 'name = """\nfactor_helper_sha256 = "mine"\n"""\n'
     (tmp_path / "gateway.toml").write_text(toml)
     helper = script(tmp_path / "built", "exit 0\n")
     assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 1
@@ -374,7 +375,7 @@ def test_factor_install_writes_nothing_it_cannot_read_back_as_written(tmp_path, 
 
 
 def test_factor_install_records_nothing_for_a_helper_it_could_not_put_in_place(tmp_path, capsys):
-    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+    toml = REQUIRED_KEYS
     (tmp_path / "gateway.toml").write_text(toml)
     (tmp_path / "bin").write_text("a file where bin/ should be\n")
     helper = script(tmp_path / "built", "exit 0\n")
@@ -392,7 +393,7 @@ def test_a_file_replaced_whole_leaves_nothing_beside_it_when_the_rename_fails(tm
 
 
 def test_factor_install_refuses_a_helper_it_cannot_read_and_changes_nothing(tmp_path, capsys):
-    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+    toml = REQUIRED_KEYS
     (tmp_path / "gateway.toml").write_text(toml)
     (tmp_path / "directory").mkdir()
     for source in (tmp_path / "missing", tmp_path / "directory"):

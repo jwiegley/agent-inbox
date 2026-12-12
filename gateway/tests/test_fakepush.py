@@ -18,7 +18,7 @@ from agent_inbox.config import load_config, new_vapid_key_text, vapid_key_of
 from agent_inbox.devfleet import fakepush
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.notify import webpush
-from tests.helpers import CTX_NOW, PUSH_CONTACT, a_vapid, make_ctx, run
+from tests.helpers import REQUIRED_KEYS, CTX_NOW, PUSH_CONTACT, a_vapid, make_ctx, run
 from tests.test_fakeha import free_port
 from tests.test_webpush import AUTH, MESSAGE, PLAINTEXT, UA_PRIVATE, UA_PUBLIC, key_of, raw
 
@@ -276,14 +276,14 @@ ENTRIES = [fakepush.new_subscription, fakepush.calls, fakepush.app, lambda cfg: 
 
 @pytest.mark.parametrize("entry", ENTRIES)
 def test_every_entry_of_the_fake_refuses_productions_configuration_and_writes_nothing(tmp_path, entry):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     with pytest.raises(FleetError, match="--env dev"):
         entry(load_config("prod", state_dir=tmp_path))
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
 
 
 def test_the_push_command_makes_a_subscription_sets_the_answer_and_prints_the_record(tmp_path, capsys, monkeypatch):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text('')
     command = ["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "push"]
     assert main([*command, "--new"]) == 0
     sub = json.loads(capsys.readouterr().out)
@@ -306,7 +306,7 @@ def test_the_push_command_makes_a_subscription_sets_the_answer_and_prints_the_re
     monkeypatch.setattr(fakepush, "serve", serve)
     assert main(command) == 0 and served == [tmp_path]
     (tmp_path / "prod").mkdir()
-    (tmp_path / "prod" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "prod" / "gateway.toml").write_text(REQUIRED_KEYS)
     assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "push", "--new"]) == 1
     assert "--env dev" in capsys.readouterr().err
 
@@ -314,7 +314,7 @@ def test_the_push_command_makes_a_subscription_sets_the_answer_and_prints_the_re
 def push_command(tmp_path, monkeypatch):
     """`dev-fleet push` on a development state directory of the test's own, its serving stubbed: the command's
     words, and the list that takes each start's state directory and the port it was given, None for none."""
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "gateway.toml").write_text('')
     served = []
 
     async def serve(cfg, port=None):

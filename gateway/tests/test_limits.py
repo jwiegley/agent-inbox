@@ -19,6 +19,7 @@ from agent_inbox.clock import ts
 from agent_inbox.limits import BUCKETS_MOST, AddressLimiter, ReadPacer, make_kill_switch
 from agent_inbox.store import meta_get, meta_set
 from agent_inbox.vocab import error_body
+from tests.helpers import REQUIRED_KEYS
 from tests.test_pairing import FakeFactor
 
 T0 = 1794090000.0
@@ -26,7 +27,7 @@ T0 = 1794090000.0
 def make(tmp_path, store):
     # The coordinator's ruling on Task 10c: the store is the `store` fixture's, at cfg.store_path, closed when the
     # test ends, rather than one opened here and left to the garbage collector under -W error.
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     cfg = load_config("dev", state_dir=tmp_path)
     return Switches(store, cfg), cfg
 
@@ -488,7 +489,7 @@ def test_a_reset_leaves_the_kill_switch_set(tmp_path, store):
 # The terminal's reset, `agent-inbox breaker reset`, and the gateway that follows it
 
 def native_cfg(tmp_path):
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     return load_config("prod", state_dir=tmp_path)
 
 
@@ -654,8 +655,8 @@ def test_each_refusal_takes_its_line(tmp_path, store):
         (409, "breaker_not_tripped", "The breaker is not tripped.", {}),
         (429, "device_rate", "Too many answers in a minute: wait a moment.", {}),
         (503, "router_drift", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.", {"path": "discussion"}),
-        (503, "breaker_tripped", "Answers paused: too many in a short time. Clear it from a paired device's roster.",
-         {}),
+        (503, "breaker_tripped", "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox "
+                                 "breaker reset.", {}),
         (503, "writes_disabled", "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.", {})]
 
 
@@ -818,7 +819,7 @@ def test_enable_leaves_the_switch_on_when_its_record_cannot_be_written(tmp_path,
 
 
 def test_the_switch_is_set_and_kept_on_when_the_store_cannot_be_opened(tmp_path, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     cfg = load_config("dev", state_dir=tmp_path)
     cfg.store_path.mkdir()  # where the store belongs, something open_store cannot open
     argv = [*ARGV, "--state-dir", str(tmp_path)]
@@ -836,7 +837,7 @@ def test_disable_through_a_pipe_says_the_switch_is_on_before_the_store_is_tried(
     """`agent-inbox disable` as the wrapper runs it, its output and its errors one pipe, which Python buffers unless
     PYTHONUNBUFFERED says otherwise: the line that the switch is on comes first, as it would before a wait for the
     store's lock."""
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     (tmp_path / "inbox.sqlite3").mkdir()  # a store that cannot be opened
     wrapper = Path(__file__).resolve().parents[1] / "bin" / "agent-inbox"
     env = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
@@ -952,7 +953,7 @@ def test_enable_that_cannot_look_at_the_path_records_nothing(tmp_path, store, mo
 
 
 def test_disable_and_enable_close_the_store_they_open(tmp_path, monkeypatch, capsys):
-    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.toml").write_text('')
     opened = []
 
     def open_and_note(path, *names):  # amended for M29 of the whole-branch review: the opener names its environment

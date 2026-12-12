@@ -22,8 +22,8 @@ from agent_inbox.gitrepo import GitFailed
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.routercopy import CopyGuard, approve, current, repo_of, router_status
 from agent_inbox.vocab import GatewayError
-from tests.helpers import client_for, enrol, run, signed
-from tests.test_routercopy import PIN, T0, commit_file, conductor, git
+from tests.helpers import client_for, enrol, run, signed, web_toml
+from tests.test_routercopy import T0, commit_file, conductor, git
 
 LINE = "# dev-fleet review {n}: a line the development fleet added, for the review to show."
 SUBJECT = "dev-fleet: a change for the review to show ({n})"
@@ -40,7 +40,7 @@ def configs(tmp_path):
     """A scratch conductor, its commits A and then B, and the development and the production configuration that name
     it, over one state directory."""
     repo, a, b = conductor(tmp_path)
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{repo}"\n')
+    (tmp_path / "gateway.toml").write_text(web_toml(tmp_path) + f'conductor_dir = "{repo}"\n')
     return repo, b, load_config("dev", state_dir=tmp_path), load_config("prod", state_dir=tmp_path)
 
 
@@ -114,7 +114,7 @@ def test_the_head_is_approved_as_a_device_approves_it_and_the_review_then_reads_
 
 def test_the_review_and_its_approval_over_http_as_the_page_makes_them(tmp_path, store):
     repo, b, cfg = approved(tmp_path, store)
-    ctx = Context(cfg=cfg, db=store, clock=FakeClock(T0), tag_key=bytes(range(32)), pin=PIN,
+    ctx = Context(cfg=cfg, db=store, clock=FakeClock(T0), tag_key=bytes(range(32)),
                   switches=Switches(store, cfg), addresses=AddressLimiter())
     device = enrol(ctx)
     made = review.change(cfg)

@@ -126,8 +126,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
 def _kept(ctx: Context, session_id: str) -> said.Said | None:
     """What the said read holds of the session (`SaidReader.get`), its response's time one that C0.3 can carry, else
-    none (`clock.carried`): the said read keeps no other, and no call fails on one that it hands on all the same (F2
-    of the dashboard's whole-branch review)."""
+    none (`clock.carried`): the said read keeps no other, and no call fails on one that it hands on all the same."""
     kept = ctx.fleet.said.get(session_id)
     return kept if kept is None or carried(kept.at) is not None else dataclasses.replace(kept, at=None)
 

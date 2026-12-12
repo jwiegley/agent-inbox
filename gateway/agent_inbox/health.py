@@ -47,8 +47,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from agent_inbox import settings, stewardlines
-from agent_inbox.audit import CALLING, approvals
-from agent_inbox.builds import last_refreshes
+from agent_inbox.audit import CALLING
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.holds import restate_held
@@ -57,7 +56,6 @@ from agent_inbox.lifecycle import SAID_SQL, close, stream_of
 from agent_inbox.limits import PAUSE_CAUSE
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES
-from agent_inbox.pairing import roster
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import DIALOG_UNREAD, UNREAD_AFTER_S
 from agent_inbox.readers.routerstore import winner_of
@@ -78,7 +76,6 @@ if TYPE_CHECKING:  # the context names this module's Health, so it is imported o
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
-PI_UNREAD_AFTER_S = UNREAD_AFTER_S  # C8.13: a remote's notice, once the reader has failed to read it this long
 # C10.1's `notifier.push` while no device holds a push subscription (C7.10), and with no push sender at all.
 PUSH_OFF = {"state": "off", "devices": 0}
 # C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
@@ -111,7 +108,7 @@ COMMIT_ENV = "AGENT_INBOX_COMMIT"
 
 @functools.cache
 def gateway_commit() -> str | None:
-    """The gateway's commit, read once a process (C10.1's `gateway.commit`, CC-81), in both modes and both
+    """The gateway's commit, read once a process (C10.1's `gateway.commit`, CC-81), in both
     environments: COMMIT_ENV's value where the variable is set and is exactly 40 lowercase hex characters
     (`ids.COMMIT`, whole), and git is then not asked at all; otherwise the commit that the gateway's code is checked
     out at, None when git cannot tell. A value that is set and is anything else, the empty text included, is ignored
@@ -144,66 +141,47 @@ def _item_id(check: str, episode: int) -> str:
     return f"pipe:{check}:{episode}"
 
 
-def _with_context(item: dict, context: str | None) -> dict:
-    """`item`, a notice as `shape_pipe` made it, with its `context` (C1.1), as its caller cleaned it, as an ask is
-    cleaned, its escape sequences stripped and then sanitized once, so that it keeps the bound the caller cut it to
-    (the coordinator's ruling on Task 40c), and its `context_format` `pane`, monospaced, as a build's lines are; or
-    neither, null, for no context or one that keeps nothing visible."""
-    if context is not None and context.strip():
-        item.update(context=context, context_format="pane")
-    else:
-        item.update(context=None, context_format=None)
-    return item
-
-
 class Notices:
     """The gateway's notices, each check's episodes kept in the store's `checks` table: `open` raises a condition's
     notice, or keeps the one raised up to date; `clear` ends it; `once` raises an event's; `settle` ends a condition's
     episode that can no longer clear, its notice left as an event's. Each write announces itself on the bus, so that
-    the event streams send it at once, whoever raised it (a request's breaker trip, a refresh result). A call that
+    the event streams send it at once, whoever raised it (a request's breaker trip, the notifier's outage). A call that
     changes nothing writes nothing and takes no write lock: the checks run every 5 s."""
 
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
 
-    def open(self, check: str, now: float, *, notice_action: str | None = None, context: str | None = None,
-             **args: object) -> dict:
+    def open(self, check: str, now: float, *, notice_action: str | None = None, **args: object) -> dict:
         """The notice of `check`'s open episode, as stored: a new episode, `pipe:<check>:<n>`, `n` one past the last,
         when none is open (or its item is gone, as after a month marked read), raised at `now`, and else the open one
         with its ask, C11.8's line filled from `args`, updated in place, its `since` and its state kept, so that a
-        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed` and
-        `review-builds` for `refresh-failed`; `context` is the item's own (C1.1), monospaced text that the caller has
-        cleaned as the ask is (`builds._detail`), the build's last lines for `refresh-failed` (C9.3), or None. A check
+        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`. A check
         outside C11.8, or whose id is not C0.5's, is a KeyError or a ValueError (`shape_pipe`), and nothing is
         written."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         row = self._row(check)
         shown = self._shown(check, row)
         if shown is not None:
-            fresh = _with_context(shape_pipe(check, row["episode"], ask, now, self.ctx.cfg.name, notice_action),
-                                  context)
-            kept = ("ask", "notice_action", "context", "context_format")
+            fresh = shape_pipe(check, row["episode"], ask, now, self.ctx.cfg.name, notice_action)
+            kept = ("ask", "notice_action")
             if all(fresh[key] == shown[key] for key in kept):
                 return shown
             with txn(self.ctx.db):
                 written = put_item(self.ctx.db, {**shown, **{key: fresh[key] for key in kept}}, now, self.ctx.tag_key)
         else:
             with txn(self.ctx.db):
-                written = self._begin(check, row, ask, now, notice_action, context)
+                written = self._begin(check, row, ask, now, notice_action)
         self.ctx.bus.notify()
         return written
 
-    def once(self, check: str, now: float, *, notice_action: str | None = None, context: str | None = None,
-             **args: object) -> dict:
-        """The notice of one event of `check` (`not-applied`, `answer-unsigned`, `build-unapproved`), as stored: a new
+    def once(self, check: str, now: float, **args: object) -> dict:
+        """The notice of one event of `check` (`not-applied`, `answer-unsigned`), as stored: a new
         episode, raised at `now`, which ends as it begins, so that the next event of the check is a notice of its own
         and never rewrites this one, which stays in the stream until John reads it, for a day at most unless it is a
-        security notice (`currency.Currency._expired`; C1.8's rule 12). `notice_action` and `context` are
-        as `open` takes them, `review-builds` and the device and its build for `build-unapproved`. Refused as `open`
-        refuses."""
+        security notice (`currency.Currency._expired`; C1.8's rule 12). Refused as `open` refuses."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         with txn(self.ctx.db):
-            written = self._begin(check, self._row(check), ask, now, notice_action, context)
+            written = self._begin(check, self._row(check), ask, now, None)
             self.ctx.db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
         self.ctx.bus.notify()
         return written
@@ -266,12 +244,11 @@ class Notices:
         """The stored notice of `check`'s open episode; None while none is open, or its item is gone."""
         return None if row is None or not row["open"] else get_item(self.ctx.db, _item_id(check, row["episode"]))
 
-    def _begin(self, check: str, row: sqlite3.Row | None, ask: str, now: float, notice_action: str | None,
-               context: str | None = None) -> dict:
-        """In the caller's transaction: `check`'s next episode, its notice shaped, with `context` (`_with_context`),
-        and stored in the stream, and the episode recorded open."""
+    def _begin(self, check: str, row: sqlite3.Row | None, ask: str, now: float, notice_action: str | None) -> dict:
+        """In the caller's transaction: `check`'s next episode, its notice shaped and stored in the stream, and the
+        episode recorded open."""
         episode = 1 if row is None else row["episode"] + 1
-        item = _with_context(shape_pipe(check, episode, ask, now, self.ctx.cfg.name, notice_action), context)
+        item = shape_pipe(check, episode, ask, now, self.ctx.cfg.name, notice_action)
         item["stream"] = stream_of(item)
         written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
         self.ctx.db.execute("INSERT INTO checks (name, episode, open, opened_at, cleared_at) VALUES (?, ?, 1, ?, NULL) "
@@ -468,7 +445,7 @@ def _hosts(hosts: dict[str, HostState], counts: dict[str, tuple[int, int]]) -> l
             for host, state in hosts.items()]
 
 
-def _unread_sessions(reader: object | None, now: float, boxes: dict[str, tuple[float, str]] | None = None) -> list[dict]:
+def _unread_sessions(reader: object | None, now: float, boxes: dict[str, tuple[float, str]] | None) -> list[dict]:
     """C10.1's `unread_sessions`: the listed Pi sessions whose own record the reader of them cannot read, as it
     says them at `now` (`readers.pinative.PiNative.unread_sessions`), each `since` as a timestamp; none with no
     reader. It is said here and is no notice: a session that never had a turn is one of them, and would page for
@@ -514,45 +491,18 @@ def _executors(db: sqlite3.Connection) -> dict:
     return {"router": router, "discussion": discussion, "conductor": conductor}
 
 
-def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
-    """C10.1's `builds`: each active device's build as it last reported it (C6.5), and whether its commit is one that a
-    `build-approve` record approved, however long ago, since the prune keeps the newest approval of each build an
-    active device runs (`store.KEPT_AUDIT_OPS`), or, on the development gateway, a development build (`dev`); and its
-    last refresh as the refresh script's results told it (`builds.last_refreshes`), null before any. A device of
-    platform `web` is passed over: its build is its bundle's id, which no approval judges and no refresh installs
-    (C9.4, CC-80), and the roster shows it (C6.5)."""
-    approved = {body.get("commit") for body in approvals(db, "build-approve")}
-    refreshed = last_refreshes(db)
-    builds = []
-    for device in roster(db):
-        if device["state"] != "active" or device["platform"] == "web":
-            continue
-        build = device["build"] or {}
-        commit = build.get("commit")
-        builds.append({"device_id": device["device_id"], "name": device["name"], "commit": commit,
-                       "profile_expires_at": build.get("profile_expires_at"),
-                       "approved": commit is not None and (commit in approved or (env == "dev" and commit == "dev")),
-                       "last_refresh": refreshed.get(device["device_id"])})
-    return builds
-
-
-def _web(ctx: Context) -> dict | None:
-    """C10.1's `web`: None in `addresses` mode, which serves no page; in `loopback` mode (C0.7) the id of the bundle
+def _web(ctx: Context) -> dict:
+    """C10.1's `web` (C0.7): the id of the bundle
     that the gateway serves, as its `build.json` names it (`Bundle.bundle_id`), None where the context has no bundle
     yet or the bundle no id, and `origin`, gateway.toml's, where the page is reached. A page learns of an update from
     a `bundle` that is not its own. Production's id is the one read at the start; development's costs one `stat` of
     `build.json` at each read."""
-    if ctx.cfg.listen != "loopback":
-        return None
     return {"bundle": None if ctx.bundle is None else ctx.bundle.bundle_id(), "origin": ctx.cfg.origin}
 
 
-def _proxy(ctx: Context) -> str | None:
-    """C10.1's `proxy`: None in `addresses` mode, which reads no forwarded header; in `loopback` mode
-    `no_forwarded_address` once a production request has come without the header that hera's nginx always sends (C0.7,
-    CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
-    if ctx.cfg.listen != "loopback":
-        return None
+def _proxy(ctx: Context) -> str:
+    """C10.1's `proxy`: `no_forwarded_address` once a production request has come without the header that hera's
+    nginx always sends (C0.7, CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
     return "no_forwarded_address" if ctx.unforwarded else "ok"
 
 
@@ -634,13 +584,13 @@ class Health:
         the Pi sessions whose own record cannot be read (`_unread_sessions`), from the reader's memory; each host's
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
-        context has none; the executors' writes in hand; each active device's build; the latest reconciliation,
+        context has none; the executors' writes in hand; the latest reconciliation,
         null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), one read by
         the store's key, so that every page hears a change of it by its next health frame; and, last, the web
         mode's two, `web`, the bundle served and its origin (`_web`), and
-        `proxy`, whether every request came with its forwarded address (`_proxy`), both null in `addresses` mode.
-        It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
-        builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
+        `proxy`, whether every request came with its forwarded address (`_proxy`).
+        It is read for every sync and every round of each stream, so what it reads of the store is index-backed
+        or served from the engine's last tick: the hosts' rows and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
         read here only before the first (the coordinator's ruling on Task 36, in 40c)."""
         db, switches = self.ctx.db, self.ctx.switches
@@ -666,7 +616,6 @@ class Health:
             "notifier": ({**NOTIFIER_OFF, "push": dict(PUSH_OFF)} if self.ctx.notifier is None
                          else self.ctx.notifier.health(now)),
             "executors": _executors(db) if self._executors is None else dict(self._executors),
-            "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,
             "auto_approve": settings.auto_approve(db),
             "web": _web(self.ctx),
@@ -713,7 +662,7 @@ class Health:
 
     def _pi_unread(self, snap: Snapshot, now: float) -> None:
         """`pi-unread-<host>` once the reader of the Pi and the Claude sessions' own files has failed to read a
-        remote for PI_UNREAD_AFTER_S (`readers.pinative.PiNative.failing`: its ssh command timed out, failed,
+        remote for UNREAD_AFTER_S (C8.13; `readers.pinative.PiNative.failing`: its ssh command timed out, failed,
         printed no document, or had no destination), with the time the failures began; cleared at the first round
         that is got, or once the host has no session left that its command could read. One episode a host, however
         many rounds fail, so that the Health page says it once; a host whose check would make no id of C0.5 has no
@@ -725,7 +674,7 @@ class Health:
             if check.startswith(PI_UNREAD) and check.removeprefix(PI_UNREAD) not in failing:
                 self.notices.clear(check, now)
         for host, since in failing.items():
-            if now - since < PI_UNREAD_AFTER_S:
+            if now - since < UNREAD_AFTER_S:
                 continue
             check = PI_UNREAD + host
             if not ITEM_ID.fullmatch(_item_id(check, 1)):

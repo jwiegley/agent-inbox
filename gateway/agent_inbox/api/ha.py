@@ -4,19 +4,17 @@ which the package's script says that a notification did not go (`_report`, at th
 
 Home Assistant holds no key of the app's, so the intake is authenticated by what its call carries and where it
 comes from, and its checks run in C7.3's order, the first failure its refusal:
-- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 before the body is read: with
-  no configuration for the notifier, in either mode, and in `addresses` mode through any listener but the LAN's. In
-  the web mode the one listener serves the calls, and the 404 is for three things: no configuration; a `Host` that
-  is not the listener's own authority, as for every request of that mode, whatever it asks for (C0.7, CC-76); and a
+- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 before the body is read. The
+  one listener serves the calls, and the 404 is for three things: no configuration for the notifier; a `Host` that
+  is not the listener's own authority, as for every request, whatever it asks for (C0.7, CC-76); and a
   call that a page in a browser on hera could have made, which is one that carries a `Sec-Fetch-Site` header, in
   production and in development alike, or in production one that carries no `X-Forwarded-For`
   (`api.app._ha_served`; CC-1, CC-82). So a 404 to a call of Home Assistant's own may be a hop that changed `Host`
   or dropped `X-Forwarded-For`, and not only a configuration that is missing;
 - H1, the secret: exactly one `X-Agent-Inbox-Secret` header, whose value's SHA-256 is the one gateway.toml keeps,
   compared in constant time, `ha_secret`;
-- H2, the source: the client's address (`api.app.client_of`) is `ha_host`, `ha_source`. In `addresses` mode that
-  address is the peer's, and where `ha_host` is another machine's, as in production, the check cannot be passed from
-  hera itself, whose processes connect from hera's own address. In the web mode it is the one read from the end of
+- H2, the source: the client's address (`api.app.client_of`) is `ha_host`, `ha_source`. It is the one read from
+  the end of
   the forwarded header (`proxy`; C0.7, CC-77), Home Assistant's as hera's nginx saw it, production having that one
   proxy and no forwarder. Behind a loopback listener any process on hera is a loopback peer and can write that
   header, and where gateway.toml names a forwarder, a further proxy in front, a process on its machine reaches
@@ -61,8 +59,7 @@ the conductor route for a steward's question, as the applier of an app's answer 
 (`writes._apply_answer`). No nonce is voided at the acceptance: `sending` is no close (C7.9), so a tap of another
 button meanwhile names the winner, and the item's nonces go when it closes or a line goes out under its tag.
 
-No accepted answer or reply is left on its way with nothing said (design §4.7; F7 and M7 of the whole-branch review,
-and the coordinator's ruling on the notifier's Task 11b). Each task is the context's until it ends
+No accepted answer or reply is left on its way with nothing said (design §4.7). Each task is the context's until it ends
 (`Context.ha_tasks`), and a stop waits for them with the loops. A task that fails settles what it left at once, from
 its owner's record and never by a new call, as a start settles what a stop cut off (`_settle_failed`,
 `_refuse_unsent_reply`): `Not sent` where nothing was typed, `Uncertain` where that cannot be known. What a failed
@@ -95,9 +92,10 @@ from dataclasses import dataclass
 from aiohttp import web
 
 from agent_inbox.api import chats, writes
-from agent_inbox.api.app import client_of, json_body, json_response, listener_of
+from agent_inbox.api.app import client_of, json_body, json_response
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
+from agent_inbox.config import LISTEN
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor, declared, router
 from agent_inbox.executors.discussion import NOT_DIRECTORS, SENDING_LINE, delivery, ha_event, turn_key
@@ -123,10 +121,10 @@ _TEXT_OR_NULL = ("reply_text", "user_id", "source_device_id", "source_device_nam
 _PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes paused, each a 503
 # The refusals of a tap whose nonce is no longer one of a card that can be answered (C7.3's H6 paragraph): a nonce that
 # is void or unknown, as that of a card which a changed item's fresh card or a re-page has replaced; one issued for
-# words the item no longer shows; and one past its day, the card having stood through it (R3 of the fix wave's round
-# R, the coordinator's ruling: the card's other nonces are as old, so the line alone would leave an open item with no
-# button). The line of each is queued with the item's own notification behind it (`Notifier.line_then_card`), which
-# that queues only where a card whose buttons worked stood, or one was still on its way.
+# words the item no longer shows; and one past its day, the card having stood through it (the card's other nonces are as
+# old, so the line alone would leave an open item with no button). The line of each is queued with the item's own
+# notification behind it (`Notifier.line_then_card`), which that queues only where a card whose buttons worked stood, or
+# one was still on its way.
 _CARD_AGAIN = ("nonce_invalid", "item_changed", "nonce_expired")
 
 REPORT_KINDS = ("rate_limited", "notify_failed", "invalid_call")  # C7.4: what the package's script reports
@@ -200,15 +198,15 @@ def check_secret(ctx: Context, request: web.Request, now: float, *, strikes: boo
     digest = hashlib.sha256(offered[0].encode("utf-8", "surrogateescape")).hexdigest() if len(offered) == 1 else ""
     if hmac.compare_digest(digest, ctx.cfg.ha.secret_sha256):
         return
-    log_event("ha.refused", code="ha_secret", listener=listener_of(request))
+    log_event("ha.refused", code="ha_secret", listener=LISTEN)
     _forged(ctx, "secret", now, strikes)
     raise GatewayError("ha_secret")
 
 
 def check_source(ctx: Context, request: web.Request, now: float, *, strikes: bool) -> None:
     """H2: the client's address (`api.app.client_of`) is Home Assistant's, `ha_host` (C7.6); else `ha_source`,
-    which raises `ha-refused` with `host` and, with `strikes`, counts toward the breaker. In `addresses` mode the
-    client's address is the peer's; in `loopback` mode it is the one the caps read from the end of the forwarded
+    which raises `ha-refused` with `host` and, with `strikes`, counts toward the breaker. The
+    client's address is the one the caps read from the end of the forwarded
     header (C0.7, CC-77), so that a list a client wrote never reads as Home Assistant's host."""
     if client_of(request) == ctx.cfg.ha.host:
         return
@@ -422,7 +420,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     context keeps until it ends (`_spawn`): as an executor takes a write, the pseudo device's, by its via, with the
     notification's signature for R1, which writes it to its task log (C8.2), and none for a steward's, which no
     request of a device's carried."""
-    db, cfg, item_id = ctx.db, ctx.cfg, item["id"]
+    db, item_id = ctx.db, item["id"]
     arrived = ctx.clock.now()
     row, files = await writes._evidence(ctx, item_id)
     now = ctx.clock.now()
@@ -575,13 +573,12 @@ def _refuse_unsent(ctx: Context, item_id: str, answer_id: str, now: float) -> bo
     """In one transaction, and whether anything was written: the answer `answer_id`, accepted for `item_id` and
     never handed to an executor, its row of `answers` still `accepted`, refused `Not sent`, C11.2's receipt of an
     answer that nothing was sent for. On an item still `sending` with it, the receipt goes on the row and on the
-    item, and the item is `refused`, back in its run, where it takes an answer again (the coordinator's ruling on the
-    notifier's Task 11b); a declared poll's, an `ask:` item, goes back `open` with no reason and its
-    `marks.returned` as it was, its declaration standing, as C8.12's table has an answer for which nothing was
-    typed and as its own executor leaves one (`executors.declared._moved`). On an item that left `sending`
-    meanwhile, closed on its own evidence, it is given the receipt as its task would have given it (`_not_sent`),
-    and the item stays as it is. Nothing was typed, so the line that its outcome sends under the tag is true
-    (C7.9). Logged as `ha.unsent`. An answer whose row has moved on is left as it is."""
+    item, and the item is `refused`, back in its run, where it takes an answer again; a declared poll's, an `ask:` item,
+    goes back `open` with no reason and its `marks.returned` as it was, its declaration standing, as C8.12's table has
+    an answer for which nothing was typed and as its own executor leaves one (`executors.declared._moved`). On an item
+    that left `sending` meanwhile, closed on its own evidence, it is given the receipt as its task would have given it
+    (`_not_sent`), and the item stays as it is. Nothing was typed, so the line that its outcome sends under the tag is
+    true (C7.9). Logged as `ha.unsent`. An answer whose row has moved on is left as it is."""
     db = ctx.db
     with txn(db):
         row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer'",
@@ -781,8 +778,7 @@ def _reply_captured(db: sqlite3.Connection, chat: dict | None) -> dict | None:
     that it showed the chat's newest message where the two differ, or where the item asks nothing, two asks that
     are both null being no match: a capture of the direct route's kind, `not_directors`, then becomes `not_newest`,
     which is handed over as `other` and held, so that John's words are typed at the session's prompt only under
-    the message whose ask the notification carried (S7 of phase 2E's whole-branch review, and R5 of its fix
-    wave's return)."""
+    the message whose ask the notification carried."""
     captured = chats.captured_of(db, chat, (False, None))
     if captured is None or captured["shown_kind"] != NOT_DIRECTORS:
         return captured
@@ -837,7 +833,7 @@ async def _report(ctx: Context, request: web.Request) -> web.Response:
     whose tag nothing was sent, stays `summarized`, or the summary would lose count of it.
 
     An `invalid_call` whose detail names `url` among the script's own fields (`_refused_fields`) is a failed notify
-    as well, read through that same path (M2 of the whole-branch review): the link's rule is the one that is
+    as well, read through that same path: the link's rule is the one that is
     configuration, the literal in the pasted package against gateway.toml's `origin` (C7.1), so such a refusal is
     not one body out of shape but every notification refused while the two disagree, which `ha-down` then says and
     health reads `down`. A detail that names any other field, or is in no form, raises nothing, as before.

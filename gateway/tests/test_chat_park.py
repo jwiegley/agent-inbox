@@ -90,7 +90,7 @@ def replied(ctx, text, at):
 
 def test_a_chat_that_the_open_call_makes_is_no_row_on_any_device(tmp_path):
     ctx, d = setup(tmp_path)
-    other = enrol(ctx, 3, 4)
+    other = enrol(ctx, 3)
     before = newest_seq(ctx)
     calls(ctx, d, ("/v1/chats", {"session": WORKER}))
     assert lifecycle(ctx) == ("done_for_now", None, None, False)
@@ -102,7 +102,7 @@ def test_a_chat_that_the_open_call_makes_is_no_row_on_any_device(tmp_path):
 
 def test_a_parked_message_lists_no_chat_while_the_session_works_and_its_reply_brings_the_chat_back_once(tmp_path):
     ctx, d = opened(tmp_path)
-    other = enrol(ctx, 3, 4)
+    other = enrol(ctx, 3)
     before = newest_seq(ctx)
     ((status, accepted),) = calls(ctx, d, (PATH, parking(hold_ms=3000)))
     assert status == 202 and accepted["message_id"] == MID
