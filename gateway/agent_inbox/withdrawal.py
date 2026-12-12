@@ -1011,9 +1011,8 @@ def _refused_at(item: dict) -> float:
 def _page_kind(item: dict) -> str:
     """What the scanner paged for a `page:` item, `question`, `stall`, `steward`, `held` (a key it withheld, whose
     page stands while its hold does; C8.10) or `error`, as `shape_page` keeps it in `native.kind`, whatever the item
-    was shaped as (the coordinator's ruling on Task 26), and as the store gives it to a page stored before then
-    (`store._kind_in_version_2`). A page without it is a KeyError, which each step that reads the page logs as it
-    passes over that page alone (`asked_sessions`, and each rule's guard)."""
+    was shaped as (the coordinator's ruling on Task 26). A page without it is a KeyError, which each step that reads
+    the page logs as it passes over that page alone (`asked_sessions`, and each rule's guard)."""
     return item["native"]["kind"]
 
 
