@@ -516,7 +516,7 @@ describe("Positron text in memory: this client's own", () => {
     expect(begun(f.due(rows, none, T0 + 60_000)).ids).toEqual([idOf(1)]);
   });
   const refused = (status: number, retryAfter: number | null): GatewayError =>
-    new GatewayError("refused", status, { error: { code: "rate_limited", reason: "Too many requests: wait 7 s.", args: {}, retry_after_s: retryAfter }, winner: null, receipt: null });
+    new GatewayError("refused", status, { error: { code: "rate_limited", reason: "Too many requests: wait 7 s.", args: {}, retry_after_s: retryAfter } });
 
   // At one `rev` the copy that came last stands, a whole copy over a whole
   // one and a row's over a row's: only a row's copy over a whole one is

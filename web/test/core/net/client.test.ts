@@ -696,7 +696,7 @@ describe("GatewayClientContractTests.swift", () => {
     };
     const winner = '{"error": {"code": "already_answered", "reason": "Already answered on Discord: 2.", "args": {"key": "2"}, "retry_after_s": null}, "winner": {"by": "discord", "device_id": null, "via": null, "choice": "2", "at": "2026-11-07T22:19:58.000Z"}}';
     const won = await refusal(router, 409, winner);
-    expect([won.status, won.refusal?.error.reason, won.refusal?.winner?.choice]).toEqual([409, "Already answered on Discord: 2.", "2"]);
+    expect([won.status, won.refusal?.error.reason]).toEqual([409, "Already answered on Discord: 2."]);
     const wait = '{"error": {"code": "rate_limited", "reason": "Too many requests: wait 5 s.", "args": {"n": 5}, "retry_after_s": 5}}';
     const limited = await refusal(openItems(), 429, wait);
     expect([limited.status, limited.refusal?.error.code, limited.refusal?.error.retry_after_s]).toEqual([429, "rate_limited", 5]);
@@ -707,8 +707,7 @@ describe("GatewayClientContractTests.swift", () => {
     for (const [status, text] of unreadable) {
       const error = await refusal(router, status, text);
       expect(error.status, String(status)).toBe(status);
-      expect(error.refusal, String(status)).toEqual({ error: { code: "", reason: "Not sent: hera refused (" + status + ")", args: null, retry_after_s: null },
-        winner: null, receipt: null });
+      expect(error.refusal, String(status)).toEqual({ error: { code: "", reason: "Not sent: hera refused (" + status + ")", args: null, retry_after_s: null } });
     }
     expect((await refusal(router, 502, "<html></html>")).refusal?.error.reason).toBe("Not sent: hera refused (502)");
     expect(notSentHeraRefused(503)).toBe("Not sent: hera refused (503)");

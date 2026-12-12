@@ -44,7 +44,7 @@ function reads(h: ReturnType<typeof hand>, mayKeep: (item: Item) => boolean = ()
 // hera's refusal of a read for its rate, with the wait it asks: null for none.
 function rateLimited(waitS: number | null): GatewayError {
   const reason = "Too many requests: wait " + String(waitS ?? 0) + " s.";
-  return new GatewayError("refused", 429, { error: { code: "rate_limited", reason, args: null, retry_after_s: waitS }, winner: null, receipt: null });
+  return new GatewayError("refused", 429, { error: { code: "rate_limited", reason, args: null, retry_after_s: waitS } });
 }
 
 describe("ruling R1: one read serves every asker", () => {
@@ -311,8 +311,8 @@ describe("ruling R2: a read refused for its rate is asked once more", () => {
     const h = hand(), w = waiting();
     const faults: unknown[] = [
       rateLimited(null),                                                              // a 429 that names no wait, as `device_rate`
-      new GatewayError("refused", 404, { error: { code: "not_found", reason: "No such item.", args: null, retry_after_s: null }, winner: null, receipt: null }),
-      new GatewayError("refused", 403, { error: { code: "device_revoked", reason: "This device was revoked.", args: null, retry_after_s: 2 }, winner: null, receipt: null }),
+      new GatewayError("refused", 404, { error: { code: "not_found", reason: "No such item.", args: null, retry_after_s: null } }),
+      new GatewayError("refused", 403, { error: { code: "device_revoked", reason: "This device was revoked.", args: null, retry_after_s: 2 } }),
       new GatewayError("transport"),
       new Error("another item's answer"),
     ];

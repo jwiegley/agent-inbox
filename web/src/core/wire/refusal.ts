@@ -1,25 +1,10 @@
-// The body of every refusal (C0.6): `error`, and beside it `winner` on a 409
-// `already_answered` (C3.1) and, where the gateway sends one, a `receipt`.
-// `error.reason` and `receipt.text` are the gateway's lines and are shown as
-// they stand (C11.0).
+// The body of every refusal (C0.6): `error`. `error.reason` is the gateway's
+// line and is shown as it stands (C11.0). What hera sends beside it, `winner`
+// on a 409 `already_answered` (C3.1) and a `receipt`, the page passes over.
 import { notSentHeraRefused } from "../lines";
-import { DecodeError, asObject, intOrNull, json, part, str, strOrNull, time } from "./decode";
+import { asObject, intOrNull, json, part, str } from "./decode";
 import type { Read } from "./decode";
-import { decodeReceipt } from "./item";
-import type { Receipt } from "./item";
-import type { JsonObject, JsonValue } from "./json";
-
-// Who won an item already answered (C3.1 `winner`).
-export interface Winner {
-  // One of an answer's `by` values (C1.2), kept as sent.
-  by: string;
-  device_id: string | null;
-  via: string | null;
-  choice: string | null;
-  // When the winner answered. The contracts always send it, and a winner
-  // without it is one that cannot be read, so after decoding this is a time.
-  at: string | null;
-}
+import type { JsonValue } from "./json";
 
 export interface Refusal {
   error: {
@@ -33,10 +18,6 @@ export interface Refusal {
     args: JsonValue | null;
     retry_after_s: number | null;
   };
-  // Null when the key is missing or null, or when it cannot be read.
-  winner: Winner | null;
-  // Null when the key is missing or null, or when it cannot be read.
-  receipt: Receipt | null;
 }
 
 const decodeError: Read<Refusal["error"]> = (raw, at) => ({
@@ -46,43 +27,18 @@ const decodeError: Read<Refusal["error"]> = (raw, at) => ({
   retry_after_s: intOrNull(raw, "retry_after_s", at),
 });
 
-const decodeWinner: Read<Winner> = (raw, at) => ({
-  by: str(raw, "by", at),
-  device_id: strOrNull(raw, "device_id", at),
-  via: strOrNull(raw, "via", at),
-  choice: strOrNull(raw, "choice", at),
-  at: time(raw, "at", at),
-});
-
-// What stands beside the line, read leniently: a part that cannot be read, a
-// winner whose `at` is null among them, is null and costs only itself.
-function beside<T>(body: JsonObject, key: string, read: Read<T>): T | null {
-  const raw = json(body, key, "");
-  if (raw === null) return null;
-  try {
-    return read(asObject(raw, key), key);
-  } catch (error) {
-    if (error instanceof DecodeError) return null;
-    throw error;
-  }
-}
-
 // The refusal that `raw` spells. `error` is read as it must be: a body whose
 // `error.code` or `error.reason` is no string is not a refusal this build can
-// show, and throws. `winner` and `receipt` never fail it, so the line survives them.
+// show, and throws.
 export function decodeRefusal(raw: JsonValue): Refusal {
   const body = asObject(raw, "");
-  return {
-    error: part(body, "error", "", decodeError),
-    winner: beside(body, "winner", decodeWinner),
-    receipt: beside(body, "receipt", decodeReceipt),
-  };
+  return { error: part(body, "error", "", decodeError) };
 }
 
 // The refusal for an answer that hera gave with `status` and no body of
 // C0.6's: no code, and this device's own line in the reason's place.
 export function unreadableRefusal(status: number): Refusal {
-  return { error: { code: "", reason: notSentHeraRefused(status), args: null, retry_after_s: null }, winner: null, receipt: null };
+  return { error: { code: "", reason: notSentHeraRefused(status), args: null, retry_after_s: null } };
 }
 
 // Whether `refusal` is hera's own word: it brought a body of C0.6's, and so

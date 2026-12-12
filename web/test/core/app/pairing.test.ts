@@ -884,7 +884,7 @@ describe("the pairing flow (5.2, 5.4)", () => {
     // Ten minutes of polls are 300 signatures. Here a stand-in for the client answers each poll as hera
     // answers a pending device, signs nothing, and counts them; the POST goes by the real client.
     let asked = 0;
-    const pending = new GatewayError("refused", 403, { error: { code: "device_pending", reason: "Confirm the code on hera.", args: {}, retry_after_s: null }, winner: null, receipt: null });
+    const pending = new GatewayError("refused", 403, { error: { code: "device_pending", reason: "Confirm the code on hera.", args: {}, retry_after_s: null } });
     const counting = (): PairingFlow => makeFlow({
       clientFor: (identity) => (identity.deviceId === null ? clientFor(identity) : {
         call: async () => {
