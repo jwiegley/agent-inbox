@@ -1269,7 +1269,7 @@ The drafter's call (d1, d2; r3 F17; SEC-17, UX-11). The limits count only operat
 - per device, 15 typed operations a minute, with bursts of 5, and 2 risky answers a minute; answers from Home Assistant count as the iPhone's. Protected answers, a third or more of today's questions, count only in the first limit;
 - pane, item and dashboard reads paced per device, the dashboard's details on a budget of their own so that the inspector never spends the item reads, and requests per source address limited before authentication;
 - router refusals pause answers to that host or session, not every write;
-- a global breaker that stops every write and raises a time-sensitive notice after more than 30 typed operations in a minute, more than 300 in an hour, 3 failed `roster` checks or 3 digest mismatches within 10 minutes, or 3 answers from Home Assistant refused for their secret or their host within 10 minutes. For scale, John's heaviest day was 213 pages (u2 F10). An enrolled device clears it with `roster`, so a Face ID reset needs no trip to a keyboard;
+- a global breaker that stops every write and raises a time-sensitive notice after more than 30 typed operations in a minute, more than 300 in an hour, 3 digest mismatches within 10 minutes, or 3 answers from Home Assistant refused for their secret or their host within 10 minutes. For scale, John's heaviest day was 213 pages (u2 F10). It is cleared at hera's terminal, with `agent-inbox breaker reset`;
 - notifications paced, and counted against Home Assistant's 500 a day (§9.2).
 
 ### 13.10 The kill switch
