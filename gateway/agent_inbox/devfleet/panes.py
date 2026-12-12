@@ -96,10 +96,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 """
 MENU_PREAMBLE = "Private transcript must not be posted"  # the text the menu's call follows, in its transcript
 MENU_QUESTION = "Which policy should be used for this evaluation?"
-MENU_ROWS = 4
 TEXT_PLACEHOLDER = "Type something."  # the menu's input row while it is empty, selected or not
-MENU_DRAFT_ROW = 3  # MENU's own Type something.
-MENU_CHAT_ROW = 4  # and its Chat about this: the menu of any screen takes its two rows from the screen (`menu`)
 MENU_CLARIFY = ("The user wants to clarify these questions. This means they may have additional information, context "
                 "or questions for you. Take their response into account and then reformulate the questions if "
                 "appropriate. Start by asking them what they would like to clarify.")
@@ -219,7 +216,7 @@ PERMISSION = f"""{RULE}
  Esc to cancel · Tab to amend
 """
 PERMISSION_ESC = PERMISSION.replace(f"   3. {NO_LABEL}\n", f"   3. {NO_ESC}\n")
-PERMISSION_YES, PERMISSION_ALWAYS, PERMISSION_NO = 1, 2, 3
+PERMISSION_YES, PERMISSION_ALWAYS = 1, 2
 PERMISSION_RAN = "5 passed"
 PERMISSION_RAN_REPLY = "The fixture tests pass."
 # Claude's rejection, its last sentence replaced by what John said when he typed on the No row.

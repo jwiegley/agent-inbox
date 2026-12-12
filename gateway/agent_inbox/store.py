@@ -293,13 +293,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
     commits and checkpoints with F_FULLFSYNC (while FULL_FSYNC is true, as it is but in a test). A new store
-    takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
-    version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
-    4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
-    to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`), a version 8 store to
-    version 9 (`_migrate_from_8`), a version 9 store to version 10 (`_migrate_from_9`), a version 10 store to
-    version 11 (`_migrate_from_10`) and a version 11 store to version 12 (`_migrate_from_11`), one step after another,
-    in the transaction that reads its version; a store of any other version is refused with a RuntimeError.
+    takes the schema and `meta.schema_version`; a store of an older version, 1 to 11, is brought to version 12 one step
+    after another (`_migrate_from_1` to `_migrate_from_11`), in the transaction that reads its version; a store of any
+    other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch

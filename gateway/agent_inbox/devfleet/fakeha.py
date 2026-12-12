@@ -78,16 +78,6 @@ Report = Callable[[dict], Awaitable[None] | None]
 # A call's status and its body, where that is a JSON object served as `application/json`; no response: None.
 Reply = tuple[int | None, dict | None]
 
-_PORT_MOST = 65535
-
-
-def _a_port(port: int) -> int:
-    """`port`, where it is one that a listener can have and an address can name, 1 to 65535; a FleetError for any
-    other."""
-    if not 1 <= port <= _PORT_MOST:
-        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
-    return port
-
 
 def _address(port: int, path: str) -> str:
     """The fake's webhook's address on `port` of hera's loopback, at `path`, `/api/webhook/<id>`."""
@@ -106,7 +96,7 @@ def prepare(cfg: Config, port: int | None = None) -> tuple[str, str]:
     as it is. With no port a kept file is never rewritten, whatever port it names. A FleetError, with nothing made
     and nothing rewritten, for a port that is not 1 to 65535."""
     fleet._development(cfg)
-    listen = _a_port(PORT if port is None else port)
+    listen = fleet._a_port(PORT if port is None else port)
     made = (secrets.token_urlsafe(32), _address(listen, f"/api/webhook/{secrets.token_urlsafe(32)}"))
     kept = []
     for name, value in zip((SECRET_FILE, WEBHOOK_FILE), made):
@@ -422,7 +412,7 @@ async def serve(cfg: Config, port: int | None = None) -> None:
     20 s at most (`TIMEOUT_S`): what the fake took before it was stopped is reported. A FleetError where the package
     cannot be rendered (`ready`), and for a port that is not 1 to 65535."""
     ready(cfg)
-    listen = _a_port(PORT if port is None else port)
+    listen = fleet._a_port(PORT if port is None else port)
     secret, _ = prepare(cfg)
     sending: set[asyncio.Task] = set()  # the reports on their way: a task that nothing held could be collected
 

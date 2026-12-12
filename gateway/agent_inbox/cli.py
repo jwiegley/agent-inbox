@@ -29,7 +29,7 @@ from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  phone_id, revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import DEV_REPO, _blob, _hashes, approve, repo_of, router_status
+from agent_inbox.routercopy import DEV_REPO, STORES, _blob, _hashes, approve, repo_of, router_status
 from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
@@ -728,7 +728,7 @@ def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
     the most frequent first, then a line for the protected share and, when rows out of form were left out, a last
     line that counts them, and return 0. When the store cannot be read, say why on stderr and return 1. A negative
     --limit is a usage error, exit 2."""
-    path = data_dir(cfg) / "discord-qna.sqlite3"
+    path = data_dir(cfg) / STORES["router"]
     try:
         report = risk_report(path, args.limit)
     except RouterUnavailable as err:

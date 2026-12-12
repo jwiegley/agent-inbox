@@ -59,7 +59,6 @@ ANSWER = Path("fleet") / "push" / "answer.json"
 ANSWERS = (201, 404, 410, 429)  # what it can be told to answer: taken, gone twice over, and slow down
 PROBLEMS = {"token": 404, "encoding": 400, "vapid": 403, "decrypt": 400, "payload": 400}  # a refusal's word and status
 
-_PORT_MOST = 65535
 _TOKEN_BYTES = 16  # a subscription's token: 22 characters of base64url
 _HEADER_LEN = SALT_LEN + 4 + 1 + POINT_LEN  # the salt, the record size, the key id's length and the sender's point
 _TAG_LEN = 16  # AES-GCM's
@@ -100,14 +99,6 @@ def _point(key: ec.EllipticCurvePrivateKey) -> bytes:
     return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
 
 
-def _a_port(port: int) -> int:
-    """`port`, where it is one that a listener can have and an endpoint can name, 1 to 65535; a FleetError for any
-    other."""
-    if not 1 <= port <= _PORT_MOST:
-        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
-    return port
-
-
 def new_subscription(cfg: Config, *, port: int = PORT) -> dict:
     """A subscription of the fake's own, as a browser's `PushSubscription` gives one: `{"endpoint", "p256dh",
     "auth"}`, the endpoint `http://127.0.0.1:<port>/push/<token>` with a token of 22 random characters of base64url,
@@ -115,7 +106,7 @@ def new_subscription(cfg: Config, *, port: int = PORT) -> dict:
     half and the `auth` are kept in `KEYS` under the token, so that the fake opens what is sent to it, on whatever
     port it is then served. A FleetError for a port that is not 1 to 65535, which no endpoint names."""
     fleet._development(cfg)
-    _a_port(port)
+    fleet._a_port(port)
     key, auth = ec.generate_private_key(ec.SECP256R1()), secrets.token_bytes(AUTH_LEN)
     token = b64u(secrets.token_bytes(_TOKEN_BYTES))
     kept = _read(cfg, KEYS) or {}
@@ -330,7 +321,7 @@ async def serve(cfg: Config, port: int | None = None) -> None:
     given, or with none the module's `PORT` as it stands at the call. A FleetError, with nothing served, for a port
     that is not 1 to 65535."""
     fleet._development(cfg)
-    listen = _a_port(PORT if port is None else port)
+    listen = fleet._a_port(PORT if port is None else port)
     runner = web.AppRunner(app(cfg))
     await runner.setup()
     try:
