@@ -1,7 +1,7 @@
 // The answers of the calls this plan makes besides the sync (C3): the open
 // items, read after a resync, and the pairing's 202. The answers of the other
 // calls join this file with the plans that build those calls.
-import { asObject, eachOrNull, formed, nat, str, strArr, strOrNull } from "./decode";
+import { asObject, eachOrNull, formed, nat, str, strOrNull } from "./decode";
 import { isDeviceId } from "./ids";
 import { decodeItem } from "./item";
 import type { Item } from "./item";
@@ -21,8 +21,6 @@ export interface PairAccepted {
   // 12 lowercase hex, assigned by the gateway.
   device_id: string;
   state: string;
-  // A web device awaits `terminal` alone (the design's 5.3).
-  awaiting: string[];
   // Six digits, which the page computes for itself and compares (C6.3; the design's 5.2).
   comparison_code: string;
   gateway: string | null;
@@ -55,7 +53,6 @@ export function decodePairAccepted(raw: JsonValue, path: string = ""): PairAccep
   return {
     device_id: formed(answer, "device_id", path, isDeviceId),
     state: str(answer, "state", path),
-    awaiting: strArr(answer, "awaiting", path),
     comparison_code: formed(answer, "comparison_code", path, isComparisonCode),
     gateway: strOrNull(answer, "gateway", path),
     env: strOrNull(answer, "env", path),

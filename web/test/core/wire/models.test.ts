@@ -542,7 +542,7 @@ describe("WireModelsContractTests.swift", () => {
       {"device_id": "7c1e2b9a40d3", "state": "pending", "awaiting": ["terminal", "device"], "comparison_code": "239620",
        "gateway": "hera", "env": "dev"}
       `));
-    expect(pair).toStrictEqual({ device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal", "device"], comparison_code: "239620",
+    expect(pair).toStrictEqual({ device_id: "7c1e2b9a40d3", state: "pending", comparison_code: "239620",
       gateway: "hera", env: "dev" });
   });
 
@@ -1023,7 +1023,7 @@ describe("the models' own rules", () => {
       {"device_id": "7c1e2b9a40d3", "state": "pending", "awaiting": ["terminal", "device"], "comparison_code": "239620",
        "gateway": "hera", "env": "dev"}
       `));
-    expect(pair).toEqual({ device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal", "device"], comparison_code: "239620",
+    expect(pair).toEqual({ device_id: "7c1e2b9a40d3", state: "pending", comparison_code: "239620",
       gateway: "hera", env: "dev" });
     const bare = decodePairAccepted(parseJson('{"device_id": "7c1e2b9a40d3", "state": "pending", "awaiting": [], "comparison_code": "239620"}'));
     expect([bare.gateway, bare.env]).toEqual([null, null]);
