@@ -75,7 +75,6 @@ const constants: [string, string][] = [
   ["offlineSends", "Offline: sends within 10 min of reconnecting"],
   ["queued", "Queued: sends when hera answers"],
   ["notSentSend", "Not sent \u00B7 Send"],
-  ["endOfStream", "End of stream"],
   ["filter", "Filter"],
   ["more", "More"],
   ["done", "Done"],
@@ -402,8 +401,7 @@ describe("the lines this client composes", () => {
     expect(L.notSentReview(2)).toBe("Not sent (2) \u00B7 Review");
     expect(L.notSentAnswer("1", "14:02")).toBe("Answer 1, given 14:02 offline");
     expect(L.streamClear("14:32:05")).toBe("Nothing waiting \u00B7 synced 14:32:05");
-    expect([L.chatsWaitingOnAgents(1), L.chatsWaitingOnAgents(3)]).toEqual(["1 chat waiting on an agent", "3 chats waiting on agents"]);
-    expect([L.itemsOnHost(11, "clio"), L.skipped(2), L.markedReadStillWaiting(1), L.position(3, 44)]).toEqual(["11 on clio", "2 skipped", "1 marked read, still waiting", "3 of 44"]);
+    expect(L.position(3, 44)).toBe("3 of 44");
     expect(L.rowState("waiting on agent", true)).toBe("waiting on agent, unopened");
     expect(L.rowState(null, false)).toBeNull();
   });
@@ -737,17 +735,7 @@ describe("ItemTextContractTests.swift", () => {
 });
 
 describe("PassContractTests.swift", () => {
-  it("theSegmentsAndThePositionAreLinesMembers", () => {
-    expect(L.endOfStream).toBe("End of stream");
-    expect(L.chatsWaitingOnAgents(1)).toBe("1 chat waiting on an agent");
-    expect(L.chatsWaitingOnAgents(2)).toBe("2 chats waiting on agents");
-    expect(L.chatsWaitingOnAgents(30)).toBe("30 chats waiting on agents");
-    expect(L.itemsOnHost(11, "clio")).toBe("11 on clio");
-    expect(L.itemsOnHost(1, "andoria-08")).toBe("1 on andoria-08");
-    expect(L.skipped(1)).toBe("1 skipped");
-    expect(L.skipped(2)).toBe("2 skipped");
-    expect(L.markedReadStillWaiting(1)).toBe("1 marked read, still waiting");
-    expect(L.markedReadStillWaiting(2)).toBe("2 marked read, still waiting");
+  it("thePositionAndTheClearStreamsLineAreLinesMembers", () => {
     expect(L.streamClear("14:32:05")).toBe("Nothing waiting \u00B7 synced 14:32:05");
     expect(L.position(3, 44)).toBe("3 of 44");
     expect(L.position(1, 1)).toBe("1 of 1");

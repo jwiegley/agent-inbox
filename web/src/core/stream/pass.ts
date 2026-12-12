@@ -1,6 +1,6 @@
 // A pass through the stream (S5.7): what John has set aside since he opened an
-// item from the list, where the item screen goes from the item it shows, and
-// the line the pass ends on. Pass.swift, carried; the Swift's Advance.next,
+// item from the list, and where the item screen goes from the item it shows.
+// Pass.swift, carried; the Swift's Advance.next,
 // previous(of:) and position(of:) are advanceNext, advancePrevious and
 // position here.
 //
@@ -18,34 +18,21 @@ const AGENTS_TURN = "agent";
 // Pass.
 export class Pass {
   readonly #skipped = new Set<string>();
-  readonly #markedRead = new Set<string>();
 
   // The items John skipped with the down chevron, J or a swipe along the
   // question panel. They stay unread, and advanceNext passes over them for
   // the rest of the pass.
   readonly skipped: ReadonlySet<string> = this.#skipped;
 
-  // The items John marked read in the pass. A question marked read leaves the
-  // stream while its asker keeps waiting (S4.7), so the line that ends the
-  // pass counts the ones that still do: endLine's `stillWaiting`, which is
-  // the items here that are not notices and are still `marked_read`.
-  readonly markedRead: ReadonlySet<string> = this.#markedRead;
-
   // Passes over `id` for the rest of the pass, and leaves it unread.
   skip(id: string): void {
     this.#skipped.add(id);
-  }
-
-  // Notes that John marked `id` read in this pass.
-  noteMarkedRead(id: string): void {
-    this.#markedRead.add(id);
   }
 
   // A pass that holds what this one holds now, and changes apart from it.
   copy(): Pass {
     const copy = new Pass();
     for (const id of this.#skipped) copy.skip(id);
-    for (const id of this.#markedRead) copy.noteMarkedRead(id);
     return copy;
   }
 }
@@ -53,8 +40,7 @@ export class Pass {
 // The hosts the gateway counts items on as unreachable (`counts.unreachable`):
 // each host whose count is above zero, with that count, by host name in code
 // unit order, as the list's heading has them. advanceNext passes over an item
-// on one of them and endLine counts it under its host, so both read the
-// hosts here: an item the one passes over is counted by the other.
+// on one of them.
 export function unreachableHosts(unreachable: Readonly<Record<string, number>>): [string, number][] {
   return Object.entries(unreachable).filter(([, count]) => count > 0).sort(([a], [b]) => L.byCodeUnit(a, b));
 }
@@ -114,51 +100,4 @@ export function advancePrevious(id: string, order: readonly string[]): string | 
 export function position(id: string, order: readonly string[], total: number): string | null {
   const index = order.indexOf(id);
   return index < 0 ? null : L.position(index + 1, total);
-}
-
-// The line a pass ends on: streamClear's line, with `syncedAtMs` as HH:MM:SS
-// in `timeZone`, when `order` is empty, else `End of stream` followed by the
-// segments that apply, in this order (S5.7, C11.7), joined by a middle dot
-// between spaces.
-//
-// - `{n} chats waiting on agents`: the chats in `order` whose turn is the
-//   agent's, apart from those on a host that `unreachable` gives items.
-// - `{n} on {host}`: each host in `unreachable` with items, in
-//   unreachableHosts' order, with the gateway's count.
-// - `{n} skipped`: the ids in `order` that John skipped, apart from those
-//   counted above. One that has since left the stream, or that John went back
-//   to and answered, is no longer in `order`.
-// - `{n} marked read, still waiting`: `stillWaiting`, which the caller counts
-//   (see Pass.markedRead). A question marked read has left the stream, so it
-//   is no id of `order`.
-//
-// The line accounts for everything left (S5.7), so an id of `order` is counted
-// in at most one of the first three segments: an item on an unreachable host
-// is in the gateway's number for that host, and a chat the agent holds is not
-// also skipped. John comes to either by going back, and skips it by going on.
-//
-// The caller passes `order` without the ids it excludes from advanceNext
-// (sending or queued), so the stream is clear when nothing else is left. The
-// view adds the Review button.
-export function endLine(p: {
-  order: readonly string[]; items: ReadonlyMap<string, Item>; pass: Pass; unreachable: Readonly<Record<string, number>>; stillWaiting: number;
-  syncedAtMs: number; timeZone: string;
-}): string {
-  if (p.order.length === 0) return L.streamClear(L.hms(p.syncedAtMs, p.timeZone));
-  const down = unreachableHosts(p.unreachable);
-  const downHosts = new Set(down.map(([host]) => host));
-  let chats = 0;
-  let skipped = 0;
-  for (const id of p.order) {
-    const item = p.items.get(id);
-    if (item !== undefined && downHosts.has(item.asker.host)) continue;
-    if (item?.chat?.turn === AGENTS_TURN) chats += 1;
-    else if (p.pass.skipped.has(id)) skipped += 1;
-  }
-  const segments = [L.endOfStream];
-  if (chats > 0) segments.push(L.chatsWaitingOnAgents(chats));
-  for (const [host, count] of down) segments.push(L.itemsOnHost(count, host));
-  if (skipped > 0) segments.push(L.skipped(skipped));
-  if (p.stillWaiting > 0) segments.push(L.markedReadStillWaiting(p.stillWaiting));
-  return segments.join(" \u00B7 ");
 }

@@ -280,29 +280,6 @@ export function streamClear(timeS: string): string {
   return "Nothing waiting \u00B7 synced " + timeS;
 }
 
-// C11.7. The first words of the line that ends a pass; the segments below follow it.
-export const endOfStream = "End of stream";
-
-// S5.7. The segment for the chats whose turn is the agent's.
-export function chatsWaitingOnAgents(n: number): string {
-  return n === 1 ? "1 chat waiting on an agent" : n + " chats waiting on agents";
-}
-
-// S5.7. The segment for the items on an unreachable host. `n` is the gateway's count for that host (C2.6).
-export function itemsOnHost(n: number, host: string): string {
-  return n + " on " + host;
-}
-
-// S5.7. The segment for the items John skipped in the pass.
-export function skipped(n: number): string {
-  return n + " skipped";
-}
-
-// S5.7. The segment for the questions John marked read in the pass whose askers still wait.
-export function markedReadStillWaiting(n: number): string {
-  return n + " marked read, still waiting";
-}
-
 // The stream's controls and its filter (S5.5)
 
 export const filter = "Filter";
