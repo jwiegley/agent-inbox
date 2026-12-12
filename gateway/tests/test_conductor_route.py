@@ -391,8 +391,10 @@ def test_the_send_keeps_its_identity_baseline_and_prompt_and_records_no_text(tmp
     ctx, _ = setup(tmp_path)
     ctx.run = answering(ctx.calls)
     text = "Keep the ledger short, please."
-    got = run(send(ctx, steward_session(ctx), text, chat_id=STEWARD_CHAT, op="message", message_id=MID,
-                   device_id="7c1e2b9a40d3", hold_id="6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+    session = steward_session(ctx)
+    got = run(conductor._send(ctx, session.id, text, chat_id=STEWARD_CHAT, op="message", item_id=None, message_id=MID,
+                              device_id="7c1e2b9a40d3", hold_id="6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b",
+                              conductor=conductor.conductor_name_of(session), host=session.host))
     assert got["state"] == "sent" and ids.UUID4.fullmatch(got["send_id"])
     assert launched(ctx, "identity") == [{"where": "local/conductor-nix-steward", "session": {"id": SID}}]
     (taken,) = launched(ctx, "transcript")
@@ -2692,9 +2694,12 @@ def test_a_session_on_another_host_at_the_recheck_is_held_unsent(tmp_path):
 def test_a_send_given_a_host_goes_only_to_the_session_on_it(tmp_path):
     ctx, _ = direct_setup(tmp_path)
     worker = ctx.catalog.session(WORKER)
-    got = run(send(ctx, worker, "x", chat_id=WORKER_CHAT, op="message", host="andoria-08"))
+    on = lambda host: conductor._send(ctx, worker.id, "x", chat_id=WORKER_CHAT, op="message", item_id=None,
+                                      message_id=None, device_id=None, hold_id=None,
+                                      conductor=conductor_name_of(worker), host=host)
+    got = run(on("andoria-08"))
     assert (got["state"], got["code"]) == ("refused", "session_changed") and ctx.calls == []
-    assert run(send(ctx, worker, "x", chat_id=WORKER_CHAT, op="message", host="hera"))["state"] == "sent"
+    assert run(on("hera"))["state"] == "sent"
 
 
 def test_a_conductors_chat_still_requires_its_conductor(tmp_path):

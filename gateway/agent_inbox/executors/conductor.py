@@ -335,9 +335,8 @@ def send_argv(cfg: Config, session: Session, *, guarded: bool = True) -> list[st
 
 
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
-               message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None,
-               send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
-               conductor: str | None = None, host: str | None = None,
+               device_id: str | None = None, hold_id: str | None = None, send_id: str | None = None,
+               wanted: Callable[[sqlite3.Connection], bool] | None = None, conductor: str | None = None,
                before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict:
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
     its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`, its code None or
@@ -351,23 +350,23 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     before the call, as the steward executor keeps it on the answer's row, so that an answer whose send is cut off is
     settled from that row. `session` names the session as the caller knows it; what is read again, and sent to, is the
     catalog's row of it now (see the module's docstring). `item_id` is the item that the send concerns, a steward
-    question's, and `message_id` John's message that it carries; both go into the send's row and its record, as the
-    hold and the device do. `wanted`, when given, says whether the write that the send carries is still to be made,
+    question's; it goes into the send's row and its record, as the hold and the device do, and the send carries no
+    message of John's. `wanted`, when given, says whether the write that the send carries is still to be made,
     read in the transaction that keeps the send's baseline, just before agent-deck is called (`_baselined`): a send
     whose write is no longer wanted, the steward executor's answer settled while the send waited for the session's
     lock, is `refused`, `not_sent`, with nothing typed (the review of Task 35c). `conductor` is the conductor that the
     write was accepted for, the steward's name for an answer, else the one that the caller's row of `session` names
     (`conductor_name_of`), None for a session of no conductor's: the row read again under the lock must still be
-    hera's own and name it when there is one (`_still_its`). `host` is the host that the write was accepted for, None
-    for `session.host`: the row read again must still be that host's. `before`, when given, is the caller's own check
+    hera's own and name it when there is one (`_still_its`), and must still be on `session.host`, the host that the
+    write was accepted for. `before`, when given, is the caller's own check
     of the session, one that reads it and so is awaited, which `wanted`, read in a transaction, cannot be: it is
     awaited under the session's lock with the catalog's row of the session as read again, once that row is still the
     session that the write was accepted for and before its identity and its baseline are taken; a code that it
     returns ends the send `refused` with that code, nothing typed, and None lets the send go on."""
-    return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=message_id,
+    return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=None,
                        device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted,
                        conductor=conductor_name_of(session) if conductor is None else conductor,
-                       host=session.host if host is None else host, before=before)
+                       host=session.host, before=before)
 
 
 @dataclass(frozen=True)
