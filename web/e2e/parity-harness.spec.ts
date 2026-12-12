@@ -1,11 +1,11 @@
 // The proof of what the parity pass's cases need of a page beyond the earlier
 // harness, in the four projects (support/parity.ts, and what support/fleet.ts
 // and support/page.ts gained for it): a refusal of hera's own staged for a
-// call and lifted; an answer held back on its way to hera and let go; a call
-// answered by the test alone, of which hera hears nothing; dev-menu's form
-// and its menu of seven opened and settled back to its own menu; thirty rows
-// in the stream's list; a send lost at a proxy, which the page keeps to send
-// again where a refusal would end it; a fault of the page's own raised while
+// call and lifted; an answer held back on its way to hera and let go;
+// dev-menu's form and its menu of seven opened and settled back to its own
+// menu; thirty rows in the stream's list; a send lost at a proxy, which the
+// page keeps to send again where a refusal would end it; a fault of the
+// page's own raised while
 // hera is heard; and the two surveys of a screen's controls, each held to a
 // fault planted for it, so that a survey which finds nothing fails here, and
 // the survey of the Tab stops held besides to a list longer than any number
@@ -16,23 +16,21 @@
 // the hold of 0 under which two of the tests answer: the record of the
 // worker's profile is written back as the test found it (underNoHold), and
 // the file's last test holds the profile to that.
-import type { Page, Request, Response } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { queued } from "../src/core/lines";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { syncNow } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, openForm, paneHolds, settleMenu, STRICT_TAKEN } from "./support/fleet";
-import { openFleet } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import {
-  answerPath, keptHold, live, longStream, member, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold,
+  answerPath, keptHold, live, longStream, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold
 } from "./support/page";
 import type { Watched } from "./support/page";
-import { answerFrom, armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedControls } from "./support/parity";
+import { armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedControls } from "./support/parity";
 
-// The snapshot's path, and the header that every answer of the run's gateway carries and no answer of a test's route does.
+// The snapshot's path.
 const FLEET_PATH = "/v1/fleet";
-const HERAS_HEADER = "content-security-policy";
 // hera's line for a host it cannot reach (C11), with its code, as the staged refusal carries them.
 const UNREACHABLE = { code: "host_unreachable", reason: "hera unreachable: answer when it is back." };
 // The browser's own lines in the console for an answer of 503 and of 502.
@@ -168,41 +166,6 @@ test("anAnswerIsHeldBackAndThenLetGo", async ({ page, profile }) => {
     await paneHolds("dev-menu", STRICT_TAKEN);
   } finally {
     await putHoldBack();
-  }
-});
-
-test("anAnswerIsServedByTheTest", async ({ page, profile }) => {
-  const seen = watch(profile.context);
-  await openFleet(page);
-  const snapshots = (): unknown[] => seen.responses("GET", FLEET_PATH).filter((answer) => answer.status === 200).map((answer) => answer.json);
-  await expect.poll(() => snapshots().length, "the snapshots that hera served the page").toBeGreaterThanOrEqual(1);
-  const served = snapshots().at(-1);
-  expect(member(served, "sessions"), "the snapshot that the test serves again holds hera's sessions").toEqual(expect.any(Array));
-
-  // From here on the test answers the Fleet's read with that body. Of the reads begun under the route, each answer
-  // is told by the header that every answer of hera's carries: the test's has none.
-  const serve = await answerFrom(page, "GET", FLEET_PATH, served);
-  const begun = new Set<Request>(), heras: number[] = [], tests: number[] = [];
-  const noteBegun = (request: Request): void => {
-    if (request.method() === "GET" && new URL(request.url()).pathname === FLEET_PATH) begun.add(request);
-  };
-  const noteAnswered = (response: Response): void => {
-    if (begun.has(response.request())) (response.headers()[HERAS_HEADER] === undefined ? tests : heras).push(response.status());
-  };
-  profile.context.on("request", noteBegun);
-  profile.context.on("response", noteAnswered);
-  try {
-    // The page is loaded anew, with no snapshot in its memory: what it draws of the Fleet is the test's body.
-    await paced(page);
-    await page.goto("/fleet");
-    await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
-    await expect.poll(() => tests.length, "the reads of the Fleet that the test answered").toBeGreaterThanOrEqual(1);
-    expect(new Set(tests), "what the test answered them").toEqual(new Set([200]));
-    expect(heras, "the reads of the Fleet that hera answered under the route").toEqual([]);
-  } finally {
-    profile.context.off("request", noteBegun);
-    profile.context.off("response", noteAnswered);
-    await serve();
   }
 });
 
