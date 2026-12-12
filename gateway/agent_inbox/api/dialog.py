@@ -66,7 +66,7 @@ from aiohttp import web
 
 from agent_inbox import ids, redelivery
 from agent_inbox.api.app import request_sig
-from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _fixture_cause,
+from agent_inbox.api.writes import (_DIGEST, _again, _already_answered, _check_switches, _evidence, _fixture_cause,
                                     _hold_body, _hold_ms, _paused_line, _row_of, _sending, _taken, bind_write,
                                     binding_sha256, held_to_its_first_record, replay_bound)
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
@@ -731,23 +731,5 @@ async def _send_after(ctx: Context, item: dict) -> None:
 
 
 HOLD_APPLIERS["reply"] = Applier(_apply_reply)
-
-
-async def _reply_again(ctx: Context, wait: dict) -> None:
-    """`redelivery.SENDERS["reply"]`: John's own words for a question's box, kept and tried again by the Reply's
-    own path, from `delivering` (C8.21); nothing is called while the kill switch or the breaker stands."""
-    try:
-        ctx.switches.check_writes(ctx.clock.now())
-    except GatewayError as refusal:
-        with txn(ctx.db):
-            item = get_item(ctx.db, wait["target"])
-            if item is not None and item["state"] == "delivering" \
-                    and holds_answer(item, wait["device_id"], wait["answer_id"]):
-                redelivery.keep(ctx, item, wait, refusal.code, ctx.clock.now())
-        ctx.bus.notify()
-        return
-    await _apply_reply(ctx, wait, state="delivering")
-
-
-redelivery.SENDERS["reply"] = _reply_again
+redelivery.SENDERS["reply"] = _again(_apply_reply)  # John's own words for a question's box, kept and tried again
 HOLD_APPLIERS["chat"] = Applier(_apply_chat)

@@ -187,8 +187,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         with _refusal_recorded(ctx, request, "answer", **named):
             body = json_body(request)
         answer_id, path = body.get("answer_id"), body.get("path")  # each named only in its form, as `target` is
-        named.update(answer_id=answer_id if isinstance(answer_id, str) and ids.UUID4.fullmatch(answer_id) else None,
-                     path=path if path in ANSWER_PATHS else None)
+        named.update(answer_id=named_write(answer_id), path=path if path in ANSWER_PATHS else None)
         with _refusal_recorded(ctx, request, "answer", **named) as noted:
             accepted = await _answer(ctx, request, device_id, item_id, body, noted)
         return json_response(accepted, 202)
@@ -254,8 +253,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         named = {"device_id": device_id, "message_id": None, "target": _named_item(item_id)}
         with _refusal_recorded(ctx, request, "reply", **named):
             body = json_body(request)
-        message_id = body.get("message_id")
-        named["message_id"] = message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) else None
+        named["message_id"] = named_write(body.get("message_id"))
         with _refusal_recorded(ctx, request, "reply", **named) as noted:
             accepted = await dialog.accept_reply(ctx, request, device_id, item_id, body, noted)
         return json_response(accepted, 202)
@@ -275,9 +273,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         with _refusal_recorded(ctx, request, "chat", **named):
             body = json_body(request)
         if "message_id" in body:
-            message_id = body["message_id"]
-            named["message_id"] = (message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id)
-                                   else None)
+            named["message_id"] = named_write(body["message_id"])
             with _refusal_recorded(ctx, request, "chat", **named) as noted:
                 accepted = await dialog.accept_held_chat(ctx, request, device_id, item_id, body, noted)
             return json_response(accepted, 202)
@@ -861,7 +857,7 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
     fleet holds answers back from, for the cause the fleet names (`_fixture_cause`; C4.6).
 
     `state` is the state that the item holds the answer in: `held` for a hold's, and `delivering` for an answer
-    that was kept and is tried again (`_send_again`), which takes this same path."""
+    that was kept and is tried again (`_again`), which takes this same path."""
     db, now = ctx.db, ctx.clock.now()
     device_id, answer_id = hold["device_id"], hold["answer_id"]
     owner = hold["target"].partition(":")[0]
@@ -909,20 +905,23 @@ def _fixture_cause(ctx: Context, session_id: str | None) -> str | None:
     return fleet.undelivered(ctx.cfg, session_id)
 
 
-async def _send_again(ctx: Context, wait: dict) -> None:
-    """`redelivery.SENDERS["answer"]`: an answer that was kept, tried again by its applier's own path, from
-    `delivering` (C8.21). While the kill switch or the breaker stands nothing is called, and it is kept on."""
-    try:
-        ctx.switches.check_writes(ctx.clock.now())
-    except GatewayError as refusal:
-        with txn(ctx.db):
-            item = get_item(ctx.db, wait["target"])
-            if item is not None and item["state"] == "delivering" \
-                    and holds_answer(item, wait["device_id"], wait["answer_id"]):
-                redelivery.keep(ctx, item, wait, refusal.code, ctx.clock.now())
-        ctx.bus.notify()
-        return
-    await _apply_answer(ctx, wait, state="delivering")
+def _again(apply):
+    """A sender of `redelivery.SENDERS` over the applier `apply`, an answer's or a Reply's: what was kept is tried
+    again by its applier's own path, from `delivering` (C8.21). While the kill switch or the breaker stands nothing
+    is called, and it is kept on."""
+    async def again(ctx: Context, wait: dict) -> None:
+        try:
+            ctx.switches.check_writes(ctx.clock.now())
+        except GatewayError as refusal:
+            with txn(ctx.db):
+                item = get_item(ctx.db, wait["target"])
+                if item is not None and item["state"] == "delivering" \
+                        and holds_answer(item, wait["device_id"], wait["answer_id"]):
+                    redelivery.keep(ctx, item, wait, refusal.code, ctx.clock.now())
+            ctx.bus.notify()
+            return
+        await apply(ctx, wait, state="delivering")
+    return again
 
 
 def _paused_line(ctx: Context, item: dict, session_id: str) -> str:
@@ -1310,7 +1309,7 @@ def _json(doc: dict) -> str:
 
 
 HOLD_APPLIERS["answer"] = Applier(_apply_answer)
-redelivery.SENDERS["answer"] = _send_again
+redelivery.SENDERS["answer"] = _again(_apply_answer)
 HOLD_APPLIERS["read"] = Applier(_apply_read)
 HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch, drop_when_resolved=False)
 # An unread leaves its item marked read while held, and More and Drop change no item: none of their holds holds an item

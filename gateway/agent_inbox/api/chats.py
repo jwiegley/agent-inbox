@@ -192,7 +192,6 @@ from agent_inbox.vocab import CHAT_UNDER_QUESTION, GatewayError
 
 # The executor of each route that carries John's text (C1.2's `chat.route`): R2's queue, and agent-deck's send.
 _ROUTES = {"discussion": submit_turn, "conductor": send_message}
-_PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write path that each route takes (C10.1)
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:
@@ -224,7 +223,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         named = {"device_id": device_id, "message_id": None, "target": _named_item(chat_id)}
         with _refusal_recorded(ctx, request, "message", **named):
             body = json_body(request)
-        named["message_id"] = _uuid(body.get("message_id"))
+        named["message_id"] = named_write(body.get("message_id"))
         with _refusal_recorded(ctx, request, "message", **named) as noted:
             accepted = _message(ctx, request, device_id, chat_id, body, noted)
         return json_response(accepted, 202)
@@ -237,10 +236,11 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         read in its form (`_resend`)."""
         device_id, chat_id, again = (request[DEVICE]["device_id"], request.match_info["chat_id"],
                                      request.match_info["message_id"])
-        named = {"device_id": device_id, "message_id": None, "resend_of": _uuid(again), "target": _named_item(chat_id)}
+        named = {"device_id": device_id, "message_id": None, "resend_of": named_write(again),
+                 "target": _named_item(chat_id)}
         with _refusal_recorded(ctx, request, "resend", **named):
             body = json_body(request)
-        named["message_id"] = _uuid(body.get("resend_id"))
+        named["message_id"] = named_write(body.get("resend_id"))
         with _refusal_recorded(ctx, request, "resend", **named) as noted:
             accepted = _resend(ctx, request, device_id, chat_id, again, body, noted)
         return json_response(accepted, 202)
@@ -292,11 +292,6 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             web.post("/v1/chats/{chat_id}/done", done),
             web.post("/v1/stewards/{name}/digest", digest),
             web.post("/v1/decisions/{steward}/{decision}/undo", undo)]
-
-
-def _uuid(value: object) -> str | None:
-    """`value` when it is a lowercase UUID v4 (C0.5), the form of a message id and a resend id; else None."""
-    return value if isinstance(value, str) and ids.UUID4.fullmatch(value) else None
 
 
 def _steward_name(name: str) -> str | None:
@@ -391,7 +386,7 @@ def _kept_route(bound: sqlite3.Row, op: str) -> str | None:
         route = json.loads(bound["payload"]).get("route")
     except (TypeError, ValueError, AttributeError):
         return None
-    return route if route in _PATHS else None
+    return route if route in _ROUTES else None
 
 
 def _message_given(body: dict) -> dict:
@@ -402,7 +397,7 @@ def _message_given(body: dict) -> dict:
     gives it."""
     message_id, text, as_command, confirm, park = (body.get(name) for name in (
         "message_id", "text", "as_command", "confirm", "park"))
-    if not (_uuid(message_id) and isinstance(text, str) and isinstance(as_command, bool)
+    if not (named_write(message_id) and isinstance(text, str) and isinstance(as_command, bool)
             and (confirm is None or isinstance(confirm, str)) and (park is None or isinstance(park, bool))):
         raise GatewayError("malformed")
     shown = _shown_given(body)
@@ -435,10 +430,10 @@ def _check_switches(ctx: Context, route: str | None, now: float, *, own_way: boo
     chat with no text path, and no chat, takes no path's pause: its refusal is the chat's own. Not `own_way`, as
     for a reply from a notification, which is not held (C7.3), the path's refusal stands as it was."""
     ctx.switches.check_writes(now)
-    if route not in _PATHS:
+    if route not in _ROUTES:
         return route
     try:
-        writable_copy(ctx, now, _PATHS[route])
+        writable_copy(ctx, now, route)  # the route's name is its write path's (C10.1)
     except GatewayError as refusal:
         if refusal.code != "router_drift" or not own_way:
             raise
@@ -722,7 +717,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     list it, `chat_under_question` while the chat is marked as under a question of its session (CC-170), and the host,
     `host_unreachable` (`_check_host`); and last the device's rate. Nothing is awaited, so that the checks that
     read the store and the write see one state of it."""
-    resend_id = _uuid(body.get("resend_id"))
+    resend_id = named_write(body.get("resend_id"))
     if resend_id is None:
         raise GatewayError("malformed")
     shown = _shown_given(body)
