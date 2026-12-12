@@ -29,7 +29,7 @@ from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
 from tests.piboxes import box, screen
-from tests.test_pinative import PI_UUID, assistant, ask, chosen, entry, header, lines
+from tests.test_pinative import assistant, ask, chosen, entry, header, lines
 from tests.test_pinative import write as write_file
 from tests.test_piasks import PI, SID
 

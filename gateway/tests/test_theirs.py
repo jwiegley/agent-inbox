@@ -13,7 +13,6 @@ import pytest
 from agent_inbox import health
 from agent_inbox.api.reads import current_counts
 from agent_inbox.lifecycle import SAID_SOURCES, SAID_SQL, counts, said, stream_of
-from agent_inbox.model import blank_item
 from agent_inbox.notify.policy import level_of, summarized
 from agent_inbox.shape.chats import shape_conductor_chat, shape_session_chat
 from agent_inbox.store import get_item, notification, open_items, put_item, txn

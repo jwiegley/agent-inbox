@@ -17,7 +17,7 @@ from agent_inbox.shape.claudeask import READ_FROM_SCREEN
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NATIVE_NOT_SENT
-from tests.claudeboxes import dialog, screen, tabbed
+from tests.claudeboxes import dialog, tabbed
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_claude_answer import FAR_PATH, NAME, QUESTION, Dialog

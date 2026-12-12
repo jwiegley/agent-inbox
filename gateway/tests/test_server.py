@@ -1397,7 +1397,7 @@ def test_r2s_bound_counts_from_the_calls_calling_record_not_from_the_messages_en
 from contextlib import closing
 
 from agent_inbox.notify.notifier import Notifier
-from agent_inbox.store import meta_get, meta_set, open_store, txn
+from agent_inbox.store import meta_get, meta_set, open_store
 from agent_inbox.vocab import NOTICE_ASKS_ONE
 from tests.helpers import ha_ctx, poll
 

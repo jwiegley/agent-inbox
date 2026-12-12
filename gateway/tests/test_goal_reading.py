@@ -16,7 +16,7 @@ from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import NONE, GoalAsked, PiNative, Reading, goal_result_of, judge
 from tests import goalboxes
 from tests.goalboxes import dialog, screen
-from tests.helpers import CTX_NOW, make_ctx, run
+from tests.helpers import make_ctx, run
 from tests.test_native_answer import PANE, Catalog
 from tests.test_piasks import PI, SID
 from tests.test_pinative import assistant, entry, header, lines, user

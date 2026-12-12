@@ -3538,8 +3538,8 @@ from agent_inbox.config import HaConfig, parse_webhook
 from agent_inbox.devfleet import fakeha
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.policy import DEBOUNCE_S
-from agent_inbox.store import get_item, notification
-from tests.helpers import HA_SECRET_SHA256, dialog_config, enrol, nothing_posted
+from agent_inbox.store import notification
+from tests.helpers import HA_SECRET_SHA256, dialog_config, enrol
 from tests.test_e2e_dialog import Ahead, ticked
 from tests.test_e2e_ha import accepted, bodies, joined, names
 
@@ -4652,7 +4652,7 @@ def test_the_fixture_steward_reads_its_open_question_from_its_record_and_asks_th
 
 
 def test_ask_and_its_drop_refuse_production_and_a_fleet_that_is_not_written(tmp_path, capsys):
-    cfg = dev(tmp_path)
+    dev(tmp_path)
     for words in ([], ["--drop"]):
         capsys.readouterr()
         assert main([*DEV(tmp_path), "dev-fleet", "ask", *words]) == 1

@@ -15,7 +15,6 @@ from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.run import RunResult, TextResult
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
-from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.claudeboxes import dialog, preview_dialog, screen
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run

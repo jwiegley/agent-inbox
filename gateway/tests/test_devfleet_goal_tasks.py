@@ -24,7 +24,7 @@ from agent_inbox.shape import goalask
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items
 from tests.goalpanes import OWN, TASKS, THIRTY, paged, paged_recorded
-from tests.helpers import enrol, run, until_sync
+from tests.helpers import enrol, until_sync
 from tests.test_devfleet import decoy_tmux, fleet_up, shown  # noqa: F401  (the fixtures)
 from tests.test_devfleet_goal_draft import gateway_over, native_run_text, tick
 from tests.test_native_answer import answer, receipt, records

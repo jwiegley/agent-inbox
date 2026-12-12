@@ -289,7 +289,6 @@ def test_a_send_that_may_have_landed_is_uncertain_and_one_refused_before_typing_
 # on. Now the app's answer is typed by the gateway's own way while no copy allows it (C8.17), in the steward's own
 # grammar, and settled as ever from the steward's own word: its reply's `applied` line or its DECISIONS.md line.
 
-from agent_inbox import redelivery  # noqa: E402
 from agent_inbox.receipts import HA_DEVICE  # noqa: E402
 from agent_inbox.redelivery import DELAYS_S, read_waits  # noqa: E402
 from tests.test_conductor_route import OUTPUT, own_way  # noqa: E402

@@ -830,8 +830,6 @@ async def stopped(task):
 def calls_of(ctx):
     return [(body["status"], body["reason"]) for body in router_calls(ctx)]
 
-NOT_SENT_AT = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0 + 5)}
-
 def test_a_stop_in_the_sessions_lock_wait_leaves_no_record_and_the_start_settles_the_answer_not_sent(tmp_path):
     ctx = make_ctx(tmp_path); answered(ctx); calls = []
     ctx.run = recording([r1("recorded")], calls)
@@ -991,7 +989,7 @@ def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_wit
 from unittest.mock import ANY
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.executors import router
-from agent_inbox.executors.router import OpResult, answered_reason, op_payload, send_router_op
+from agent_inbox.executors.router import answered_reason, op_payload, send_router_op
 from agent_inbox.readers.routerstore import winner_of
 from tests.helpers import set_capabilities
 

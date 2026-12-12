@@ -16,7 +16,6 @@ from agent_inbox.piasks import is_native
 from agent_inbox.readers import codexscreen, pinative
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexApproval, CodexRecords
 from agent_inbox.readers.pinative import NONE, PiNative, unknown
-from agent_inbox.sanitize import sanitize
 from agent_inbox.shape import claudeask, codexask
 from agent_inbox.shape.codexask import (APPROVAL_RULE, COMMAND_MOST, STOPS, is_approval, is_question,
                                         shape_codex_approval)

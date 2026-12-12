@@ -14,14 +14,14 @@ from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
 from agent_inbox.executors import claudebox, ownsubmit, pibox
 from agent_inbox.formsteps import Progress, fit, read_forms, typed_of, write_form
-from agent_inbox.readers import claudenative, pinative
+from agent_inbox.readers import claudenative
 from agent_inbox.readers.claudenative import Question
 from agent_inbox.readers.pinative import batch_result_of, judge
 from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.piask import NATIVE_TEXT, shape_pi_ask
 from agent_inbox.store import get_item, txn
-from agent_inbox.vocab import NATIVE_NOT_SENT, RECEIPTS, REVIEW_ASK, TYPED_ANSWER
+from agent_inbox.vocab import NATIVE_NOT_SENT, TYPED_ANSWER
 from tests.claudeboxes import review as claude_review
 from tests.claudeboxes import screen, tabbed
 from tests.fakes import FakeSources

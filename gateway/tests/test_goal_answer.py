@@ -3,7 +3,6 @@ C8.23): the record read afresh, the terminal looked at before a key is sent, the
 alone and read after each, the record and the screen read again before Enter, and what came of it read from the
 call's result. The terminal is scripted, drawn as the real dialog was captured (`tests.goalboxes`) and moved as
 the real one was seen to move; the session's file is a real file of the test's, its results the captured texts."""
-import dataclasses
 import json
 import logging
 

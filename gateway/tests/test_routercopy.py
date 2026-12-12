@@ -99,9 +99,8 @@ def test_status_and_approval(tmp_path, store):
 
 # Everything below goes beyond the three tests above: what the brief states for the copy, the review, the approval,
 # the guard, the two calls and the command, and does not test there.
-import builtins, errno, json, os, shutil, sqlite3, sys
+import builtins, errno, json, os, sqlite3, sys
 from contextlib import closing
-from pathlib import Path
 from agent_inbox import gitrepo, routercopy
 from agent_inbox.api.app import build_app
 from agent_inbox.cli import main

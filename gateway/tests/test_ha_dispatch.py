@@ -458,7 +458,7 @@ def test_a_fresh_context_divider_stands_before_a_reply_from_a_card(tmp_path):
 
 def test_the_start_settles_a_reply_left_sending_by_its_routes_record(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
-    (direct, by_send), (bound, by_turn) = reply(ctx, "conductor"), reply(ctx, "discussion", session=NIX, binding=DISC)
+    (_, by_send), (_, by_turn) = reply(ctx, "conductor"), reply(ctx, "discussion", session=NIX, binding=DISC)
     mids = [by_send["message_id"], by_turn["message_id"]]
     assert [(row["message_id"], row["op"], json.loads(row["payload"])["route"])
             for row in server._sending_messages(ctx)] == [(mids[0], "message", "conductor"),

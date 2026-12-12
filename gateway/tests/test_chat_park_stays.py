@@ -24,7 +24,6 @@ from agent_inbox.devfleet import fake_cli, wardenfleet
 from agent_inbox.engine import Engine
 from agent_inbox.executors import discussion
 from agent_inbox.executors.conductor import match_replies
-from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
@@ -45,8 +44,7 @@ from tests.test_conductor_route import NOT_FOUND, answering, completed, failed
 from tests.test_devfleet import decoy_tmux, fleet_up, shown  # noqa: F401  (the fixtures)
 from tests.test_devfleet_warden import gateway_over
 from tests.test_devfleet_warden import tick as fleet_tick
-from tests.test_session_chats import (MID, NOW, WORKER, WORKER_PAGE, a_pass, agent_deck_sends, an_engine, calls, msg,
-                                      result, tick)
+from tests.test_session_chats import NOW, WORKER, a_pass, agent_deck_sends, an_engine, calls, msg, tick
 
 OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
 # The stand-in catalog of the fixture fleet's gateway (`tests.test_devfleet_warden.gateway_over`) serves no fleet

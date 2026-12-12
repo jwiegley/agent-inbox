@@ -22,7 +22,7 @@ from agent_inbox.config import load_config
 from agent_inbox.ids import new_token
 from agent_inbox.pairing import comparison_code_v2
 from tests.helpers import BUNDLE_ID, b64url, point_of, run, sign_headers, web_bundle
-from tests.test_server import pristine_logging  # its import makes it this module's too: autouse, around each test
+from tests.test_server import pristine_logging  # noqa: F401  (its import makes it this module's too: autouse)
 
 GATEWAY = Path(__file__).resolve().parents[1]
 KEY = b64url(point_of(1))                      # C12's test key, scalar 1: the browser's one key

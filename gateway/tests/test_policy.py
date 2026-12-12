@@ -358,7 +358,7 @@ def test_a_positron_item_in_the_summary_names_no_host(tmp_path):
 def test_the_summary_is_cleared_when_none_of_its_items_is_left(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    items = burst(6); due()
+    burst(6); due()
     joined = get_item(ctx.db, ctx.db.execute("SELECT item_id FROM notifications WHERE result = 'summarized'").fetchone()[0])
     with txn(ctx.db):
         put_item(ctx.db, close(joined, "resolved_elsewhere", "answered_in_pane", ctx.clock.now(), ctx.cfg.tz),
@@ -1251,7 +1251,7 @@ def test_a_card_that_was_cleared_does_not_change_with_its_item(tmp_path):
 
 def test_a_repage_goes_once_for_each_turn_of_the_mark_and_only_to_a_card_that_was_sent(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    step = partial(ha_step, ctx)
     item = poll(ctx)
     step(); mark_still_open(ctx, item["id"]); step()                        # the mark turns inside the debounce
     assert posts == [] and queue(ctx) == []                                 # no card of its own yet: nothing to repeat
@@ -1650,7 +1650,7 @@ def test_on_another_iphone_every_standing_row_is_ended_with_no_body_sent(tmp_pat
     ha_answer_row(ctx, lined, "uncertain", "Uncertain: check the session"); ha_step(ctx)   # one card is a line now
     assert notification(ctx.db, lined["tag"])["result"] == "replaced"
     assert notification(ctx.db, SUMMARY_TAG)["result"] == "sent"
-    n, old = len(posts), ctx.cfg.ha.iphone
+    n = len(posts)
     if revoked:
         new = new_iphone(ctx)                                               # the phone lost: revoked, and a new one named
     else:                                                                   # or gateway.toml names another, with no word

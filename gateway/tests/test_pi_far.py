@@ -32,7 +32,6 @@ from tests.test_pinative import (AT, CLIO, SHELLS, SID, answered, ask, assistant
 from tests.test_warden_reading import call, calls, held, ran, says
 
 LONG = LINE_MOST + 1000
-KIB = 1024
 
 
 def compaction(n=LONG):
