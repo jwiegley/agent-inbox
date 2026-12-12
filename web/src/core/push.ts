@@ -86,7 +86,7 @@ import type { PushState } from "./wire/push";
 import { isHerasOwn } from "./wire/refusal";
 
 // The browser's permission for notifications.
-type Permission = "default" | "granted" | "denied";
+export type Permission = "default" | "granted" | "denied";
 
 // The browser's own subscription. Each key is in base64url; `serverKey` is
 // the key it was made under, null where the browser does not say.

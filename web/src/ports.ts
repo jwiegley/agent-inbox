@@ -13,7 +13,7 @@
 import type { WorkerPort } from "./core/app/update";
 import { CHANNEL_NAME } from "./core/ports";
 import type { ChannelPort, LockPort } from "./core/ports";
-import type { BrowserSubscription, PushPort } from "./core/push";
+import type { BrowserSubscription, Permission, PushPort } from "./core/push";
 import { fromBase64Url, toBase64Url } from "./core/wire/hex";
 import type { JsonValue } from "./core/wire/json";
 
@@ -281,11 +281,7 @@ export function hasKeys(win: { matchMedia?: (query: string) => { matches: boolea
 // nowhere, and what such a device tells of a mouse is no hand at rest. A window that answers no media query is taken to have a pointer that can rest,
 // so that the rule of the resting pointer is kept on a guess, not dropped. (`pointerRests`, above, asks whether one rests on the page now.)
 export function pointerCanRest(win: { matchMedia?: (query: string) => { matches: boolean } } = window): boolean {
-  try {
-    return win.matchMedia?.(NO_KEYS).matches !== true;
-  } catch {
-    return true;
-  }
+  return hasKeys(win);
 }
 
 // The media query that holds in a window of the display mode the manifest asks for.
@@ -497,9 +493,6 @@ export function hearWorker(heard: (data: unknown) => void, container: WorkerEven
   container.addEventListener("message", told);
   return () => container.removeEventListener("message", told);
 }
-
-// The browser's permission for notifications.
-type Permission = "default" | "granted" | "denied";
 
 // The window, as much as web push reads of it: the browser's own words for
 // what it is, the registration once a worker of it is active, whether the
