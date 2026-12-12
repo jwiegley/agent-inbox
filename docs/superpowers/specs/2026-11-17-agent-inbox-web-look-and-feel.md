@@ -396,6 +396,8 @@ There is no font file and no change to the content security policy. `--font-disp
 
 A bundled display face (Orbitron, which the SIL Open Font License would have allowed) was considered and not taken, since it needed a font file in the bundle and `font-src 'self'` in the policy.
 
+(Since the Agenda look's stage 1, 2026-12-02, `docs/superpowers/plans/2026-12-02-agenda-look.md`: this section describes the look before it. The bundle carries one font file, `web/fonts/inbox-sans.woff2`, which is IBM Plex Sans cut down (`web/fonts/README.md`) and which `src/styles/fonts.css` names as the family "Inbox Sans", and the content security policy holds `font-src 'self'`. `--font-display` is gone, and no sheet sets capitals or tracking (section 2's note of stage 2); a root's name is `--fs-ui`, 600 (its note of stage 5).)
+
 ## 12. What the plans gain
 
 ### 12.1 The adopted interaction rules, placed (Call L8)
