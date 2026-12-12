@@ -358,19 +358,25 @@ function written(body: JsonObject, writeId: string): JsonObject {
   return { ...body, write_id: writeIdOf(writeId) };
 }
 
-// A held write of an item (C3.1): `POST /v1/items/{item_id}/<verb>` with
-// `body`, whose 202 says where the hold ends. `journal` is the id of its own
-// the call signs under, which every held write of an item has.
-function heldWrite(itemId: string, verb: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"]): Endpoint<HoldAccepted> {
+// A held write (C3.1): `POST` to `path` with `body`, whose 202 says where
+// the hold ends. `journal` is the id of its own the call signs under, which
+// every held write has.
+function held(path: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"]): Endpoint<HoldAccepted> {
   return {
     method: "POST",
-    path: "/v1/items/" + itemIdOf(itemId) + "/" + verb,
+    path,
     query: [],
     body,
     signWith: "sig",
     journal,
     decode: (answer) => decodeHoldAccepted(answer),
   };
+}
+
+// A held write of an item (C3.1): `POST /v1/items/{item_id}/<verb>` with
+// `body`.
+function heldWrite(itemId: string, verb: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"]): Endpoint<HoldAccepted> {
+  return held("/v1/items/" + itemIdOf(itemId) + "/" + verb, body, journal);
 }
 
 // `POST /v1/items/{item_id}/answer` (C3.3). The body goes whole, as it was
@@ -454,15 +460,7 @@ export function markRead(itemId: string, read: boolean, reason: "read" | "noise"
 // hold, with one undo, and under one `writeId` (C3.1).
 export function markReadBatch(ids: readonly string[], holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
   if (ids.length > BATCH_LIMIT) throw new RangeError("at most " + BATCH_LIMIT + " ids are marked read at once");
-  return {
-    method: "POST",
-    path: "/v1/items/read",
-    query: [],
-    body: written({ ids: [...ids], hold_ms: holdMs }, writeId),
-    signWith: "sig",
-    journal: writeJournal(writeId),
-    decode: (answer) => decodeHoldAccepted(answer),
-  };
+  return held("/v1/items/read", written({ ids: [...ids], hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
 // `DELETE /v1/holds/{hold_id}?write_id=` (C3.3): Undo, within the hold. The
@@ -593,17 +591,9 @@ export function chatMessages(chatId: string, before: number | null, limit: numbe
 }
 
 // A held write of a chat (C3.1): `POST /v1/chats/{chat_id}/<rest>` with
-// `body`, whose 202 says where the hold ends.
+// `body`.
 function heldChatWrite(chatId: string, rest: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"]): Endpoint<HoldAccepted> {
-  return {
-    method: "POST",
-    path: "/v1/chats/" + chatIdOf(chatId) + "/" + rest,
-    query: [],
-    body,
-    signWith: "sig",
-    journal,
-    decode: (answer) => decodeHoldAccepted(answer),
-  };
+  return held("/v1/chats/" + chatIdOf(chatId) + "/" + rest, body, journal);
 }
 
 // `POST /v1/chats/{chat_id}/messages` (C3.4): John's message in a chat.
@@ -745,15 +735,7 @@ export function pane(sessionId: string): Endpoint<PaneResponse> {
 // 202 says where the hold ends; it names no answer and no message, so it
 // signs under its own `writeId` (C3.1).
 export function typeDigest(name: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
-  return {
-    method: "POST",
-    path: "/v1/stewards/" + stewardNameOf(name) + "/digest",
-    query: [],
-    body: written({ hold_ms: holdMs }, writeId),
-    signWith: "sig",
-    journal: writeJournal(writeId),
-    decode: (answer) => decodeHoldAccepted(answer),
-  };
+  return held("/v1/stewards/" + stewardNameOf(name) + "/digest", written({ hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
 // The history's calls (C3.2's page of the history and its search; C3.4's
@@ -798,15 +780,7 @@ export function history(q: { since?: string; q?: string; limit?: number; cursor?
 // its number, or the call is refused.
 export function undoDecision(steward: string, decision: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
   if (!isDecision(decision)) throw new RangeError("a decision out of form");
-  return {
-    method: "POST",
-    path: "/v1/decisions/" + stewardNameOf(steward) + "/" + decision + "/undo",
-    query: [],
-    body: written({ confirmed: true, hold_ms: holdMs }, writeId),
-    signWith: "sig",
-    journal: writeJournal(writeId),
-    decode: (answer) => decodeHoldAccepted(answer),
-  };
+  return held("/v1/decisions/" + stewardNameOf(steward) + "/" + decision + "/undo", written({ confirmed: true, hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
 // The router review's calls (C3.2's review, C3.5's approval; S12.1).
