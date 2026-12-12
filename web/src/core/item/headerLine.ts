@@ -1,6 +1,6 @@
 // The lines that head the item screen's scrolling text (S6.2): who asks and
 // how long ago, what the item waits for, and the word its context adds to its
-// risk. HeaderLine.swift, carried.
+// risk.
 import * as L from "../lines";
 import { ageLong } from "../stream/ages";
 import { NO_MARKS } from "../stream/local";

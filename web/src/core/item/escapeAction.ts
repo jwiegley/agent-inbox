@@ -2,10 +2,8 @@
 // `via` the app carries, so that no view routes an escape by itself, and a
 // menu's Reply never opens the steward's letter sheet. The views only draw
 // what it names. And which Undo takes a chat's screen back to the item it
-// was opened over (S6.6, C3.3). The enum of EscapeAction.swift, its two
-// functions and its HeldChatReturn, carried; and what an item's screen
-// pushes for a chat it asked hera for (`chatPush`), which natively was
-// ChatOpening's push.
+// was opened over (S6.6, C3.3). And what an item's screen pushes for a
+// chat it asked hera for (`chatPush`).
 import { needsThePaneForNow } from "../lines";
 import { hasUnknownValues } from "../wire/item";
 import type { Escape, Item } from "../wire/item";

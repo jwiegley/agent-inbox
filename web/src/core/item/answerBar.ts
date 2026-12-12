@@ -1,5 +1,5 @@
 // What the pinned panel offers under the question (S6.4, S6.8): the item's
-// answers, or the line that stands in their place. AnswerBar.swift, carried.
+// answers, or the line that stands in their place.
 //
 // Every string from the item is as the gateway sent it (C0.4): a key, a label
 // and a reason are never trimmed, normalized or re-wrapped. Only a button of

@@ -2,7 +2,7 @@
 // what is pinned, and the answer bar; and what a screen shows of an item while
 // it shows a version of it (S6.8). A chat opens the chat screen instead, and
 // pins such a screen's panel over its composer, collapsed while John writes
-// (collapsedPanel). ItemScreen.swift, carried.
+// (collapsedPanel).
 //
 // Every string from the item is as the gateway sent it (C0.4): the question,
 // the command, the labels and the descriptions are never trimmed, normalized

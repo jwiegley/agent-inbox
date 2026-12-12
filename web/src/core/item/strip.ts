@@ -2,7 +2,7 @@
 // (S6.5, S6.6, C11.2), `Answered 1 \u00B7 ares-pipeline \u00B7 Undo` while the write is
 // held, then its outcome, or why it was refused; and, of an answer that did
 // not go after the screen had gone on from its item, a line that says so
-// and stands until his next act (`opens`). Strip.swift, carried.
+// and stands until his next act (`opens`).
 import { undo } from "../lines";
 import { SETTLE_MS } from "../settle";
 import { REST_MS } from "../stream/stillness";

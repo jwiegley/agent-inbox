@@ -1,6 +1,6 @@
 // John's answers, from the tap to their outcome (S6.5 to S6.8, S9.5, C3.1,
 // C3.3, C11.2): the hold and its Undo, the strip, and the device's own marks
-// of what is on its way and what waits. AnswerFlow.swift, carried, for an
+// of what is on its way and what waits. It carries an
 // answer, a Reply, a held Chat, the other held writes of an item (Mark read,
 // Not a question, More, Drop, a batch of notices read), a chat's Done for
 // now, a steward's Digest, the history's Mark unread and `D-n undo`, their
@@ -411,7 +411,7 @@ const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
 // Whether `refusal`, of `status`, is hera's own word on the entry, the
 // answer or the message itself, after which hera holds no answer and no
 // message under its id: hera's own refusal, with its code, of a status of
-// ITEM_REFUSALS. The name is older than W7's Task 50, since which such a
+// ITEM_REFUSALS. Whatever the name says, such a
 // refusal does bind something: its record binds the id to what was refused
 // (C3.1, "The first record binds"), so that the same request may go again
 // under the id, and another under it is `idempotency_mismatch`. Any other
@@ -1562,8 +1562,7 @@ export class AnswerFlow {
   // call was out is given back as before (`sendMessage`). But what the flow
   // itself keeps of a Positron chat for the composer the chat opens next
   // (`takeTextsBack`) goes: it is memory of the page alone, lost at a hidden
-  // page as at a reload, as `AnswerFlow.swift` lets it go (and, until J208,
-  // at ten idle minutes). A personal chat's text, kept only because the store refused its
+  // page as at a reload. A personal chat's text, kept only because the store refused its
   // write, stays. `turned` is what the cache's writes took out of the outbox
   // for chats that turned Positron and no change has handed the flow yet,
   // which the session hands in with its purge: each is taken as at any
@@ -2966,14 +2965,6 @@ export class AnswerFlow {
     this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: write.dueAtMs, holdId }, write, null);
   }
 
-  // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
-  // hold the device does not know: held, past its hold, or not hera's at all,
-  // which only a sync served at least 60 s after the request began can say.
-  // A lost answer that is let go so, with no Undo asked, shows C11.1's
-  // `risky_outbox` line, which says to answer the item when hera is heard,
-  // but only where the item carries no answer: one that carries another's,
-  // as another window's of this browser, is not John's to answer again, and
-  // the write goes with nothing said.
   // A time of hera's that the flow compares with the device's now, a hold's `due_at` or a sync's `server_time`, on the device's clock (FlowDeps'
   // `onDevice`): null for none, and for a text that is no wire time. It is the flow's one reading of such a time: what it gives is the device's own
   // arithmetic from there on, in `inWindow`, in `tick`, in the strip's `untilMs` and its bar.
@@ -2983,6 +2974,14 @@ export class AnswerFlow {
     return moment === null || onDevice === undefined ? moment : onDevice(moment);
   }
 
+  // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
+  // hold the device does not know: held, past its hold, or not hera's at all,
+  // which only a sync served at least 60 s after the request began can say.
+  // A lost answer that is let go so, with no Undo asked, shows C11.1's
+  // `risky_outbox` line, which says to answer the item when hera is heard,
+  // but only where the item carries no answer: one that carries another's,
+  // as another window's of this browser, is not John's to answer again, and
+  // the write goes with nothing said.
   #learn(write: TrackedWrite, item: Item, serverMs: number | null): void {
     const answer = item.answer;
     if (answer === null || answer.answer_id !== write.answerId) {

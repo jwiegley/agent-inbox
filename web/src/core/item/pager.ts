@@ -3,7 +3,7 @@
 // each time John opens an item from the list; the items he answered or marked
 // read on their screens while the flow makes those writes; and the item whose
 // write he undid from the strip, which the pager goes back to.
-// ItemPager.swift, carried, with its KeptOpen. The design's module list names
+// The design's module list names
 // this file beside the answer flow: a multi-question form's step is the item
 // screen's (`ItemScreen.step`), and the options past four are the answer
 // bar's sheet (`moreSheet`).

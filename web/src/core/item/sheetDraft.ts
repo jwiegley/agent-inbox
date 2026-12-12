@@ -2,7 +2,6 @@
 // "A Reply's and a held Chat's text in the app"; S9.5): offline, after a call
 // that came back with no answer, after a refusal, or put back by an Undo, a
 // dropped hold or a refused receipt. The answer flow keeps it by item id.
-// SheetDraft.swift, carried.
 
 // The sheet the text belongs to: a Reply, via `router-text`, or a No, then
 // chat, via `no-then-chat`.

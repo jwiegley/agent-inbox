@@ -95,7 +95,7 @@
 // whose write he undid, once the stream has it again (S6.6), and on to an
 // item that comes after the pass had ended (S5.7). The page draws no slide
 // between two items, so a move that turns the pager's direction is shown at
-// once, where the native pager waits one drawing for it.
+// once.
 //
 // The whole copies are memory's alone. Each item drawn that needs one is
 // read while hera is heard, once: a read that brought nothing is not asked
@@ -107,13 +107,9 @@
 // form (C1.6).
 //
 // No time without input keeps the model from reading (J208, John's choice of
-// 2026-12-09, "Never drop it while visible"). Until that day the purge of
-// ten idle minutes began an idle spell, in which the model asked hera for
-// none of the items it drew, as the native pager loads nothing while the app
-// has idled (`mayLoad` of ItemPagerView.swift), and his next input ended it.
-// What is left of that is the page's coming to the front: the model hears
-// the session's own sign of it (`shows` turning true), looks again at once,
-// and waits for no drawing of its screen.
+// 2026-12-09, "Never drop it while visible"). What it hears is the page's
+// coming to the front: at the session's own sign of it (`shows` turning
+// true) it looks again at once, and waits for no drawing of its screen.
 //
 // A read hera refused for its rate. The session waits a short wait of hera's
 // out and asks once more (app/itemReads.ts); where that is refused too, or
@@ -131,8 +127,8 @@
 // first among them, another version of the item, as when John takes the one
 // it changed to, or another bar, as when a Positron item's text comes and its
 // options with it. A second tap that was meant for what stood there a moment
-// ago then never answers what took its place, as the native screen's slide
-// gave. The press that opens the sheet of every option begins it anew too
+// ago then never answers what took its place. The press that opens the
+// sheet of every option begins it anew too
 // (`moreOptions`): that sheet comes under the finger that pressed, and its
 // options are the bar's. The wait is the model's own fact: `refresh` stamps
 // the page's clock in the very change that makes the new view, so that no

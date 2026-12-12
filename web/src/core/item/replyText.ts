@@ -2,8 +2,7 @@
 // judged at the tap as the gateway judges it (C3.3, CC-24, CC-50; hera's
 // `sanitize.one_line`), so that a text hera would refuse is refused on the
 // device with every character kept. The text is sent as John typed it: hera
-// trims it and makes each run of spaces one. ReplyText.swift, carried; the
-// condition's check is this client's.
+// trims it and makes each run of spaces one.
 //
 // Every length is counted in code points (`for (const c of text)`), as hera
 // counts, never in UTF-16 units.
