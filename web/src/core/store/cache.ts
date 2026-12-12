@@ -419,11 +419,6 @@ export class Cache {
     }, item === undefined ? [] : positronIds([item]));
   }
 
-  // The cursor becomes `seq` on the same conditions: an event that changes nothing the cache keeps.
-  advance(seq: number, at: Stand): Promise<Found> {
-    return this.applyEvent(seq, {}, at);
-  }
-
   // After a 410: the cache is replaced whole, for a writer that stands at
   // `at`. Every snapshot is deleted and the open items hera listed take their
   // place, those of them that are in the unread stream; the cursor becomes

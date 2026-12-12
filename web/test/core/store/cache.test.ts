@@ -149,7 +149,7 @@ async function applyEvent(seq: number, change: { item?: Item; device?: Device; s
 }
 
 async function advance(seq: number): Promise<boolean> {
-  return (await cache.advance(seq, await at())).written;
+  return (await cache.applyEvent(seq, {}, await at())).written;
 }
 
 async function replaceAll(open: Item[], head: number, syncedAt: number): Promise<boolean> {
@@ -266,7 +266,7 @@ describe("a write is one transaction (7.4)", () => {
     const stand = await cache.stand();
     expect((await cache.applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), stand)).written).toBe(true);
     expect((await cache.applyEvent(1044, { item: item("prose-yesno"), device: device("7c1e2b9a40d3", "iPhone") }, { ...stand, cursor: 1043 })).written).toBe(true);
-    expect((await cache.advance(1045, { ...stand, cursor: 1044 })).written).toBe(true);
+    expect((await cache.applyEvent(1045, {}, { ...stand, cursor: 1044 })).written).toBe(true);
     expect(await cache.replaceAll([item("c17-poll")], 1050, T0, stand)).not.toBeNull();
     await cache.pruneStale(T0 + CACHE_MAX_AGE_MS + 1);
     expect(opened.mock.calls).toEqual(Array.from({ length: 6 }, () => ["cache", "readwrite"]));
@@ -698,7 +698,7 @@ describe("writers and where they stand (7.8)", () => {
     expect((await cache.read()).items[0]?.ask).toBe(poll("a").ask);
     // An event above the cursor is written by a writer that stands behind it: the cursor only moves forward.
     expect((await cache.applyEvent(6, { item: poll("b") }, a)).written).toBe(true);
-    expect((await cache.advance(4, a)).written).toBe(false);
+    expect((await cache.applyEvent(4, {}, a)).written).toBe(false);
     expect(await cache.cursor()).toBe(6);
   });
 
@@ -713,7 +713,7 @@ describe("writers and where they stand (7.8)", () => {
     const before = await records(db);
     for (const found of [
       await cache.applyEvent(11, { item: poll("b") }, at10),
-      await cache.advance(12, at10),
+      await cache.applyEvent(12, {}, at10),
       await cache.applyPage(page([poll("b")], 20), at10),
       await cache.applyPage(page([poll("b")], 20), { ...writer, cursor: 3 }),
     ]) {
