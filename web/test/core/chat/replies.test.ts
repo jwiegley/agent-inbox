@@ -175,7 +175,7 @@ describe("John's own quick replies under a chat's model", () => {
     const strip = (): OwnReplies => ownReplies(model.view.get(), false, LIST, false);
     expect([model.view.get().quickReplies, strip()]).toEqual([[], { words: LIST, disabled: false, settling: false }]);
     // An agent message joins, with no chips of the chat's own: the strip stands, and takes no tap until the bottom has had its time.
-    model.changed({ messages: [handover[3]!], resynced: false, unread: false });
+    model.changed({ messages: [handover[3]!], resynced: false });
     expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + REST_MS, { words: LIST, disabled: true, settling: true }]);
     await clock.advance(SETTLE_MS);
     expect(strip().disabled).toBe(true);

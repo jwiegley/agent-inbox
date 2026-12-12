@@ -288,12 +288,12 @@ async function chat(b: Bench, id: string, listed: unknown[] = rawMessagesOf(id))
 // a screen shows (the Swift's `bring`: its sync, then `messagesChanged`).
 async function bring(b: Bench, model: ChatModel, snapshots: Item[] = [], messages: ChatMessage[] = [], over: Partial<SyncChange> = {}): Promise<void> {
   await sync(b, snapshots, { messages, ...over });
-  model.changed({ messages, resynced: false, unread: false });
+  model.changed({ messages, resynced: false });
   await settle();
 }
 
 // A change that brings a chat nothing of its own.
-const NOTHING = { messages: [], resynced: false, unread: false };
+const NOTHING = { messages: [], resynced: false };
 
 // An agent's message of the chat `chatId`, the gateway's own (the Swift fake's `agentsMessage`): its id `m-` and its seq, made at `atMs`.
 function agents(chatId: string, seq: number, atMs: number, text: string, format: string, ask: string | null): ChatMessage {

@@ -1721,13 +1721,13 @@ describe("the chats of a pairing: the plan's own cases", () => {
     await settle();
     expect([readsOf(b, TALK), readsOf(b, ARCHIVE)]).toEqual([2, 2]);
     expect(handed).toHaveBeenCalledTimes(1);
-    expect(handed).toHaveBeenCalledWith({ messages: [], resynced: true, unread: false });
+    expect(handed).toHaveBeenCalledWith({ messages: [], resynced: true });
     // A change with a message of each: each is handed its own chat's alone.
     const own = vi.spyOn(first, "changed");
     const note = noteOf(TALK), edited: ChatMessage = { ...messagesOf(ARCHIVE)[3]!, rev: 2 };
     await b.session.changed(change({ messages: [note, edited] }));
-    expect(own.mock.calls).toEqual([[{ messages: [note], resynced: false, unread: false }]]);
-    expect(handed).toHaveBeenLastCalledWith({ messages: [edited], resynced: false, unread: false });
+    expect(own.mock.calls).toEqual([[{ messages: [note], resynced: false }]]);
+    expect(handed).toHaveBeenLastCalledWith({ messages: [edited], resynced: false });
   });
 
   it("chatOnAnItemCorrectsItsFullSwipeWithinTenMinutes", async () => {
@@ -1921,7 +1921,7 @@ describe("the chats of a pairing: this client's own", () => {
     const handed = vi.spyOn(model, "changed");
     await b.session.changed(change({ items: [TALK], unread: [TALK] }));
     expect(view(model).bottom).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
-    expect(handed.mock.calls).toEqual([[{ messages: [], resynced: false, unread: true }]]);
+    expect(handed.mock.calls).toEqual([[{ messages: [], resynced: false }]]);
   });
 
   // John's item of 2026-11-30: the session keeps one record of the refusals that do not end by themselves, for all its

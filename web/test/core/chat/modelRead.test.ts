@@ -75,7 +75,7 @@ const WORKING = "Working \u00B7 running tests \u00B7 6m";
 const PROXYS_PAGE = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>";
 
 // A change that brings nothing.
-const NOTHING = { messages: [], resynced: false, unread: false };
+const NOTHING = { messages: [], resynced: false };
 
 // `of` with the keys of `over` in place of its chat part's, and of its marks'.
 const withChat = (of: Item, over: Partial<ChatInfo>): Item => ({ ...of, chat: of.chat === null ? null : { ...of.chat, ...over } });
@@ -243,7 +243,7 @@ describe("the plan's own cases", () => {
     model.heardHera(); await settle();
     expect(model.view.get()).toMatchObject({ listed: true, line: null });
     f.on("GET", MESSAGES, { status: 503, json: refusal("host_unreachable", "hera unreachable: not sent.") });
-    model.changed({ messages: [], resynced: true, unread: false }); await settle();
+    model.changed({ messages: [], resynced: true }); await settle();
     expect(model.view.get()).toMatchObject({ listed: true, line: "hera unreachable: not sent." });            // what it listed stays; the line says why it is not newer
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS, "m-2004"]);
     // hera heard again: the line goes at once, and the read that failed runs again.
@@ -274,7 +274,7 @@ describe("the plan's own cases", () => {
     await model.markSeen();
     expect(await marks.lastSeen(CHAT)).toBe(2004);
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT).slice(2)));
-    model.changed({ messages: [], resynced: true, unread: false }); await settle();
+    model.changed({ messages: [], resynced: true }); await settle();
     expect([ids(model), view(model).firstUnreadId]).toEqual([[JOHNS, "m-2004"], "m-2002"]);
     await model.load();
     expect(view(model).firstUnreadId).toBeNull();
@@ -284,7 +284,7 @@ describe("the plan's own cases", () => {
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT).slice(0, 3)));
     const model = await open(item("chat-handover"));
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS]);
-    model.changed({ messages: [handover[3]!, message("m-1000", 1000)], resynced: false, unread: false });
+    model.changed({ messages: [handover[3]!, message("m-1000", 1000)], resynced: false });
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS, "m-2004"]);
     await settle();
     expect(f.requests).toHaveLength(1);
@@ -294,19 +294,19 @@ describe("the plan's own cases", () => {
     };
     expect(lineOf()).toBe("Held: nothing sent");
     const sent: ChatMessage = { ...handover[2]!, rev: 2, delivery: delivery("sent", "Sent 22:05:20") };
-    model.changed({ messages: [sent], resynced: false, unread: false });
+    model.changed({ messages: [sent], resynced: false });
     expect(lineOf()).toBe("Sent 22:05:20");
-    model.changed({ messages: [handover[2]!], resynced: false, unread: false });
+    model.changed({ messages: [handover[2]!], resynced: false });
     expect(lineOf()).toBe("Sent 22:05:20");                                                              // the higher rev is kept
     // A message the chat holds at that `rev` changes nothing.
     const before = view(model);
-    model.changed({ messages: [{ ...sent, delivery: delivery("replied", "Replied 22:06") }], resynced: false, unread: false });
+    model.changed({ messages: [{ ...sent, delivery: delivery("replied", "Replied 22:06") }], resynced: false });
     expect([view(model) === before, lineOf()]).toEqual([true, "Sent 22:05:20"]);
     await settle();
     expect(f.requests).toHaveLength(1);
     // A withheld message is never merged: it is a cause to read the chat again.
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
-    model.changed({ messages: [{ ...withheld(handover[3]!), rev: 2 }], resynced: false, unread: false });
+    model.changed({ messages: [{ ...withheld(handover[3]!), rev: 2 }], resynced: false });
     expect(view(model).entries.every((entry) => entry.type !== "message" || !entry.message.withheld)).toBe(true);
     await settle();
     expect(f.requests.map((r) => r.path)).toEqual([MESSAGES, MESSAGES]);
@@ -380,8 +380,8 @@ describe("the plan's own cases", () => {
     const loading = model.load();
     await settle();
     expect(f.requests).toHaveLength(1);
-    model.changed({ messages: [], resynced: true, unread: false });
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
+    model.changed({ messages: [], resynced: true });
     await settle();
     expect(f.requests).toHaveLength(1);
     f.on("GET", MESSAGES, page(raw));
@@ -398,7 +398,7 @@ describe("the plan's own cases", () => {
     const loading = model.load();
     await settle();
     const sent: ChatMessage = { ...handover[2]!, rev: 2, delivery: delivery("sent", "Sent 22:05:20") };
-    model.changed({ messages: [handover[3]!, sent], resynced: false, unread: false });
+    model.changed({ messages: [handover[3]!, sent], resynced: false });
     // A chat that is not listed lists nothing, whatever the stream has brought of it.
     expect(view(model)).toMatchObject({ listed: false, entries: [] });
     held.open();
@@ -443,7 +443,7 @@ describe("the plan's own cases", () => {
   it("aPageThatIsAChatByItsKindAsksHeraNothing", async () => {
     const model = await open(item("prose-page"));
     await model.loadEarlier();
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     model.heardHera();
     await model.markSeen();
     await settle();
@@ -512,14 +512,14 @@ describe("the plan's own cases", () => {
     model.takeBack("Migrate tonight.", NOT_SENT, JOHNS);
     await settle();
     expect(await drafts.get(CHAT)).toBe("Migrate tonight.");
-    model.changed({ messages: [handover[2]!], resynced: false, unread: false });
+    model.changed({ messages: [handover[2]!], resynced: false });
     expect(view(model)).toMatchObject({ draft: "", line: null, bottom: { type: "doneForNow" } });
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS]);
     await settle();
     expect(await drafts.get(CHAT)).toBeNull();
     // The pair went with that: the same words typed anew are John's own, and stay whatever hera lists.
     model.typed("Migrate tonight.");
-    model.changed({ messages: [{ ...handover[2]!, rev: 2 }], resynced: false, unread: false });
+    model.changed({ messages: [{ ...handover[2]!, rev: 2 }], resynced: false });
     expect(view(model).draft).toBe("Migrate tonight.");
   });
 
@@ -538,7 +538,7 @@ describe("the plan's own cases", () => {
     await settle();
     const other = await open(item("chat-handover"));
     other.takeBack("Skip the three.", NOT_SENT, A);
-    other.changed({ messages: [{ ...handover[2]!, message_id: A, text: "Skip the three.", delivery: delivery("cancelled") }], resynced: false, unread: false });
+    other.changed({ messages: [{ ...handover[2]!, message_id: A, text: "Skip the three.", delivery: delivery("cancelled") }], resynced: false });
     expect(view(other)).toMatchObject({ draft: "Skip the three.", line: NOT_SENT });
     expect(ids(other)).not.toContain(A);
   });
@@ -559,7 +559,7 @@ describe("the plan's own cases", () => {
     expect(view(model)).toMatchObject({ draft: "And when?\ntyped since", line: NOT_SENT });
     // No pair was kept: the same words typed anew are John's own, and stay whatever hera lists.
     model.typed("Migrate tonight.");
-    model.changed({ messages: [{ ...handover[2]!, rev: 2 }], resynced: false, unread: false });
+    model.changed({ messages: [{ ...handover[2]!, rev: 2 }], resynced: false });
     expect(view(model).draft).toBe("Migrate tonight.");
     model.typed("");
     await settle();
@@ -573,11 +573,11 @@ describe("the plan's own cases", () => {
     // whatever hera says of that id later.
     const undone = await open(item("chat-handover"));
     const cancelled: ChatMessage = { ...handover[2]!, message_id: A, text: "Skip the three.", delivery: delivery("cancelled") };
-    undone.changed({ messages: [cancelled], resynced: false, unread: false });
+    undone.changed({ messages: [cancelled], resynced: false });
     expect(ids(undone)).not.toContain(A);
     undone.takeBack("Skip the three.", NOT_SENT, A);
     expect(view(undone)).toMatchObject({ draft: "Skip the three.", line: NOT_SENT });
-    undone.changed({ messages: [{ ...cancelled, rev: 2, delivery: delivery("sent") }], resynced: false, unread: false });
+    undone.changed({ messages: [{ ...cancelled, rev: 2, delivery: delivery("sent") }], resynced: false });
     expect(view(undone)).toMatchObject({ draft: "Skip the three.", line: NOT_SENT });
   });
 
@@ -647,7 +647,7 @@ describe("the plan's own cases", () => {
     expect(view(model).firstUnreadId).toBeNull();
     // A read of the personal chat is on its way as the chat turns.
     const held = gate("GET", MESSAGES, page(raw.slice(0, 2)));
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     await settle();
     expect(f.requests).toHaveLength(2);
     const turned = item("chat-handover", { positron: true, rev: 2 });
@@ -695,7 +695,7 @@ describe("the plan's own cases", () => {
     expect(view(model).bottom).toEqual({ type: "doneForNow" });
     snapshots.set(CHAT, item("chat-handover", { superseded: true }));
     marked.set(CHAT, 1);
-    model.changed({ messages: [], resynced: false, unread: true });
+    model.changed({ messages: [], resynced: false });
     expect(view(model)).toMatchObject({ bottom: { type: "needsPane", reason: IN_THE_PANE }, quickReplies: [], listed: true });
     model.typed("hello");
     expect(view(model).bottom).toEqual({ type: "needsPane", reason: IN_THE_PANE });
@@ -715,7 +715,7 @@ describe("the plan's own cases", () => {
     expect(trail()).toEqual([MESSAGES]);
     snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, superseded: true })));
     marked.set(CHAT, 1);
-    model.changed({ messages: [], resynced: false, unread: true });
+    model.changed({ messages: [], resynced: false });
     expect(view(model)).toMatchObject({ title: "Positron item", bottom: { type: "needsPane", reason: IN_THE_PANE }, quickReplies: [] });
     // The item is read again; a copy that is not above the marked snapshot is the version before, and is not taken.
     await settle();
@@ -838,7 +838,7 @@ describe("the plan's own cases", () => {
     expect(f.requests).toHaveLength(1);
     // The page may show none any more, and the model has not been told to forget yet: the stream's news asks hera nothing.
     mayShow = false;
-    model.changed({ messages: [withheld(handover[3]!)], resynced: true, unread: false });
+    model.changed({ messages: [withheld(handover[3]!)], resynced: true });
     model.heardHera();
     await settle();
     expect([f.requests.length, reads.length]).toEqual([1, 0]);
@@ -858,7 +858,7 @@ describe("the plan's own cases", () => {
     // hera heard clears the connection's line alone.
     model.takeBack("And when?", NOT_SENT);
     f.on("GET", MESSAGES, { fail: true });
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     await settle();
     expect(view(model).line).toBe(OFFLINE);
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
@@ -945,7 +945,7 @@ describe("the plan's own cases", () => {
     await loading;
     model.typed("after");
     model.takeBack("back", NOT_SENT, A);
-    model.changed({ messages: [handover[3]!], resynced: true, unread: false });
+    model.changed({ messages: [handover[3]!], resynced: true });
     model.heardHera();
     model.forgetPositronText();
     await model.load();
@@ -1592,7 +1592,7 @@ describe("ChatModelContractTests.swift", () => {
     expect([view(model).line, view(model).entries]).toEqual([REVOKED, shown([reply])]);
     const newer = message("m-1001", 1001, { at: time(30), text: "Migrated." });
     f.on("GET", TALK_MESSAGES, page([newer, reply]));
-    model.changed({ messages: [withheld(reply), withheld(newer)], resynced: false, unread: false });
+    model.changed({ messages: [withheld(reply), withheld(newer)], resynced: false });
     await settle();
     expect([view(model).line, view(model).entries]).toEqual([null, shown([reply, newer])]);
     // Once the chat is listed, a fetch that gets no answer says the connection's line.
@@ -1607,29 +1607,29 @@ describe("ChatModelContractTests.swift", () => {
     f.on("GET", TALK_MESSAGES, page([first]));
     const model = await open(item("chat-discussion", { positron: true }));
     // The stream's withheld copy of what is held: nothing new.
-    model.changed({ messages: [withheld(first)], resynced: false, unread: false });
+    model.changed({ messages: [withheld(first)], resynced: false });
     f.on("GET", TALK_MESSAGES, page([reply, first]));
-    model.changed({ messages: [withheld(first), withheld(reply)], resynced: false, unread: false });
+    model.changed({ messages: [withheld(first), withheld(reply)], resynced: false });
     await settle();
     expect(view(model).entries).toEqual(shown([first, reply]));
     expect(trail()).toEqual([TALK_MESSAGES, TALK_MESSAGES]);
     // The same messages, and one older than the oldest fetched, are no reason to fetch.
-    model.changed({ messages: [withheld(message("m-5", 5, { at: time(1) })), withheld(first), withheld(reply)], resynced: false, unread: false });
+    model.changed({ messages: [withheld(message("m-5", 5, { at: time(1) })), withheld(first), withheld(reply)], resynced: false });
     await settle();
     expect(f.requests, "the same list, or an older message, fetched").toHaveLength(2);
     // A newer revision of one held is.
     const edited: ChatMessage = { ...reply, rev: 2, seq: 1001, text: "Done: day segments in JSONL, and tests pass." };
     f.on("GET", TALK_MESSAGES, page([edited, first]));
-    model.changed({ messages: [withheld(first), withheld(edited)], resynced: false, unread: false });
+    model.changed({ messages: [withheld(first), withheld(edited)], resynced: false });
     await settle();
     expect([view(model).entries.at(-1), f.requests.length]).toEqual([shown([edited])[0], 3]);
     // No message of another chat is a reason.
-    model.changed({ messages: [withheld({ ...message("m-3000", 3000), chat_id: CHAT })], resynced: false, unread: false });
+    model.changed({ messages: [withheld({ ...message("m-3000", 3000), chat_id: CHAT })], resynced: false });
     await settle();
     expect(f.requests).toHaveLength(3);
     // Once forgotten, nothing is fetched until the next load: the chat's own copy, then one page.
     model.forgetPositronText();
-    model.changed({ messages: [withheld(first), withheld(edited), withheld(message("m-1002", 1002, { at: time(40) }))], resynced: false, unread: false });
+    model.changed({ messages: [withheld(first), withheld(edited), withheld(message("m-1002", 1002, { at: time(40) }))], resynced: false });
     await settle();
     expect(view(model).entries).toEqual([]);
     await model.load();
@@ -1693,7 +1693,7 @@ describe("ChatModelContractTests.swift", () => {
     // page was the chat by itself, `["m-3", "m-4"]` with the page's `more`).
     const m4 = message("m-4", 4, { at: time(4) });
     f.on("GET", TALK_MESSAGES, page([m4, m3], true));
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     await settle();
     expect(f.requests.at(-1)?.query).toBe("limit=200");
     expect([ids(model), view(model).more]).toEqual([["m-1", "m-2", "m-3", "m-4"], false]);

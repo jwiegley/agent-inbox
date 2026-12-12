@@ -863,7 +863,7 @@ export class ChatModel {
   // its list is whole; an earlier resync's message stands while its note
   // does. And of each message the stream brings without its text under a
   // `rev` above the copy held, that `rev`: the copy is hera's no longer.
-  changed(change: { messages: readonly ChatMessage[]; resynced: boolean; unread: boolean }): void {
+  changed(change: { messages: readonly ChatMessage[]; resynced: boolean }): void {
     if (this.#closed) return;
     const again = this.#heard();
     let fetch = this.#takeSnapshot();

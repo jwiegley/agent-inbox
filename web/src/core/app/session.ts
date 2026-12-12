@@ -1680,12 +1680,11 @@ export class InboxSession {
       if (ofChat === undefined) messages.set(message.chat_id, [message]);
       else ofChat.push(message);
     }
-    const unread = new Set(change.unread);
     for (const [id, open] of [...this.#chats]) {
       const own = messages.get(id);
       this.#guarded(() => {
         // A model that is handed a change hears hera by it.
-        if (change.resynced || named.has(id) || own !== undefined) open.model.changed({ messages: own ?? [], resynced: change.resynced, unread: unread.has(id) });
+        if (change.resynced || named.has(id) || own !== undefined) open.model.changed({ messages: own ?? [], resynced: change.resynced });
         else open.model.heardHera();
       });
     }

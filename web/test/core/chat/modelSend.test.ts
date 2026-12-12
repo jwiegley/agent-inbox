@@ -124,7 +124,7 @@ const TO_PIPELINE = "Message to ares-pipeline \u00B7 Undo";
 const PROXYS_PAGE = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>";
 
 // A change that brings nothing.
-const NOTHING = { messages: [], resynced: false, unread: false };
+const NOTHING = { messages: [], resynced: false };
 
 // `of` with the keys of `over` in place of its chat part's, of its marks', and with another title.
 const withChat = (of: Item, over: Partial<ChatInfo>): Item => ({ ...of, chat: of.chat === null ? null : { ...of.chat, ...over } });
@@ -272,7 +272,7 @@ function drawnOf(of: ChatModel): DrawnList {
 }
 
 // The stream brings `messages` of a chat to `of`.
-const incoming = (of: ChatModel, ...messages: ChatMessage[]): void => of.changed({ messages, resynced: false, unread: false });
+const incoming = (of: ChatModel, ...messages: ChatMessage[]): void => of.changed({ messages, resynced: false });
 
 // The bottom's controls have waited their time (D4).
 const settled = (): Promise<void> => clock.advance(SETTLE_MS);
@@ -1816,7 +1816,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     const early = gate("GET", TALK_POST, page([]));
     const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
     const before = gets();
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     await until(() => gets() === before + 1);
     const late = gate("GET", TALK_POST, page([taken("Keep it greppable.")]));
     f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
@@ -2096,7 +2096,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([posts().length, gets() - before, ids(model), view(model).more]).toEqual([1, 1, ["m-1", "m-2", "m-3", M], false]);
     // A page asked for any other reason is the chat anew: from its oldest message on the chat is the page, and the earlier page stays under it.
     f.on("GET", TALK_POST, page(LISTED_ANEW, true));
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     await settle();
     expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-1", "m-2", M], false]);
   });
@@ -2110,7 +2110,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await flow.flush();
     await ticks(flow);
     expect([gets() - before, ids(model)]).toEqual([1, ["m-1", "m-2", "m-3"]]);
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     pages.open();
     await settle();
     expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-1", "m-2", M], false]);
@@ -2137,7 +2137,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       const model = await readBackAndQueued();
       f.on("GET", TALK_POST, { fail: true });
       const before = gets();
-      model.changed({ messages: [], resynced: true, unread: false });
+      model.changed({ messages: [], resynced: true });
       await settle();
       expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
       f.on("GET", TALK_POST, page(LISTED_ANEW.slice(0, 1), true));
@@ -2247,7 +2247,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     // hera is heard, and a page that lists no such message lands: nothing more comes back.
     offline = false;
     const asked = f.requests.length;
-    model.changed({ messages: [], resynced: true, unread: false });
+    model.changed({ messages: [], resynced: true });
     await settle();
     expect(f.requests.slice(asked).map((request) => request.method)).toEqual(["GET"]);
     expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", NOT_SENT, "Keep it greppable.\nnext thought"]);
@@ -3176,7 +3176,7 @@ describe("the fix wave's cases: a Positron chat's model at its close and at a pu
     // The connection's line, of a read that got no answer.
     const unheard = await open(withheldForm(positronHandover()), rawMessagesOf(CHAT));
     f.on("GET", POST, { fail: true });
-    unheard.changed({ messages: [], resynced: true, unread: false });
+    unheard.changed({ messages: [], resynced: true });
     await settle();
     expect(view(unheard).line).toBe(OFFLINE);
     unheard.close();
@@ -3299,7 +3299,7 @@ describe("the parity pass's cases: a tap names its chat, and a refetch keeps the
       return page(placed.slice(-200).reverse(), placed.length > 200);
     });
   }
-  const resynced = (model: ChatModel, ...messages: ChatMessage[]): void => model.changed({ messages, resynced: true, unread: false });
+  const resynced = (model: ChatModel, ...messages: ChatMessage[]): void => model.changed({ messages, resynced: true });
 
   // A page asked as the chat anew is the chat from its oldest message on. The pages John read back to, older than that
   // message, stay, and `more` stays as it was: before, each resync and each withheld message cost him every page but
