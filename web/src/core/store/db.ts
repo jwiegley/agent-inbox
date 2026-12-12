@@ -60,14 +60,6 @@ export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
   });
 }
 
-// Empties every store, `key` included, in one transaction, whoever's the keys
-// are. No revocation calls it: a revocation names its device (wipeRevoked).
-export async function wipeAll(db: IDBDatabase): Promise<void> {
-  const tx = db.transaction([...STORES], "readwrite");
-  for (const name of STORES) tx.objectStore(name).clear();
-  await committed(tx);
-}
-
 // The device id of a record of the store `key`, or null when hera has named none.
 function deviceIdOf(record: unknown): string | null {
   if (typeof record !== "object" || record === null || !("device_id" in record)) return null;

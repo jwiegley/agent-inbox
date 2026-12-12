@@ -12,11 +12,12 @@
 // Every character outside ASCII is written as its escape.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
+import { committed, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { MARKS_MAX_AGE_MS, MarksStore, reloadedFor, seenKey, setReloadedFor } from "../../../src/core/store/marks";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
+import { wipeAll } from "../../support/stores";
 
 let db: IDBDatabase;
 let clock: TestClock;

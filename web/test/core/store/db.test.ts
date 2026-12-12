@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { KeyStore, generateKey } from "../../../src/core/crypto/key";
 import { EMPTY_DIGEST, signatureBase, verify } from "../../../src/core/crypto/sign";
-import { DB_NAME, DB_VERSION, STORES, commitPairing, committed, openDb, requested, wipeAll, wipeRevoked } from "../../../src/core/store/db";
+import { DB_NAME, DB_VERSION, STORES, commitPairing, committed, openDb, requested, wipeRevoked } from "../../../src/core/store/db";
 import type { StoreName } from "../../../src/core/store/db";
 import { fromBase64Url, toBase64 } from "../../../src/core/wire/hex";
 import { T0 } from "../../support/keys";
@@ -277,23 +277,5 @@ describe("the two writes over every store", () => {
     expect(await wipeRevoked(db, "aaaaaaaaaaaa")).toBe(true);
     expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("promoted");
     expect([(await keys.active())?.point, (await keys.active())?.deviceId, await keys.pending()]).toEqual([staged.point, "bbbbbbbbbbbb", null]);
-  });
-
-  it("wipeAll leaves nothing, the key included", async () => {
-    const db = await openDb(new IDBFactory());
-    const keys = new KeyStore(db);
-    await pairAs(db, "aaaaaaaaaaaa");
-    await keys.stage(await generateKey(), FLOW);
-    await fillOthers(db);
-    expect(await counts(db, STORES)).toEqual([2, 1, 1, 1, 1, 1, 1, 1, 1]);
-
-    const opened = vi.spyOn(db, "transaction");
-    await wipeAll(db);
-    expect(opened.mock.calls).toEqual([[STORES, "readwrite"]]);
-    opened.mockRestore();
-
-    expect(await counts(db, STORES)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    expect(await keys.active()).toBeNull();
-    expect(await keys.pending()).toBeNull();
   });
 });
