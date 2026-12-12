@@ -20,7 +20,6 @@ the file's name and size (`remote_chunk`). The script goes with every command, s
 one; an answer in any other form is no chunk all the same."""
 import asyncio
 import os
-import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -60,23 +59,10 @@ def read_file(path: Path, listed: os.stat_result, at: int | None) -> Chunk | Non
     with no line, where `at` is None. None where the file cannot be opened, is not the regular file of this
     user's that was listed, or is shorter than `at`. A chunk of FORWARD_MOST bytes that holds no line's end is
     passed over whole: a line that long is none that is read."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except OSError:
+    found = pinative.opened(path, listed)
+    if isinstance(found, pinative.Reading):
         return None
-    try:
-        opened = os.fstat(fd)
-        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
-                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
-        file = os.fdopen(fd, "rb") if same else None
-    except BaseException as error:
-        os.close(fd)
-        if isinstance(error, OSError):
-            return None
-        raise
-    if file is None:
-        os.close(fd)
-        return None
+    file, opened = found
     try:
         with file:
             size = opened.st_size

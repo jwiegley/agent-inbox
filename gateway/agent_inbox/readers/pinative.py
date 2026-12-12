@@ -76,7 +76,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME, TMUX_SOCKET
@@ -926,19 +926,10 @@ class _Far(list):
     said: tuple = ()
 
 
-def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
-          most: int = TAIL_BYTES) -> tuple[list[bytes], bool] | Reading:
-    """The complete lines of the last `most` bytes, TAIL_BYTES unless the caller steps back (`_read`), of the
-    session file at `path`, which `listed` is the status of,
-    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
-    opened without following a link and without blocking, and read only where the file opened is the one listed, a
-    regular file of this user's. Its first line must be Pi's header, an object whose `type` is `session`.
-
-    A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
-    for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
-    further than the size it had when it was opened. The first line there is dropped, as the far side's command
-    drops it: the header, or a line cut at an unknown place. And with them, where the list is a `_Far`, the one
-    line of those same bytes that is taken for the goal's own tasks alone, as its `said`."""
+def opened(path: Path, listed: os.stat_result) -> tuple[BinaryIO, os.stat_result] | Reading:
+    """The file at `path`, which `listed` is the status of, opened for reading without following a link and
+    without blocking, and its status as opened; or the `unknown` reading that says why it is not read: only the
+    file that was listed is, a regular file of this user's. Whoever gets the file closes it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -946,9 +937,9 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
     try:
         # Checked on the descriptor itself, before any file object is made of it: `os.fdopen` refuses a directory
         # and leaves the descriptor open, so a file swapped for one after it was listed would leak it.
-        opened = os.fstat(fd)
-        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
-                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
+        status = os.fstat(fd)
+        same = (stat.S_ISREG(status.st_mode) and status.st_uid == os.getuid()
+                and (status.st_dev, status.st_ino) == (listed.st_dev, listed.st_ino))
         file = os.fdopen(fd, "rb") if same else None
     except BaseException as error:
         os.close(fd)
@@ -958,18 +949,38 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
     if file is None:
         os.close(fd)
         return unknown("file-changed")
+    return file, status
+
+
+def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
+          most: int = TAIL_BYTES) -> tuple[list[bytes], bool] | Reading:
+    """The complete lines of the last `most` bytes, TAIL_BYTES unless the caller steps back (`_read`), of the
+    session file at `path`, which `listed` is the status of,
+    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
+    opened without following a link and without blocking, and read only where the file opened is the one listed, a
+    regular file of this user's (`opened`). Its first line must be Pi's header, an object whose `type` is `session`.
+
+    A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
+    for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
+    further than the size it had when it was opened. The first line there is dropped, as the far side's command
+    drops it: the header, or a line cut at an unknown place. And with them, where the list is a `_Far`, the one
+    line of those same bytes that is taken for the goal's own tasks alone, as its `said`."""
+    found = opened(path, listed)
+    if isinstance(found, Reading):
+        return found
+    file, status = found
     try:
         with file:
             head = file.readline(HEADER_MOST + 1)
             if not _is_header(head):
                 return unknown("no-header")
-            start = max(0, opened.st_size - most)
+            start = max(0, status.st_size - most)
             file.seek(start)
             data = file.read(most)
             if back is not None:
-                begin = max(0, opened.st_size - GOAL_BYTES)
+                begin = max(0, status.st_size - GOAL_BYTES)
                 file.seek(begin)
-                far = tail_lines(file.read(opened.st_size - begin), whole=False)
+                far = tail_lines(file.read(status.st_size - begin), whole=False)
                 back.extend(goal_lines(far))
                 if isinstance(back, _Far):
                     back.said = tuple(goaltasks.newest(far))

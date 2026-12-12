@@ -73,7 +73,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers import piheld
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Question
-from agent_inbox.readers.pinative import HELD, NONE, Reading, _entry_of, unknown
+from agent_inbox.readers.pinative import HELD, NONE, Reading, _entry_of, opened, unknown
 from agent_inbox.readers.scanstate import HERA
 
 if TYPE_CHECKING:
@@ -312,30 +312,6 @@ def answers_of(output: str | None) -> dict[str, tuple[str, ...]] | None:
 
 # The file.
 
-def _opened(path: Path, listed: os.stat_result):
-    """The file at `path` opened for reading, where it is the one that `listed` is the status of, a regular
-    file of this user's, opened without following a link and without blocking; or the `unknown` reading that
-    says why it is not read."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except OSError:
-        return unknown("file-unreadable")
-    try:
-        opened = os.fstat(fd)
-        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
-                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
-        file = os.fdopen(fd, "rb") if same else None
-    except BaseException as error:
-        os.close(fd)
-        if isinstance(error, OSError):
-            return unknown("file-unreadable")
-        raise
-    if file is None:
-        os.close(fd)
-        return unknown("file-changed")
-    return file
-
-
 def _began(line: bytes) -> bool:
     entry = _entry_of(line, LINE_MOST)
     payload = entry.get("payload") if entry is not None else None
@@ -382,9 +358,10 @@ def read_record(path: Path, listed: os.stat_result) -> tuple[Reading, list[bytes
     turn began (`_start`), and the lines that it was judged by which may be a call's or its output's, in which
     the output of a call is looked for (`result_of`); no lines where nothing was read. For the executor that
     answers the session's dialog, which reads afresh and keeps nothing."""
-    file = _opened(path, listed)
-    if isinstance(file, Reading):
-        return file, []
+    found = opened(path, listed)
+    if isinstance(found, Reading):
+        return found, []
+    file = found[0]
     try:
         with file:
             size = os.fstat(file.fileno()).st_size
@@ -406,9 +383,10 @@ def _headed(path: Path, listed: os.stat_result) -> str | None:
         return "not-regular"
     if listed.st_uid != os.getuid():
         return "not-owned"
-    file = _opened(path, listed)
-    if isinstance(file, Reading):
+    found = opened(path, listed)
+    if isinstance(found, Reading):
         return "unreadable"
+    file = found[0]
     try:
         with file:
             first = file.readline(HEADER_MOST)
@@ -547,10 +525,11 @@ class CodexRecords:
             self._kept.pop(session.id, None)
             return found
         path, listed = found
-        file = _opened(path, listed)
-        if isinstance(file, Reading):
+        opening = opened(path, listed)
+        if isinstance(opening, Reading):
             self._kept.pop(session.id, None)
-            return file
+            return opening
+        file = opening[0]
         try:
             with file:
                 size = os.fstat(file.fileno()).st_size
