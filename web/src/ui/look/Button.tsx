@@ -47,8 +47,6 @@ export interface ButtonProps {
   icon?: IconName;
   // The button's name where its label is not one: a line of core/lines.ts. An icon button must have it, and shows it to a pointer that rests on it.
   name?: string;
-  // `button` unless given.
-  type?: "button" | "submit";
   // What the button is to a menu (look/menuKeys.ts): an item of one, which
   // says so and takes the focus by the menu's keys and by no Tab; or the
   // control that opens one, which says that a menu is what it opens.
@@ -105,7 +103,7 @@ export function Button(props: ButtonProps): VNode {
   // An attribute that does not apply is undefined, for which Preact sets none; it is never written as false.
   const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> = {
     ...dataAttributes(props),
-    "type": props.type ?? "button",
+    "type": "button",
     "role": props.menu === "item" ? "menuitem" : undefined,
     "tabindex": props.menu === "item" ? -1 : undefined,
     "aria-haspopup": props.menu === "opener" ? "menu" : undefined,
