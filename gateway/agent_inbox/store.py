@@ -36,6 +36,7 @@ FULL_FSYNC = True
 #   null in every code that is issued, and a row that holds a `rekey` is no usable code (`pairing._usable_code`).
 # - `devices`: `roster_guard` is what guards the device's roster key (C6.2, C6.5): `none` for a web device, and null,
 #   in a row stored without one, reads as `biometry`. Nothing reads or writes `judged_build`.
+# - `refresh_requests`: nothing reads or writes it.
 # - `items`: an item's data carries `native.kind`, a page's kind as the scanner paged it, which withdrawal reads.
 # - `holds`: `note` is what the write itself carries that no other column holds, the reason of a Mark read or the
 #   decision of a D-n undo, and `prior_state` the state and the reason each of its items had when the hold took it,
@@ -682,8 +683,8 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     again, and the message would offer Send again once more without it (C3.4); a hold no longer pending, by when it
     was placed; a send of the conductor route no longer in flight, its prompt John's text, by when it was sent, or,
     sent never, by when its hold was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's
-    ruling on Task 36, in 40c), a send that none of these tells being kept; a Not a question report; and a refresh
-    request, by when it was made. A pairing code goes once it has expired, unless the device that it paired is still
+    ruling on Task 36, in 40c), a send that none of these tells being kept; and a Not a question report.
+    A pairing code goes once it has expired, unless the device that it paired is still
     pending, as while `agent-inbox pair` still looks for it, or its rekey still waits for the terminal, which
     `pairing.expire_pending` drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run
     of records older than a year that follows the chain's base goes, and the last of them is kept as C2.4's
@@ -719,7 +720,6 @@ def prune(db: sqlite3.Connection, now: float) -> int:
                    (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM holds WHERE state != 'held' AND created_at < ?", (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM noise WHERE at < ?", (now - CLOSED_ITEMS_KEPT_S,))
-        db.execute("DELETE FROM refresh_requests WHERE requested_at < ?", (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM pair_codes WHERE expires_at < ? AND roster_key IS NULL AND NOT EXISTS (SELECT 1 "
                    "FROM devices WHERE devices.device_id = pair_codes.device_id AND devices.state = 'pending')", (now,))
         _prune_audit(db, now)

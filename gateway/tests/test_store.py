@@ -443,7 +443,7 @@ def test_prune_drops_the_not_a_question_reports_thirty_days_old(store):
     assert [row[0] for row in store.execute("SELECT item_id FROM noise")] == ["page:" + "b" * 32]
 
 
-# Task 36, its review: the rest of what the coordinator's ruling on Task 5 names (answers, refresh requests and expired
+# Task 36, its review: the rest of what the coordinator's ruling on Task 5 names (answers and expired
 # pairing codes), and the audit records that prune keeps whatever their age (the ruling on Task 10).
 
 from agent_inbox.audit import append_audit, audit_body, audit_summaries, verify_chain
@@ -481,13 +481,6 @@ def test_prune_drops_answers_thirty_days_old_unless_the_item_or_the_chat_they_we
     prune(store, T0 + 31 * DAY)
     assert [row[0] for row in store.execute("SELECT answer_id FROM answers ORDER BY answer_id")] == [
         "chat", "closed-young", "in-flight", "open"]
-
-
-def test_prune_drops_the_refresh_requests_thirty_days_old(store):
-    for request_id, at, state in (("r1", T0, "done"), ("r2", T0, "pending"), ("r3", T0 + 2 * DAY, "done")):
-        store.execute("INSERT INTO refresh_requests VALUES (?, ?, ?, ?)", (request_id, DEVICE, at, state))
-    prune(store, T0 + 31 * DAY)
-    assert [row[0] for row in store.execute("SELECT request_id FROM refresh_requests")] == ["r3"]
 
 
 def test_prune_drops_expired_pair_codes_unless_their_device_is_pending_or_their_rekey_waits(store):
