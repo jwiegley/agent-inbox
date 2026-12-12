@@ -23,8 +23,6 @@ export interface SheetShellProps {
   onClose: () => void;
   // The dialog's element, for the caller that opens it.
   dialogRef?: Ref<HTMLDialogElement>;
-  // The dialog's own attribute. A caller that opens the dialog with showModal() gives none.
-  open?: boolean;
   // The body.
   children?: ComponentChildren;
   // The actions at the foot; with none there is no foot.
@@ -34,7 +32,7 @@ export interface SheetShellProps {
 export function SheetShell(props: SheetShellProps): VNode {
   const titleId = "sheet-title-" + props.kind;
   return (
-    <dialog class="sheet" data-testid="sheet" data-sheet={props.kind} aria-labelledby={titleId} ref={props.dialogRef} open={props.open}>
+    <dialog class="sheet" data-testid="sheet" data-sheet={props.kind} aria-labelledby={titleId} ref={props.dialogRef}>
       <header class="sheet-head">
         <h2 class="sheet-title" id={titleId}>
           {props.title}

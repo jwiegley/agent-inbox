@@ -1343,11 +1343,6 @@ export class InboxSession {
     return this.#state === "live" || this.#state === "syncing" || this.#state === "resyncing" || this.#state === "connecting";
   }
 
-  // Whether hera has been heard and the stream stands at its head: the engine is live.
-  get heard(): boolean {
-    return this.#state === "live";
-  }
-
   // Whether the engine is on its way to hera and a press made now waits for
   // it (arrival.ts): hera is not heard yet, and is not known to be out of
   // reach. A screen then says nothing of an answer made offline, which a

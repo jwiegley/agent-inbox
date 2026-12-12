@@ -834,11 +834,10 @@ describe("a sheet (4.6)", () => {
     for (const none of [null, undefined, false, []]) expect(all(expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, actions: none })), (el) => el.tag === "footer"), String(none)).toEqual([]);
   });
 
-  // The caller opens the dialog, by the element its ref is given; `open`, when it is given, is the dialog's own attribute.
+  // The caller opens the dialog, by the element its ref is given: the sheet sets no `open` of its own.
   it("aSheetHandsItsDialogToTheCallersRef", () => {
-    expect((expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, open: true }))[0] as El).props.open).toBe(true);
     expect("open" in (expand(SheetShell({ kind: "reply", title: "Reply", onClose: close }))[0] as El).props).toBe(false);
-    expect(readText("src/ui/look/SheetShell.tsx")).toMatch(/<dialog class="sheet" data-testid="sheet" data-sheet=\{props\.kind\} aria-labelledby=\{titleId\} ref=\{props\.dialogRef\} open=\{props\.open\}>/);
+    expect(readText("src/ui/look/SheetShell.tsx")).toMatch(/<dialog class="sheet" data-testid="sheet" data-sheet=\{props\.kind\} aria-labelledby=\{titleId\} ref=\{props\.dialogRef\}>/);
   });
 });
 
