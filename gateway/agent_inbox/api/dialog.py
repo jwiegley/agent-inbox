@@ -589,7 +589,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
     by the app, his device and the call's `message_id`: `sent`, `Sent; no reply matched yet`, when R8 typed the text,
     or, with no baseline kept, `held_no_reply`, `Held: no reply yet; check the session`, at once, since no poll could
     match a reply to it; `sending` when it goes by the direct route; and `held_uncertain` when the row that settled it
-    cannot tell (`body_typed` None; the coordinator's ruling on Task 8), never sent by the gateway itself. Its
+    cannot tell (`body_typed` None), never sent by the gateway itself. Its
     delivery stays on the message alone: the row of `answers` under that id is the held Chat's, which keeps its
     receipt. The chat takes the question as its newest agent message, back in the stream, its turn the agent's while a
     continuation waits, else John's; that message is stored with no `ask` of its own, so the chat serves no question

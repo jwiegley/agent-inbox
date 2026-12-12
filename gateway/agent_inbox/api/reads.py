@@ -13,15 +13,13 @@ the collector's snapshot (`fleet.FleetCollector`); the stream carries its revisi
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
 was written with its text before its item was known to be Positron's is never served with it again. A gone item's
-event is withheld as it stands, its `positron` as it was written, so that it says nothing false of the item (the
-coordinator's ruling on Task 27).
+event is withheld as it stands, its `positron` as it was written, so that it says nothing false of the item.
 
-A cursor below the highest seq that compaction deleted has missed events, whatever older event an open item kept (the
-coordinator's ruling on Task 5), and one above the head names no event of this store: either is 410 `resync` (C2.5),
-from the sync, and from the stream before it starts. A compaction that overtakes a stream's cursor once it has begun,
-during a long replay or across `prepare()`, ends the stream instead, logged as `stream.ended` with the code `resync`, so
-that the app's sync before it reconnects meets the 410 and nothing is passed over unseen (the coordinator's ruling on
-Task 27).
+A cursor below the highest seq that compaction deleted has missed events, whatever older event an open item kept, and
+one above the head names no event of this store: either is 410 `resync` (C2.5), from the sync, and from the stream
+before it starts. A compaction that overtakes a stream's cursor once it has begun, during a long replay or across
+`prepare()`, ends the stream instead, logged as `stream.ended` with the code `resync`, so that the app's sync before it
+reconnects meets the 410 and nothing is passed over unseen.
 
 A stream ends when its device is revoked, and sends no event written at or after the revocation (`_send_live`): before
 its next frame when this process revoked it (`Bus.close_device`), and when the terminal did, since `agent-inbox revoke`
@@ -35,8 +33,7 @@ The reads write nothing and record nothing. The pane is looked up in the catalog
 then the device's capture in flight and its pace, so that only a capture that will be tried spends a read; the item
 reads and the history check their query before they spend one. A page of the history is read in a thread, on a
 read-only connection of its own (`_history`), since a search reads every item out of the stream: the event loop, and
-with it every stream, goes on meanwhile, and the store's writers are not held back (the coordinator's ruling on Task
-28).
+with it every stream, goes on meanwhile, and the store's writers are not held back.
 """
 import asyncio
 import json
@@ -162,8 +159,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         """C3.2: a page of the history (`store.history_page`) as snapshots (C1.6), with the head read beside it, both
         in a thread (`_history`). `since` is a C0.3 timestamp, no bound when it is not given; `q` is searched on hera,
         Positron text included; `limit` is 1 to 200, 100 when not given; `cursor` is a `next_cursor` this call gave, and
-        a text that cannot be one is `malformed`, the only fault of the read that is the device's (the coordinator's
-        ruling on Task 28). Then the device's pace."""
+        a text that cannot be one is `malformed`, the only fault of the read that is the device's. Then the device's
+        pace."""
         since = _since(request)
         q, cursor = _one(request, "q"), _one(request, "cursor")
         limit = _count(request, "limit", default=HISTORY_PAGE, low=1, high=HISTORY_MOST)
@@ -221,11 +218,10 @@ def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: i
     carries it too (`pairing.device_json`), so that a device can alarm on one it did not see approved (§13.3), the
     counts and the health. The device's `build` is kept on
     its row, as the device last reported it (C6.5), so the roster shows it; a report is no change that C2.1 announces
-    (pairing, approval, revocation), so no roster event is appended and no audit record (the coordinator's ruling on
-    Task 27). What the store holds is read in one transaction, so that `head` is the head of the events served and
-    the audit's base, records and head are read together (the coordinator's ruling on Task 6). A cursor that cannot be
-    served is 410 `resync` (`_check_cursor`), and then nothing is kept. `server_time` is the gateway's clock at the
-    response."""
+    (pairing, approval, revocation), so no roster event is appended and no audit record. What the store holds is read in
+    one transaction, so that `head` is the head of the events served and the audit's base, records and head are read
+    together. A cursor that cannot be served is 410 `resync` (`_check_cursor`), and then nothing is kept. `server_time`
+    is the gateway's clock at the response."""
     with txn(ctx.db):
         _check_cursor(ctx.db, after)
         _keep_build(ctx.db, device)
@@ -261,7 +257,7 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
     """The stream's frames until its device is revoked (`_Revoked`), or a compaction overtakes its cursor
     (`_Overtaken`). Each round sends the events after the cursor, in pages of PAGE, the first round's being the replay;
     then a `counts` frame and a `health` frame, each when it differs from the last one sent, the health compared without
-    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay;
+    its `at`, which moves with every snapshot, so that both follow the replay;
     then a `fleet` frame when one is due (below); and a `: keepalive <time>` comment when the round sent nothing. Then
     it waits for the bus, or `keepalive_s` at most, unless an event was written while its frames went out, whose word
     on the bus came before the wait.

@@ -17,7 +17,7 @@ Every request passes three middlewares, outermost first, and the first refusal e
   `Sec-Fetch-Site` header, in production and in development alike, or in production one that carries no
   `X-Forwarded-For` (`_ha_served`; CC-1, CC-82; C7.3, C7.6); and the body read within PRE_AUTH_READ_S, or the connection
   closed with no answer, as aiohttp closes one whose head has not come whole within as long of its opening or of its
-  last response (M38 of the whole-branch review, ruled by the coordinator). While there is such a configuration, a cap's
+  last response. While there is such a configuration, a cap's
   own refusal of `/v1/ha/answer` carries `"notified": false` beside its error, as every refusal of the intake does
   (C7.3);
 - authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
@@ -85,7 +85,7 @@ PAIR_BODY_MAX = 4 * 1024  # a pairing's body (C3.1)
 PRE_AUTH_READ_S = 10.0
 PRE_AUTH_IN_FLIGHT = 4
 # At a stop, how long the runner waits for a request still at work, and then again for it to end once cancelled
-# (aiohttp's own is a minute), so that a stop fits the LaunchAgent's ExitTimeOut (Task 38's ruling, in 40c).
+# (aiohttp's own is a minute), so that a stop fits the LaunchAgent's ExitTimeOut.
 SHUTDOWN_TIMEOUT_S = 5.0
 
 # CC-26: the key each call takes, by its method and its route's canonical path. `pair` is `POST /v1/pair`'s: the new
@@ -197,12 +197,11 @@ def _unbindable(address: str, port: int) -> OSError | None:
 
 
 def check_bindable(cfg: Config) -> None:
-    """The start's check of hera's loopback address, made before its recovery (M25 of the whole-branch review, ruled
-    by the coordinator): the listener's address bound at the configured port and let go (`_unbindable`), which tells
-    whether no other process holds the port on it (the residual round's ruling on the
-    re-review of slice D). One that cannot be bound is an OSError, which fails the start at once, at no cost, launchd
-    starting it again ThrottleInterval later. The error names
-    the listener with its address and why it failed, after `hera's loopback address cannot be bound`."""
+    """The start's check of hera's loopback address, made before its recovery: the listener's address bound at the
+    configured port and let go (`_unbindable`), which tells whether no other process holds the port on it. One that
+    cannot be bound is an OSError, which fails the start at once, at no cost, launchd starting it again ThrottleInterval
+    later. The error names the listener with its address and why it failed, after `hera's loopback address cannot be
+    bound`."""
     error = _unbindable(LOOPBACK, cfg.port)
     if error is not None:
         raise OSError(error.errno, "hera's loopback address cannot be bound ("
@@ -213,7 +212,7 @@ class Listeners:
     """The app's listener on hera's loopback address (C0.1, CC-76): one runner, its one site, plain HTTP, and
     `missing`, which holds the listener's name, `loopback`, while its address could not be bound: it is then tried
     again by `retry`, which the serving runs
-    every `server.LISTEN_RETRY_S` (the coordinator's ruling on M25 and M69 of the whole-branch review). Each try is a
+    every `server.LISTEN_RETRY_S`. Each try is a
     line in the log: `server.listening` with the listener's
     name once it is bound, and `server.listener_failed` with its name and the error's errno name while it cannot be,
     a failed site never kept. `cleanup` stops the site, the runner giving a request still at work
@@ -250,9 +249,8 @@ class Listeners:
 
 async def start_listeners(app: web.Application, cfg: Config) -> Listeners:
     """Serve `app` on 127.0.0.1 at `cfg.port`, in plain HTTP, and on no other address (C0.1, CC-76), with aiohttp's
-    access log off (§12.9). An address that cannot be bound is logged and left to `Listeners.retry` (the
-    coordinator's ruling on M25 and M69). The listener is returned for its retries and its cleanup; a fault
-    other than a bind's cleans up what was started and is raised."""
+    access log off (§12.9). An address that cannot be bound is logged and left to `Listeners.retry`. The listener is
+    returned for its retries and its cleanup; a fault other than a bind's cleans up what was started and is raised."""
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
     await runner.setup()
     listeners = Listeners(runner, cfg)
@@ -293,7 +291,7 @@ async def read_off_loop(cfg: Config, read: Callable[[sqlite3.Connection, Config]
     """`read(db, cfg)` run in a thread, on a read-only connection to the store of its own (`store.open_ro`), in one
     read transaction and closed as soon as it returns: for a call whose read runs git, each command within
     `gitrepo.GIT_TIMEOUT_S`, so that the event loop, and every stream with it, goes on meanwhile, as a page of the
-    history is read (the coordinator's ruling on Task 37, in 40c). The context's own connection is the loop's, and is
+    history is read. The context's own connection is the loop's, and is
     never used from a thread."""
     def in_thread() -> T:
         with closing(open_ro(cfg.store_path)) as db:
@@ -303,27 +301,27 @@ async def read_off_loop(cfg: Config, read: Callable[[sqlite3.Connection, Config]
 
 
 def request_sig(request: web.Request) -> dict:
-    """What the audit record of an authenticated request keeps of its signature (design §12.9; the coordinator's
-    ruling on Task 12): the key id that signed it, `keyid`, and its three signature headers whole, as received,
-    `signature`, `signature_input` and `content_digest`, so that it can be verified again off hera (SEC-8)."""
+    """What the audit record of an authenticated request keeps of its signature (design §12.9): the key id that signed
+    it, `keyid`, and its three signature headers whole, as received, `signature`, `signature_input` and
+    `content_digest`, so that it can be verified again off hera (SEC-8)."""
     return {"keyid": request[KEYID], **request[SIG_HEADERS]}
 
 
 @contextmanager
 def _refusal_recorded(ctx: Context, request: web.Request, op: str, **named: object) -> Iterator[dict]:
     """Record a refusal that the block raises, then raise it on: `op` with `verdict` `refused`, the refusal's `code`,
-    the ids `named` and the request's signature (design §12.9; the coordinator's ruling on Task 12). A request that no
+    the ids `named` and the request's signature (design §12.9). A request that no
     enrolled device signed, a new device's pairing under its `pair:` key, is left unrecorded: that key vouches for no
     one, so its refusal is one before authentication, as the middleware's are, and recording it would let any host that
     reaches the listener grow the audit, and every device's sync, at will. It is logged once instead, as
-    `pair.refused` with its code and nothing else, no address or key (the coordinator's ruling on Task 15c). The
-    pairing call and the writes share it, here, beside `request_sig` (the coordinator's ruling on Task 29).
+    `pair.refused` with its code and nothing else, no address or key. The
+    pairing call and the writes share it, here, beside `request_sig`.
 
     The block is handed a dict, empty, for what it comes to know of the request only once it has read it: whatever
     it has put there when it is refused, the record names too, over a field of `named` of the same name. That is how
     the refusal of an answer or a message keeps the hash of the binding tuple it refused, `binding_sha256`, a hash
-    and never text, by which the first record that names an id binds it (C3.1; `api.writes.held_to_its_first_record`;
-    the fix wave's Task 50)."""
+    and never text, by which the first record that names an id binds it (C3.1;
+    `api.writes.held_to_its_first_record`)."""
     noted: dict = {}
     try:
         yield noted

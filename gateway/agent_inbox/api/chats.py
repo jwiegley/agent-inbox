@@ -2,7 +2,7 @@
 §7.3, §7.4, §7.6, §7.7, §7.8, §12.5, §12.7; contracts C2.2, C2.3, C3.1, C3.4, C8.6, C11.4, C11.6; CC-17, CC-18, CC-20,
 CC-74): the chat calls, each write held like every write John makes in the app.
 
-`POST /v1/chats` (C3.4, §7.8; the coordinator's ruling 1 of phase 2A) takes `{"session"}`: any session the catalog
+`POST /v1/chats` (C3.4, §7.8) takes `{"session"}`: any session the catalog
 lists, hera's or a remote's, opens its chat, `chat:<session>`, the one the store holds, else one made now
 (`executors.conductor.session_chat`): a conductor's or a steward's as its conductor (`new_chat`: its conductor's name
 and, for a steward, its topic), any other session's with source `conductor`, its route `discussion` where the director
@@ -20,16 +20,14 @@ director does not hold, below), the router copy's files and that route's path, b
 (`executors.router.writable_copy`; §12.7 check 3), which refuses no message: where it does not allow the write the
 message goes by the direct route, the gateway's own way (`_check_switches`; C8.17, John's J84); idempotency, by
 the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
-body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
-coordinator's ruling on Task 29), and one with no text path, `needs_pane`: a `pane` route, and a discussion route that
-binds no discussion or whose copy lacks R2 (C8.9); a chat of the direct route whose session the reader reads
-standing in a call's dialog, `chat_under_question`, whose line is the mark's own that the chat says beforehand
-(`executors.conductor.under_question`; CC-170); on
-the direct route, a session whose host's last listing failed, `host_unreachable` (C3.4); the text, as it would be
-typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
-one whose first non-blank character is `!` or `/` without `as_command`, `confirm_command` (§7.4), for every session
-that the routes reach, Claude's, Codex's, Pi's or a tool not known by name, since each composer takes such a line as
-a command; for a steward's chat, the steward's grammar
+body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write, and one with
+no text path, `needs_pane`: a `pane` route, and a discussion route that binds no discussion or whose copy lacks R2
+(C8.9); a chat of the direct route whose session the reader reads standing in a call's dialog, `chat_under_question`,
+whose line is the mark's own that the chat says beforehand (`executors.conductor.under_question`; CC-170); on the direct
+route, a session whose host's last listing failed, `host_unreachable` (C3.4); the text, as it would be typed
+(`sanitize.outbound`: `empty_text`, `text_too_long`), and one whose first non-blank character is `!` or `/` without
+`as_command`, `confirm_command` (§7.4), for every session that the routes reach, Claude's, Codex's, Pi's or a tool not
+known by name, since each composer takes such a line as a command; for a steward's chat, the steward's grammar
 (`grammar.check_steward_text`, C8.6, SEC-1): a line in its answer grammar, `use_answer_bar`, and a control that
 `confirm` does not name, `confirm_control` with its effect; and last the device's rate, so that a refused request spends
 no token. Accepted, in one transaction: its hold, op `message`, on the chat; John's message, stored at once under the
@@ -71,7 +69,7 @@ and held), against the discussion that the turn goes to, the chat's binding for 
 Send again. The key is no part of the binding tuple, so a replay changes nothing of it; the submit hands it to R2
 while the copy carries the handover (`executors.discussion`). In a chat that no discussion binds nothing is captured.
 
-Which route carries it (C1.2, C3.4, CC-75; John's decision of 2026-11-15, as the coordinator's ruling 22 builds it).
+Which route carries it (C1.2, C3.4, CC-75; John's decision of 2026-11-15).
 A message goes by its chat's route, with one exception: in a chat that a discussion binds, while the approved copy
 carries the handover, a message whose capture is of the kind `not_directors`, the message named being none of the
 director's and the chat's newest agent message at acceptance, goes by the direct route (`route_of`). The capture is
@@ -87,7 +85,7 @@ The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending
 that a call made empty coming into its run of the stream with it (the plan's decision 6), and hands it to its route's
 executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the outcome, and leaves
 the message `sending`, its hold applied, when its submit told nothing and the discussion store could not be read,
-since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
+since R2 may have saved the turn; the conductor
 route's sends it into the session by agent-deck (`executors.conductor.send_message`), and its reply joins the chat at
 the engine's ticks (`match_replies`). A message that its applier sends nothing has its hold dropped `not_sent`
 (`NOT_SENT`), one whose hold falls due while a held Chat on an item of the chat's session is under way among them
@@ -125,7 +123,7 @@ is the message's (`_apply_message`), which hands the new message to its route's 
 discussion's to R2 (`executors.discussion.submit_turn`), a turn of its own under `app:<device>:<resend_id>`, which
 the director takes or holds as any turn of the inbox's, a turn held again offering Send again again; the direct
 route's to `executors.conductor.send_again`: a fresh identity and baseline, the session's current conversation, the
-direct route's delivery (C2.2; the coordinator's ruling 2 of phase 2A). Its `on_drop` settles the new message as a
+direct route's delivery (C2.2). Its `on_drop` settles the new message as a
 message's does (`_message_dropped`) and offers the original's Send again once more (`_resend_dropped`).
 
 `POST /v1/chats/{chat_id}/done` (C3.4, §7.3) is Done for now, which lives only in the app: it types nothing, so it
@@ -149,7 +147,7 @@ typed operation, and is answered with the body of the hold that waits, whichever
 Every one of these calls is recorded under its op, `chat`, `message`, `resend`, `done`, `digest` or `undo-decision`,
 accepted or refused, with the request's signature. A chat opened, Done for now, Digest and D-n undo, which name no
 answer and no message, each name a `write_id` in their body, which their records keep (C3.1; `writes.signed_write`).
-A message's and a Send again's id is bound by the first record that names it (C3.1; the fix wave's Task 50): the
+A message's and a Send again's id is bound by the first record that names it (C3.1): the
 record of a refusal keeps the hash of the binding tuple that was refused, and a request under an id that `answers`
 holds no row for goes on only as what that first record refused (`writes.held_to_its_first_record`)."""
 import copy
@@ -161,11 +159,6 @@ from aiohttp import web
 
 from agent_inbox import copycaps, ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
-# The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
-# bound in `answers` and its replay, an id held to its first record, the states in which a write's hold or send is
-# its pending write, the item a record names, a write that holds an item out of the stream, C3.1's 409 with its
-# winner, the id that a write which is no answer and no message names and what its records keep of its request, and
-# the steward calls' own: a steward's conductor session and files, and the hold that a steward call places.
 from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
                                     _steward_files, bind_write, binding_sha256, held_to_its_first_record,
                                     named_write, place_typed, replay_bound, signed_write, steward_route)
@@ -200,7 +193,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         of `_open`. Its body names a `write_id` beside the session (C3.1): one that names none in its form, or one
         that is spent, is `malformed` first (`writes.signed_write`). Each is recorded as `chat`, with the device, the
         write's id and the chat, each where the request names it in its form. Named for its record, as each handler
-        here is, so that it shadows no executor's `open_chat` (the coordinator's ruling on Task 35c, in 40d)."""
+        here is, so that it shadows no executor's `open_chat`."""
         device_id = request[DEVICE]["device_id"]
         named = {"device_id": device_id, "write_id": None, "target": None}
         with _refusal_recorded(ctx, request, "chat", **named):
@@ -308,7 +301,7 @@ def _chat(ctx: Context, chat_id: str) -> dict | None:
     return follow_catalog(ctx, item, ctx.clock.now()) if item is not None and item["chat"] is not None else None
 
 
-# A chat with any session (C3.4, §7.8; the coordinator's ruling 1 of phase 2A).
+# A chat with any session (C3.4, §7.8).
 
 async def _open(ctx: Context, sig: dict, device_id: str, session_id: object) -> dict:
     """The chat that `session_id` opens, `{"chat_id", "created"}`, for the request whose record keeps `sig`, its
@@ -611,10 +604,10 @@ async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
     decision 6), so that an undo or a drop before it leaves the chat empty. A hold that no message call placed, a
     message its hold no longer holds, a chat no longer stored and a route that no executor carries are sent nothing,
     which the applier returns (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a
-    message still `in_hold` `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in
-    35c). So is a message, or a Send again, whose hold falls due while a held Chat on an item of the chat's session
-    is under way (`dialog.held_chat_of`), accepted before that Chat was: no text of John's reaches the open menu or
-    dialog (C3.3), and a Send again's original offers Send again once more."""
+    message still `in_hold` `refused`, `Not sent` (`_message_dropped`). So is a message, or a Send again, whose hold
+    falls due while a held Chat on an item of the chat's session is under way (`dialog.held_chat_of`), accepted before
+    that Chat was: no text of John's reaches the open menu or dialog (C3.3), and a Send again's original offers Send
+    again once more."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         bound = _bound(db, hold["hold_id"])
@@ -684,9 +677,9 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
     of `answers`, keyed by the message's writer (`receipts.writer_of`) and its id, given it too, with `code` its
     receipt's; the chat that the message parked brought back where `given` says that it was not sent
     (`discussion.back_undelivered`; CC-180), which an Undo's `cancelled` does not say; and the chat's `parked` as
-    the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one settle of
+    the turn's end leaves it (`discussion.repark`). The one settle of
     a message that never reached its route: a drop of its hold here, and the start's settle of one still `in_hold`
-    (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
+    (`server._settle_in_hold`)."""
     put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
     record_delivery(ctx.db, writer_of(message), message["message_id"], given, code, now)
     if chat is not None:
@@ -885,7 +878,7 @@ def _chat_taken(ctx: Context, chat: dict, now: float) -> GatewayError:
     """C3.1's 409 for a write to `chat` that another write holds or that has left the stream, the item writes' one 409
     (`writes._already_answered`): while a Done for now still pending holds it, `already_answered` naming that hold's
     device as its winner, `by` `app` with no choice, at the time the hold was placed, so that John's own Done is never
-    put down to the pane (the coordinator's ruling on Task 33, in 35c: C1.2's `by` has no `device`, and `app` with the
+    put down to the pane (C1.2's `by` has no `device`, and `app` with the
     device's id names it; `writes._write_holding`); else the winner that the item writes name."""
     return _already_answered(ctx.db, chat, None, None, now)
 

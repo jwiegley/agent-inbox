@@ -1,13 +1,13 @@
 """The pairing call (C6; design §13.3): `POST /v1/pair`, a device's request to pair, signed by the new key that its
 body carries, which the authentication middleware has checked before the handler runs.
 
-The audit record of the call keeps the request's signature and names its verdict (design §12.9; the coordinator's
-ruling on Task 12): the record of the change it makes, `pair-begin` with the verdict `accepted`, and the record of a
-refusal by its handler, under the same op with the verdict `refused` and the refusal's code, when an enrolled device
-signed the call (`api.app._refusal_recorded`). The middleware's refusals come before the handler and write no record.
+The audit record of the call keeps the request's signature and names its verdict (design §12.9): the record of the
+change it makes, `pair-begin` with the verdict `accepted`, and the record of a refusal by its handler, under the same op
+with the verdict `refused` and the refusal's code, when an enrolled device signed the call
+(`api.app._refusal_recorded`). The middleware's refusals come before the handler and write no record.
 
 The change appends its `roster` event, and wakes the event streams at once (`Bus.notify`), so that a page sees the
-device pending as it pairs (the coordinator's ruling on Task 27)."""
+device pending as it pairs."""
 from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, KEYID, _refusal_recorded, json_body, json_response, request_sig
