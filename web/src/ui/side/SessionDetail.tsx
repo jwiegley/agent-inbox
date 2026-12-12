@@ -1,8 +1,8 @@
 // A session's detail (S10.6; C3.7, C11.10; the design, section 8), which a
-// row of the Fleet opens and the header of an item the session asks:
-// SessionDetailView.swift, carried. Under the heading, the session's word
-// and reason as hera gives them, its host, its role's mark and how long
-// since it last did anything; why the detail's read failed, while it did;
+// row of the Fleet opens and the header of an item the session asks. Under
+// the heading, the session's word and reason as hera gives them, its host,
+// its role's mark and how long since it last did anything; why the detail's
+// read failed, while it did;
 // what it is doing; its open items, each a panel answered in place
 // (OpenItems.tsx); and its whole last response, as Markdown where hera says
 // it is. Pinned at the foot are Pane, the session's pane, and Chat, which

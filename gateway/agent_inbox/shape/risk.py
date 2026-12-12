@@ -66,16 +66,11 @@ def is_escape(label: str) -> bool:
 
 
 def _entries(text: str | None) -> Iterator[str]:
-    """The entries of VOCAB that `text` holds, in VOCAB's order."""
+    """The entries of VOCAB that `text` holds, whatever its case, in VOCAB's order; none for no text."""
     if text is not None:
         for entry, pattern in _PATTERNS:
             if pattern.search(text):
                 yield entry
-
-
-def find_action(text: str | None) -> str | None:
-    """The first entry of VOCAB that `text` holds, whatever its case, or None for no text or no entry."""
-    return next(_entries(text), None)
 
 
 def assess(*, ask: str | None, options: list[dict], command: str | None, context: str | None,

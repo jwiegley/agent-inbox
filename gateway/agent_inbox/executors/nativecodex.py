@@ -2,7 +2,7 @@
 `request_user_input` call, given in the call's own dialog by the gateway itself, as a Claude session's dialog is
 answered (`executors.native`, C8.16).
 
-**What it types.** Down, Up and Enter (KEYS), each by tmux's name of it, at the pane that the first look named, and
+**What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
 nothing else, ever. No digit: in this dialog a digit takes its row and submits it at once, with no look between
 (seen on Codex CLI 0.172.0). No Escape, which interrupts the session's turn; no Tab, which opens the dialog's
 notes; no letter and no text. No key at all follows Enter.
@@ -58,22 +58,19 @@ by the same three keys under the same lock, with what that dialog forces:
    interrupted call's output after a Yes; and any other output after a No: `uncertain`, never a success.
 """
 import asyncio
+from collections.abc import Callable
 
 from agent_inbox.context import Context
 from agent_inbox.executors import codexbox, native
-from agent_inbox.executors.codexbox import Box
+from agent_inbox.executors.codexbox import Approval, Box
 from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN, Terminal, _Stop, read_now, unseen
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import codexnative
+from agent_inbox.readers import codexnative, codexscreen, pinative
 from agent_inbox.readers.catalog import Session
-from agent_inbox.executors.codexbox import Approval
-from agent_inbox.readers import codexscreen, pinative
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexAsked
 from agent_inbox.shape import codexask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
 from agent_inbox.shape.piask import native_id
-
-KEYS = ("Down", "Up", "Enter")  # every key that this executor sends
 
 
 async def _gate(ctx: Context, item: dict, session: Session, destination: str | None) -> CodexAsked:
@@ -130,8 +127,9 @@ def way_of(stands: int, wanted: int, options: int) -> list[tuple[str, int]]:
     return steps
 
 
-async def _arrow(terminal: Terminal, asked: CodexAsked, key: str, to: int) -> None:
-    """Send the arrow `key`, and see the pointer on the row `to`, in this call's dialog whole still, within
+async def _arrow(terminal: Terminal, read: Callable, key: str, to: int) -> None:
+    """Send the arrow `key`, and see the pointer on the row `to`, in this call's dialog whole still, as `read`
+    reads it of a look's screen or stops (`_whole` for a question's, `_asks` for an approval's), within
     `native.LOOKS_MOST` looks `native.SETTLE_S` apart: a pane may draw the pointer a look late. Or stop
     `not_sent`: `arrow_stuck` where the dialog is whole and its pointer is not there; `arrow_sent` where the
     last look showed anything else, so that where the arrow went is not known."""
@@ -142,7 +140,7 @@ async def _arrow(terminal: Terminal, asked: CodexAsked, key: str, to: int) -> No
             await asyncio.sleep(native.SETTLE_S)
             screen = await terminal.look()
         try:
-            box = _whole(screen, asked)
+            box = read(screen)
         except _Stop:
             whole = False
             continue
@@ -152,10 +150,10 @@ async def _arrow(terminal: Terminal, asked: CodexAsked, key: str, to: int) -> No
     raise _Stop(_NOT_SENT, "arrow_stuck" if whole else "arrow_sent")
 
 
-async def _came(ctx: Context, session: Session, destination: str | None, call_id: str) -> str | None:
-    """After Enter: the output of the call, once the session's record holds one; None for none within
-    `native.CONFIRM_READS_MOST` reads `native.CONFIRM_EVERY_S` apart."""
-    for read in range(native.CONFIRM_READS_MOST):
+async def _came(ctx: Context, session: Session, destination: str | None, call_id: str, reads: int) -> str | None:
+    """After Enter: the output of the call, once the session's record holds one; None for none within `reads`
+    reads `native.CONFIRM_EVERY_S` apart."""
+    for read in range(reads):
         if read:
             await asyncio.sleep(native.CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)
@@ -199,7 +197,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             called, stood = True, box.pointer
             terminal.pointer = box.pointer
             for key, to in way_of(box.pointer, wanted, len(asked.questions[0].options)):
-                await _arrow(terminal, asked, key, to)
+                await _arrow(terminal, lambda screen: _whole(screen, asked), key, to)
             # The screen cannot tell this call's dialog from one of the same question asked again: the record can.
             try:
                 again = await _gate(ctx, item, session, destination)
@@ -210,7 +208,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if last.pointer != wanted:
                 raise _Stop(_NOT_SENT, "arrow_stuck")
             await terminal.enter()
-            output = await _came(ctx, session, destination, asked.call_id.removeprefix(ASK_CALL))
+            output = await _came(ctx, session, destination, asked.call_id.removeprefix(ASK_CALL),
+                                 native.CONFIRM_READS_MOST)
             outcome = outcome_of(asked, wanted, output)
     except _Stop as stop:
         why, pointer = stop.why, None
@@ -283,57 +282,6 @@ def arrow_to(stands: int, target: int, rows: int) -> str | None:
     return "Down" if stands == rows else "Up" if stands == 2 else None
 
 
-async def _step(terminal: Terminal, reading: pinative.Reading, call_id: str, key: str, target: int) -> None:
-    """Send the one arrow `key`, and see the pointer on the row `target`, in this call's dialog whole still,
-    within `native.LOOKS_MOST` looks `native.SETTLE_S` apart. Or stop `not_sent`: `arrow_stuck` where the dialog
-    is whole and its pointer is not there; `arrow_sent` where the last look showed anything else."""
-    screen = await terminal.arrow(key)
-    whole = False
-    for look in range(native.LOOKS_MOST):
-        if look:
-            await asyncio.sleep(native.SETTLE_S)
-            screen = await terminal.look()
-        try:
-            box = _asks(screen, reading, call_id)
-        except _Stop:
-            whole = False
-            continue
-        whole, terminal.pointer = True, box.pointer
-        if box.pointer == target:
-            return
-    raise _Stop(_NOT_SENT, "arrow_stuck" if whole else "arrow_sent")
-
-
-async def _closed(terminal: Terminal) -> bool:
-    """After Enter: whether the screen is seen without this call's dialog at two looks in a row, within
-    `native.LOOKS_MOST` looks `native.SETTLE_S` apart (step 5): a pane that shows no dialog at all. One look
-    can fall between two drawings of the screen, so one proves nothing; nor does a look that could not be had,
-    a part of a dialog, or a dialog whole, which is this call's or cannot be told from it: no dialog is tied to
-    another call (`codexbox.asked_by`). No key is sent."""
-    gone = 0
-    for look in range(native.LOOKS_MOST):
-        if look:
-            await asyncio.sleep(native.SETTLE_S)
-        screen = await terminal.look()
-        gone = gone + 1 if unseen(screen) is None and codexbox.read_approval(screen[1:]) is None else 0
-        if gone == 2:
-            return True
-    return False
-
-
-async def _output(ctx: Context, session: Session, destination: str | None, call_id: str) -> str | None:
-    """After Enter: the call's output, once the session's record holds one; None for none within RESULT_READS
-    reads `native.CONFIRM_EVERY_S` apart."""
-    for read in range(RESULT_READS):
-        if read:
-            await asyncio.sleep(native.CONFIRM_EVERY_S)
-        _, lines = await read_now(ctx, session, destination)
-        output = codexnative.result_of(lines, call_id)
-        if output is not None:
-            return output
-    return None
-
-
 def approval_outcome(wanted: int, output: str | None, closed: bool) -> tuple[str, str | None]:
     """What an answer that sent Enter on the row of the option `wanted` came to (step 5), as the outcome and
     the receipt's code: by the call's `output` in the record, None for none yet, and whether this call's
@@ -373,7 +321,7 @@ async def send_approval(ctx: Context, item: dict, answer: dict, session: Session
             called, stood = True, box.pointer
             terminal.pointer = box.pointer
             if key is not None:
-                await _step(terminal, reading, call_id, key, target)
+                await _arrow(terminal, lambda screen: _asks(screen, reading, call_id), key, target)
             # The screen cannot tell this call's dialog from one of the same call made again: the record can.
             try:
                 reading, again = await _waits(ctx, item, session, destination)
@@ -388,8 +336,12 @@ async def send_approval(ctx: Context, item: dict, answer: dict, session: Session
             if last.pointer != target:
                 raise _Stop(_NOT_SENT, "arrow_stuck" if terminal.arrows else "changed")
             await terminal.enter()
-            closed = await _closed(terminal)
-            outcome, done = approval_outcome(wanted, await _output(ctx, session, destination, call_id), closed)
+            # Step 5: closed is a pane that shows no dialog at all. A part of a dialog proves nothing, nor does a
+            # dialog whole, which is this call's or cannot be told from it: no dialog is tied to another call
+            # (`codexbox.asked_by`).
+            closed = await native.seen_gone(terminal, codexbox.read_approval)
+            output = await _came(ctx, session, destination, call_id, RESULT_READS)
+            outcome, done = approval_outcome(wanted, output, closed)
     except _Stop as stop:
         why, pointer = stop.why, None
         # An arrow left the pointer on another row than the one it stood on: a bare Enter at the terminal would

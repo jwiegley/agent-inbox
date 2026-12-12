@@ -20,8 +20,7 @@
 // heard last, and at four places: when hera names the page's own bundle;
 // when a worker comes to wait while the page's own bundle is the one heard
 // last, so that a worker of that bundle takes over at once and does not
-// wait for hera's next word (the fix wave's X7, part 4, which the residual
-// round's E1 withdrew while the page could name no bundle, and W7 restored);
+// wait for hera's next word (the fix wave's X7, part 4);
 // in a tab's own test, by the bundle it would reload for; and at John's
 // Reload. A worker of a newer bundle than the page has heard of is so never
 // taken over without the tab's test of what it has to lose: asked by another
@@ -36,16 +35,16 @@
 // page is hidden, and for the moment after it was shown again or loaded,
 // until his first input or a second at the most (app/unseen.ts). A page
 // that he is at reloads for nothing by itself, whatever its route, the
-// stream's root included, which until this ruling reloaded once under his
-// eyes: it reads `Update ready`, and the reload is his one press, on that
-// segment of the freshness line, in Settings or in Health.
+// stream's root included: it reads `Update ready`, and the reload is his
+// one press, on that segment of the freshness line, in Settings or in Health.
 //
 // Or while he has left the page alone (J209, his choice of 2026-12-09): a
 // page that is shown, and has had no input of his for two minutes, a
 // pointer's move among them, counts as one he is not at, and `unseen` says
 // so (app/unseen.ts, which says why and from when the time is counted).
-// Until then a shown page reloaded for nothing by itself however long it
-// stood, and a fix that was served never reached the tab he had in front.
+// Without it a shown page would reload for nothing by itself however long
+// it stood, and a fix that was served would never reach the tab he has in
+// front.
 // He was told the cost and chose it: a page he reads without touching it
 // can be drawn anew under his eyes, once for a release. Everything else of
 // a tab's own reload is as it is for a hidden one: what it has to lose,

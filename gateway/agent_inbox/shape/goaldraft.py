@@ -27,12 +27,9 @@ Every word of the draft is the session's, so each is cleaned as pane text is, an
 session is (C1.6).
 """
 from agent_inbox.executors.goalbox import HEADERS, LABELS, kind_of
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import GoalAsked
-from agent_inbox.shape.piask import served, shape_native
-from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import NO_TERMINAL
+from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 GOAL_RULE = "goal-draft"  # C1.2's rule of the risk that stands on this item's own floor
 ASKS = {kind: header.strip() for header, kind in HEADERS.items()}  # the ask, by the header's kind
@@ -66,17 +63,12 @@ def _context(asked: GoalAsked) -> str | None:
     return "\n\n".join(part for part in parts if part) or None
 
 
-def shape_goal_draft(session: Session, asked: GoalAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                     progress: object | None = None) -> dict:
+def shape_goal_draft(session: Session, asked: GoalAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, a pending `propose_goal_draft` call of `session` whose dialog the screen showed
     whole: all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills (the module's
     docstring). Its options are enabled, a tap answers it (`executors.nativegoal`); but for a session with no
-    tmux session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL). `progress` is a
-    form's, which this is none of."""
-    needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
-    item = shape_native(session, asked.call_id, asked.asked_at, ASKS[kind_of(asked.mode)], _context(asked),
+    tmux session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL)."""
+    needs = no_terminal(session)
+    return shape_native(session, asked.call_id, asked.asked_at, ASKS[kind_of(asked.mode)], _context(asked),
                         [(label, None) for label in LABELS], positron_hosts=positron_hosts, first_seen=first_seen,
-                        needs=needs)
-    item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
-                          floor="risky", floor_rule=GOAL_RULE)
-    return item
+                        needs=needs, floor="risky", floor_rule=GOAL_RULE)

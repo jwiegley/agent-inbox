@@ -60,10 +60,6 @@ class Box:
     pointer: int
     said: tuple[str, ...]
 
-    def highlighted(self) -> int:
-        """The row that the pointer is on, as every box of the native executors says it."""
-        return self.pointer
-
 
 def _rule(line: str) -> bool:
     return len(line) >= RULE_LEAST and set(line) == {RULE}
@@ -110,12 +106,6 @@ def read(lines: list[str]) -> Box | str | None:
     if len(pointed) != 1:
         return "pointer"
     return Box(TITLE.fullmatch(lines[head])[1], pointed[0], tuple(line[1:] for line in said))
-
-
-def read_box(lines: list[str]) -> Box | None:
-    """The dialog that `lines` show whole, for `executors.native.box_on`; None for none and for one not whole."""
-    found = read(lines)
-    return found if isinstance(found, Box) else None
 
 
 def _judgments_at(said: list[str] | tuple[str, ...]) -> int | None:

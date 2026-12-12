@@ -16,7 +16,6 @@ import dataclasses
 import json
 import logging
 
-import pytest
 
 from agent_inbox import engine as engine_module
 from agent_inbox.engine import Engine

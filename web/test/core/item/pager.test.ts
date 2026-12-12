@@ -2,9 +2,8 @@
 // walks, without what is sending, queued or just answered on its screen; the
 // item that comes next, the one drawn ahead of time and the one before; the
 // moves the stream calls for, back to an undone item and on from a pass that
-// had ended when an item comes back or arrives; the moves asked for, at once
-// or after one update; the line the pass ends on and when it shows; and the
-// item kept open under a screen over the pager. Three groups of tests.
+// had ended when an item comes back or arrives; and when the pass has
+// ended. Three groups of tests.
 //
 // The first is ItemPagerContractTests.swift translated, each test under its
 // Swift name, but for the seven on what the pager keeps of the items it draws,
@@ -28,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { itemScreen } from "../../../src/core/item/itemScreen";
-import { ItemPager, KeptOpen } from "../../../src/core/item/pager";
+import { ItemPager } from "../../../src/core/item/pager";
 import type { PagerMove, Walk } from "../../../src/core/item/pager";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
@@ -102,13 +101,6 @@ function walk(pager: ItemPager, given: Given = {}): Walk {
     given.unreachable ?? UNREACHABLE);
 }
 
-// The line `pager` ends its pass on over `w`, the stored items read from the
-// sample; `syncedMs` is the time of the sync that ended on what the stream
-// shows, null while none has.
-function lineOf(pager: ItemPager, w: Walk, syncedMs: number | null): string | null {
-  return pager.endLine(w, (id) => ITEMS.find((one) => one.id === id) ?? null, syncedMs, LA);
-}
-
 // A pager whose pass has ended with every item John can act on skipped, one after the other with the down chevron.
 function skippedThrough(): ItemPager {
   const pager = new ItemPager(poll);
@@ -128,8 +120,8 @@ function skipping(ids: readonly string[]): Pass {
 }
 
 // What a pager shows of itself.
-function stateOf(pager: ItemPager): { current: string | null; pass: Pass; forward: boolean; waiting: { to: string | null; byJohn: boolean } | null } {
-  return { current: pager.current, pass: pager.pass, forward: pager.forward, waiting: pager.waiting };
+function stateOf(pager: ItemPager): { current: string | null; pass: Pass } {
+  return { current: pager.current, pass: pager.pass };
 }
 
 const back = (id: string): PagerMove => ({ type: "back", id });
@@ -280,7 +272,6 @@ describe("ItemPagerContractTests.swift", () => {
     const w = walk(pager);
     expect(pager.hasEnded(w)).toBe(true);
     expect(pager.due(w)).toBeNull();
-    expect(lineOf(pager, w, T0)).toBe("End of stream \u00B7 2 on clio \u00B7 9 skipped");
   });
 
   it("theUnreachableHostsAreTheOnesTheGatewayCountsItemsOn", () => {
@@ -324,8 +315,7 @@ describe("ItemPagerContractTests.swift", () => {
   // The moves the stream calls for
 
   // An answer to the last item ends the pass, and hera's refusal brings the
-  // item back (S4.7, S6.5): the pager goes on to it, and no line claims the
-  // stream is clear.
+  // item back (S4.7, S6.5): the pager goes on to it.
   it("aPassThatEndedGoesOnToAnItemHeraRefusedAndReturned", () => {
     const pager = new ItemPager(poll);
     pager.leave(poll);
@@ -334,7 +324,6 @@ describe("ItemPagerContractTests.swift", () => {
     const clear = walk(pager, { order: [poll] });
     expect(pager.hasEnded(clear)).toBe(true);
     expect(pager.due(clear)).toBeNull();
-    expect(lineOf(pager, clear, T0)).toBe("Nothing waiting \u00B7 synced 14:20:05");
 
     // The flow has sent it, and it is sending: the pass stays ended.
     pager.settled(poll);
@@ -344,15 +333,13 @@ describe("ItemPagerContractTests.swift", () => {
     const returned = walk(pager, { order: [poll] });
     expect(pager.due(returned)).toEqual(on(poll));
     expect(pager.hasEnded(returned)).toBe(false);
-    expect(lineOf(pager, returned, T0)).toBeNull();
     pager.show(poll);
     expect(pager.due(walk(pager, { order: [poll] }))).toBeNull();
     expect(pager.slots(walk(pager, { order: [poll] }))).toEqual([poll]);
   });
 
   // A blocking item that arrives after the pass has ended comes next (S5.7);
-  // one the pass would pass over leaves it ended, and its line accounts for
-  // it.
+  // one the pass would pass over leaves it ended.
   it("aPassThatEndedGoesOnToAnArrivalItCanActOnAndToNothingElse", () => {
     const pager = skippedThrough();
     expect(pager.hasEnded(walk(pager))).toBe(true);
@@ -361,7 +348,6 @@ describe("ItemPagerContractTests.swift", () => {
     const arrived = walk(pager, { order: [arrival.id, ...ORDER], items: [...ITEMS, arrival] });
     expect(pager.due(arrived)).toEqual(on(arrival.id));
     expect(pager.hasEnded(arrived)).toBe(false);
-    expect(lineOf(pager, arrived, T0)).toBeNull();
 
     // On a host the gateway counts unreachable, or a chat whose turn is the agent's: the pass stays ended.
     const base = item(poll);
@@ -369,11 +355,9 @@ describe("ItemPagerContractTests.swift", () => {
     const clio = walk(pager, { order: [onClio.id, ...ORDER], items: [...ITEMS, onClio], unreachable: { clio: 3 } });
     expect(pager.due(clio)).toBeNull();
     expect(pager.hasEnded(clio)).toBe(true);
-    expect(lineOf(pager, clio, T0)).toBe("End of stream \u00B7 3 on clio \u00B7 9 skipped");
     const agents = withTurn(item(chat, { id: "chat:0c0c0c0c-0000000000" }), "agent");
     const held = walk(pager, { order: [...ORDER, agents.id], items: [...ITEMS, agents] });
     expect(pager.due(held)).toBeNull();
-    expect(lineOf(pager, held, T0)).toBe("End of stream \u00B7 1 chat waiting on an agent \u00B7 2 on clio \u00B7 9 skipped");
 
     // The agent gives the turn back: John can act on the chat, and the pager goes on to it.
     const turned = withTurn(item(chat, { id: agents.id }), "john");
@@ -437,55 +421,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(shown.due(walk(shown))).toBeNull();
   });
 
-  // The moves asked for
-
-  // A move in the direction last drawn goes at once; one that turns it waits
-  // one update for the screens to be drawn with it, and a turn reversed
-  // within that update keeps the second move, the last John asked for.
-  it("aTurnReversedWithinOneUpdateKeepsTheSecondMove", () => {
-    const pager = new ItemPager(positron);
-    expect(pager.go(yesno, true, true)).toEqual({ type: "now", id: yesno });
-    expect(pager.forward).toBe(true);
-    expect(pager.go(poll, false, true)).toEqual({ type: "waits" });
-    expect(pager.forward).toBe(false);
-    expect(pager.go(yesno, true, true)).toEqual({ type: "waits" });
-    expect(pager.forward).toBe(true);
-    const waited = pager.takeWaiting();
-    expect(waited).toEqual({ to: yesno, byJohn: true });
-    expect(pager.waiting).toBeNull();
-    expect(pager.takeWaiting()).toBeNull();
-  });
-
-  // A move the stream calls for never takes the place of John's while his
-  // waits for its direction, and his ends the wait for the undone item as he
-  // asks for it, so that the stream's move back to it cannot follow his.
-  it("aMoveTheStreamCallsForNeverTakesThePlaceOfOneJohnMade", () => {
-    const last = REACHABLE.at(-1) ?? null;
-    expect(last).toBe(pageChat);
-    // The pass has ended; John goes back with the up chevron, which turns the
-    // direction and waits, and an item arrives meanwhile.
-    const ended = skippedThrough();
-    expect(ended.go(last, false, true)).toEqual({ type: "waits" });
-    const arrival = item(yesno, { id: "qna:0a0a0a0a0a0a" });
-    expect(ended.due(walk(ended, { order: [arrival.id, ...ORDER], items: [...ITEMS, arrival] }))).toEqual(on(arrival.id));
-    expect(ended.go(arrival.id, true, false)).toEqual({ type: "passedOver" });
-    expect(ended.takeWaiting()?.to).toBe(last);
-
-    // An undone item comes back while John's move waits: the stream no longer calls for the move back to it.
-    const undone = new ItemPager(positron);
-    undone.returnTo(poll);
-    expect(undone.due(walk(undone))).toEqual(back(poll));
-    expect(undone.go(yesno, false, true)).toEqual({ type: "waits" });
-    expect(undone.due(walk(undone))).toBeNull();
-    expect(undone.takeWaiting()?.to).toBe(yesno);
-
-    // A move of the stream's that waits is one John's takes the place of.
-    const stream = new ItemPager(positron);
-    expect(stream.go(poll, false, false)).toEqual({ type: "waits" });
-    expect(stream.go(yesno, true, true)).toEqual({ type: "waits" });
-    expect(stream.takeWaiting()?.to).toBe(yesno);
-  });
-
   it("afterThePassEndedTheUndoneItemComesBeforeAnyOther", () => {
     // John skipped the top item and answered the last, and the pass ended.
     const pager = new ItemPager(poll);
@@ -505,58 +440,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.due(walk(pager, { order: [arrival.id, poll, positron], items: [...ITEMS, arrival] }))).toBeNull();
   });
 
-  // The line the pass ends on
-
-  it("theLineCountsTheQuestionsMarkedReadWhoseAskersStillWait", () => {
-    const pager = skippedThrough();
-    for (const id of [poll, notice, yesno]) pager.noteMarkedRead(id);
-    const stored = new Map<string, Item>([
-      [poll, item(poll, { state: "marked_read" })],
-      // A notice marked read has no asker that waits.
-      [notice, item(notice, { state: "marked_read" })],
-      // Answered in the pane since.
-      [yesno, item(yesno, { state: "answered" })],
-    ]);
-    const left = walk(pager, { order: [clioPoll, clioNotice] });
-    expect(pager.endLine(left, (id) => stored.get(id) ?? null, T0, LA)).toBe("End of stream \u00B7 2 on clio \u00B7 1 marked read, still waiting");
-    // The pass notes what John marked read whatever the store says; the line reads the store.
-    expect(pager.pass.markedRead).toEqual(new Set([poll, notice, yesno]));
-    expect(pager.endLine(left, () => null, T0, LA)).toBe("End of stream \u00B7 2 on clio");
-  });
-
-  it("theLineWaitsForHeraToHaveBeenHeardAndShowsOnlyOnceThePassHasEnded", () => {
-    const pager = new ItemPager(poll);
-    expect(lineOf(pager, walk(pager), T0)).toBeNull();
-    expect(pager.hasEnded(walk(pager))).toBe(false);
-    pager.show(null);
-    // Nothing in the stream and hera never heard: the stream is not known to be clear.
-    const empty = walk(pager, { order: [] });
-    expect(pager.hasEnded(empty)).toBe(true);
-    expect(lineOf(pager, empty, null)).toBeNull();
-    expect(lineOf(pager, empty, T0)).toBe("Nothing waiting \u00B7 synced 14:20:05");
-    expect(pager.endLine(empty, () => null, T0, "Europe/Zurich")).toBe("Nothing waiting \u00B7 synced 23:20:05");
-    // Something is left: the line needs no time.
-    const left = walk(pager, { order: [clioPoll, clioNotice] });
-    expect(lineOf(pager, left, null)).toBe("End of stream \u00B7 2 on clio");
-  });
-
-  // W7's Task 15 (M7): the pager is told of a sync that ended on what the
-  // stream shows, and of nothing else. An ended pass over an empty order,
-  // with no such sync, reads nothing, however lately hera was heard: its
-  // caller hands null while the session's `synced` is false (screenModel.ts),
-  // as after a resync that emptied the cache. With the time of the sync that
-  // ended, the line, which reads that time.
-  it("streamClearWaitsForASyncToHaveEnded", () => {
-    const pager = new ItemPager(poll);
-    pager.show(null);
-    const empty = walk(pager, { order: [] });
-    expect([pager.hasEnded(empty), lineOf(pager, empty, null)]).toEqual([true, null]);
-    expect(lineOf(pager, empty, T0 + 4_000)).toBe("Nothing waiting \u00B7 synced 14:20:09");
-    // While the pass goes on there is no line, whatever sync has ended.
-    const going = new ItemPager(poll);
-    expect(lineOf(going, walk(going, { order: [] }), T0)).toBeNull();
-  });
-
   // W7's Task 15 (M9): the hosts the gateway counts items on as unreachable
   // are one rule, the pass's (unreachableHosts), which the pager's walk and
   // the line the pass ends on both take: a host whose count is zero is none,
@@ -569,11 +452,6 @@ describe("ItemPagerContractTests.swift", () => {
     const counted = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 2 } });
     const cleared = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 0 } });
     expect([pager.next(counted), pager.next(cleared)]).toEqual([notice, clioPoll]);
-    // And the line counts by the same hosts: none for a count of zero.
-    pager.show(null);
-    pager.pass.skip(notice);
-    pager.pass.skip(clioPoll);
-    expect([lineOf(pager, counted, T0), lineOf(pager, cleared, T0)]).toEqual(["End of stream \u00B7 2 on clio \u00B7 1 skipped", "End of stream \u00B7 2 skipped"]);
   });
 
   // What the pager keeps of the items it draws
@@ -600,26 +478,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(copies.versionOf(poll)?.item.rev).toBe(3);
     expect(bar()).not.toEqual({ type: "changed" });
     expect(bar().type).toBe("options");
-  });
-
-  // The item kept open under a screen over the pager: kept while covered, its
-  // own screen's again when the pager shows, and closed as left, once, when
-  // the pager goes without showing again; a pager that stops showing
-  // uncovered closes the item at once.
-  it("anItemKeptOpenUnderAScreenIsClosedWhenItsPagerGoes", () => {
-    const kept = new KeptOpen();
-    expect(kept.pagerDisappeared("qna:2b3b5c56de32", true)).toBeNull();
-    expect(kept.id).toBe("qna:2b3b5c56de32");
-    kept.pagerAppeared();
-    expect(kept.id).toBeNull();
-    expect(kept.pagerWent()).toBeNull();
-    expect(kept.pagerDisappeared("qna:2b3b5c56de32", true)).toBeNull();
-    expect(kept.pagerWent()).toBe("qna:2b3b5c56de32");
-    expect(kept.pagerWent()).toBeNull();
-    expect(kept.pagerDisappeared("qna:2b3b5c56de32", false)).toBe("qna:2b3b5c56de32");
-    expect(kept.pagerWent()).toBeNull();
-    expect(kept.pagerDisappeared(null, true)).toBeNull();
-    expect(kept.pagerWent()).toBeNull();
   });
 });
 
@@ -673,10 +531,9 @@ describe("PassContractTests.swift", () => {
 describe("the pager, on what no Swift test holds", () => {
   it("a new pager goes forward with no move waiting, and its pass is its own", () => {
     const pager = new ItemPager(poll), other = new ItemPager(poll);
-    expect(stateOf(pager)).toEqual({ current: poll, pass: new Pass(), forward: true, waiting: null });
+    expect(stateOf(pager)).toEqual({ current: poll, pass: new Pass() });
     pager.skip();
-    pager.noteMarkedRead(yesno);
-    expect([pager.pass.skipped, pager.pass.markedRead]).toEqual([new Set([poll]), new Set([yesno])]);
+    expect(pager.pass.skipped).toEqual(new Set([poll]));
     expect(other.pass).toEqual(new Pass());
     // Once the pass has ended there is no item to skip.
     other.show(null);
@@ -695,33 +552,5 @@ describe("the pager, on what no Swift test holds", () => {
     expect([order, [...sending], [...queued]]).toEqual([[poll, positron], [positron], []]);
     // An id of the order that no item has is walked like any other (advanceNext).
     expect(pager.next(pager.walk(["qna:0a0a0a0a0a0a", poll], [first], queued, queued, {}))).toBe("qna:0a0a0a0a0a0a");
-  });
-
-  it("a move asked for while one waits takes its place, whatever its direction", () => {
-    const pager = new ItemPager(positron);
-    expect(pager.go(poll, false, true)).toEqual({ type: "waits" });
-    // The same direction as the one that waits: it waits too, in its place.
-    expect(pager.go(yesno, false, true)).toEqual({ type: "waits" });
-    expect(pager.waiting).toEqual({ to: yesno, byJohn: true });
-    expect(pager.forward).toBe(false);
-    expect(pager.takeWaiting()).toEqual({ to: yesno, byJohn: true });
-    // Nothing waits now, and the direction is the one drawn: the next move back goes at once, the end of the pass among them.
-    expect(pager.go(poll, false, true)).toEqual({ type: "now", id: poll });
-    expect(pager.go(null, false, false)).toEqual({ type: "now", id: null });
-    expect(pager.waiting).toBeNull();
-    // A move asked for changes nothing shown: only show does.
-    expect(pager.current).toBe(positron);
-  });
-
-  it("an item kept open under one screen is let go when the pager stops showing uncovered", () => {
-    const kept = new KeptOpen();
-    expect(kept.pagerDisappeared(poll, true)).toBeNull();
-    expect(kept.pagerDisappeared(yesno, false)).toBe(yesno);
-    expect(kept.id).toBeNull();
-    expect(kept.pagerWent()).toBeNull();
-    // Covered again with another item shown, the newer one is the one kept.
-    expect(kept.pagerDisappeared(poll, true)).toBeNull();
-    expect(kept.pagerDisappeared(positron, true)).toBeNull();
-    expect(kept.pagerWent()).toBe(positron);
   });
 });

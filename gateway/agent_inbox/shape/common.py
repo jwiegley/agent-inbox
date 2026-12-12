@@ -68,8 +68,8 @@ def named(escapes: dict, asker: dict, positron: bool) -> dict:
 def name_terminal(item: dict) -> dict:
     """`item` with NEEDS_PANE_FOR_NOW's template filled wherever a shaper wrote it, in place: an option's reason, its
     `marks.needs_pane` and an escape's reason then read `Answer at the terminal: <title> on <host>` for the item's
-    own session (`vocab.at_terminal`). Each shaper ends with it (`names_terminal`), and the engine applies it to
-    whatever it stores, so that the placeholder is never stored or served."""
+    own session (`vocab.at_terminal`). Each shaper ends with it (`names_terminal`), so that the placeholder is
+    never stored or served."""
     line = at_terminal(item["asker"], item["positron"])
     for option in item["options"] or ():
         if option.get("disabled_reason") == NEEDS_PANE_FOR_NOW:

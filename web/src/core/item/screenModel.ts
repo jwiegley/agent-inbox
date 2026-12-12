@@ -94,8 +94,7 @@
 // A move the stream calls for is taken at each `refresh`: back to the item
 // whose write he undid, once the stream has it again (S6.6), and on to an
 // item that comes after the pass had ended (S5.7). The page draws no slide
-// between two items, so a move that turns the pager's direction is shown at
-// once, where the native pager waits one drawing for it.
+// between two items: every move is shown at once.
 //
 // The whole copies are memory's alone. Each item drawn that needs one is
 // read while hera is heard, once: a read that brought nothing is not asked
@@ -107,13 +106,9 @@
 // form (C1.6).
 //
 // No time without input keeps the model from reading (J208, John's choice of
-// 2026-12-09, "Never drop it while visible"). Until that day the purge of
-// ten idle minutes began an idle spell, in which the model asked hera for
-// none of the items it drew, as the native pager loads nothing while the app
-// has idled (`mayLoad` of ItemPagerView.swift), and his next input ended it.
-// What is left of that is the page's coming to the front: the model hears
-// the session's own sign of it (`shows` turning true), looks again at once,
-// and waits for no drawing of its screen.
+// 2026-12-09, "Never drop it while visible"). What it hears is the page's
+// coming to the front: at the session's own sign of it (`shows` turning
+// true) it looks again at once, and waits for no drawing of its screen.
 //
 // A read hera refused for its rate. The session waits a short wait of hera's
 // out and asks once more (app/itemReads.ts); where that is refused too, or
@@ -131,8 +126,8 @@
 // first among them, another version of the item, as when John takes the one
 // it changed to, or another bar, as when a Positron item's text comes and its
 // options with it. A second tap that was meant for what stood there a moment
-// ago then never answers what took its place, as the native screen's slide
-// gave. The press that opens the sheet of every option begins it anew too
+// ago then never answers what took its place. The press that opens the
+// sheet of every option begins it anew too
 // (`moreOptions`): that sheet comes under the finger that pressed, and its
 // options are the bar's. The wait is the model's own fact: `refresh` stamps
 // the page's clock in the very change that makes the new view, so that no
@@ -165,14 +160,10 @@ import type { AnswerPath } from "../net/endpoints";
 import { REST_MS } from "../stream/stillness";
 import { cameBack, submitOnly } from "../stream/submits";
 import { notDelivered } from "./notDelivered";
-
-// How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
-const STEP_WAIT_MS = 15_000;
 import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
-import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
 import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
 import type { FlowResult, HeldChat, Redelivery, UndoOutcome } from "./answerFlow";
@@ -185,29 +176,27 @@ import { ItemPager } from "./pager";
 import { severalKey } from "./several";
 import type { Walk } from "./pager";
 
+// How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
+const STEP_WAIT_MS = 15_000;
+
 // What the item screen draws, as one value.
 export interface ItemView {
   // The item shown; null once the pass has ended.
   id: string | null;
-  // The screen's own title (navigationTitle): `Positron item` for any Positron item. Empty while nothing is held of the item.
-  title: string;
   // `3 of 44`: the item's place in the stream, of the gateway's unread count; null for an item out of the stream, and before any counts.
   position: string | null;
   // Whether the up chevron has an item to show: one stands before the item shown in the pass's order, or the pass has ended on a list that holds
   // one. False on the list's first item and on an item that is no row of the list, where the chevron is drawn and takes no press.
   hasPrevious: boolean;
-  // Whether the item shown is being read whole.
-  loading: boolean;
   // The screen of the item shown; null once the pass has ended, and while nothing is held of the item.
   screen: ShownScreen | null;
   // The version on screen, which an answer, a Reply, a held Chat and a Drop carry; null with no screen, and while the item on screen is withheld.
   shown: Shown<Item> | null;
   // The key of the answer a key has armed, while the screen still offers that option to be armed (S6.7).
   armedKey: string | null;
-  // The item the pass comes to next, which is read ahead of time; null when there is none.
-  ahead: string | null;
-  // The line the pass ended on, once it has ended (S5.7).
-  endLine: string | null;
+  // Whether the pass has ended (S5.7), and is known to have: not while the order is empty and no sync has ended on
+  // what the stream shows, when the stream is not known to be clear, however lately hera was heard (the design, 7.4).
+  ended: boolean;
   // Whether the item on screen is a Positron item, its text fetched or not.
   positron: boolean;
   // Whether the controls that start a write wait: what can be answered here changed less than SETTLE_MS ago, and the model takes no write meanwhile.
@@ -276,8 +265,8 @@ export interface ScreenDeps {
   clearTimeout: (id: unknown) => void;
 }
 
-const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, hasPrevious: false, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null };
+const NOTHING_SHOWN: ItemView = { id: null, position: null, hasPrevious: false, screen: null, shown: null, armedKey: null,
+  ended: false, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -485,7 +474,7 @@ export class ItemScreenModel {
     // under (App.tsx), and an ended pass is no such screen.
     if (move !== null && (move.type === "back" || (this.#ended === null && move.id === this.#written))) {
       const left = this.#pager.current;
-      this.#go(move.id, move.type === "on", false);
+      this.#pager.show(move.id);
       if (move.type === "back") this.#close(left, "left");
     }
     // A write made elsewhere on the page has the item shown: the screen goes on from it, as from one he closed here.
@@ -593,10 +582,10 @@ export class ItemScreenModel {
     const kept = id !== null && this.#live !== null && lined
       ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his, step: this.#stepping === id } : null;
     this.view.set({
-      id, title: item === null ? "" : navigationTitle(item),
+      id,
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
-      loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
-      endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
+      screen, shown, armedKey: armed,
+      ended: this.#pager.hasEnded(walk) && !(walk.order.length === 0 && this.#syncedMs() === null),
       positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
       unasked: id === null && this.#closedOut && (!this.#pressed || this.#ended !== null), kept,
     });
@@ -695,12 +684,12 @@ export class ItemScreenModel {
     return this.#covered || this.#waiting();
   }
 
-  // The time of the sync that ended on what the stream shows, which the line
-  // of a clear stream reads (ItemPager.endLine); null while none has: while
-  // the session's `synced` is false, as from a resync that replaced or
-  // emptied the cache until the next sync reaches hera's head, and while no
-  // sync's time is known. The stream's own screen takes the two for the same
-  // line (streamScreen of stream/screen.ts).
+  // The time of the sync that ended on what the stream shows, without which
+  // an empty stream is not known to be clear (`ItemView.ended`); null while
+  // none has: while the session's `synced` is false, as from a resync that
+  // replaced or emptied the cache until the next sync reaches hera's head,
+  // and while no sync's time is known. The stream's own screen takes the two
+  // for its line of a clear stream (streamScreen of stream/screen.ts).
   #syncedMs(): number | null {
     return this.#session.synced.get() ? this.#deps.lastSyncedMs() : null;
   }
@@ -905,7 +894,7 @@ export class ItemScreenModel {
     }
     if (this.#answered !== id) this.#close(id, "left");
     if (closing) this.#onward(this.#walk(), pressed);
-    else this.#go(this.#pager.next(this.#walk()), true, true);
+    else this.#pager.show(this.#pager.next(this.#walk()));
     this.refresh();
   }
 
@@ -916,7 +905,7 @@ export class ItemScreenModel {
   // after, nor a write made elsewhere on the page (`view.unasked`).
   #onward(walk: Walk, pressed: boolean = false): void {
     const to = this.#pager.next(walk);
-    this.#go(to, true, true);
+    this.#pager.show(to);
     if (this.#pager.current === null) {
       this.#closedOut = true;
       this.#pressed = pressed;
@@ -959,7 +948,7 @@ export class ItemScreenModel {
   #skip(id: string): void {
     this.#close(id, "skipped");
     this.#pager.skip();
-    this.#go(this.#pager.next(this.#walk()), true, true);
+    this.#pager.show(this.#pager.next(this.#walk()));
     this.refresh();
   }
 
@@ -968,7 +957,7 @@ export class ItemScreenModel {
     const target = this.#pager.previous(this.#walk());
     if (target === null) return;
     this.#close(this.#pager.current, "left");
-    this.#go(target, false, true);
+    this.#pager.show(target);
     this.refresh();
   }
 
@@ -983,7 +972,6 @@ export class ItemScreenModel {
     const version = id === null ? null : this.#copies.versionOf(id);
     const stored = id === null ? null : this.#session.stored(id);
     if (this.#holds() || id === null || version === null || stored === null || stored.stream === null) return Promise.resolve(null);
-    if (!noise) this.#pager.noteMarkedRead(id);
     return this.#made(id, () => this.#session.flow.write(noise ? { type: "noise" } : { type: "read" }, version), "read", null, null, false);
   }
 
@@ -1039,7 +1027,7 @@ export class ItemScreenModel {
     }
     const result = held.result;
     if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
-    if (result.type === "held" && !this.#closed) await this.#closeAnswered(shown.item.id, null, null);
+    if (result.type === "held" && !this.#closed) await this.#closeAnswered(shown.item.id);
     return held;
   }
 
@@ -1104,7 +1092,7 @@ export class ItemScreenModel {
     if (this.#sheetOut === itemId) this.#sheetOut = null;
     if (this.#closed || itemId !== this.#pager.current) return;
     this.#written = itemId;
-    void this.#closeAnswered(itemId, null, null);
+    void this.#closeAnswered(itemId);
     if (chatId === null) this.#passOn(itemId);
     else this.#stood = itemId;
     this.refresh();
@@ -1307,15 +1295,6 @@ export class ItemScreenModel {
     this.#copies.outdated(id);
   }
 
-  // Shows `to`, null for the end of the pass, by a move on through the
-  // stream or back, John's or the stream's. A move that turns the direction
-  // is shown at once too: no slide is drawn for it to wait on.
-  #go(to: string | null, forward: boolean, byJohn: boolean): void {
-    const step = this.#pager.go(to, forward, byJohn);
-    if (step.type === "now") this.#pager.show(step.id);
-    else if (step.type === "waits") this.#pager.show(this.#pager.takeWaiting()?.to ?? null);
-  }
-
   // Ends the timing of `id` with what John did. A log that cannot be
   // written, as once the pairing has ended, leaves no record. An item he
   // leaves while a write he made on it without leaving it is still out, a
@@ -1325,13 +1304,12 @@ export class ItemScreenModel {
     if (id !== null && !this.#writing.has(id)) void this.#session.timing.closed(id, outcome, null, null).catch(() => undefined);
   }
 
-  // Ends the timing of `id` as answered, with `key` and `path` where an
-  // option was chosen, once hera holds a write John made on it without
-  // leaving it. While the item stays on screen it is not opened again, so
-  // that it leaves one record.
-  async #closeAnswered(id: string, key: string | null, path: AnswerPath | null): Promise<void> {
+  // Ends the timing of `id` as answered, with no option's key, once hera
+  // holds a write John made on it without leaving it. While the item stays
+  // on screen it is not opened again, so that it leaves one record.
+  async #closeAnswered(id: string): Promise<void> {
     if (id === this.#pager.current) this.#answered = id;
-    await this.#session.timing.closed(id, "answered", key, path).catch(() => undefined);
+    await this.#session.timing.closed(id, "answered", null, null).catch(() => undefined);
   }
 
   // Reads the item `id` whole where the copies need it, or its snapshot is
@@ -1460,7 +1438,7 @@ export class ItemScreenModel {
     if (this.#answered === id) this.#answered = null;
     this.#pager.leave(id);
     this.#left.add(id);
-    this.#go(null, true, true);
+    this.#pager.show(null);
     if (this.#pager.current === null) {
       this.#closedOut = true;
       this.#ended = id;

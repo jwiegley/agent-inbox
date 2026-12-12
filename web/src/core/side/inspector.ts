@@ -2,8 +2,6 @@
 // is offered, the room a window must have for it, when it is drawn, what it
 // reads off the item it inspects, which session it asks hera for, and when
 // it draws that session's pane.
-// Side/InspectorRest.swift, carried; what it is offered on, its pane's rule
-// and what it reads off the item are the design's and InspectorView.swift's.
 //
 // The inspector shows the session of the selected item. J and K over the
 // stream move the selection through one session after another, and a detail

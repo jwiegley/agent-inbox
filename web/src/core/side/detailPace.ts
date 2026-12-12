@@ -1,8 +1,5 @@
 // When a session's and a steward's detail is read (S10.5, S10.6; C3.7), and
-// what a reply with nothing read leaves of the detail held. FleetDetailPace
-// and SessionDetail's three members of Side/FleetDetails.swift, carried, less
-// what the Swift keeps for a cancelled task: a web read has no task to
-// cancel.
+// what a reply with nothing read leaves of the detail held.
 //
 // A detail is read when its view opens, again 30 s after its last read began
 // while it is shown, and when a read of the snapshot changes the session's

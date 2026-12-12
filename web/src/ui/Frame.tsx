@@ -18,11 +18,7 @@
 // notice line (4.9) and the undo strip (4.11), and nothing else. Under 700
 // it is the last part of the one pane, under the scroller and over the
 // navigation; from 700 it is the last part of the detail, and the list has
-// none. Until J95 the notice was laid over the top of a pane's scroller,
-// the strip over the list's foot under 700, and in a room at the top of a
-// detail: each kept the rows and controls still, and each stood where a
-// control could stand, or took a room that the eye met as a line hopping
-// in and out over the screen's text.
+// none.
 //
 // In the list's pane nothing between the bar and the scroller takes room
 // that can change: the bar with the heading and the freshness line are one

@@ -1,7 +1,7 @@
 // A topic's screen (S10.5; C3.7; the design, section 8), which its row of
-// the Fleet opens: TopicView.swift, carried. Under the heading `+{channel}`,
-// the topic's purpose as agent-mail lists it; its row's line, its posts in 7
-// days, its newest post and its members; the subscribers agent-mail lists,
+// the Fleet opens. Under the heading `+{channel}`, the topic's purpose as
+// agent-mail lists it; its row's line, its posts in 7 days, its newest post
+// and its members; the subscribers agent-mail lists,
 // by name; and the steward whose topic it is, a button that opens that
 // steward's detail over the topic, or `No steward`.
 //
@@ -25,12 +25,9 @@ import { stateFor } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
-import { DetailLine, DetailSection, SideFrame, useArriving, useHeadingFocus, useSideKeys } from "./DetailParts";
+import { DetailLine, DetailSection, NOTHING_OVER, SideFrame, useArriving, useHeadingFocus, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
 import { flag } from "./SessionRow";
-
-// The topic has no sheet: nothing ever stands over it.
-const NOTHING_OVER = { covers: (): boolean => false };
 
 export interface TopicScreenDrawnProps {
   // The topic's channel, without its `+`.

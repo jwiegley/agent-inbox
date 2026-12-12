@@ -10,7 +10,7 @@ import json
 import pytest
 
 from agent_inbox.engine import Engine
-from agent_inbox.executors import native, nativecodex
+from agent_inbox.executors import native
 from agent_inbox.executors.native import key_argv, look_argv, target_of
 from agent_inbox.executors.nativecodex import outcome_of, way_of
 from agent_inbox.readers.claudenative import Question
@@ -292,7 +292,6 @@ def test_the_outcome_is_answered_only_for_this_questions_own_id_and_label():
     assert outcome_of(asked, 2, '{"answers":{"q":{"answers":["B"]}}}') == "answered"
     assert outcome_of(asked, 1, '{"answers":{"q":{"answers":["B"]}}}') == "uncertain"
     assert outcome_of(asked, 2, None) == "uncertain" and outcome_of(asked, 2, "not json") == "uncertain"
-    assert nativecodex.KEYS == ("Down", "Up", "Enter")
 
 
 def test_a_codex_calls_item_is_answered_in_no_session_of_another_tool(tmp_path):

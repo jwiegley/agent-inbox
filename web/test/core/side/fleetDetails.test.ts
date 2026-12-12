@@ -947,7 +947,7 @@ describe("FleetModelContractTests.swift", () => {
       .toEqual(["watcher armed", "workflow ledger-check 3/5 \u00B7 6m12s"]);
     expect([asks(), model.state.get().reads.size]).toEqual([[], 0]);
     expect([row(IDS.steward).last, row(IDS.andoria).last]).toEqual([null, null]);     // no detail's line comes onto a row
-    model.rowsShown([IDS.steward, IDS.andoria], "a"); await tick(model, clock);
+    model.rowsShown([IDS.steward, IDS.andoria]); await tick(model, clock);
     const said = "said 14:11 \"Asked nix-4 on +nix-config; waiting for the answer.\"";
     expect([model.state.get().reads.get(IDS.steward)?.doing, model.state.get().sessionDetails.get(IDS.steward)?.doing]).toEqual([null, "watcher armed"]);
     // The plan's: the detail is held, whose doing is "watcher armed"; the on-screen read served the row doing null and its said line.

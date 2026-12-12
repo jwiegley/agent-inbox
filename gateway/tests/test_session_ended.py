@@ -5,7 +5,6 @@ session's host for its sessions' names when a listing that was got lacks a sessi
 that answers and names no session of that id proves the pane gone. Nothing else does: a host that did not answer,
 a tmux that failed, and a listing that drops a live session all leave the two minutes as they were."""
 import dataclasses
-import json
 
 import pytest
 
@@ -16,7 +15,6 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import NONE, PiNative
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.store import get_item
-from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, make_ctx, run
 from tests.test_piasks import ID, PI, SID, T0, engine_of, pending, state_of, tick
 from tests.test_native_answer import Catalog, answered

@@ -60,7 +60,7 @@ from agent_inbox.clock import ts
 from agent_inbox.config import Config, replace_file
 from agent_inbox.gitrepo import GitFailed, check_approval, commits, diff, head, run_git, stands
 from agent_inbox.launch import call_launcher, data_dir
-from agent_inbox.limits import PATHS, PAUSE_CAUSE, Switches
+from agent_inbox.limits import PATHS, PAUSE_CAUSE, Switches, _json
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.routerstore import RouterUnavailable, table_columns
 from agent_inbox.readers.run import run_json
@@ -542,5 +542,3 @@ def _swap_in(new: Path, target: Path) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
-def _json(doc: dict) -> str:
-    return json.dumps(doc, separators=(",", ":"))

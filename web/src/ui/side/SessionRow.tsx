@@ -27,7 +27,7 @@ import { Time } from "../look/Time";
 // A state's attribute: `true` while it holds, and no attribute otherwise.
 // The one such function of the page's components: each of them that writes
 // a state as `data-<name>="true"` or as an ARIA attribute takes it from
-// here (W7's Task 27; eleven of them had it written out).
+// here (W7's Task 27).
 export function flag(on: boolean): "true" | undefined {
   return on ? "true" : undefined;
 }
@@ -88,10 +88,7 @@ export interface SessionRowProps {
 // click, saying that it is busy, and bearing `data-settling`, by which the
 // sheet draws it as it draws it ready, since nothing dims, and the page's
 // root says of a press on it that it was not taken
-// (core/app/waitingPress.ts). The first form left it enabled with no
-// handler, to keep a focus it might have: its click, which a disabled
-// control does not give, was the page's next act and took the line away as
-// it was said (the browser run of 2026-12-06).
+// (core/app/waitingPress.ts).
 export function waitsOpen(settling: boolean | undefined, selected: boolean): boolean {
   return settling === true && !selected;
 }

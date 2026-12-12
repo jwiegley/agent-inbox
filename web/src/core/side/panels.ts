@@ -1,8 +1,6 @@
 // A session's and a steward's detail draw their open items as panels,
-// answered in place (S10.5, S10.6; the design's 7.6 and section 8). Of
-// Side/FleetDetailScreens.swift this is `DetailPanels`, and of the native
-// OpenQuestionsView what is no drawing. A screen draws `view` and calls the
-// methods; it decides nothing.
+// answered in place (S10.5, S10.6; the design's 7.6 and section 8). A
+// screen draws `view` and calls the methods; it decides nothing.
 //
 // A panel is a pinned question. The list of a chat's pinned questions
 // (`OpenQuestions` of chat/questions.ts) is the one host of an item drawn

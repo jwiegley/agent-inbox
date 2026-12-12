@@ -122,7 +122,7 @@ def card(ctx, item_id, kind, source, snapshot, caps, *, ask, command=None):
                 options=[option(key, label) for key, label in snapshot.get("options", {}).items()])
     item["asker"].update(session_id=WORKER, title="ares-pipeline", tool="claude")
     item["native"].update(router_id=item_id.removeprefix("qna:"), router_status="pending")
-    item["escapes"] = card_escapes(source, snapshot, joined=True, multi_select=False, tool="claude", listed=True,
+    item["escapes"] = card_escapes(source, snapshot, joined=True, multi_select=False, listed=True,
                                    bound=False, caps=caps, row_pending=True)
     item["stream"] = stream_of(item)
     with txn(ctx.db):

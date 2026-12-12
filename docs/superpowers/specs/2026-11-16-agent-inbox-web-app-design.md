@@ -1,8 +1,10 @@
 # The agent inbox as a web app: design
 
-*Written 2026-11-16 for John and for the builder, and revised the same day for the builder's six questions; checked against the repository at main 30793d9. Its sources are kept beside it, in `docs/superpowers/research/2026-11-16-web/`: `web-app-decisions.md` (John's J13 to J20 and the coordinator's D1 to D11), `web-client-recon.md` ("the recon") and `builder-check.md` (the six questions that D12 to D17 answer). What it takes from the survey of how `*.vulcan.lan` names are served is Appendix A, so that the document stands alone in the repository. It replaces the client and its edges; the product is the one the approved design describes (`2026-11-07-agent-inbox-design.md`, "the design"; `2026-11-07-agent-inbox-contracts.md`, "the contracts", whose sections are C0.1, C6.2 and so on).*
+*Written 2026-11-16 for John and for the builder, and revised the same day for the builder's six questions; checked against the repository at main 30793d9. Its sources are kept at the tag `native-final`, in `docs/superpowers/research/2026-11-16-web/`: `web-app-decisions.md` (John's J13 to J20 and the coordinator's D1 to D11), `web-client-recon.md` ("the recon") and `builder-check.md` (the six questions that D12 to D17 answer). What it takes from the survey of how `*.vulcan.lan` names are served is Appendix A, so that the document stands alone in the repository. It replaces the client and its edges; the product is the one the approved design describes (`2026-11-07-agent-inbox-design.md`, "the design"; `2026-11-07-agent-inbox-contracts.md`, "the contracts", whose sections are C0.1, C6.2 and so on).*
 
 *Note of 2026-11-18. John decided that day (J39) that production is one proxy: a virtual host of hera's own nginx under `https://inbox.hera.lan`, with staging at `https://inbox-dev.hera.lan`, and no vhost on Vulcan. Wherever this document says `inbox.vulcan.lan`, `inbox-dev.vulcan.lan`, two hops, or Vulcan's nginx as part of the path, that decision stands in its place. What is true now is in the contracts' C0.7, in `gateway/README.md` under "The web mode", and in `docs/requests/2026-11-18-production-vhost-hera.md`. The text below is left as it was written.*
+
+*Note of 2026-12-11. Steps 1 and 2 of section 14 are carried out: the tag `native-final` and the branch `archive/native` hold the last commit with the native code, and `main` holds no `app/`, no `tools/agent_inbox_refresh.py` and no LaunchAgent of it. The native app's files that this document names, under the repository's `app/` (and so under `core/`, as the Marks below define it), and the refresh tool are read at that tag. So are the port's records that sections 7.1, 13 and 14 name, the ledger `test/PORT-LEDGER.md` and the table of the native runbooks' rows: no test of `main` reads either (J214). The text below is left as it was written.*
 
 **Marks.** **John**: his decision, by its number. **Call**: the coordinator's, D1 to D17, his to reverse. **Drafter**: a call made here to close a gap, E1 to E28, listed in section 16, his to reverse. A sentence with no mark states a fact and cites it. "(browser fact)" marks a statement about browsers that no file of the repository proves; section 13's spikes name the ones the design leans on. Paths: `gw/` is `gateway/agent_inbox/`, `core/` is `app/AgentInboxCore/Sources/AgentInboxCore/`. Nothing was run to write this, and no network was used.
 
@@ -747,7 +749,7 @@ The fixture samples and the port ledger were taken in W2 and W7, so nothing the 
 
 ### 16.1 The coordinator's calls
 
-D1 to D11 stand as written in `web-app-decisions.md` (`docs/superpowers/research/2026-11-16-web/`), his to reverse: D1 one origin; D2 the path through Vulcan to a loopback gateway; D3 sign-in in detail; D4 nothing agent-written is markup, and the headers, as amended to `https` links only (P3); D5 the stack; D6 the client's shape; D7 an installable app; D8 both notification paths; D9 scope and order; D10 the non-goals; D11 his own acts.
+D1 to D11 stand as written in `web-app-decisions.md` (at the tag `native-final`, in `docs/superpowers/research/2026-11-16-web/`), his to reverse: D1 one origin; D2 the path through Vulcan to a loopback gateway; D3 sign-in in detail; D4 nothing agent-written is markup, and the headers, as amended to `https` links only (P3); D5 the stack; D6 the client's shape; D7 an installable app; D8 both notification paths; D9 scope and order; D10 the non-goals; D11 his own acts.
 
 D12 to D17 answer the builder's six questions (`builder-check.md`, beside it), and are his to reverse as the others are:
 
@@ -757,7 +759,7 @@ D12 to D17 answer the builder's six questions (`builder-check.md`, beside it), a
 | D13 | One policy decides; each carrier delivers and keeps its own state; neither's outage touches the other; push alone is a whole configuration | 10.3 |
 | D14 | A signed read by tag, `GET /v1/items?tag=` | 5.6 row 17, 8 |
 | D15 | Several tabs are a supported daily mode, with exactly four coordinations | 7.8, 11 |
-| D16 | The sources are committed beside the design, and what the two requests must follow is Appendix A | the head, Appendix A |
+| D16 | The sources are committed beside the design (they are kept at the tag `native-final`), and what the two requests must follow is Appendix A | the head, Appendix A |
 | D17 | `history.state` holds identifiers only, never text | 8, P9 |
 
 Also the coordinator's, from the first round: the breaker is reset at the terminal alone (16.3, item 1).

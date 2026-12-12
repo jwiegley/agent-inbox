@@ -66,8 +66,6 @@ const NIX = "nix-steward";
 const POSITRON_DETAIL = "/v1/sessions/" + IDS.positron, NIX_DETAIL = "/v1/stewards/" + NIX, NIX_DIGEST = "/v1/stewards/" + NIX + "/digest";
 // The chat of nix-steward's session, which hera's hold of a Digest names.
 const NIX_CHAT = "chat:" + IDS.steward;
-// A view's name for the rows it has on screen.
-const LIST = "list";
 // C2.4's example of a `fleet` frame.
 const C24_FLEET = '{"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}';
 const NO_LOCK = { exclusive: 0, shared: 0 }, ONE_HOLDER = { exclusive: 1, shared: 0 };
@@ -182,7 +180,7 @@ describe("FleetAppContractTests.swift", () => {
   // The snapshot and the rows' lines: the stores after a load and after a purge, and a reply that comes late.
   it("theFleetNeverReachesTheStoreAndALateReplyKeepsNothing", async () => {
     const b = await shown({ prepare: paired }), { session, clock } = b, fleet = session.fleet, gets = fleetReads(b);
-    fleet.rowsShown([IDS.ares, IDS.positron, IDS.andoria, IDS.clio], LIST);
+    fleet.rowsShown([IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
     session.tick(clock.now());
     await settle();
     expect(fleet.state.get().reads.get(IDS.positron)?.said).toBe("Scoring run 14 against the held-out set.");
@@ -426,7 +424,7 @@ describe("the plan's own cases", () => {
   it("noStoreHoldsAnythingOfTheFleetAfterEveryFlowOfThisPlan", async () => {
     const b = await shown({ prepare: paired }), { session, clock, f } = b, fleet = session.fleet;
     // The rows asked for.
-    fleet.rowsShown(Object.values(IDS), LIST);
+    fleet.rowsShown(Object.values(IDS));
     session.tick(clock.now());
     await settle();
     // The sample holds a said line for five of the six: the director's session has said nothing.

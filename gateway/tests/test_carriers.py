@@ -28,14 +28,16 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.notify.webpush import unb64u
 from agent_inbox.pairing import confirm_pairing, revoke_device
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
-from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, a_vapid, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step,
-                           poll, push_ctx, pushes, run)
+from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step, poll,
+                           push_ctx, pushes, run)
 from tests.test_ha_intake import code_of, intake, tap
-from tests.test_notifier_replay import BEYOND, GOLDEN, PUSH, covered, replay, replay_whole
 from tests.test_policy import (SUMMARY_TAG, Notices, accept_into, arrivals, day_count, leave, mark_still_open, queue,
                                refuse, summaries)
 from tests.test_policy import cards as ha_cards
 from tests.test_push_sender import any_status, cards  # noqa: F401  (`any_status` is a fixture, taken by its name)
+
+
+PUSH = ("push_subscriptions", "push_queue", "push_cards")  # web push's three tables
 
 
 def push_rows(ctx):
@@ -47,20 +49,12 @@ def test_the_dispatchers_sender_interface_is_home_assistants_own(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     sender, ha = ctx.notifier.sender, ctx.notifier.ha
     assert isinstance(sender, Dispatcher) and type(ha) is Sender and sender.ha is ha and sender.push is None
-    record = sender.post
-    assert ha.post is record
-    sender.post = refuse
-    assert ha.post is refuse and sender.post is refuse
-    made, told = (lambda row, now: None), []
-    sender.compose, sender.on_outage = made, told.append
-    assert ha.compose is made and ha.on_outage == told.append
     item = poll(ctx)
     with txn(ctx.db):
         sender.enqueue(item["tag"], "item", CTX_NOW, level="passive")
     assert [dict(row) for row in sender.queued()] == [dict(row) for row in ha.queued()] and len(ha.queued("item")) == 1
     assert [row["tag"] for row in sender.drop(tag=item["tag"])] == [item["tag"]] and ha.queued() == []
-    assert (sender.outage(), sender.outage_ended_at(), sender.sent_today(CTX_NOW), sender.mode(CTX_NOW)) == (
-        False, None, 0, "normal")
+    assert (sender.sent_today(CTX_NOW), sender.mode(CTX_NOW)) == (0, "normal")
     sender.note_failed_report(CTX_NOW)
     assert sender.down_since(CTX_NOW) == ha.down_since(CTX_NOW) == CTX_NOW
     assert sender.at_start(CTX_NOW) == 0
@@ -100,41 +94,6 @@ def test_with_a_push_sender_and_no_device_subscribed_nothing_of_push_is_written(
     assert [(post["tag"], post["level"]) for post in posts] == [(first["tag"], "passive"), (SUMMARY_TAG, "active")]
     assert meta_get(ctx.db, "notify_decision") is None and push_rows(ctx) == dict.fromkeys(PUSH, 0)
     assert meta_get(ctx.db, "push_summary_owed") is None and pushes(ctx) == []
-
-
-def test_home_assistant_with_a_push_sender_and_no_device_subscribed_is_as_it_was_recorded(tmp_path, monkeypatch,
-                                                                                          caplog):
-    """M26 of the notifications' whole-branch review: the recorded life of the notifier (`test_notifier_replay`), run
-    with a push sender beside Home Assistant and no device subscribed, the state a gateway in the web mode starts in
-    and comes back to when its last subscription ends. Both recorded files hold it, and no push is ever posted."""
-    posted = []
-
-    async def never(endpoint, body, headers):
-        posted.append(endpoint.host)
-        raise AssertionError("a push was posted with no device subscribed")
-
-    def with_push(ctx, post):
-        ctx.vapid = ctx.vapid or a_vapid()
-        ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=post, push=push.PushSender(ctx, ctx.vapid, post=never))
-        assert ctx.notifier.push is not None and ctx.notifier.push.devices() == []
-
-    def ctx_with_push(under):
-        ctx, posts = ha_ctx(under)
-        with_push(ctx, ctx.notifier.sender.post)
-        return ctx, posts
-
-    def restart_with_push(ctx, posts):                      # the script's restart, which keeps the push sender
-        with_push(ctx, accept_into(posts))
-        ctx.notifier.at_start(ctx.clock.now())
-        return ctx.notifier
-
-    monkeypatch.setitem(replay.__globals__, "ha_ctx", ctx_with_push)
-    monkeypatch.setitem(replay.__globals__, "restart", restart_with_push)
-    marks, rest = replay_whole(tmp_path, monkeypatch, caplog)
-    covered(marks)
-    assert posted == []
-    assert marks == json.loads(GOLDEN.read_text(encoding="ascii"))
-    assert rest == json.loads(BEYOND.read_text(encoding="ascii"))
 
 
 def test_a_repage_follows_home_assistants_own_card_and_a_row_that_reads_pushed_is_none(tmp_path):
@@ -366,13 +325,13 @@ def test_a_devices_summary_queued_for_a_join_is_the_one_that_was_owed(tmp_path):
 
 def test_home_assistant_withdraws_nothing_it_never_showed(tmp_path):                              # Review Focus 5
     ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
-    ctx.notifier.sender.post = refuse                       # Home Assistant takes nothing
+    ctx.notifier.ha.post = refuse                       # Home Assistant takes nothing
     item = poll(ctx)
     ha_due(ctx)
     assert posts == [] and kinds(ctx) == [(mac, "item", item["tag"], "active")]
     assert notification(ctx.db, item["tag"])["result"] == "pushed"
     leave(ctx, item["id"])
-    ctx.notifier.sender.post = accept_into(posts)
+    ctx.notifier.ha.post = accept_into(posts)
     ha_step(ctx, 5)                                         # its queued card's turn: dropped, the item having left
     assert posts == [] and queue(ctx) == []                 # no line, no clear: its own card never stood
     assert kinds(ctx)[-1] == (mac, "replacement", item["tag"], "passive")
@@ -408,9 +367,9 @@ def out_for_135_s(ctx):
 
 def test_home_assistant_in_its_outage_takes_no_first_card_while_a_device_delivers(tmp_path):
     ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     notice = out_for_135_s(ctx)
-    assert ctx.notifier.sender.outage() and not ctx.notifier.sender.all_out(ctx.clock.now())
+    assert ctx.notifier.ha.outage() and not ctx.notifier.sender.all_out(ctx.clock.now())
     assert kinds(ctx) == [(mac, "item", notice["tag"], "time-sensitive")]                  # the device took it
     item, down = poll(ctx), get_item(ctx.db, "pipe:ha-down:1")
     ha_due(ctx)                                             # not every carrier is out: the item takes a place
@@ -419,7 +378,7 @@ def test_home_assistant_in_its_outage_takes_no_first_card_while_a_device_deliver
     assert notification(ctx.db, item["tag"])["result"] == "summarized"                     # Home Assistant's own join
     assert [(what, tag) for what, tag, _ in queue(ctx)] == [("item", notice["tag"]), ("summary", SUMMARY_TAG)]
     assert (mac, SUMMARY_TAG) not in cards(ctx)             # no other carrier's summary
-    ctx.notifier.sender.post = accept_into(posts)
+    ctx.notifier.ha.post = accept_into(posts)
     ha_step(ctx, 60)                                        # its return
     assert [post["tag"] for post in posts] == [notice["tag"], SUMMARY_TAG]
     assert posts[1]["body"] == "1 blocking item from hera"
@@ -449,7 +408,7 @@ def test_a_device_in_its_outage_takes_no_first_card_while_home_assistant_deliver
 
 def test_only_with_every_carrier_out_does_an_outage_concern_the_decision(tmp_path, any_status):
     ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     fakepush.answer_with(ctx.cfg, 503)
     out_for_135_s(ctx)
     assert ctx.notifier.sender.all_out(ctx.clock.now())
@@ -465,7 +424,7 @@ def test_only_with_every_carrier_out_does_an_outage_concern_the_decision(tmp_pat
 def test_each_carriers_own_outage_notice_goes_to_the_other_and_never_to_itself(tmp_path):
     ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
     assert ctx.notifier.sender.unsent() == ()
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     out_for_135_s(ctx)                                      # the upkeep opens `ha-down`
     down = get_item(ctx.db, "pipe:ha-down:1")
     ha_step(ctx); ha_step(ctx, 20)
@@ -628,7 +587,7 @@ def test_a_start_takes_up_each_carriers_queue_only_where_the_notifier_is_on_as_t
     ctx.notifier.at_start(CTX_NOW + 5)                      # on with `push`, as the last run left it
     assert [row["next_at"] for row in ctx.notifier.push.queued()] == [CTX_NOW + 5]
     assert [row["next_at"] for row in ctx.notifier.sender.queued()] == [CTX_NOW + 60]      # Home Assistant's start is
-    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.sender.outage()   # not run: it is off
+    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.ha.outage()   # not run: it is off
     with txn(ctx.db):
         meta_set(ctx.db, "ha_on_device", "0123456789ab")    # the last run ended on with an iPhone
     ctx.notifier.at_start(CTX_NOW + 9)

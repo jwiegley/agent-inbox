@@ -80,7 +80,6 @@ from agent_inbox.clock import carried, parse_ts
 
 TOOLS = frozenset({"create_goal", "get_goal", "update_goal", "set_goal_tasks", "update_goal_task",
                    "goal_questionnaire", "propose_goal_draft"})  # pi-goal-x's own tools (its goal-tool-names.ts)
-STATES = ("active", "paused", "blocked", "budget_limited", "complete")  # pi-goal-x's GoalStatus
 EVENT, FOCUS, LIVE = "pi-goal-event", "pi-goal-focus", "pi-goal-live-tails"
 STATE = re.compile(r"[a-z][a-z_]{0,31}")  # a state's form: a word of pi-goal-x's, never a session's own text
 GOAL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -191,7 +190,7 @@ def _millis(value: object) -> float | None:
 
 
 class Tracker:
-    """What a record's entries say of the session's goal, fed each in its order (`note`); `goal` is what the
+    """What a record's entries say of the session's goal, fed each in its order (`note`); `told` is what the
     newest of them leaves."""
 
     def __init__(self) -> None:
@@ -199,9 +198,6 @@ class Tracker:
         self._said = False  # whether anything of a goal was said before, so that a change is a beginning
         self._focus: str | None = None  # the goal last focused on with nothing known of its state (`Told.focus`)
         self._seen: dict[str, Goal] = {}  # by goal: what was last said of it, for a goal that is focused on again
-
-    def goal(self) -> Goal | None:
-        return self._goal
 
     def told(self) -> Told | None:
         """What the entries noted told of the goal; None where none of them said anything of one."""

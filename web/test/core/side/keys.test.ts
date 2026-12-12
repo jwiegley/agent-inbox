@@ -27,8 +27,8 @@ import { item } from "../../support/session";
 
 const LA = "America/Los_Angeles";
 
-// The three lists the content column shows, and the seven things on top of the detail, as the Swift's cases walk them.
-const LISTS: readonly ListScreen[] = ["stream", "fleet", "history"];
+// The two lists whose keys are held here, and the seven things on top of the detail.
+const LISTS: readonly ListScreen[] = ["fleet", "history"];
 const SESSION: DetailTop = { type: "session", id: IDS.andoria }, STEWARD: DetailTop = { type: "steward", name: "nix-steward" };
 const TOPS: readonly DetailTop[] = [{ type: "none" }, { type: "item" }, { type: "chat" }, SESSION, STEWARD, { type: "topic" }, { type: "pane" }];
 const LAYOUTS: readonly Layout[] = ["one", "two", "three"];
@@ -50,7 +50,7 @@ describe("FleetTableTests.swift", () => {
   // browser's history, whatever the layout.
   it("oneScreenOfTheColumnsHoldsTheKeysByWhatIsOnTopOfTheDetail", () => {
     const session: DetailTop = { type: "session", id: IDS.andoria }, steward: DetailTop = { type: "steward", name: "nix-steward" };
-    for (const list of ["stream", "fleet"] as const) {
+    for (const list of ["fleet"] as const) {
       expect(keyHolder(list, session, "three")).toEqual({ listHolds: true, target: { type: "session", id: IDS.andoria } });
       expect(keyHolder(list, steward, "two")).toEqual({ listHolds: true, target: { type: "steward", name: "nix-steward" } });
       for (const top of [{ type: "none" }, { type: "topic" }, { type: "pane" }] as DetailTop[]) expect(keyHolder(list, top, "three")).toEqual({ listHolds: true, target: null });
@@ -81,8 +81,6 @@ describe("FleetTableTests.swift", () => {
         }
       }
     }
-    // The stream beside a session's detail, and a chat pushed over it: one holder.
-    expect([keyHolder("stream", session, "three").listHolds, keyHolder("stream", { type: "chat" }, "three").listHolds]).toEqual([true, false]);
   });
 
   it("aChatAskedFromTheListArrivesOnlyBesideWhatWasShownWhenItWasAsked", () => {

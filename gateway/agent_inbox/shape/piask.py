@@ -83,9 +83,7 @@ def answerable(session: Session, asked: Asked) -> str | None:
     elif _served(asked.question) is None or not 2 <= len(asked.options) <= OPTIONS_MOST or asked.overlay \
             or any(_served(title) is None for title, _ in asked.options):
         return ANSWER_IN_PANE
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
-        return NO_TERMINAL
-    return None
+    return no_terminal(session)
 
 
 def as_form(asked: Asked) -> bool:
@@ -125,10 +123,17 @@ def _batch(asked: Asked) -> str:
     return "\n\n".join(parts)
 
 
+def no_terminal(session: Session) -> str | None:
+    """Why the inbox does not answer in this session's pane, None where it does: a session with no tmux
+    session's name that the gateway may give to tmux says so (NO_TERMINAL, `ids.TMUX_NAME`)."""
+    return None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
+
+
 def shape_native(session: Session, call_id: str, asked_at: float | None, ask: str | None, context: str | None,
                  titled: list[tuple[str, str | None]], *, positron_hosts: tuple[str, ...], first_seen: float,
                  needs: str | None = ANSWER_IN_PANE, typed: bool = False, editor: str | None = None,
-                 many: bool = False) -> dict:
+                 many: bool = False, command: dict | None = None, floor: str = "routine",
+                 floor_rule: str | None = None) -> dict:
     """The item of a session's own open call, whichever tool's: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills. `ask`, `context` and the options `titled` are given as they are served, cleaned
     already; an `ask` of None is NO_QUESTION. The options are keyed by their numbers from 1, none recommended.
@@ -142,9 +147,10 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     of a typed answer, where no list stands to choose from (CC-168): `empty`, and every option is disabled with
     EDITOR_OPEN while the Reply stays as it is; `words`, and every option and the Reply are disabled with
     EDITOR_HOLDS. The item has no mark for either, and stays a row. `many` says that the question takes several
-    options, and the item's `select` is then `many` (C1.1; CC-179), whether or not the inbox answers it. Its risk is
-    `assess` over the ask and the options, with the context as
-    context. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
+    options, and the item's `select` is then `many` (C1.1; CC-179), whether or not the inbox answers it. `command`
+    is the item's command, where its call has one. Its risk is `assess` over the ask, the options and the
+    command's text, with the context as context, from `floor` and `floor_rule`, the level that the kind of call
+    gives its item and the rule that names it. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
     `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an
     item ahead of hera's."""
     item = blank_item(native_id(session.id, call_id), "poll", "menu", session.host)
@@ -159,8 +165,9 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
         options.append(option(str(number), title, description, enabled=reason is None, disabled_reason=reason))
     ask = ask or NO_QUESTION
     item.update(ask=ask, context=context, context_format=None if context is None else "markdown", options=options,
-                select=SELECT_MANY if many else None,
-                risk=assess(ask=ask, options=options, command=None, context=context))
+                select=SELECT_MANY if many else None, command=command,
+                risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
+                            context=context, floor=floor, floor_rule=floor_rule))
     item["blocking"] = {"value": True, "how": "modal", "blocks": None}  # a native modal, as `shape.pages` makes one
     words = {"enabled": False, "via": None, "reason": TYPED_ANSWER if needs is None else needs}
     reply = {"enabled": True, "via": NATIVE_TEXT, "reason": None} if needs is None and typed else dict(words)

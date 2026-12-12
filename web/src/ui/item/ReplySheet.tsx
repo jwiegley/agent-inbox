@@ -4,9 +4,8 @@
 // over the field of a No, then chat what it asks for; under it the one-line
 // hint and, where a Send was refused, why, the device's line or hera's as it
 // stands, which a reader of the page hears as it comes, since the region it
-// comes into stands in the sheet from the start. ReplySheet.swift,
-// carried as a drawing: what the sheet holds and what its Send does is
-// core's (item/sheets.ts).
+// comes into stands in the sheet from the start. What the sheet holds and
+// what its Send does is core's (item/sheets.ts).
 //
 // The field is a text area, since 2,000 characters do not fit a line, and it
 // keeps a pasted line break as it came: the break reaches the rule that

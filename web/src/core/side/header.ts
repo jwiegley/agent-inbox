@@ -1,9 +1,6 @@
 // The Fleet's header line (C10.2, S10.4), the feed's own health, and the one
-// line the Fleet's list draws under it. FleetHeader of
-// Side/FleetPresentation.swift and HealthLines.fleetSourceFailure of
-// Stream/Freshness.swift, carried, less an older gateway's snapshot: the
-// gateway that serves this client serves C3.7 whole, so a snapshot held is
-// one that serves its sessions.
+// line the Fleet's list draws under it. The gateway that serves this client
+// serves C3.7 whole, so a snapshot held is one that serves its sessions.
 //
 // A screen draws these as they stand and decides nothing. Every text here is
 // a member of the lines or hera's own, passed through: the first segment is

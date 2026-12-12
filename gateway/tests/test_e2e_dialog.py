@@ -594,7 +594,13 @@ def test_the_steward_answer_is_applied_never_uncertain(tmp_path):
         receipt = json.loads(d.ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?",
                                               (answer_id,)).fetchone()["receipt"])
         assert "uncertain" not in receipts
-        assert receipt["text"] == "✓ Applied" and get_item(d.ctx.db, STQ)["state"] == "answered"
+        # Delivered is one thing, applied another (C8.17; J99): the answer's delivery closes the item, and the
+        # steward's own word adds to the receipt. Its reply's `applied` line comes with the line of DECISIONS.md,
+        # so the receipt names that line.
+        assert (receipt["state"], receipt["code"], receipt["text"]) == (
+            "applied", "recorded", "Sent to dev-steward, recorded as D-3")
+        item = get_item(d.ctx.db, STQ)
+        assert (item["state"], item["answer"]["decision"]) == ("answered", "D-3")
         # amended for Task 12a of the dashboard plan: the file's last line, after the two decisions the fleet seeds
         decisions = (d.cfg.state_dir / "fleet" / "conductor" / "dev-steward" / "DECISIONS.md").read_text()
         assert decisions.splitlines()[-1].startswith("D-3 ") and " dev-1 " in decisions.splitlines()[-1]
@@ -702,7 +708,9 @@ def test_a_long_reply_wraps_in_the_menu_s_field_and_is_entered(tmp_path):
 @pytest.mark.needs_r6r8
 def test_a_reply_whose_draft_does_not_verify_is_cleared_and_the_card_can_still_be_answered(tmp_path):
     # C8.8's `draft_mismatch`: the pane draws what is typed altered (`panes.MANGLE_DRAFTS`), so the router's check of
-    # its draft fails; it clears the field with C-u, presses no Enter, and puts its row back to pending.
+    # its draft fails; it clears the field with C-u, presses no Enter, and puts its row back to pending. The reply is
+    # kept as John's and never typed again unseen (C8.21; J90): its tries end at once, the item `undelivered` and out
+    # of the stream, with one notice, whose `reanswer` opens the question again by his own act.
     with dialog(tmp_path, "r6") as d:
         device = begin(d)
         row_id = d.rows["dev-menu"]
@@ -721,16 +729,28 @@ def test_a_reply_whose_draft_does_not_verify_is_cleared_and_the_card_can_still_b
         async def go():
             async with client_for(build_app(d.ctx)) as c:
                 switch.touch()
-                refused = await reply(c, first)
-                assert (refused["state"], refused["code"], refused["text"]) == (
-                    "refused", "draft_mismatch", "Not sent: the typed text did not match; nothing entered")
+                kept = await reply(c, first)
+                assert (kept["state"], kept["code"], kept["text"]) == (
+                    "undelivered", "draft_mismatch",
+                    "Not delivered: the typed text did not match; nothing was entered")
                 row = read_row(store, row_id)
                 assert (row.status, row.reply, row.result) == ("pending", None, None)
-                assert get_item(d.ctx.db, menu_item)["state"] == "open"
+                item = get_item(d.ctx.db, menu_item)
+                assert (item["state"], item["stream"], item["reason"]["code"]) == (
+                    "undelivered", None, "not_delivered")
                 assert tool_results(d.cfg, "dev-menu") == []  # nothing was entered
                 assert "3. Type something." in fleet.capture(d.cfg, "dev-menu")  # and the field was cleared
                 assert "substate" not in talkback.read_live(d.cfg.state_dir, MENU_ID)  # its menu still open
+                (notice_id,) = [i for i in open_ids(d.ctx) if i.startswith("pipe:not-delivered:")]
+                notice = get_item(d.ctx.db, notice_id)
+                assert (notice["notice_action"], notice["about"]) == (
+                    "undelivered", {"item_id": menu_item, "key": "(text)"})
                 switch.unlink()
+                opened = await post(c, d, device, f"/v1/items/{notice_id}/reanswer", {"write_id": new_id()}, 200)
+                assert opened == {"item_id": menu_item, "state": "open"}
+                item = get_item(d.ctx.db, menu_item)
+                assert (item["state"], item["answer"]["receipt"]["state"]) == ("open", "undelivered")
+                assert get_item(d.ctx.db, notice_id)["state"] == "cleared"
                 recorded = await reply(c, again)
                 assert recorded["state"] == "recorded", recorded
 

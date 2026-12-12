@@ -2,9 +2,8 @@
 // letters the steward takes as one segmented choice, each letter's label
 // under it, and one field for the condition, which may only narrow the
 // letter. Send answers with the letter and the condition, and waits for a
-// letter; an empty condition sends the letter alone. StewardReplySheet.swift,
-// carried as a drawing: what the sheet holds and what its Send does is
-// core's (item/sheets.ts).
+// letter; an empty condition sends the letter alone. What the sheet holds
+// and what its Send does is core's (item/sheets.ts).
 //
 // The field keeps what was typed or pasted, a line break and a text past
 // 300 characters among them: Send refuses such a condition with the line

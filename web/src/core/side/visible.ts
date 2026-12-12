@@ -1,7 +1,5 @@
 // When the rows on screen are asked for their said and doing lines, and which
 // of a Fleet's rows are on screen (C3.7's on-screen read; CC-53).
-// FleetVisible of Side/FleetVisible.swift and FleetRowsOnScreen of
-// Side/FleetRowsOnScreen.swift, carried.
 //
 // One `GET /v1/sessions?ids=` names at most 50 sessions, the first 50 in
 // screen order. It is made when the set of rows on screen changes, or a read
@@ -10,12 +8,10 @@
 // its wait is over; and, after an ask that was not served and named no wait,
 // 10 s after it failed.
 //
-// And what the page's own hooks used to keep (W7's Task 26; m13 of W4's
-// record), which the components now feed: which rows of the list the
-// observer watches and which of them it counts as on screen
-// (FleetRowsWatched), and where the focus goes back to when a side screen
-// has gone (FocusReturn). Each is the rule as it was built, moved here with
-// its cases; nothing either does has changed.
+// And two records that the components feed (W7's Task 26; m13 of W4's
+// record): which rows of the list the observer watches and which of them it
+// counts as on screen (FleetRowsWatched), and where the focus goes back to
+// when a side screen has gone (FocusReturn).
 //
 // The classes hold ids, times and what the screen hands them to tell its
 // own elements apart, never a session's words. A time is a number of

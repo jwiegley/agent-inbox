@@ -110,8 +110,8 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 // path and the hint are text; and the foot holds the export, the two
 // buttons of the key map and the palette and, after them, Reload. Reload is
 // the foot's last: it is drawn only while an update is offered and takes a
-// press at once, and standing before the three it moved each of them by one
-// place under the finger when it came (W5's fix wave, X13). A function of
+// press at once, and its coming moves none of the three before it (W5's fix
+// wave, X13). A function of
 // its props, which calls no hook.
 export function SettingsView({ screen, theme, replies, why, autoApprove, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
   const { hold, swipe, homeAssistant } = screen;

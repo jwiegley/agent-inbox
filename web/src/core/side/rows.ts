@@ -1,8 +1,7 @@
 // What a row of the Fleet shows (S10.1 to S10.5; C3.7, C3.8, C11.10): a
 // session's row with its last line, a conductor's, a topic's, and the line
-// under a host's heading. FleetRow, ConductorRow, TopicRow and HostLine of
-// Side/FleetPresentation.swift, carried, less the row of an older gateway's
-// list: the gateway that serves this client serves C3.7 whole.
+// under a host's heading. The gateway that serves this client serves C3.7
+// whole.
 //
 // A screen draws these as they stand and decides nothing. Every text here is
 // a member of the lines or hera's own, passed through: a session's word is
@@ -88,7 +87,7 @@ function present(parts: readonly (string | null)[]): string[] {
 export interface FleetRow {
   // The session's id.
   id: string;
-  // The served status, kept for the row's `data-status`. No rule reads it.
+  // The served status, kept for the row's `data-status`, and read for the colour of the summary under an empty Inbox (stream/glance.ts).
   status: string;
   // The session's goal as served, null where hera knows none: what the summary under an empty Inbox reads (stream/glance.ts).
   goal: SessionGoal | null;

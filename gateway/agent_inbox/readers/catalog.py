@@ -44,8 +44,7 @@ PRESENT_WITHIN_S = 60  # §9.2: a viewer whose activity is under this old means 
 
 KEEP: tuple[str, ...] = ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                          "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                         "viewers", "parent_session_id", "background_work", "archived", "exit_code",
-                         "tmux_socket_name")
+                         "viewers", "background_work", "archived", "exit_code", "tmux_socket_name")
 # The fields kept as text or None: the others each have a form of their own.
 _TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers", "background_work", "archived",
                                                     "exit_code", "tmux_socket_name"))
@@ -107,7 +106,6 @@ class Session:
     transcript_path: str | None
     last_activity_at: float | None  # Unix seconds
     viewer_activity: tuple[float, ...]  # when each attached terminal was last active
-    parent_session_id: str | None
     background: Background | None = None  # the row's `background_work`; None for none, and for a remote's row
     archived: bool = False
     exit_code: int | None = None  # of a process that exited
@@ -456,17 +454,17 @@ def _conductors_of(result: RunResult) -> tuple[bool, list[str]] | None:
     return enabled, list(dict.fromkeys(name for name in names if isinstance(name, str)))
 
 
-async def _every(source: str, refresh: Callable[[], Awaitable[None]], period: float) -> None:
+async def _every(source: str, refresh: Callable[[], Awaitable[None]], period: float, event: str) -> None:
     """Refresh, over and over, each round starting one `period` after the one before it started, or at once if that
     one ran longer. A remote that is down holds its round to the call's timeout, and the cadence of the others must
-    not slip by it."""
+    not slip by it. A round that fails is logged as `event`."""
     loop = asyncio.get_running_loop()
     while True:
         started = loop.time()
         try:
             await refresh()
         except Exception as error:  # a round that fails leaves what the last one read, and the next one tries again
-            log_event("catalog.refresh_failed", source=source, error=type(error).__name__.lower())
+            log_event(event, source=source, error=type(error).__name__.lower())
         await asyncio.sleep(max(0.0, period - (loop.time() - started)))
 
 
@@ -613,7 +611,8 @@ class Catalog:
         its child."""
         rounds = (("local", self.refresh_local, LOCAL_PERIOD_S), ("remotes", self.refresh_remotes, REMOTE_PERIOD_S),
                   ("conductors", self.refresh_conductors, CONDUCTOR_PERIOD_S))
-        tasks = [asyncio.create_task(_every(source, refresh, period)) for source, refresh, period in rounds]
+        tasks = [asyncio.create_task(_every(source, refresh, period, "catalog.refresh_failed"))
+                 for source, refresh, period in rounds]
         try:
             await stop.wait()
         finally:

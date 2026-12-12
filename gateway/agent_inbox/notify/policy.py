@@ -972,7 +972,7 @@ def _same_phone(db: sqlite3.Connection, last: str, iphone: str, name: str | None
     device's id; and a native pairing on either side, which is the phone's own and whose revocation is a lost
     phone's (C7.7). The coordinator's ruling asked only that the device named last be revoked; the platform and the
     name are asked too because a lost iPhone revoked and a new one named is exactly that case with native devices,
-    which `tests/test_notifier_replay.py` records as another iPhone and which must stay byte for byte as it is.
+    which is another iPhone.
 
     Under a name (John's decision of 2026-11-17): the same name is the same phone, whatever the platform of either
     pairing and whatever became of the earlier one. `iphone` carries the name, being the phone by it

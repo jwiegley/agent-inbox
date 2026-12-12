@@ -5,11 +5,8 @@
 // a plain function: the session keeps the settings by the first three
 // (app/session.ts), and Settings' screen draws what the others give.
 //
-// Of the native app: `Settings.withoutTrip` (Measure/Settings.swift), and of
-// InboxApp.swift the rule its `settings` apply at each change, the trip
-// `judgeFullSwipe` records and `fullSwipeTripLine`. The clamp of the hold is
-// new: the native app clamps it at each write alone (item/hold.ts carries
-// that), and here the record itself stays in its range too.
+// The hold is clamped at each write (item/hold.ts), and here the record
+// itself stays in its range too.
 import * as L from "../lines";
 import { WHY_QUESTION_MAX_CHARS } from "../store/settings";
 import type { Settings } from "../store/settings";

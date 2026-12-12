@@ -92,12 +92,6 @@ def read(lines: list[str]) -> Box | str | None:
     return Box(" ".join(asked[:-1]), tuple(rows), pointed[0])
 
 
-def read_box(lines: list[str]) -> Box | None:
-    """`read`, with a dialog that is not whole as none."""
-    box = read(lines)
-    return box if isinstance(box, Box) else None
-
-
 def _squeezed(text: str | None) -> str:
     return "".join((text or "").split())
 

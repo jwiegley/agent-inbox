@@ -7,10 +7,7 @@
 // items, the heading a detail's screen shows, a steward's detail and a
 // topic's screen whole, and whether the page's title may name what is on
 // screen. Each is decided here, once, and the screens only draw it.
-// Side/FleetDetailScreens.swift, carried, less its DetailPanels; with
-// FleetKeyTarget and keyTarget(of:) of Side/FleetSections.swift, which need
-// the model. The Swift's members of FleetModel are plain functions here that
-// are handed the model.
+// The functions are plain ones that are handed the model.
 //
 // Every function reads the model's state as it stands and changes nothing:
 // none of them reads hera, and none keeps what it is handed. Every text is a
@@ -462,9 +459,8 @@ export function openItemsOf(fleet: FleetModel, what: FleetShown): string[] | nul
 // With none held, `fleet` null among it, as on the item's screen before any
 // fleet view has opened, the item alone says: a steward's own question, its
 // id beginning `stq:` with `asker.steward` set, leads to that steward's
-// detail, and any other item to its session's. The native app leads nowhere
-// until a fleet is held; every gateway this client meets serves details, so
-// the header leads at once.
+// detail, and any other item to its session's. Every gateway this client
+// meets serves details, so the header leads at once.
 export function detailAskedBy(item: Item, fleet: FleetModel | null): Extract<FleetShown, { type: "session" | "steward" }> | null {
   const { steward, session_id: sessionId } = item.asker;
   const held = fleet !== null && fleet.state.get().snapshot !== null;

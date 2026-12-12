@@ -175,8 +175,8 @@ def test_the_row_that_adds_funds_is_refused_before_anything_is_typed(tmp_path):
     assert status != 202 and pane.keys == [] and pane.taken is None and state(ctx) == ("open", "blocking", None)
 
 
-def test_no_key_but_down_up_and_enter_can_be_sent():
-    assert nativelimit.KEYS == ("Down", "Up", "Enter") and nativelimit.ARROWS_MOST == 12
+def test_twelve_arrows_are_the_most_of_one_answer():
+    assert nativelimit.ARROWS_MOST == 12
 
 
 def test_a_session_of_another_host_is_answered_by_one_ssh_command_a_step(tmp_path):

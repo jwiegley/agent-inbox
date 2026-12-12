@@ -52,14 +52,9 @@ class Said:
     as_of: float  # when the read it comes from was made
 
 
-def said_line(content: str | None) -> str | None:
-    """C3.7's `said` of a last response as agent-deck gave it: the first line holding more than white space of the
-    text with its escape sequences removed and sanitized, its ends trimmed, cut at SAID_MOST; None when the session
-    has no last response, or no line of it holds more."""
-    return None if content is None else _first_line(sanitize(strip_ansi(content)))
-
-
 def _first_line(clean: str) -> str | None:
+    """C3.7's `said` of a last response whose text is `clean`, its escape sequences removed and sanitized: its
+    first line holding more than white space, its ends trimmed, cut at SAID_MOST; None when no line holds more."""
     for line in clean.split("\n"):
         if line.strip():
             return cut(line.strip(), SAID_MOST)
@@ -67,7 +62,7 @@ def _first_line(clean: str) -> str | None:
 
 
 def kept_of(content: str) -> tuple[str | None, str | None, bool]:
-    """What is kept of a last response as agent-deck gave it: its said line (`said_line`); its text with its escape
+    """What is kept of a last response as agent-deck gave it: its said line (`_first_line`); its text with its escape
     sequences removed and sanitized, cut at the last line end within RESPONSE_MOST bytes (`sanitize.cut_bytes`); and
     whether that cut it. The whole of it is sanitized, once, and then cut, so that the cut counts a mask as it is
     shown. A text of no characters is how a session with no last response reads: no line and no text."""

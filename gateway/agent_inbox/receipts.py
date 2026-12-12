@@ -116,3 +116,10 @@ def record_receipt(db: sqlite3.Connection, device_id: str | None, answer_id: str
         params += _UNSETTLED
     db.execute(f"UPDATE answers SET state = ?, receipt = ? WHERE {where}",
                (receipt["state"], json.dumps(receipt, ensure_ascii=False), *params))
+
+
+def kept_receipt(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None:
+    """The receipt that the answer's row of `answers` holds; None for an answer the store has no row of."""
+    row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                     (device_id, answer_id)).fetchone()
+    return None if row is None else json.loads(row["receipt"])

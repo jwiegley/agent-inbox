@@ -13,7 +13,7 @@
 import type { WorkerPort } from "./core/app/update";
 import { CHANNEL_NAME } from "./core/ports";
 import type { ChannelPort, LockPort } from "./core/ports";
-import type { BrowserSubscription, PushPort } from "./core/push";
+import type { BrowserSubscription, Permission, PushPort } from "./core/push";
 import { fromBase64Url, toBase64Url } from "./core/wire/hex";
 import type { JsonValue } from "./core/wire/json";
 
@@ -202,9 +202,8 @@ const TEXT_FIELDS = 'textarea, input[type="text"], input[type="search"], input:n
 // and for as long as that field then holds any text. A field that only
 // shows what the page put there is none: Settings draws the question of
 // its Why link in a field, the default's words or his own as they are
-// stored, and until this rule asked for his typing a page with Settings in
-// front held text always and so never reloaded by itself (seen 2026-12-09,
-// when e2e/update.spec.ts's case of a field was red on that field alone).
+// stored, and a rule that did not ask for his typing would have a page with
+// Settings in front hold text always, and so never reload by itself.
 // A field he typed into and emptied holds none; one that the page drew
 // anew, as on a return to its screen, is another field. A document that
 // cannot be asked is taken to hold some: nothing is then known to be safe
@@ -282,11 +281,7 @@ export function hasKeys(win: { matchMedia?: (query: string) => { matches: boolea
 // nowhere, and what such a device tells of a mouse is no hand at rest. A window that answers no media query is taken to have a pointer that can rest,
 // so that the rule of the resting pointer is kept on a guess, not dropped. (`pointerRests`, above, asks whether one rests on the page now.)
 export function pointerCanRest(win: { matchMedia?: (query: string) => { matches: boolean } } = window): boolean {
-  try {
-    return win.matchMedia?.(NO_KEYS).matches !== true;
-  } catch {
-    return true;
-  }
+  return hasKeys(win);
 }
 
 // The media query that holds in a window of the display mode the manifest asks for.
@@ -498,9 +493,6 @@ export function hearWorker(heard: (data: unknown) => void, container: WorkerEven
   container.addEventListener("message", told);
   return () => container.removeEventListener("message", told);
 }
-
-// The browser's permission for notifications.
-type Permission = "default" | "granted" | "denied";
 
 // The window, as much as web push reads of it: the browser's own words for
 // what it is, the registration once a worker of it is active, whether the

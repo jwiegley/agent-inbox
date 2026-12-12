@@ -512,9 +512,7 @@ def read_digest(steward_dir: Path) -> Digest | None:
         stamp, data = _read_regular(steward_dir / "DIGEST.md", None, most=DIGEST_READ_MOST)
     except OSError:
         return None
-    if data is None:  # never: with no known stamp to match, the bytes are always read
-        return None
-    whole = len(data) <= DIGEST_READ_MOST
+    whole = len(data) <= DIGEST_READ_MOST  # with no known stamp to match, the bytes are always read
     try:  # told that more follows, the decoder keeps back a character unfinished at the end, and raises for no other
         text = codecs.getincrementaldecoder("utf-8")().decode(data[:DIGEST_READ_MOST], final=whole)
     except UnicodeDecodeError:

@@ -452,9 +452,7 @@ def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None
     asked = ctx.asks.verdict(said, fixed)
     if asked is None:
         return None, "model_pending"
-    # A reader that cannot say whose a verdict is gives the model's; the gateway's own says (`AsksReader.by_model`)
-    by_model = getattr(ctx.asks, "by_model", None)
-    if callable(by_model) and not by_model(said):
+    if not ctx.asks.by_model(said):
         return asked, words  # a turn that is never sent, or whose call failed: the fixed rule decided
     return asked, "model_yes" if asked else "model_no"
 
@@ -511,10 +509,9 @@ class Currency:
         from agent_inbox.withdrawal import _as_served  # which imports this module
         waits = self.ctx.boxes_unread
         p = None if snap.state is None else snap.state.pass_result
-        pending = getattr(self, "_pending", None)  # the engine's other mixin's (`piasks.NativeAsks`)
 
-        def asked(session_id: str) -> bool:
-            return session_id in self._questions_now or (pending is not None and pending(session_id) is not None)
+        def asked(session_id: str) -> bool:  # `_pending` is the engine's other mixin's (`piasks.NativeAsks`)
+            return session_id in self._questions_now or self._pending(session_id) is not None
         found: dict[str, tuple[str, str, str]] = {}  # by session id: the page's key, its place and its note
         for page in () if p is None else p.pages:
             note = box_noted(page)
@@ -536,9 +533,8 @@ class Currency:
             session = snap.sessions[session_id]
             waits[session_id] = (snap.now, session.host)
             self._boxes_noted[session_id] = (key, location)
-            why = getattr(self, "_unclaimed", None)
             log_event("chat.box_unread", item=f"chat:{session_id}", note=note,
-                      why="not_read" if why is None else why({}, session, p.started_at, snap))
+                      why=self._unclaimed(session, p.started_at, snap))
 
     def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):
@@ -555,9 +551,8 @@ class Currency:
         the chat whatever brought it there, the reply to a message that John sent from the Inbox among it, and
         the hold's item is that question's one row."""
         session_id = chat["chat"]["session_id"]
-        held = getattr(self, "_warden_holds", None)  # the engine's other mixin's (`piasks.NativeAsks`)
         if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)
-                                      or (held is not None and held(session_id))):
+                                      or self._warden_holds(session_id)):  # the engine's other mixin's
             return False
         if session_id in self._questions_now:
             return True
@@ -566,8 +561,7 @@ class Currency:
         last = self._question_seen.get(session_id)
         if last is not None and now - last < QUESTION_QUIET_S:
             return True
-        pending = getattr(self, "_pending", None)  # the engine's other mixin's (`piasks.NativeAsks`)
-        return pending is not None and pending(session_id) is not None
+        return self._pending(session_id) is not None  # the engine's other mixin's (`piasks.NativeAsks`)
 
     def _taken_out(self) -> list[str]:
         """The ids of the chats that a question of their session took out, as meta keeps them, oldest first."""

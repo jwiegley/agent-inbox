@@ -93,13 +93,12 @@ def test_a_reading_older_than_the_card_and_a_call_that_is_over_have_codes_of_the
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, NONE)
     snap = listing(T0 + 60, router_rows=[ROW]).snapshot_now()
-    card = {"id": CARD, "asker": {"session_id": SID}, "state": "open", "stream": "blocking"}
     since = T0 + 30                                                  # when the router made the card's row
 
     def with_reading(reading, at):
         engine._native = {} if reading is None else {SID: (reading, at)}
         engine._shaped_calls = None
-        return engine._unclaimed(card, PI, since, snap)
+        return engine._unclaimed(PI, since, snap)
     assert with_reading(NONE, T0 + 20) == "none_old" and with_reading(NONE, since) == "none_old"
     assert with_reading(NONE, T0 + 31) == "none"
     assert with_reading(pending(), T0 + 20) == "pending_old" and with_reading(pending(), since) == "pending_old"
@@ -109,7 +108,7 @@ def test_a_reading_older_than_the_card_and_a_call_that_is_over_have_codes_of_the
     engine._calls_shaped = lambda snap: {}                           # a call that could not be shaped
     assert with_reading(pending(), T0 + 31) == "pending_unshaped"
     assert with_reading(None, 0.0) == "no_reading"
-    assert engine._unclaimed(card, None, since, snap) == "not_read"
+    assert engine._unclaimed(None, since, snap) == "not_read"
 
 
 def test_the_codes_are_a_fixed_list_and_each_may_be_logged_as_it_stands():

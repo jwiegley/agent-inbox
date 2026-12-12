@@ -1,6 +1,6 @@
 // John's answers, from the tap to their outcome (S6.5 to S6.8, S9.5, C3.1,
 // C3.3, C11.2): the hold and its Undo, the strip, and the device's own marks
-// of what is on its way and what waits. AnswerFlow.swift, carried, for an
+// of what is on its way and what waits. It carries an
 // answer, a Reply, a held Chat, the other held writes of an item (Mark read,
 // Not a question, More, Drop, a batch of notices read), a chat's Done for
 // now, a steward's Digest, the history's Mark unread and `D-n undo`, their
@@ -411,7 +411,7 @@ const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
 // Whether `refusal`, of `status`, is hera's own word on the entry, the
 // answer or the message itself, after which hera holds no answer and no
 // message under its id: hera's own refusal, with its code, of a status of
-// ITEM_REFUSALS. The name is older than W7's Task 50, since which such a
+// ITEM_REFUSALS. Whatever the name says, such a
 // refusal does bind something: its record binds the id to what was refused
 // (C3.1, "The first record binds"), so that the same request may go again
 // under the id, and another under it is `idempotency_mismatch`. Any other
@@ -1047,10 +1047,6 @@ export class AnswerFlow {
   // Positron item's text cannot be read back from its answer, and goes when
   // hera records it, and at the purge either way (C1.6).
   readonly #taken = new Map<string, SheetDraft>();
-  // Each item as the flow read it again after hera's 409 `item_changed` on a
-  // Reply or a held Chat, by item id, in memory only (`sheetItem`): it goes
-  // when hera takes a write on the item, and a Positron item's at the purge.
-  readonly #reread = new Map<string, Item>();
   // The answer ids whose text the flow has put back into a sheet, so that a
   // text John cleared after it came back does not come back again.
   readonly #restored = new Set<string>();
@@ -1482,17 +1478,6 @@ export class AnswerFlow {
     }
   }
 
-  // The item a Reply's or a No, then chat's sheet opened on `item` shows and
-  // sends against: `item`, or the copy the flow read again after hera's 409
-  // `item_changed`, when that is no older, so that the question John reads
-  // before he sends again is the item as it now stands, and the write
-  // carries its digest once a screen's copies have shown it. The text he
-  // typed stays in the sheet's draft meanwhile.
-  sheetItem(item: Item): Item {
-    const read = this.#reread.get(item.id);
-    return read !== undefined && read.rev >= item.rev ? read : item;
-  }
-
   // The text John left unsent in `item`'s sheet of `form`, null for none
   // (C3.3, S9.5): the draft the flow keeps.
   //
@@ -1563,12 +1548,11 @@ export class AnswerFlow {
   }
 
   // The purge of Positron text (C1.6): every Positron item's draft goes, the
-  // draft hera took of one on a lost call, the copy of one read again
-  // (`sheetItem`), and the text a write on a Positron item carries, so that
-  // an Undo or a refused receipt after it puts no Positron text back. It is
-  // counted, so that what a tap begun before it reads or sets after it is
-  // not kept either: the copy its read brings (`readItemAgain`) and the
-  // draft its call would carry (`carry`).
+  // draft hera took of one on a lost call, and the text a write on a Positron
+  // item carries, so that an Undo or a refused receipt after it puts no
+  // Positron text back. It is counted, so that what a tap begun before it
+  // sets after it is not kept either: the draft of an item its read finds
+  // Positron (`readItemAgain`) and the draft its call would carry (`carry`).
   //
   // Of a chat's messages (John's J40 of 2026-11-18, his J47 of 2026-11-22
   // and the plan's decision 8). The words in an open composer are the
@@ -1578,8 +1562,7 @@ export class AnswerFlow {
   // call was out is given back as before (`sendMessage`). But what the flow
   // itself keeps of a Positron chat for the composer the chat opens next
   // (`takeTextsBack`) goes: it is memory of the page alone, lost at a hidden
-  // page as at a reload, as `AnswerFlow.swift` lets it go (and, until J208,
-  // at ten idle minutes). A personal chat's text, kept only because the store refused its
+  // page as at a reload. A personal chat's text, kept only because the store refused its
   // write, stays. `turned` is what the cache's writes took out of the outbox
   // for chats that turned Positron and no change has handed the flow yet,
   // which the session hands in with its purge: each is taken as at any
@@ -1593,7 +1576,6 @@ export class AnswerFlow {
       for (const write of [...this.#writes, ...this.#onTheirWay]) if (write.sheet?.positron === true) write.sheet = null;
       for (const [itemId, draft] of [...this.#drafts]) if (draft.positron) this.#drafts.delete(itemId);
       this.#taken.clear();
-      for (const [itemId, read] of [...this.#reread]) if (read.positron) this.#reread.delete(itemId);
       if (!this.#closed) for (const chatId of this.#setAsideTurned(turned).keys()) this.#turnPositron(chatId);
       for (const [chatId, kept] of [...this.#textsBack]) {
         const personal = kept.filter((one) => !one.positron);
@@ -2336,7 +2318,6 @@ export class AnswerFlow {
       this.#drafts.clear();
       this.#taken.clear();
       this.#unsentChats.clear();
-      this.#reread.clear();
       this.#looks.clear();
       this.#composers.clear();
       this.#unhear();
@@ -2984,14 +2965,6 @@ export class AnswerFlow {
     this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: write.dueAtMs, holdId }, write, null);
   }
 
-  // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
-  // hold the device does not know: held, past its hold, or not hera's at all,
-  // which only a sync served at least 60 s after the request began can say.
-  // A lost answer that is let go so, with no Undo asked, shows C11.1's
-  // `risky_outbox` line, which says to answer the item when hera is heard,
-  // but only where the item carries no answer: one that carries another's,
-  // as another window's of this browser, is not John's to answer again, and
-  // the write goes with nothing said.
   // A time of hera's that the flow compares with the device's now, a hold's `due_at` or a sync's `server_time`, on the device's clock (FlowDeps'
   // `onDevice`): null for none, and for a text that is no wire time. It is the flow's one reading of such a time: what it gives is the device's own
   // arithmetic from there on, in `inWindow`, in `tick`, in the strip's `untilMs` and its bar.
@@ -3001,6 +2974,14 @@ export class AnswerFlow {
     return moment === null || onDevice === undefined ? moment : onDevice(moment);
   }
 
+  // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
+  // hold the device does not know: held, past its hold, or not hera's at all,
+  // which only a sync served at least 60 s after the request began can say.
+  // A lost answer that is let go so, with no Undo asked, shows C11.1's
+  // `risky_outbox` line, which says to answer the item when hera is heard,
+  // but only where the item carries no answer: one that carries another's,
+  // as another window's of this browser, is not John's to answer again, and
+  // the write goes with nothing said.
   #learn(write: TrackedWrite, item: Item, serverMs: number | null): void {
     const answer = item.answer;
     if (answer === null || answer.answer_id !== write.answerId) {
@@ -3354,11 +3335,10 @@ export class AnswerFlow {
   async #sendDialog(write: TrackedWrite, messageId: string, endpoint: () => Endpoint<HoldAccepted>, draft: SheetDraft | null): Promise<DialogOutcome> {
     const itemId = write.target;
     const came = (result: FlowResult, accepted: HoldAccepted | null = null, code: string | null = null): DialogOutcome => ({ result, accepted, code });
-    // The text and the unsent id go, and the copy read again: hera took the write.
+    // The text and the unsent id go: hera took the write.
     const release = (): void => {
       if (draft !== null) this.#dropDraft(itemId, messageId);
       if (this.#unsentChats.get(itemId)?.messageId === messageId) this.#unsentChats.delete(itemId);
-      this.#reread.delete(itemId);
     };
     const reply = await this.call(endpoint);
     switch (reply.type) {
@@ -3392,7 +3372,7 @@ export class AnswerFlow {
           // hera's `Send as a command?` is the sheet's to ask: the strip, which stays once the sheet is closed, says only that nothing was sent.
           this.#showUnsent(write, code === "confirm_command" ? L.notSentSend : reason);
         });
-        // hera's `item_changed`: the item is read again, so that the next Send goes against it as it stands (C3.3).
+        // hera's `item_changed`: the item is read again, so that the draft of one that is now Positron's is kept as such (C1.6).
         if (code === "item_changed") await this.#readItemAgain(itemId, write.purgesAtTap);
         this.#tellIfChanged(reply, itemId);
         return came(refused(reason), null, code);
@@ -3455,32 +3435,27 @@ export class AnswerFlow {
   }
 
   // Reads the item `itemId` again after hera's 409 `item_changed` on a Reply
-  // or a held Chat (C3.3), and keeps the copy for the sheet (`sheetItem`): a
-  // copy with its text, since a withheld one could not be answered, and a
-  // Positron item's as a Positron draft is kept, in memory until the purge.
-  // A read that brings nothing leaves what the flow held; a pairing that
-  // ended meanwhile keeps nothing.
+  // or a held Chat (C3.3), for what it says of the item's draft: where the
+  // copy, one with its text, is a Positron item's, the draft is a Positron
+  // draft from then on, in memory until the purge. A read that brings
+  // nothing, or a withheld copy, leaves the draft as the flow held it.
   //
   // The read belongs to the tap that led to it, whose count of purges is
-  // `purgesAtTap`: a Positron item's copy is kept only while no purge has
+  // `purgesAtTap`: a Positron item's draft is kept only while no purge has
   // come since that tap, during its POST or during this read, since a read
   // begun before a purge keeps nothing when it returns after it (C1.6). A
   // count taken as the read begins would let through the purge of a page
-  // hidden while the POST was out. The item's draft, which that purge did
-  // not know for a Positron item's, then goes too, from the sheet and from
-  // the store, as the purge would have taken it.
+  // hidden while the POST was out. After such a purge the item's draft,
+  // which that purge did not know for a Positron item's, goes from the sheet
+  // and from the store, as the purge would have taken it.
   async #readItemAgain(itemId: string, purgesAtTap: number): Promise<void> {
     const reply = await this.call(() => readItem(itemId));
     if (reply.type !== "accepted") return;
     const item = reply.value.item;
-    if (item.id !== itemId || item.withheld) return;
+    if (item.id !== itemId || item.withheld || !item.positron) return;
     this.#changing(() => {
-      if (item.positron && this.#purges !== purgesAtTap) {
-        this.#dropDraft(itemId);
-        return;
-      }
-      this.#reread.set(itemId, item);
-      if (item.positron) this.#turnPositron(itemId);
+      if (this.#purges !== purgesAtTap) this.#dropDraft(itemId);
+      else this.#turnPositron(itemId);
     });
   }
 

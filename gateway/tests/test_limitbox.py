@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.executors import limitbox
-from agent_inbox.executors.limitbox import Box, read, read_box
+from agent_inbox.executors.limitbox import Box, read
 
 SCREENS = json.loads((Path(__file__).parent / "fixtures" / "limit_menu.json").read_text())
 HEIGHT = 44  # the lines of the pane that the captures were taken in
@@ -37,7 +37,6 @@ def pointed(screen, number):
 def test_the_menu_of_a_session_at_its_limit_is_read_whole():
     assert read(LIMIT) == Box("What do you want to do?", (STOP, WAIT, FUNDS), 1)
     assert read(pointed(LIMIT, 3)) == Box("What do you want to do?", (STOP, WAIT, FUNDS), 3)
-    assert read(LIMIT).highlighted() == 1 and read_box(LIMIT) == read(LIMIT)
 
 
 def test_the_real_capture_of_the_menu_is_read_whole():
@@ -51,7 +50,6 @@ def test_the_real_capture_of_the_menu_is_read_whole():
 def test_a_narrow_panes_menu_is_not_whole_and_is_never_no_menu():
     assert read(pane(NARROW_40)) == "rows"                           # its rows wrap
     assert read(pane(NARROW_30)) == "foot"                           # and its foot too: a menu all the same
-    assert read_box(pane(NARROW_30)) is None
     assert read(pane(NARROW_30[1:])) == "foot" and read(pane(NARROW_30[-2:])) == "foot"   # with its rule out of sight
     assert read(["  Enter to the room.", *PROMPT]) is None           # a session's own words, far above the foot
 
@@ -72,7 +70,6 @@ def test_a_menu_is_whole_only_in_a_pane_that_would_show_one_row_more(capture, ro
 
 def test_another_dialog_and_no_dialog_are_none():
     assert read(TRUST) is None and read(PROMPT) is None and read([]) is None and read(["", ""]) is None
-    assert read_box(TRUST) is None
 
 
 @pytest.mark.parametrize("change, why", [
@@ -90,7 +87,7 @@ def test_another_dialog_and_no_dialog_are_none():
     (lambda s: [""] * 100 + s[:-2] + [f"    {n}. Another row" for n in range(4, 14)] + s[-2:], "rows"),   # too many
 ])
 def test_a_menu_that_is_not_whole_says_why(change, why):
-    assert read(change(LIMIT)) == why and read_box(change(LIMIT)) is None
+    assert read(change(LIMIT)) == why
 
 
 def test_the_frame_reads_any_title_and_the_caller_holds_it_to_its_own():

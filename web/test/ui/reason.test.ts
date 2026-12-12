@@ -88,9 +88,9 @@ describe("why a control cannot be pressed", () => {
     expect(["item-back", "item-prev", "item-next"].map((id) => [byTestId(first, id).props.disabled, byTestId(first, id).props["aria-describedby"], byTestId(first, id).props.onClick !== undefined]))
       .toEqual([[undefined, undefined, true], [true, undefined, false], [undefined, undefined, true]]);
     expect(all(whole, (el) => el.props["data-testid"] === "item-menu")).toEqual([]);
-    // The screen says the pass has ended beside the list by the line the model holds for it, which it draws no more, and by no other mark.
+    // The screen says the pass has ended beside the list by the model's own word of it, and by no other mark.
     const screen = readText("src/ui/item/ItemScreen.tsx");
-    expect(screen).toContain("const ended = screen === null && (view?.endLine ?? null) !== null && !leaves && props.single !== true;");
+    expect(screen).toContain("const ended = screen === null && view?.ended === true && !leaves && props.single !== true;");
     expect(screen).toContain("        ended={ended}\n");
     expect(screen).not.toMatch(/end-line|end-review|item-end|END_LINE_ID|NOTHING_AT_THE_END|leavesSomethingToReview|idleReason/);
     expect(readText("src/ui/item/ItemBar.tsx")).toContain('if (props.ended === true) return <header class="bar"><div class="bar-actions">{props.inspector}</div></header>;');

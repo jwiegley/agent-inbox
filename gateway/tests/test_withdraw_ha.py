@@ -440,12 +440,12 @@ def test_a_withdrawal_that_waited_until_its_item_came_back_says_nothing_and_the_
     async def refuse(body):
         raise NotAccepted("connect")
 
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     ends(ctx, item, "marked_read", "marked_read"); step()
     assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "clear"]
     with txn(ctx.db):
         put_item(ctx.db, reopen(get_item(ctx.db, item["id"]), returned=True), ctx.clock.now(), ctx.tag_key)
-    ctx.notifier.sender.post = accept
+    ctx.notifier.ha.post = accept
     step(14400)
     assert [p["op"] for p in posts[1:]] == ["clear"] and ctx.notifier.sender.queued() == []
     assert ctx.db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()[0] is None
@@ -470,7 +470,7 @@ def test_a_second_withdrawal_behind_one_that_never_went_out_still_ends_with_its_
     async def refuse(body):
         raise NotAccepted("connect")
 
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     ends(ctx, item, "marked_read", "marked_read"); step()
     assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "clear"]
     with txn(ctx.db):                                                       # back, then closed before an attempt
@@ -478,7 +478,7 @@ def test_a_second_withdrawal_behind_one_that_never_went_out_still_ends_with_its_
     step()
     ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane"); step()
     assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "replacement", "clear"]
-    ctx.notifier.sender.post = accept
+    ctx.notifier.ha.post = accept
     step(60)
     assert [(p["op"], p.get("body")) for p in posts[1:]] == [
         ("notify", "Answered at the terminal · 14:20"), ("notify", "Answered at the terminal · 14:20"), ("clear", None)]

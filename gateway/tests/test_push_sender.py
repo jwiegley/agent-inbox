@@ -692,7 +692,7 @@ def test_the_rounds_bound_counts_from_when_the_push_pump_began_and_not_from_the_
         ctx.clock.t += push.pushcall.SEND_TIMEOUT_S         # Home Assistant accepts, after a call's whole bound
         posts.append(json.loads(body))
 
-    ctx.notifier.sender.post = slow_home_assistant
+    ctx.notifier.ha.post = slow_home_assistant
     now = ctx.clock.now()
     assert run(ctx.notifier.sender.pump(now)) == 5 and ctx.clock.now() == now + 10.0
     assert len(posts) == 1 and [device for device, _ in pushes(ctx)] == [mac] * 4

@@ -131,7 +131,7 @@ def test_a_debounce_that_ran_out_while_the_gateway_was_stopped_falls_due_at_the_
     step = partial(ha_step, ctx)
     item = poll(ctx)
     step(); step(5)
-    again = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)   # a restart: the store is all it has
+    again = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.ha.post)   # a restart: the store is all it has
     ctx.notifier = again
     ctx.clock.t += 600
     again.at_start(ctx.clock.now())
@@ -218,7 +218,7 @@ def test_the_composed_body_issues_its_nonces_at_the_attempt_and_voids_the_tags_e
         refused.append(json.loads(body))
         raise NotAccepted("connect")
 
-    ctx.notifier.sender.post = refuse_and_keep
+    ctx.notifier.ha.post = refuse_and_keep
     step(); step(20); step(5)                                               # two attempts, two bodies
     rows = ctx.db.execute("SELECT state, COUNT(*) AS n FROM ha_nonces WHERE tag = ? GROUP BY state", (item["tag"],))
     assert {r["state"]: r["n"] for r in rows} == {"void": 3, "unused": 3}
@@ -299,18 +299,18 @@ def test_a_time_sensitive_item_takes_no_place_and_never_joins(tmp_path):
 def test_a_time_sensitive_item_that_falls_due_during_an_outage_is_queued_as_its_own_and_goes_at_the_return(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     burst(1); due()
     for dt in (5, 10, 20, 40, 45):
         step(dt)                                                            # 120 s of unaccepted posts: the outage
-    assert ctx.notifier.sender.outage() and [r["what"] for r in ctx.notifier.sender.queued()] == ["summary"]
+    assert ctx.notifier.ha.outage() and [r["what"] for r in ctx.notifier.sender.queued()] == ["summary"]
     notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)           # a notice arises while it is open
     step(); step(20)
     assert [(r["what"], r["tag"], r["level"]) for r in ctx.notifier.sender.queued()] == [
         ("summary", "52594a91128aeb51", None), ("item", notice["tag"], "time-sensitive")]
     assert get_item(ctx.db, notice["id"])["notified"] is None               # it joined nothing: its own is still owed
     assert ctx.db.execute("SELECT COUNT(*) FROM notifications WHERE result = 'summarized'").fetchone()[0] == 1
-    ctx.notifier.sender.post = accept_into(posts)
+    ctx.notifier.ha.post = accept_into(posts)
     step(60)                                                                # Home Assistant is back
     assert [(p["tag"], p["level"]) for p in posts] == [("52594a91128aeb51", "active"), (notice["tag"], "time-sensitive")]
     assert posts[0]["body"] == "1 blocking item from hera"                  # the summary counts the poll alone
@@ -374,7 +374,7 @@ def test_the_summary_is_cleared_when_none_of_its_items_is_left(tmp_path):
 def test_an_outage_turns_queued_cards_into_one_summary_and_clears_on_the_first_accepted_post(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     burst(3); Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
     due()
     for dt in (5, 10, 20, 40, 45):
@@ -384,7 +384,7 @@ def test_an_outage_turns_queued_cards_into_one_summary_and_clears_on_the_first_a
     assert ctx.db.execute("SELECT COUNT(*) FROM notifications WHERE result = 'summarized'").fetchone()[0] == 3
     assert ctx.notifier.health(ctx.clock.now())["state"] == "down"
     burst(2, start=500); due()                                              # arrivals during the outage join it too
-    ctx.notifier.sender.post = accept_into(posts)
+    ctx.notifier.ha.post = accept_into(posts)
     step(60)
     assert sorted(p["body"] for p in posts if p["title"] == "Agent inbox") == ["5 blocking items from hera"]
     assert len([p for p in posts if p["level"] == "time-sensitive"]) == 1 and len(posts) == 2
@@ -632,7 +632,7 @@ def test_a_queued_notification_whose_item_has_left_the_stream_is_dropped_with_no
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = poll(ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     step(); step(20)                                                        # due, composed once, refused
     assert records(ctx) == [] and nonce_states(ctx, item["tag"]) == {"unused": 3}
     with txn(ctx.db):
@@ -656,7 +656,7 @@ def test_an_outage_voids_the_nonces_of_a_first_card_it_drops_for_an_item_out_of_
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = poll(ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     step(); step(20)
     for dt in (5, 10, 20, 40):
         step(dt)                                                            # five attempts; the next is 60 s away
@@ -667,7 +667,7 @@ def test_an_outage_voids_the_nonces_of_a_first_card_it_drops_for_an_item_out_of_
     assert get_item(ctx.db, item["id"])["notified"] is None                 # out of the stream: dropped, not joined
     assert nonce_states(ctx, item["tag"]) == {"void": 15}
     step(1)
-    assert not ctx.notifier.sender.outage()                                 # nothing is left unaccepted: it ends (M3)
+    assert not ctx.notifier.ha.outage()                                 # nothing is left unaccepted: it ends (M3)
     assert get_item(ctx.db, "pipe:ha-down:1")["state"] == "cleared"
 
 
@@ -690,7 +690,7 @@ def test_without_a_post_of_its_own_the_notifier_posts_to_its_webhook(tmp_path, m
         called.append((hook, ha, body))
 
     monkeypatch.setattr("agent_inbox.notify.webhook.post", post)
-    run(Notifier(ctx, ctx.notifier.hook).sender.post(b"{}"))
+    run(Notifier(ctx, ctx.notifier.hook).ha.post(b"{}"))
     assert called == [(ctx.notifier.hook, ctx.cfg.ha, b"{}")] and posts == []
 
 
@@ -864,14 +864,14 @@ def test_take_place_gives_each_place_once_and_keeps_only_the_windows_still_open(
 def test_a_place_whose_post_was_dropped_is_not_given_again(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     (first,) = burst(1)
     due()                                                                   # the window's first place, never posted
     assert [(r["what"], r["level"]) for r in ctx.notifier.sender.queued()] == [("item", "active")]
     leave(ctx, first["id"])
     step(5)
     assert ctx.notifier.sender.queued() == [] and posts == []
-    ctx.notifier.sender.post = accept
+    ctx.notifier.ha.post = accept
     burst(1, start=10); due()
     assert [p["level"] for p in posts] == ["passive"]                       # the second place of the same window
 
@@ -880,14 +880,14 @@ def test_the_windows_and_the_summary_owed_outlast_a_restart(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     burst, due = partial(ha_burst, ctx), partial(ha_due, ctx)
     burst(1); due()
-    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)   # a restart: the store is all
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.ha.post)   # a restart: the store is all
     burst(1, start=10); due()
     assert [p["level"] for p in posts] == ["active", "passive"]
     day_count(ctx, 450)
     burst(1, start=20); due()                                               # the first summary goes at once
     burst(1, start=30); due()                                               # the next is owed
     assert summaries(posts) == [("1 blocking item from hera", "active")]
-    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.ha.post)
     ha_step(ctx, 3600)
     assert summaries(posts)[1:] == [("2 blocking items from hera", "active")]
 
@@ -954,7 +954,7 @@ def test_a_clear_that_a_join_overtakes_is_dropped_and_the_summary_stays_on_the_p
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
     burst(6); due()                                                         # a summary stands on the phone
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     burst(1, start=100); due()                                              # a join: its summary is refused
     for row in ctx.db.execute("SELECT item_id FROM notifications WHERE result = 'summarized'").fetchall():
         leave(ctx, row["item_id"])
@@ -962,7 +962,7 @@ def test_a_clear_that_a_join_overtakes_is_dropped_and_the_summary_stays_on_the_p
     assert [(r["what"], r["tag"]) for r in ctx.notifier.sender.queued()] == [("summary", SUMMARY_TAG),
                                                                              ("clear", SUMMARY_TAG)]
     (late,) = burst(1, start=200); step()
-    ctx.notifier.sender.post = accept
+    ctx.notifier.ha.post = accept
     del posts[:]
     step(20)                                                                # the window is full: the item joins
     assert summaries(posts) == [("1 blocking item from hera", "passive")] and len(posts) == 1
@@ -976,7 +976,7 @@ def test_a_clear_that_a_join_overtakes_is_dropped_and_the_summary_stays_on_the_p
 def test_a_queued_summary_is_dropped_when_none_of_its_items_is_left(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     day_count(ctx, 450)
     (item,) = burst(1); due()                                               # joined; its summary is refused
     assert [r["what"] for r in ctx.notifier.sender.queued()] == ["summary"]
@@ -988,7 +988,7 @@ def test_a_queued_summary_is_dropped_when_none_of_its_items_is_left(tmp_path):
 
 def test_a_join_writes_the_items_notified_and_is_a_word_on_the_bus(tmp_path, monkeypatch):
     ctx, posts = ha_ctx(tmp_path)
-    ctx.notifier.sender.post = refuse                                       # so that no accepted post is the word
+    ctx.notifier.ha.post = refuse                                       # so that no accepted post is the word
     day_count(ctx, 450)
     item = poll(ctx)
     ha_step(ctx)
@@ -1119,18 +1119,18 @@ def test_the_hosts_seen_down_are_kept_only_while_they_are_down_or_within_their_r
 def test_a_start_that_finds_cards_unsent_turns_them_into_the_summary(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     burst(2); notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
     due()                                                                   # two cards and a notice's, each unsent
     ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=accept)            # a restart: the store is all it has
     ctx.notifier.at_start(ctx.clock.now())
     assert queue(ctx) == [("item", notice["tag"], "time-sensitive"), ("summary", SUMMARY_TAG, None)]
     assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 3 unsent notifications"
-    assert ctx.notifier.sender.outage()
+    assert ctx.notifier.ha.outage()
     assert ctx.notifier.health(ctx.clock.now())["state"] == "ok"            # a start's outage is no `ha-down`
     (late,) = burst(1, start=100)
     step()
-    assert cards(posts) == [(notice["tag"], "time-sensitive")] and not ctx.notifier.sender.outage()
+    assert cards(posts) == [(notice["tag"], "time-sensitive")] and not ctx.notifier.ha.outage()
     assert summaries(posts) == [("2 blocking items from hera", "active")]
     step(20)                                                                # in the return's 180 s: it joins too
     assert summaries(posts)[1:] == [("3 blocking items from hera", "passive")]
@@ -1142,7 +1142,7 @@ def test_an_outage_leaves_the_queued_row_of_a_card_that_stands_and_it_goes_at_th
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
     first, second = burst(2); due()                                         # two cards stand on the phone
     step(14400)
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     mark_still_open(ctx, first["id"])
     changed = reword(ctx, second["id"], "Both, or neither?")
     (third,) = burst(1, NIX, start=100)
@@ -1153,7 +1153,7 @@ def test_an_outage_leaves_the_queued_row_of_a_card_that_stands_and_it_goes_at_th
     assert nonce_states(ctx, second["tag"]) == {"void": 3}                  # voided at the change, before any attempt
     for dt in (5, 10, 20, 20, 45):
         step(dt)                                                            # 120 s of unaccepted posts: the outage
-    assert ctx.notifier.sender.outage() and queue(ctx) == rows[:2] + [("summary", SUMMARY_TAG, None)]
+    assert ctx.notifier.ha.outage() and queue(ctx) == rows[:2] + [("summary", SUMMARY_TAG, None)]
     notified = lambda item: get_item(ctx.db, item["id"])["notified"]
     assert [(notified(i)["result"], notified(i)["buttons"]) for i in (first, second)] == [
         ("sent", ["1", "2", "3", "open"])] * 2                              # each keeps its card's own: neither joined
@@ -1161,7 +1161,7 @@ def test_an_outage_leaves_the_queued_row_of_a_card_that_stands_and_it_goes_at_th
     before = writes(ctx)
     step(1)
     assert writes(ctx) == before                                            # a fresh one that waits writes nothing
-    ctx.notifier.sender.post = accept
+    ctx.notifier.ha.post = accept
     step(60)
     assert cards(posts)[2:] == [(first["tag"], "active"), (second["tag"], "passive")] and queue(ctx) == []
     assert posts[-2]["body"].startswith("Both, or neither?") and summaries(posts) == [("1 blocking item from hera",
@@ -1184,7 +1184,7 @@ def test_a_change_voids_the_nonces_of_an_item_whose_row_is_queued_already_tried_
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
     first, second = burst(2); due()                                         # two cards stand on the phone
     step(14400)
-    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
     mark_still_open(ctx, first["id"], second["id"]); step()                 # two re-pages: the head's is refused
     rows = [("item", first["tag"], "active"), ("item", second["tag"], "passive")]
     assert queue(ctx) == rows
@@ -1206,10 +1206,10 @@ def test_a_change_voids_the_nonces_of_an_item_whose_row_is_queued_already_tried_
     for dt in (9, 20, 40, 45, 60, 60):                                      # unaccepted posts still: the outage opens
         step(dt)
         assert [shown_stale(ctx, item) for item in (first, second)] == [0, 0]
-    assert ctx.notifier.sender.outage() and queue(ctx) == rows
+    assert ctx.notifier.ha.outage() and queue(ctx) == rows
     assert nonce_states(ctx, first["tag"])["unused"] == 3                   # the head's latest body, of the item's own
     assert nonce_states(ctx, second["tag"]) == {"void": 3}                  # and no attempt has reached the second
-    ctx.notifier.sender.post = accept
+    ctx.notifier.ha.post = accept
     step(60)
     assert cards(posts)[2:] == [(first["tag"], "active"), (second["tag"], "passive")] and queue(ctx) == []
     assert all(post["body"].startswith("Both, or neither?") for post in posts[-2:])
@@ -1223,7 +1223,7 @@ def test_a_change_voids_the_nonces_of_an_item_whose_row_is_queued_already_tried_
 def test_an_outage_joins_only_the_items_still_in_the_stream_and_is_a_word_on_the_bus(tmp_path, monkeypatch):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     ctx.notifier.sender.note_failed_report(ctx.clock.now()); step()         # `ha-down` is open already, by a report
     first, second = burst(2); due()
     leave(ctx, second["id"])                                                # behind the head: no attempt drops its row
@@ -1405,7 +1405,7 @@ def test_the_iphone_the_notifier_is_on_with_is_kept_and_outlasts_its_turning_off
 
 def test_turning_on_drops_what_the_queue_held_and_audits_each_row(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     (card,) = ha_burst(ctx, 1); notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
     ha_due(ctx)                                                             # a card and a notice's, each refused
     assert queue(ctx) == [("item", card["tag"], "active"), ("item", notice["tag"], "time-sensitive")]
@@ -1413,7 +1413,7 @@ def test_turning_on_drops_what_the_queue_held_and_audits_each_row(tmp_path):
     policy.turn_off(ctx.db)                                                 # the run ends with the notifier off
     ctx.clock.t += WEEK
     restart(ctx, posts)
-    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.sender.outage()   # the start took up none
+    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.ha.outage()   # the start took up none
     ha_step(ctx); ha_step(ctx, 30); ha_step(ctx, 3600)
     assert posts == [] and queue(ctx) == []
     assert records(ctx) == [(card["tag"], "dropped", 0), (notice["tag"], "dropped", 0)]
@@ -1424,14 +1424,14 @@ def test_turning_on_drops_what_the_queue_held_and_audits_each_row(tmp_path):
 
 def test_a_start_takes_up_the_queue_only_while_the_notifier_is_on_and_was(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     (card,) = ha_burst(ctx, 1); ha_due(ctx)
     before = [tuple(row) for row in ctx.notifier.sender.queued()]
     iphone = ctx.cfg.ha.iphone
 
     def untouched():
         return ([tuple(row) for row in ctx.notifier.sender.queued()] == before
-                and get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.sender.outage())
+                and get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.ha.outage())
 
     ctx.clock.t += 60
     with txn(ctx.db):
@@ -1451,7 +1451,7 @@ def test_a_start_takes_up_the_queue_only_while_the_notifier_is_on_and_was(tmp_pa
         meta_set(ctx.db, "ha_on_device", iphone)
     restart(ctx, posts)                                                     # on, as the last run ended: C7.9's start
     assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 1 unsent notification"
-    assert ctx.notifier.sender.outage() and queue(ctx) == [("summary", SUMMARY_TAG, None)]
+    assert ctx.notifier.ha.outage() and queue(ctx) == [("summary", SUMMARY_TAG, None)]
 
 
 def test_turning_on_brings_the_marks_up_so_that_a_turn_while_off_is_no_repage(tmp_path):
@@ -1565,14 +1565,14 @@ def time_off(ctx, posts, keys_out, dt, owed=()):
 def test_on_the_same_iphone_a_withdrawal_that_the_time_off_dropped_is_made_again(tmp_path, keys_out, line_went):
     ctx, posts = ha_ctx(tmp_path)
     closes, stays = ha_burst(ctx, 2); ha_due(ctx)
-    accept = ctx.notifier.sender.post
+    accept = ctx.notifier.ha.post
 
     async def refuse_the_clear(body):                                       # Home Assistant fails after the line
         if json.loads(body)["op"] == "clear":
             raise NotAccepted("connect")
         await accept(body)
 
-    ctx.notifier.sender.post = refuse_the_clear if line_went else refuse
+    ctx.notifier.ha.post = refuse_the_clear if line_went else refuse
     leave(ctx, closes["id"]); ha_step(ctx)                                  # answered in its pane: the line, the clear
     n, stamped = len(posts), ctx.clock.now()
     assert [row[:2] for row in queue(ctx)] == [("replacement", closes["tag"]), ("clear", closes["tag"])][line_went:]
@@ -1591,7 +1591,7 @@ def test_on_the_same_iphone_a_withdrawal_that_the_time_off_dropped_is_made_again
 def test_on_another_iphone_what_the_time_off_dropped_is_not_made_again(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     closes, lined = ha_burst(ctx, 2); ha_due(ctx)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     leave(ctx, closes["id"]); ha_step(ctx)
     with txn(ctx.db):
         assert ctx.notifier.line_then_card(lined["tag"], "not_sent", ctx.clock.now()) is True
@@ -1618,7 +1618,7 @@ def test_on_the_same_iphone_a_card_that_the_dropped_queue_left_with_no_button_th
     tried, untried, lined = ha_burst(ctx, 3); ha_due(ctx)
     ha_step(ctx, 14400)
     n = len(posts)
-    ctx.notifier.sender.post = refuse
+    ctx.notifier.ha.post = refuse
     mark_still_open(ctx, tried["id"]); ha_step(ctx)                         # a re-page, its one attempt refused: the
     assert nonce_states(ctx, tried["tag"]) == {"void": 3, "unused": 3}      # standing card's nonces are void already
     mark_still_open(ctx, untried["id"]); ha_step(ctx, 1)                    # one that waits behind it, never tried
@@ -1752,7 +1752,7 @@ def test_a_step_judges_only_the_items_that_changed_since_the_one_before(tmp_path
     assert arrivals(ctx)[quiet["id"]] == ("waiting", 0) and ctx.notifier.judged > newest
     ha_step(ctx, 14400)
     mark_still_open(ctx, item["id"])                                        # a mark turns, and the gateway restarts
-    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.ha.post)
     assert ctx.notifier.judged == 0                                         # a new notifier has judged nothing yet
     ha_step(ctx)                                                            # the re-page all the same, in the place
     assert cards(posts)[1:] == [(quiet["tag"], "active"), (item["tag"], "passive")]   # after the other item's card

@@ -1,7 +1,6 @@
 // The Fleet's sections, its sorts and its search (S10.1, S11; C3.7's "The
 // app's sections"): which session stands under which heading, in what order,
-// what a search keeps, and the rows the keys move over. Side/FleetSections.swift,
-// carried, less FleetKeyTarget and keyTarget(of:), which need the model.
+// what a search keeps, and the rows the keys move over.
 //
 // A screen draws what these give and decides nothing. All of it is made from
 // the snapshot, which is held in memory only (C1.6): nothing here is stored,
@@ -153,9 +152,6 @@ export function matching(sections: FleetSections, query: string): FleetSections 
 // The orders the Fleet's table can take (S11): by host, by status or by last activity.
 export type FleetSort = "host" | "status" | "lastActivity";
 
-// The three orders, as the table's headers stand.
-export const FLEET_SORTS: readonly FleetSort[] = ["host", "status", "lastActivity"];
-
 // The order's name on the table's header (C11.10).
 export function sortTitle(sort: FleetSort): string {
   switch (sort) {
@@ -288,13 +284,12 @@ export function keyRowTarget(rows: readonly FleetRowTarget[], key: StreamKey, se
   return rows[place + STEPS[key]] ?? null;
 }
 
-// What C and P act on (S11): the session or the steward whose detail is
-// shown on top, `shown`, whatever row is selected, since the keys act on what
-// John reads there; and with neither there, the session whose row is
-// `selected`, a session's row or the director's, while the table draws it.
-// Null with neither: for a steward's row, a topic's, and with none selected.
-export function chatAndPane(rows: readonly FleetRowTarget[], selected: FleetRowTarget | null, shown: FleetShown | null): FleetShown | null {
-  if (shown !== null && (shown.type === "session" || shown.type === "steward")) return shown;
+// What C and P act on (S11) where no session's or steward's detail is shown
+// on top, which the keys would act on first (detailRead of keys.ts): the
+// session whose row is `selected`, a session's row or the director's, while
+// the table draws it. Null otherwise: for a steward's row, a topic's, and
+// with none selected.
+export function chatAndPane(rows: readonly FleetRowTarget[], selected: FleetRowTarget | null): FleetShown | null {
   if (selected === null || selected.type !== "session" || !rows.some((row) => sameTarget(row, selected))) return null;
   return { type: "session", id: selected.id };
 }

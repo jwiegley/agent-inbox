@@ -1,6 +1,6 @@
 // The caption line under the question, which says what happens if John does
 // nothing (S4.6, S6.1). The page never applies a default: the question's owner
-// does, and this line only reports it. DefaultLine.swift, carried.
+// does, and this line only reports it.
 import * as L from "../lines";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";

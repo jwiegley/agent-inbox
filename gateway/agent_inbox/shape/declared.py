@@ -223,7 +223,8 @@ def own_risk(chat: dict) -> dict:
     A risk under a rule of the chat's own is the chat's own whole: a decoration leaves it as it is (`decorate_chat`).
     One on a declared floor (FLOOR_RULES) hides the level and the rule that the chat's own rules gave, and they are
     read again as every maker of a chat reads them, C1.2's rules over the chat's ask with no options, no command and
-    no floor (`shape.chats.shape_chat`, `executors.conductor._with_reply`, the engine's fold of a prose question);
+    no floor (the chat shapers of `shape.chats`, `executors.conductor._with_reply`, the engine's fold of a prose
+    question);
     the context's word is the one that stands, which no decoration changes."""
     risk = copy.deepcopy(chat["risk"])
     if risk["rule"] in FLOOR_RULES.values():

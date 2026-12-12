@@ -14,7 +14,6 @@ import type { TagFound } from "../../../src/core/app/session";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { Cell } from "../../../src/core/observe";
 import { keyChat } from "../../../src/core/side/fleetScreen";
-import type { ChatTarget } from "../../../src/core/side/detailScreens";
 import { itemUnder, openFleetChat, openPanelItem, openerAmong, openerMark, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
 import type { Marked, SideScreen } from "../../../src/core/side/screens";
 import type { FleetShown } from "../../../src/core/side/shown";

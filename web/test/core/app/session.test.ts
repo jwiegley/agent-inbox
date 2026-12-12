@@ -3593,8 +3593,7 @@ describe("DialogAppContractTests.swift", () => {
   // The read is the flow's own call here, `GET /v1/items/{id}`, through the
   // app's client. No store keeps a context (7.3), so where the Swift reads
   // the store's context before and after, the cache's snapshot has none
-  // either time: the copy read again, with the context hera then serves, is
-  // the flow's in memory (`sheetItem`).
+  // either time.
   it("itemChangedHasTheAppReadTheItemAgain", async () => {
     const { b, session } = await launched();
     const flow = session.flow, stored = storedBy(session, POLL);
@@ -3604,8 +3603,8 @@ describe("DialogAppContractTests.swift", () => {
     expect((await b.cache.item(POLL))?.context).toBeNull();
     expect(await flow.reply(show(stored), "Both, one migration.")).toEqual({ type: "refused", line: "Item changed: look again." });
     expect(sentTo(b.f, "GET", wholeOf(POLL)).map(keyId)).toEqual([DEVICE + ".sig"]);
-    expect([flow.sheetItem(stored).context, (await b.cache.item(POLL))?.context]).toEqual(["The item as it now stands.", null]);
-    expect([flow.sheetDrafts.get().get(POLL)?.text, flow.sheetItem(stored).id, flow.sheetItem(stored).rev]).toEqual(["Both, one migration.", POLL, stored.rev + 1]);
+    expect((await b.cache.item(POLL))?.context).toBeNull();
+    expect(flow.sheetDrafts.get().get(POLL)?.text).toBe("Both, one migration.");
   });
 
   it("aLostChatAboutThisHeraTookIsLearnedInTheApp", async () => {

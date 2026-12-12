@@ -55,7 +55,6 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
-from agent_inbox.clock import carried, parse_ts
 from agent_inbox.readers import claudenative, goalstate
 from agent_inbox.readers.pinative import Reading
 
@@ -136,14 +135,6 @@ def _whole(file: BinaryIO, size: int) -> int:
     return 0
 
 
-def _time(value: object) -> float | None:
-    """The time that an entry gives as a text of C0.3's form, where C0.3 can carry it; else none."""
-    try:
-        return carried(parse_ts(value)) if isinstance(value, str) else None
-    except (ValueError, OverflowError):
-        return None
-
-
 def _word(line: bytes) -> tuple[str | None, float | None, bytes | None] | None:
     """What `line`, one that names the entry (`_NAMED`), says of the goal: its state, ACTIVE, COMPLETE, FAILED
     or None for no goal; the entry's time, where it has one that can be carried; and for ACTIVE the SHA-256 of
@@ -156,7 +147,7 @@ def _word(line: bytes) -> tuple[str | None, float | None, bytes | None] | None:
     attachment = entry.get("attachment") if isinstance(entry, dict) else None
     if not isinstance(attachment, dict) or entry.get("type") != "attachment" or attachment.get("type") != ENTRY:
         return None
-    at = _time(entry.get("timestamp"))
+    at = goalstate._time(entry.get("timestamp"))
     condition, met = attachment.get("condition"), attachment.get("met")
     if not isinstance(condition, str) or not condition or not isinstance(met, bool):
         return None, at, None  # out of the forms that are known: nothing is guessed of it

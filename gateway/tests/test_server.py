@@ -1617,7 +1617,7 @@ def left_failing(tmp_path):
     unaccepted through 120 s, so that the outage and `ha-down` are open and the item's summary waits in the queue;
     an `ha-refused` and an `ha-limit` episode open; and a failed-notify report just taken. The context."""
     ctx, posts = ha_ctx(tmp_path)
-    ctx.notifier.sender.post = not_accepted
+    ctx.notifier.ha.post = not_accepted
     poll(ctx)
     ha_due(ctx)
     for dt in (5, 10, 20, 40, 45):
@@ -1626,7 +1626,7 @@ def left_failing(tmp_path):
     ctx.notifier.limited(ctx.clock.now())
     ctx.notifier.sender.note_failed_report(ctx.clock.now())
     ha_step(ctx)
-    assert Notices(ctx).open_checks() >= {"ha-down", "ha-refused", "ha-limit"} and ctx.notifier.sender.outage()
+    assert Notices(ctx).open_checks() >= {"ha-down", "ha-refused", "ha-limit"} and ctx.notifier.ha.outage()
     assert [row["what"] for row in ctx.notifier.sender.queued()] == ["summary"]
     return ctx
 
@@ -1669,13 +1669,13 @@ def test_a_start_without_the_keys_ends_what_the_notifier_left_open(tmp_path):
         async def accept(body):
             posts.append(json.loads(body))
 
-        again.notifier.sender.post = accept
+        again.notifier.ha.post = accept
         server._start_notifier(again, again.clock.now())
         run(again.notifier.step())
         assert again.notifier.health(again.clock.now()) == {"state": "ok", "since": None, "sent_today": 0,
                                                             "limit": 500, "mode": "normal", "device": "iPhone",
                                                             "push": {"state": "off", "devices": 0}}
-        assert not again.notifier.sender.outage() and again.notifier.sender.outage_ended_at() is None
+        assert not again.notifier.ha.outage() and again.notifier.ha.outage_ended_at() is None
         assert posts == [] and get_item(again.db, "pipe:ha-unsent:1") is None and get_item(again.db, "pipe:ha-down:2") is None
     finally:
         again.db.close()
@@ -1788,7 +1788,7 @@ def test_a_start_with_web_push_turned_off_clears_an_open_push_down_and_a_return_
     def context(at, *, push_on, iphone=None):
         ctx = server.build_context(carriers_toml(tmp_path, push_on=push_on, iphone=iphone), FakeClock(at))
         if ctx.notifier is not None:
-            ctx.notifier.sender.post = accept_ha(posts)
+            ctx.notifier.ha.post = accept_ha(posts)
             if ctx.notifier.push is not None:
                 ctx.notifier.push.post = nothing_accepted
         return ctx

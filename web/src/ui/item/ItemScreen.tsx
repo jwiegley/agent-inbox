@@ -92,7 +92,7 @@
 //   item's question, unless John has put it somewhere outside this screen;
 // - whether it is the page's one pane (`single`): a pass that ended at an
 //   act of John's that closed its item then gives way to the list, where
-//   beside a list the detail reads the line the pass ended on (J104).
+//   beside a list the detail stands empty (J104, J126).
 //
 // The strip is the page's: the frame hands it in with what it pins, and its
 // Undo comes back here as the key map's `undo`.
@@ -504,10 +504,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   }, [current, shownId]);
 
   // A pass that ended at an act of John's that closed the item it showed
-  // (J104; the model's `closedOut`): beside a list the detail reads the line
-  // the pass ended on, and in one pane the screen gives way to the list, by
-  // the way back, asked for as that drawing is committed. The drawing in
-  // between draws no line of an end.
+  // (J104; the model's `closedOut`): beside a list the detail stands empty,
+  // and in one pane the screen gives way to the list, by the way back, asked
+  // for as that drawing is committed.
   // Where that pass ended by no press of his on this screen at that moment (`view.unasked`: a form's steps ended, or
   // hera's word came some time after his press), the page is told first, in the effect before the one that asks for
   // the way back, so that the list which comes holds its rows as one that came by itself (stream/stillness.ts).
@@ -965,12 +964,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const kept = view?.kept ?? null;
   const offered = screen !== null && offersContext(kept === null ? screen.bar : kept.bar, short.value);
   const front = offered && contextFront.value;
-  // The pass has ended beside the list (the model holds the line it ended on, `view.endLine`, once it has): the pane
+  // The pass has ended beside the list (the model says so, `view.ended`): the pane
   // is empty then, and its bar holds what an empty detail's holds, the inspector's button alone. John's word of
   // 2026-12-03 (J126): "If the inbox is empty, there should be no content on the right." Until then the line stood
   // there with a Review; and after it, for some hours, a Back, a position, two chevrons and a More over nothing, the
   // down chevron and More not to be pressed and saying no reason. In one pane the bar stays: its Back is the way out.
-  const ended = screen === null && (view?.endLine ?? null) !== null && !leaves && props.single !== true;
+  const ended = screen === null && view?.ended === true && !leaves && props.single !== true;
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;

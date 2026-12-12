@@ -61,10 +61,6 @@ class Box:
     rows: tuple[str, ...]
     pointer: int
 
-    def highlighted(self) -> int:
-        """The row that the pointer is on, as every box of the native executors says it."""
-        return self.pointer
-
 
 def _rule(line: str) -> bool:
     return len(line) >= RULE_LEAST and set(line) == {RULE}
@@ -106,9 +102,3 @@ def read(lines: list[str]) -> Box | str | None:
     if 2 * len(lines) < LINES_FOR_TWO * (len(rows) + 1):  # a pane that may be showing fewer rows than there are
         return "short"
     return Box(title[1], tuple(label for _, _, label in rows), pointed[0])
-
-
-def read_box(lines: list[str]) -> Box | None:
-    """The dialog that `lines` show whole, for `executors.native.box_on`; None for none and for one not whole."""
-    found = read(lines)
-    return found if isinstance(found, Box) else None

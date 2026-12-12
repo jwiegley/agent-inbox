@@ -1,11 +1,10 @@
 // The router review's screen (S12.1; C3.2, C3.5; the design, section 8):
 // what changed in the conductor's repository since the copy of the router
-// that John approved, for him to read, and Approve for its head.
-// ReviewView.swift, carried, for its router kind. It is pushed over Health
-// and is the detail's whole, as a screen pushed over the Fleet is: its bar,
-// with the way back and its heading; what the frame pins; its one scroller,
-// with the line of a read or an approval that failed, the commits and the
-// files; and its foot.
+// that John approved, for him to read, and Approve for its head. It is
+// pushed over Health and is the detail's whole, as a screen pushed over the
+// Fleet is: its bar, with the way back and its heading; what the frame pins;
+// its one scroller, with the line of a read or an approval that failed, the
+// commits and the files; and its foot.
 //
 // A diff is text (P1): it reaches the page as the one text node of a `pre`,
 // the string hera's answer spelt, and through nothing that would read it as
@@ -33,9 +32,11 @@
 //
 // At the foot (C3.5): Approve, while the model offers the head, drawn
 // waiting while an approval is out; else, while a diff of the review is
-// altered, the line that says only hera's terminal approves it; else
-// nothing. After every approval the model has read the review again, and
-// the screen draws what it then holds.
+// altered, the line that says only hera's terminal approves it; else,
+// where there is nothing he can approve from here, the line that says so:
+// before a first approval, where it is made, and at the approved head, that
+// nothing is to approve. After every approval the model has read the review
+// again, and the screen draws what it then holds.
 //
 // The screen is drawn by a function of its props that calls no hook
 // (ReviewDrawn), and so is the question (ApproveConfirm); the hooks are

@@ -77,10 +77,6 @@ class Box:
     page: int | None = None
     pages: int | None = None
 
-    def highlighted(self) -> int:
-        """The row that the pointer is on, as every box of the native executors says it."""
-        return self.pointer
-
     @property
     def last(self) -> bool | None:
         """Whether this page is the review's last, whose first row confirms the list; None for the whole list's
@@ -190,9 +186,3 @@ def read(lines: list[str]) -> Box | str | None:
     if len(keys) != 1 or not keys[0].startswith(PAD + KEYS):
         return "hint"
     return Box(pointed[0], tuple(listed), more, gate, page, pages)
-
-
-def read_box(lines: list[str]) -> Box | None:
-    """The dialog that `lines` show whole, for `executors.native.box_on`; None for none and for one not whole."""
-    found = read(lines)
-    return found if isinstance(found, Box) else None

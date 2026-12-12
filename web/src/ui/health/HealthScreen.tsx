@@ -1,14 +1,14 @@
 // Health's screen (S5.3, C10.1, C10.2; the design, section 8): the
 // freshness line with every segment whole, where the list's pane cuts it,
 // and under it how many items a sync could not read, while there are any;
-// when hera's snapshot was made; Reload, while an update is ready, in a row
-// that the head keeps with the button or without; the device's own alarms,
-// first, each with its Acknowledge, or the way to a new pairing for a
-// rewound audit's (John's J51); under them the alarms he acknowledged in
-// the last 30 days (his J50); one section for each block of the
-// snapshot, the router copy's with `Review router`; and this device at the
-// foot. It stands in the detail's pane, under the root's heading, which is
-// the frame's. What is drawn is core's, as one value
+// when hera's snapshot was made; `Review router` and, while an update is
+// ready, Reload, in a row that the head keeps with Reload or without; the
+// device's own alarms, first, each with its Acknowledge, or the way to a new
+// pairing for a rewound audit's (John's J51); under them the alarms he
+// acknowledged in the last 30 days (his J50); one section for each block of
+// the snapshot; and this device at the foot. It stands in the detail's
+// pane, under the root's heading, which is the frame's. What is drawn is
+// core's, as one value
 // (core/health/screen.ts) of the app's cells at a `now` that a second
 // moves; the screen makes no call of its own. Hera's own values, an
 // environment, a source's state, a cause, a mode, are text nodes as they
@@ -96,11 +96,8 @@ export interface HealthViewProps {
 // No section holds a control. The sections are hera's snapshot as it is
 // now: a row of theirs comes and goes with it (the scanner's hosts reached
 // and failed, a paused path, a host, a source), and a value takes the lines
-// its words need. `Review router` stood at the foot of the router copy's
-// section, under five others, and each such row moved it under a finger
-// that had come to it (found 2026-12-04, as the fixture's scanner ended its
-// first pass between two readings of a browser case). In the head nothing
-// of the snapshot stands over it.
+// its words need. `Review router` stands in the head, where nothing of the
+// snapshot stands over it and no such row moves it under a finger.
 export function HealthView({ screen, waits, reload, device, onAct, onReview }: HealthViewProps): VNode {
   return (
     <div class="health" data-testid="health">

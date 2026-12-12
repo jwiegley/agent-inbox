@@ -3082,40 +3082,36 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(keptDraft(g, POLL).line).toBe("Gateway error: nothing sent.");
   });
 
-  // After hera's 409 `item_changed` the flow reads the item again, and the
-  // sheet shows and sends against that copy while it is no older than the
-  // item it was opened on; hera's taking a write on the item lets it go.
+  // After hera's 409 `item_changed` the flow reads the item again and keeps
+  // the text; the Reply sent against the item as it then stands carries its
+  // digest, and hera takes it.
   it("afterItemChangedTheSheetShowsTheItemReadAgain", async () => {
     const w = await world();
     const now = { ...(parseJson(fixture("c17-poll-r6")) as Record<string, unknown>), rev: 3, ask: "Write both migrations now?" };
     w.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
     w.f.on("GET", wholeOf(POLL), { status: 200, json: { item: now } });
     const opened = dialog(POLL);
-    expect(w.flow.sheetItem(opened)).toBe(opened);
     expect(await w.flow.reply(show(opened), "Both.")).toEqual(refusedWith(CHANGED));
     expect(w.f.requests.map((request) => request.method + " " + request.path)).toEqual(["POST " + replyOf(POLL), "GET " + wholeOf(POLL)]);
-    const read = w.flow.sheetItem(opened);
-    expect([read.rev, read.ask, keptDraft(w, POLL).text]).toEqual([3, "Write both migrations now?", "Both."]);
-    // A newer snapshot than the copy read stands for itself.
-    const newer = dialog(POLL, { rev: 4 });
-    expect(w.flow.sheetItem(newer)).toBe(newer);
-    // The Reply sent against the copy carries its digest, and hera's 202 lets the copy go.
+    // The item as hera now serves it, which the item's screen shows once it has read it.
+    const read = item("c17-poll-r6", { rev: 3, ask: "Write both migrations now?" });
+    expect(keptDraft(w, POLL).text).toBe("Both.");
+    // The Reply sent against that copy carries its digest.
     w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
     expect(heldId(await w.flow.reply(show(read), "Both."))).toBe(H);
     expect(sentTo(w.f, replyOf(POLL))[1]?.display_digest).toBe(await digestOfItem(read));
-    expect(w.flow.sheetItem(opened)).toBe(opened);
 
-    // A read that brings nothing leaves the item as the sheet has it, and a Positron copy goes at the purge.
+    // A read that brings nothing leaves the draft as it was, and the draft of an item read again as Positron's goes at the purge.
     const g = await world();
     g.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
     g.f.on("GET", wholeOf(POLL), { fail: true });
     await g.flow.reply(show(opened), "Both.");
-    expect(g.flow.sheetItem(opened)).toBe(opened);
+    expect(draftOf(g, POLL)?.positron).toBe(false);
     g.f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...now, positron: true } } });
     await g.flow.reply(show(opened), "Both.");
-    expect([g.flow.sheetItem(opened).positron, draftOf(g, POLL)?.positron, await g.drafts.get(POLL)]).toEqual([true, true, null]);
+    expect([draftOf(g, POLL)?.positron, await g.drafts.get(POLL)]).toEqual([true, null]);
     g.flow.forgetPositronDrafts();
-    expect([g.flow.sheetItem(opened), draftOf(g, POLL)]).toEqual([opened, null]);
+    expect(draftOf(g, POLL)).toBeNull();
   });
 
   // Chat via `conductor` or `discussion` types nothing, so nothing is held:
@@ -3395,13 +3391,13 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
   // C1.6: a read begun before a purge keeps nothing when it returns after
   // it. The flow's own read of an item, after hera's 409 `item_changed` on a
   // Reply, belongs to the tap that led to it: a purge that came since the
-  // tap, while the POST was out or while the read was, leaves the Positron
-  // copy unkept, so that the sheet of a hidden page draws no Positron words
+  // tap, while the POST was out or while the read was, leaves no Positron
+  // draft, so that the sheet of a hidden page draws no Positron words
   // again. A Positron draft the purge could not yet know, of an item the
   // read shows to be Positron's now, goes as the purge would have taken it.
-  // A personal item's copy is kept across a purge, as its draft is.
+  // A personal item's draft is kept across a purge.
   it("aPositronCopyReadAgainAcrossAPurgeIsNotKept", async () => {
-    const fetched = fetchedPositron(), stored = sample(POSITRON);
+    const fetched = fetchedPositron();
     const whole: Scripted = { status: 200, json: { item: { ...fetched, rev: fetched.rev + 1 } } };
     const paths = (w: World): string[] => w.f.requests.map((request) => request.method + " " + request.path);
 
@@ -3415,8 +3411,7 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     reading.open();
     expect(await sent).toEqual(refusedWith(CHANGED));
     expect(paths(w)).toEqual(["POST " + replyOf(POSITRON), "GET " + wholeOf(POSITRON)]);
-    expect(w.flow.sheetItem(stored), "the purge during the read").toBe(stored);
-    expect(draftOf(w, POSITRON)).toBeNull();
+    expect(draftOf(w, POSITRON), "the purge during the read").toBeNull();
 
     // The purge while the POST is out, the read begun after it.
     const g = await world();
@@ -3428,20 +3423,19 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     posting.open();
     expect(await posted).toEqual(refusedWith(CHANGED));
     expect(paths(g)).toEqual(["POST " + replyOf(POSITRON), "GET " + wholeOf(POSITRON)]);
-    expect(g.flow.sheetItem(stored), "the purge during the POST").toBe(stored);
-    expect(draftOf(g, POSITRON)).toBeNull();
+    expect(draftOf(g, POSITRON), "the purge during the POST").toBeNull();
 
-    // With no purge since the tap the copy is kept, until the next purge.
+    // With no purge since the tap the draft is kept, until the next purge.
     const c = await world();
     c.f.on("POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
     c.f.on("GET", wholeOf(POSITRON), whole);
     purge(c);                                                                           // an earlier purge is no purge of this tap
     expect(await c.flow.reply(show(fetched), "gpu-3 first")).toEqual(refusedWith(CHANGED));
-    expect([c.flow.sheetItem(stored).withheld, c.flow.sheetItem(stored).rev, draftOf(c, POSITRON)?.positron]).toEqual([false, fetched.rev + 1, true]);
+    expect(draftOf(c, POSITRON)?.positron).toBe(true);
     purge(c);
-    expect([c.flow.sheetItem(stored), draftOf(c, POSITRON)]).toEqual([stored, null]);
+    expect(draftOf(c, POSITRON)).toBeNull();
 
-    // A personal item the read shows to be Positron's now, across a purge: no copy, and its draft goes from memory and from the store.
+    // A personal item the read shows to be Positron's now, across a purge: its draft goes from memory and from the store.
     const opened = dialog(POLL);
     const now = { ...(parseJson(fixture("c17-poll-r6")) as Record<string, unknown>), rev: 3, ask: "Write both migrations now?" };
     const t = await world();
@@ -3455,9 +3449,9 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     turning.open();
     await turned;
     await settle();
-    expect([t.flow.sheetItem(opened), draftOf(t, POLL), await t.drafts.get(POLL)]).toEqual([opened, null, null]);
+    expect([draftOf(t, POLL), await t.drafts.get(POLL)]).toEqual([null, null]);
 
-    // A personal item's copy is kept across a purge, and its draft with it.
+    // A personal item's draft is kept across a purge.
     const p = await world();
     const personal = gate(p.f, "POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
     p.f.on("GET", wholeOf(POLL), { status: 200, json: { item: now } });
@@ -3466,7 +3460,7 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     purge(p);
     personal.open();
     await kept;
-    expect([p.flow.sheetItem(opened).rev, draftOf(p, POLL)?.text]).toEqual([3, "Both."]);
+    expect(draftOf(p, POLL)?.text).toBe("Both.");
   });
 
   // A Reply's and a No, then chat's tap waits once before its call, for the

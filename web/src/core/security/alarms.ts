@@ -9,12 +9,11 @@
 // pairing of the browser in its own line, and stands until the stores are
 // wiped (John's J51).
 //
-// A break and a prune past the checkpoint share the id `chain:<seq>`, as the
-// native app has them. An audit that ends before the checkpoint has an id of
-// its own, `rewind:<seq>`, where the native app's is `chain:<seq>` too: it
-// stands whatever is acknowledged, so a kept break of the same record must
-// not pass it over, and its own record must not silence a later break
-// there. No reader takes an id apart: what an alarm is, is its `kind`.
+// A break and a prune past the checkpoint share the id `chain:<seq>`. An
+// audit that ends before the checkpoint has an id of its own,
+// `rewind:<seq>`: it stands whatever is acknowledged, so a kept break of
+// the same record must not pass it over, and its own record must not
+// silence a later break there. No reader takes an id apart: what an alarm is, is its `kind`.
 //
 // A break and a prune share their kind too, so neither the id nor the kind
 // says which of the two an alarm is. What tells a break is `adopt`, the

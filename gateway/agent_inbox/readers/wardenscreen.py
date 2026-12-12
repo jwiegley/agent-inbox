@@ -50,7 +50,6 @@ The log has one line when a session's waiting calls are first not seen as a ques
 import asyncio
 from typing import TYPE_CHECKING
 
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import goaldialogs
 from agent_inbox.readers.catalog import Session
@@ -66,6 +65,7 @@ NO_DIALOG = "no-dialog"  # the cause of a look that read the pane and found no d
 # round, since a call that pi-warden holds blocks its session until John answers.
 SOON_S = 3.0
 _UNREAD = ("no_terminal", "scrolled", "look-failed")  # the causes that are a look's, and say nothing of a dialog
+_UNSEEN, _LOOK_FAILED = "pinative.warden_unseen", "pinative.look_failed"  # the log's events of this module's looks
 
 
 def asked_of(reading: "Reading", call_id: str, said: tuple[str, ...]) -> WardenAsked | None:
@@ -90,11 +90,11 @@ async def screened(reader: "PiNative", session: Session, reading: "Reading") -> 
     reader._scripted[session.id] = reading  # the file as it is: the pane is looked at again while the calls wait
     if reader._warden_waiting.get(session.id) != ids:  # first read so: most such calls are commands that run
         reader._warden_waiting[session.id] = ids
-        _seen(reader, session, CONFIRM_CALL + ",".join(ids), None)
+        _seen(reader, session, CONFIRM_CALL + ",".join(ids), None, _UNSEEN)
         if session.host == HERA:  # and this host's session is read again soon, not a round later
             reader._warden_soon[session.id] = asyncio.get_running_loop().create_task(_again(reader, session, ids))
         return reading
-    found, cause = await _look(reader, session, reading)
+    found, cause = await _look(reader, session, reading, _on_screen, _LOOK_FAILED)
     return _kept(reader, session, reading, ids, found, cause)
 
 
@@ -123,7 +123,7 @@ async def _again(reader: "PiNative", session: Session, ids: tuple[str, ...]) -> 
         reading, _ = await reader.record_now(listed)
         if not mine() or _waiting(reading) != ids:  # a result, other calls, a turn that is over: the round's to read
             return
-        found, cause = await _look(reader, listed, reading)
+        found, cause = await _look(reader, listed, reading, _on_screen, _LOOK_FAILED)
         if not mine():
             return
         reader._scripted[session.id] = reading
@@ -143,13 +143,15 @@ def stop(reader: "PiNative") -> None:
     reader._warden_soon.clear()
 
 
-async def _look(reader: "PiNative", session: Session, reading: "Reading") -> tuple["Reading | None", str | None]:
-    """`_on_screen`, with a look that fails for any reason as one that could not be had."""
+async def _look(reader: "PiNative", session: Session, reading: "Reading", on_screen, event: str
+                ) -> tuple["Reading | None", str | None]:
+    """`on_screen`, a module's own `_on_screen`, with a look that fails for any reason as one that could not be
+    had, logged as `event`."""
     from agent_inbox.readers.pinative import unknown  # which imports this module inside a function
     try:
-        return await _on_screen(reader, session, reading)
+        return await on_screen(reader, session, reading)
     except Exception as error:
-        log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
+        log_event(event, session=session.id, error=type(error).__name__.lower())
         return unknown("screen-unread"), "look-failed"
 
 
@@ -159,7 +161,7 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
     place of `reading`, its record's own, which shows the calls `ids` with no result; and the note of it for the
     log and for Health (`_seen`)."""
     from agent_inbox.readers.pinative import Reading  # which imports this module inside a function
-    _seen(reader, session, CONFIRM_CALL + ",".join(ids), cause)
+    _seen(reader, session, CONFIRM_CALL + ",".join(ids), cause, _UNSEEN)
     if cause in _UNREAD:  # nothing was seen: a dialog's item that stands is not closed by it, and nothing else is said
         kept = reader._readings.get(session.id)
         stood = kept is not None and kept.state == "pending" and (
@@ -169,17 +171,18 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
     return found if isinstance(found, Reading) else reading
 
 
-def _seen(reader: "PiNative", session: Session, key: str, cause: str | None) -> None:
-    """Note what a look made of the waiting calls `key` of `session`: the log's one line for a new cause, and,
-    for a cause that is a dialog's own, the beginning of the run that Health counts (`PiNative.unread_sessions`);
-    a question, a pane with no dialog and a look that could not be had each end such a run."""
+def _seen(reader: "PiNative", session: Session, key: str, cause: str | None, event: str) -> None:
+    """Note what a look made of the waiting calls `key` of `session`: the log's one line for a new cause, `event`,
+    and, for a cause that is a dialog's own, the beginning of the run that Health counts
+    (`PiNative.unread_sessions`); a question, a pane with no dialog and a look that could not be had each end
+    such a run."""
     if cause is None or cause == NO_DIALOG:
         reader._goal_unseen.pop(session.id, None)
         reader._goal_unread.pop(session.id, None)
         return
     if reader._goal_unseen.get(session.id) != (key, cause):
         reader._goal_unseen[session.id] = (key, cause)
-        log_event("pinative.warden_unseen", session=session.id, cause=cause)
+        log_event(event, session=session.id, cause=cause)
     if cause in _UNREAD:
         reader._goal_unread.pop(session.id, None)
     elif reader._goal_unread.get(session.id, ("",))[0] != key:  # these calls' first look of the kind
@@ -190,14 +193,10 @@ async def _on_screen(reader: "PiNative", session: Session, reading: "Reading") -
     """What the session's pane gives now of the waiting calls of `reading` (`screened`): the reading to keep,
     None for the record's own, and why it is no question, None where it is one."""
     from agent_inbox.executors import native, wardenbox  # which import the reader's module
-    from agent_inbox.readers.pinative import DESTINATION, Reading, unknown
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+    from agent_inbox.readers.pinative import Reading, unknown
+    seen, destination = reader._pane(session)
+    if not seen:
         return unknown("screen-unread"), "no_terminal"
-    destination = None
-    if session.host != HERA:
-        destination = reader._ctx.catalog.destination(session.host)
-        if destination is None or DESTINATION.fullmatch(destination) is None:
-            return unknown("screen-unread"), "no_terminal"
     screen = await native.Terminal(reader._ctx, session, destination).look()
     why = native.unseen(screen)
     if why is not None:

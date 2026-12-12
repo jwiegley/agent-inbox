@@ -129,8 +129,8 @@ describe("a button (4.1)", () => {
   // The icon is before the label, the label is one span, and each other attribute is there only when it applies.
   it("aButtonsIconIsBeforeItsLabelAndEachAttributeIsThereOnlyWhenItApplies", () => {
     const press = (): void => undefined;
-    const [more] = expand(Button({ type: "submit", icon: "disclose", expanded: true, describedBy: "why", onClick: press, children: ["More", " ", "options"] })) as [El];
-    expect(more.props).toEqual({ type: "submit", class: "btn", "aria-expanded": "true", "aria-describedby": "why", onClick: press });
+    const [more] = expand(Button({ icon: "disclose", expanded: true, describedBy: "why", onClick: press, children: ["More", " ", "options"] })) as [El];
+    expect(more.props).toEqual({ type: "button", class: "btn", "aria-expanded": "true", "aria-describedby": "why", onClick: press });
     expect((more.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-icon"], textOf(child)])).toEqual([
       ["svg", "icon", "disclose", ""], ["span", "btn-label", undefined, "More options"]]);
     const [shut] = expand(Button({ expanded: false, pressed: true, children: "More" })) as [El];
@@ -741,9 +741,6 @@ describe("the notice line (4.9)", () => {
       const [toned] = expand(Notice({ view: { text: "Id copied", tone } })) as [El];
       expect([toned.props["data-tone"], toned.children], tone).toEqual([tone, ["Id copied"]]);
     }
-    // Another place's line has its own test id, and is the same element.
-    const [elsewhere] = expand(Notice({ view: { text: null, tone: "neutral" }, testid: "chat-line" })) as [El];
-    expect(elsewhere.props).toEqual({ "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "chat-line", "onTouchEnd": tapTaken });
     expect(readText("src/ui/look/Notice.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=/);
   });
 
@@ -834,11 +831,10 @@ describe("a sheet (4.6)", () => {
     for (const none of [null, undefined, false, []]) expect(all(expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, actions: none })), (el) => el.tag === "footer"), String(none)).toEqual([]);
   });
 
-  // The caller opens the dialog, by the element its ref is given; `open`, when it is given, is the dialog's own attribute.
+  // The caller opens the dialog, by the element its ref is given: the sheet sets no `open` of its own.
   it("aSheetHandsItsDialogToTheCallersRef", () => {
-    expect((expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, open: true }))[0] as El).props.open).toBe(true);
     expect("open" in (expand(SheetShell({ kind: "reply", title: "Reply", onClose: close }))[0] as El).props).toBe(false);
-    expect(readText("src/ui/look/SheetShell.tsx")).toMatch(/<dialog class="sheet" data-testid="sheet" data-sheet=\{props\.kind\} aria-labelledby=\{titleId\} ref=\{props\.dialogRef\} open=\{props\.open\}>/);
+    expect(readText("src/ui/look/SheetShell.tsx")).toMatch(/<dialog class="sheet" data-testid="sheet" data-sheet=\{props\.kind\} aria-labelledby=\{titleId\} ref=\{props\.dialogRef\}>/);
   });
 });
 

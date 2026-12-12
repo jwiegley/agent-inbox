@@ -4,7 +4,7 @@ Written 2026-11-17. An addendum to `2026-11-16-agent-inbox-web-app-design.md` ("
 
 **Where it came from.** At John's request the visual language and several interaction rules were studied from a colleague's dashboard. Ideas and the design language were adopted and re-made here; no file, value table, icon or line of that project is copied. Everything below is our system.
 
-**Authority.** The design, the contracts and section 6.1 stand unchanged. Where this document marks a **Call**, it is the coordinator's, John's to reverse. Plans are cited as F (foundation), W2 (stream and items), W3 (chat), W4 (fleet), W5 (history, health, app; being written), each with its task number, as W2-23. "The look plan" is the plan that will be written from this addendum.
+**Authority.** The design, the contracts and section 6.1 stand unchanged. Where this document marks a **Call**, it is the coordinator's, John's to reverse. Plans are cited as F (foundation), W2 (stream and items), W3 (chat), W4 (fleet), W5 (history, health, app; being written), each with its task number, as W2-23. "The look plan" is the plan that will be written from this addendum. (The plans are kept at the tag `native-final`, under `docs/superpowers/plans/`; `main` holds the Agenda look's alone.)
 
 **John's answers of 2026-11-17**, which this document carries: the display treatment is the system face in tracked capitals, with no font file (section 11); quick replies of his own are adopted (section 8); an answer proposed by the asking session is built after parity, as its own phase, and the item panel keeps its place now (4.12, section 13).
 
@@ -396,6 +396,8 @@ There is no font file and no change to the content security policy. `--font-disp
 
 A bundled display face (Orbitron, which the SIL Open Font License would have allowed) was considered and not taken, since it needed a font file in the bundle and `font-src 'self'` in the policy.
 
+(Since the Agenda look's stage 1, 2026-12-02, `docs/superpowers/plans/2026-12-02-agenda-look.md`: this section describes the look before it. The bundle carries one font file, `web/fonts/inbox-sans.woff2`, which is IBM Plex Sans cut down (`web/fonts/README.md`) and which `src/styles/fonts.css` names as the family "Inbox Sans", and the content security policy holds `font-src 'self'`. `--font-display` is gone, and no sheet sets capitals or tracking (section 2's note of stage 2); a root's name is `--fs-ui`, 600 (its note of stage 5).)
+
 ## 12. What the plans gain
 
 ### 12.1 The adopted interaction rules, placed (Call L8)
@@ -453,7 +455,7 @@ S2 to S6 are candidates only, John's to schedule or drop after parity:
 
 ## 14. Additions made with the look plan (2026-11-16)
 
-These were settled while the look layer was planned (`docs/superpowers/plans/2026-11-17-web-client-look.md`), by the coordinator's rulings; where a line above says otherwise, this section governs.
+These were settled while the look layer was planned (`2026-11-17-web-client-look.md`), by the coordinator's rulings; where a line above says otherwise, this section governs.
 
 - Tokens the sections above imply and do not name: `--ease`; the z-order tokens from `--z-sticky` to `--z-cover`; and, in the two-block form of the tokens file only, `--glow-text` and `--glow-nav`. Their values are the look plan's tokens table.
 - Dark `--danger` is `#ff7480`: the first value failed this document's own floor of 4.5:1 on a hovered danger button.

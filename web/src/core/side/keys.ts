@@ -1,15 +1,10 @@
 // Which screen holds the keys beside the Fleet's screens, what a key comes to
 // there, and the selected row of the Fleet's list (S11, "one screen holds
-// the keys"; section 8's Fleet row: J, K, O, C, P). Of App/SplitColumns.swift,
-// carried: `ListScreen`, `DetailTop`, `Keys` and `keys(list:top:compact:)`,
-// `chatArrives`, and its `selection` for the Fleet's one selected row.
+// the keys"; section 8's Fleet row: J, K, O, C, P).
 //
-// What is not carried: `Keys.shape` and `escapeGoesBack`, and the detail
-// column's path. Natively a screen went back by its stack, by its own
-// dismissal or not at all, by the shape of the window; here the browser's
-// history is the one stack, and Escape is Back wherever the entry on top was
-// pushed, at any width, but in the Fleet's search field, where it is the
-// field's.
+// The browser's history is the one stack, and Escape is Back wherever the
+// entry on top was pushed, at any width, but in the Fleet's search field,
+// where it is the field's.
 //
 // This file says what a key comes to and does none of it: the screen that
 // takes the effect sets the selection, pushes the row's screen, asks for the
@@ -29,15 +24,15 @@ import type { FleetShown } from "./shown";
 // The kind of an item that is a chat, the wire's own string (wire/enums.ts): its screen is the chat's.
 const CHAT_KIND = "chat";
 
-// The screen the list's place shows, as the keys take it: the stream, the
-// Fleet's table and the history are lists the keys move over.
-export type ListScreen = "stream" | "fleet" | "history";
+// The screen the list's place shows, as the keys take it: the Fleet's table
+// and the history are lists the keys move over.
+export type ListScreen = "fleet" | "history";
 
 // The screen on top of the detail, as the keys take it: none while nothing
 // is there; an item's screen or a chat's; a session's detail, by the
 // session's id, or a steward's, by the steward's name; a topic; or the pane,
-// which natively was `other`, any other screen, and is named as itself
-// since the key map knows it as a screen of its own (keyAction's `pane`).
+// which is named as itself since the key map knows it as a screen of its
+// own (keyAction's `pane`).
 export type DetailTop = { type: "none" } | { type: "item" } | { type: "chat" } | { type: "session"; id: string } | { type: "steward"; name: string }
   | { type: "topic" } | { type: "pane" };
 
@@ -81,8 +76,8 @@ export interface KeyHolder {
 // Under any other screen there, a session's detail, a steward's, a topic,
 // the pane, and with nothing there, the list beside it holds them: J, K,
 // Return and O act on the list, and C and P go to the session or the steward
-// whose detail is on top, beside the stream as beside the Fleet. The
-// history's list holds J, K, Return and O at every width while nothing lies
+// whose detail is on top. The history's list holds J, K, Return and O at
+// every width while nothing lies
 // over it; a screen on top of the history holds its own, and there is no
 // target: no row of the history is a session's.
 export function keyHolder(list: ListScreen, top: DetailTop, layout: Layout): KeyHolder {
@@ -229,7 +224,7 @@ export function fleetKeyEffect(action: KeyAction, p: { holder: KeyHolder; top: D
     case "pane": {
       const read = detailRead(p);
       if (read !== null) return { type: action.type, of: read };
-      const of = p.holder.listHolds ? chatAndPane(p.rows, p.selected, null) : null;
+      const of = p.holder.listHolds ? chatAndPane(p.rows, p.selected) : null;
       if (of === null || p.selected === null) return null;
       return p.seen(p.selected) ? { type: action.type, of } : { type: "select", target: p.selected };
     }

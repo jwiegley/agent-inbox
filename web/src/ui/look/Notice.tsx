@@ -22,13 +22,11 @@ import { tapTaken } from "./tapEnds";
 export interface NoticeProps {
   // What the board shows: a text, or none, and its tone.
   view: NoticeView;
-  // The line's test id where a screen has its own; `stream-line`, the list's, otherwise.
-  testid?: string;
 }
 
 export function Notice(props: NoticeProps): VNode {
   return (
-    <div class="notice" role="status" data-tone={props.view.tone} data-testid={props.testid ?? "stream-line"} onTouchEnd={tapTaken}>
+    <div class="notice" role="status" data-tone={props.view.tone} data-testid="stream-line" onTouchEnd={tapTaken}>
       {props.view.text}
     </div>
   );

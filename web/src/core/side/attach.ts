@@ -1,7 +1,6 @@
 // The command that attaches a terminal to an agent-deck session, which the
-// pane's Copy puts on the clipboard for a terminal (S6.9). AttachCommand of
-// Side/AttachCommand.swift, carried. The page only builds the text: it never
-// runs it, and the pane's view never takes input.
+// pane's Copy puts on the clipboard for a terminal (S6.9). The page only
+// builds the text: it never runs it, and the pane's view never takes input.
 //
 // C0.5 gives an id only hex digits and `-`; the contracts give a host no
 // pattern, and the fleet's own names (`hera`, `clio`, `andoria-08`) hold only

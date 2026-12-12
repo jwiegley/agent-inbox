@@ -13,8 +13,7 @@ import { describe, expect, it } from "vitest";
 import type { Connection } from "../../../src/core/net/sync";
 import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FleetPlace, FLEET_NAV, keyChat, keyPane, ListTurn, navSection, rowToBringBack, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
 import type { FleetSection } from "../../../src/core/side/fleetScreen";
-import { FLEET_SORTS } from "../../../src/core/side/sections";
-import type { FleetRowTarget } from "../../../src/core/side/sections";
+import type { FleetRowTarget, FleetSort } from "../../../src/core/side/sections";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { parseJson } from "../../../src/core/wire/json";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
@@ -22,6 +21,8 @@ import { IDS } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 
 const LA = "America/Los_Angeles";
+// The table's three orders (S11), as its headers stand.
+const FLEET_SORTS: readonly FleetSort[] = ["host", "status", "lastActivity"];
 
 // A page that hears hera and last synced this moment, with no refusal, no clock's line and no fault.
 const c: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
@@ -197,7 +198,6 @@ describe("the plan's own cases", () => {
     expect([...kept.openGroups.get()]).toEqual(["hera", "clio"]);
     kept.toggleGroup("hera");
     expect([...kept.openGroups.get()]).toEqual(["clio"]);
-    expect(new FleetKept().view).toBe(kept.view);
   });
 
   // The list is in front but under a side screen in the one column.

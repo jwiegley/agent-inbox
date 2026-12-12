@@ -21,7 +21,7 @@
 // `Error retrieving push subscription.` (seen 2026-12-04; the coordinator's
 // ruling of that day). The view is `unsupported` from that answer on, for as
 // long as the model stands, so that Settings draws no switch he cannot use
-// (J141: until then it stood there off and disabled, with no line); nothing
+// (J141); nothing
 // more is asked of the browser or of hera, and hera's row is left as it is,
 // since what the browser holds is not known. Nothing is handed to `onFault`
 // for it: nothing of the page's failed.
@@ -86,7 +86,7 @@ import type { PushState } from "./wire/push";
 import { isHerasOwn } from "./wire/refusal";
 
 // The browser's permission for notifications.
-type Permission = "default" | "granted" | "denied";
+export type Permission = "default" | "granted" | "denied";
 
 // The browser's own subscription. Each key is in base64url; `serverKey` is
 // the key it was made under, null where the browser does not say.

@@ -23,7 +23,7 @@ from agent_inbox.readers.declarations import Spool, from_json, spool_dir
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
 from agent_inbox.shape.declared import shape_ask
-from agent_inbox.shape.risk import find_action
+from agent_inbox.shape.risk import _entries
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item
 from tests.fakes import FIXTURES, FakeSources
@@ -405,7 +405,7 @@ def test_shape_ask_carries_what_the_record_states_and_no_more(tmp_path):
     assert shaped(urgent)["time_sensitive"] == {"value": True, "how": "declared"}
     assert shaped(urgent, capped=True)["time_sensitive"] == {"value": False, "how": None}       # the cap takes it (Task 7c)
     raised = shaped(["--ask", ASK, "--option", "A|Now", "--option", "B|Later", "--risky"])       # the vocabulary's own rule
-    assert raised["risk"] == {"level": "protected", "rule": "vocab:" + find_action(ASK), "context_word": None}
+    assert raised["risk"] == {"level": "protected", "rule": "vocab:" + next(_entries(ASK), None), "context_word": None}
 
 def test_an_accepted_record_whose_file_stays_is_judged_no_second_time(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")

@@ -124,7 +124,6 @@ the session`. Nothing is ever sent again.
 """
 import asyncio
 import contextvars
-import json
 import re
 import sqlite3
 import unicodedata
@@ -148,6 +147,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox import redelivery
 from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
                                   with_receipt)
+from agent_inbox.receipts import kept_receipt as _kept  # under the name that the dialogs' executors call it by
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
 from agent_inbox.shape import claudeask, codexask, escapes, goalask, goaldraft, limitmenu, wardendialog, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
@@ -706,6 +706,21 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
         return pinative.unknown("read-failed"), []
 
 
+async def seen_gone(terminal: Terminal, read: Callable) -> bool:
+    """After Enter: whether the screen is seen with nothing in it that `read` reads, a dialog whole or a part
+    of one, at two looks in a row, within LOOKS_MOST looks SETTLE_S apart. One look can fall between two
+    drawings of the screen, so one proves nothing; nor does a look that could not be had. No key is sent."""
+    gone = 0
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(SETTLE_S)
+        screen = await terminal.look()
+        gone = gone + 1 if unseen(screen) is None and read(screen[1:]) is None else 0
+        if gone == 2:
+            return True
+    return False
+
+
 async def _read_claude(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
     """`read_now` for a Claude session: the transcript that its listing names, read afresh, here from the file
     system and for another host by the reader's own command, the session named to it as the reader names it
@@ -827,7 +842,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
                 raise _Stop(_NOT_SENT, way.blind)
             await terminal.enter()
-            outcome = await _confirmed(ctx, session, destination, asked, wanted, way)
+            outcome = await _confirmed(ctx, session, destination, asked, wanted, way.said)
     except _Stop as stop:
         why, pointer = stop.why, None
         # A key that moved the pointer left it on another row than the one it stood on (and, in a Pi box, than
@@ -1017,10 +1032,11 @@ def _pi_fits(terminal: Terminal, box: pibox.Box, asked: Asked) -> bool:
 
 
 async def _confirmed(ctx: Context, session: Session, destination: str | None, asked: object, wanted: int,
-                     way: "_Way") -> str:
+                     says: Callable) -> str:
     """After Enter: `answered` once the session's record holds the call's result and it names the option `wanted`
-    (`way.said`); `uncertain` for a result that says anything else, and for none within CONFIRM_S, read every
-    CONFIRM_EVERY_S, CONFIRM_READS_MOST times at the most and twice at the least."""
+    (`says`, a way's `said`: what the record says came of the call); `uncertain` for a result that says anything
+    else, and for none within CONFIRM_S, read every CONFIRM_EVERY_S, CONFIRM_READS_MOST times at the most and
+    twice at the least."""
     loop = asyncio.get_running_loop()
     began = loop.time()
     for read in range(CONFIRM_READS_MOST):
@@ -1029,7 +1045,7 @@ async def _confirmed(ctx: Context, session: Session, destination: str | None, as
                 break
             await asyncio.sleep(CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)
-        said = way.said(lines, asked, wanted)
+        said = says(lines, asked, wanted)
         if said is not None:
             return _ANSWERED if said else _UNCERTAIN
     return _UNCERTAIN
@@ -1156,12 +1172,6 @@ def _unsettled(db: sqlite3.Connection, item_id: str, answer: dict) -> bool:
     stored = get_item(db, item_id)
     return (stored is not None and stored["state"] == "sending"
             and holds_answer(stored, answer["device_id"], answer["answer_id"]))
-
-
-def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None:
-    row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
-                     (device_id, answer_id)).fetchone()
-    return None if row is None else json.loads(row["receipt"])
 
 
 def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: int | None = None,
