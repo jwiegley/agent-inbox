@@ -165,9 +165,6 @@ import type { AnswerPath } from "../net/endpoints";
 import { REST_MS } from "../stream/stillness";
 import { cameBack, submitOnly } from "../stream/submits";
 import { notDelivered } from "./notDelivered";
-
-// How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
-const STEP_WAIT_MS = 15_000;
 import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
@@ -184,6 +181,9 @@ import type { ShownScreen } from "./itemScreen";
 import { ItemPager } from "./pager";
 import { severalKey } from "./several";
 import type { Walk } from "./pager";
+
+// How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
+const STEP_WAIT_MS = 15_000;
 
 // What the item screen draws, as one value.
 export interface ItemView {
@@ -1039,7 +1039,7 @@ export class ItemScreenModel {
     }
     const result = held.result;
     if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
-    if (result.type === "held" && !this.#closed) await this.#closeAnswered(shown.item.id, null, null);
+    if (result.type === "held" && !this.#closed) await this.#closeAnswered(shown.item.id);
     return held;
   }
 
@@ -1104,7 +1104,7 @@ export class ItemScreenModel {
     if (this.#sheetOut === itemId) this.#sheetOut = null;
     if (this.#closed || itemId !== this.#pager.current) return;
     this.#written = itemId;
-    void this.#closeAnswered(itemId, null, null);
+    void this.#closeAnswered(itemId);
     if (chatId === null) this.#passOn(itemId);
     else this.#stood = itemId;
     this.refresh();
@@ -1325,13 +1325,12 @@ export class ItemScreenModel {
     if (id !== null && !this.#writing.has(id)) void this.#session.timing.closed(id, outcome, null, null).catch(() => undefined);
   }
 
-  // Ends the timing of `id` as answered, with `key` and `path` where an
-  // option was chosen, once hera holds a write John made on it without
-  // leaving it. While the item stays on screen it is not opened again, so
-  // that it leaves one record.
-  async #closeAnswered(id: string, key: string | null, path: AnswerPath | null): Promise<void> {
+  // Ends the timing of `id` as answered, with no option's key, once hera
+  // holds a write John made on it without leaving it. While the item stays
+  // on screen it is not opened again, so that it leaves one record.
+  async #closeAnswered(id: string): Promise<void> {
     if (id === this.#pager.current) this.#answered = id;
-    await this.#session.timing.closed(id, "answered", key, path).catch(() => undefined);
+    await this.#session.timing.closed(id, "answered", null, null).catch(() => undefined);
   }
 
   // Reads the item `id` whole where the copies need it, or its snapshot is
