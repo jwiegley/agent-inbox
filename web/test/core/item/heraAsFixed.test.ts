@@ -463,9 +463,9 @@ describe("HeraAsFixedContractTests.swift", () => {
 
   // F2(b): 409 `item_changed` on a Reply reads the item again, as after a
   // digest that no longer matches, and keeps the text: where the item did
-  // change, the sheet's item is the new version, which the next Send goes
-  // against; where only the router's row could not be read, the same item
-  // goes again under the same id.
+  // change, the next Send goes against the new version, which the item's
+  // screen reads for itself; where only the router's row could not be read,
+  // the same item goes again under the same id.
   it("itemChangedReadsTheItemAgainAndKeepsTheText", async () => {
     const b = await world(), flow = b.session.flow;
     const read = held(b, POLL);
@@ -473,22 +473,18 @@ describe("HeraAsFixedContractTests.swift", () => {
     const moved = await served({ ...read, ask: "Write the migration for both files?" });
     b.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
     b.f.on("GET", wholeOf(POLL), { status: 200, json: moved });
-    expect([reads(b, POLL), flow.sheetItem(read)]).toEqual([0, read]);
+    expect(reads(b, POLL)).toBe(0);
     expect(await flow.reply(show(read), "Both, one migration.")).toEqual(refusedWith(CHANGED));
     expect(reads(b, POLL)).toBe(1);
     const draft = keptDraft(b, POLL);
     expect([draft.text, draft.line]).toEqual(["Both, one migration.", CHANGED]);
-    const now = flow.sheetItem(read);
+    // The item as hera now serves it, which the screen shows once it has read it.
+    const now = moved.item;
     expect([now.ask, await digestOfItem(now) !== await digestOfItem(read), now.display_digest !== read.display_digest]).toEqual(["Write the migration for both files?", true, true]);
-    // The copy read again stands only against an item no newer than itself: a snapshot that came since wins (FR4).
-    const newer = { ...now, rev: now.rev + 1 };
-    expect([flow.sheetItem(newer), flow.sheetItem(read)]).toEqual([newer, now]);
     b.f.on("POST", replyOf(POLL), takes(b, "reply", POLL, H, REPLIED));
     expect(isHeld(await flow.reply(show(now), "Both, one migration."))).toBe(true);
     expect(bodiesTo(b.f, replyOf(POLL)).map((body) => body.display_digest)).toEqual([await digestOfItem(read), await digestOfItem(now)]);
     expect(draftOf(b, POLL)).toBeNull();
-    // hera took the write: the copy read again goes with the draft, and the sheet's item is the one it is given.
-    expect(flow.sheetItem(read)).toBe(read);
 
     // The router's row of the dialog cannot be read: hera's 409, and the item hera serves is the same.
     const v = await world(), other = v.session.flow;
@@ -500,18 +496,17 @@ describe("HeraAsFixedContractTests.swift", () => {
     const kept = keptDraft(v, PERMISSION);
     expect([kept.text, kept.line]).toEqual(["Skip the slow ones.", CHANGED]);
     expect(reads(v, PERMISSION)).toBe(1);
-    expect(await digestOfItem(other.sheetItem(asked))).toBe(await digestOfItem(asked));
     // The row marks its No again: hera takes the same text under the same id.
     v.f.on("POST", chatOf(PERMISSION), takes(v, "chat", PERMISSION, H, NO_THEN_CHAT, { chat_id: DIALOG_CHAT }));
-    const taken = await other.heldChat(show(other.sheetItem(asked)), "Skip the slow ones.", false);
+    const taken = await other.heldChat(show(asked), "Skip the slow ones.", false);
     expect([isHeld(taken.result), taken.chatId]).toEqual([true, DIALOG_CHAT]);
     const ids = bodiesTo(v.f, chatOf(PERMISSION)).map((body) => body.message_id);
     expect([ids.length, ids[0] === ids[1], ids[0]], "the refusal bound nothing").toEqual([2, true, kept.messageId]);
   }, SEVERAL_WORLDS_MS);
 
-  // F2(b): a Positron item's copy read again is held in memory only, and
-  // goes at the purge with its draft; a copy that comes back withheld is not
-  // kept; and an item read again as Positron's turns the draft it has into a
+  // F2(b): the draft of a Positron item read again is held in memory only,
+  // and goes at the purge; a copy that comes back withheld changes nothing;
+  // and an item read again as Positron's turns the draft it has into a
   // Positron item's (round FR, FR4). The item hera serves after its 409 is
   // scripted where the Swift hands its flow a closure.
   it("aPositronItemReadAgainGoesAtThePurge", async () => {
@@ -524,30 +519,30 @@ describe("HeraAsFixedContractTests.swift", () => {
     b.f.on("POST", replyOf(positron), refuses(409, "item_changed", CHANGED));
     b.f.on("GET", wholeOf(positron), { status: 200, json: { item: shown } });
     expect(await flow.reply(show(shown), "Retry it once.")).toEqual(refusedWith(CHANGED));
-    expect([draftOf(b, positron)?.positron, flow.sheetItem(held(b, positron)).withheld]).toEqual([true, false]);
+    expect(draftOf(b, positron)?.positron).toBe(true);
     flow.forgetPositronDrafts();
-    expect([draftOf(b, positron), flow.sheetItem(held(b, positron)).withheld]).toEqual([null, true]);
+    expect(draftOf(b, positron)).toBeNull();
     expect(await storedDraft(b, positron)).toBeNull();
 
-    // A copy that comes back withheld could not be answered, and is not kept: the sheet stays on the item it has.
+    // A copy that comes back withheld could not be answered: the draft stays as it was typed.
     const v = await world();
     v.f.on("POST", replyOf(positron), refuses(409, "item_changed", CHANGED));
     v.f.on("GET", wholeOf(positron), { status: 200, json: { item: withheldForm({ ...shown, rev: shown.rev + 1 }) } });
     expect(await v.session.flow.reply(show(shown), "Retry it once.")).toEqual(refusedWith(CHANGED));
     expect(reads(v, positron)).toBe(1);
-    expect([v.session.flow.sheetItem(shown), draftOf(v, positron)?.text]).toEqual([shown, "Retry it once."]);
+    expect(draftOf(v, positron)?.text).toBe("Retry it once.");
 
     // An item read again as Positron's turns the draft typed while it was personal: in memory only from then on,
-    // the store's copy gone, and gone itself at the purge with the copy read.
+    // the store's copy gone, and gone itself at the purge.
     const t = await world(), other = t.session.flow;
     const personal = held(t, POLL), turned: Item = { ...personal, positron: true, rev: personal.rev + 1 };
     t.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
     t.f.on("GET", wholeOf(POLL), { status: 200, json: { item: turned } });
     expect(await other.reply(show(personal), "Both.")).toEqual(refusedWith(CHANGED));
     expect([draftOf(t, POLL)?.text, draftOf(t, POLL)?.positron]).toEqual(["Both.", true]);
-    expect([await storedDraft(t, POLL), other.sheetItem(personal)]).toEqual([null, turned]);
+    expect(await storedDraft(t, POLL)).toBeNull();
     other.forgetPositronDrafts();
-    expect([draftOf(t, POLL), other.sheetItem(personal)]).toEqual([null, personal]);
+    expect(draftOf(t, POLL)).toBeNull();
   }, SEVERAL_WORLDS_MS);
 
   // (c), (i) a winner's line
