@@ -35,9 +35,7 @@ export type ChatAsker = Pick<InboxSession, "line" | "chatOpenedOn" | "tagOf"> & 
 //   palette, and an item's menu's Chat with the session. Null with an item
 //   whose own Chat is asked for (C3.3), and only with one: a target of the
 //   Fleet that has no session to chat with is offered no Chat.
-// - from: the list that asks. The opener does the same for every list, and
-//   judges nothing by it: it names the asker at the call.
-export type ChatAsked = { from: "stream" | "item" | "history" | "fleet" } & ({ item: Item; sessionId: null } | { item: Item | null; sessionId: string });
+export type ChatAsked = { item: Item; sessionId: null } | { item: Item | null; sessionId: string };
 
 // What the asking came to: the chat's id with its tag and no line, or no
 // chat and the line that was said, null where there is none to say.

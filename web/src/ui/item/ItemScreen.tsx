@@ -817,7 +817,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // session's line; the chat that comes was opened on the item, which that
   // opener has told the session, and is pushed unheld.
   const openChat = async (item: Item, sessionId: string | null): Promise<void> => {
-    const opened = await openChatFromList(session, { item, sessionId, from: "item" });
+    const opened = await openChatFromList(session, { item, sessionId });
     if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);
   };
   // The menu's Chat with the session (S7.8; C3.4): hera opens the chat of

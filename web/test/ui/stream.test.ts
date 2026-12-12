@@ -1868,7 +1868,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
     // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
     // line, and the screen asks hera for no chat and no tag itself.
-    expect(text).toContain('const opened = await openChatFromList(session, { item, sessionId: null, from: "stream" });');
+    expect(text).toContain('const opened = await openChatFromList(session, { item, sessionId: null });');
     expect(text.match(/openChatFromList\(/g)).toHaveLength(1);
     expect(text).not.toMatch(/flow\.openChat\(|fleet\.openChat\(|startChat\(|tagOf\(/);
     // The chat's screen is pushed only where the page still stands where the press was made (stillWhere, held by screen.test.ts): the screen notes where it stands at each drawing, and that it has gone.

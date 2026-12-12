@@ -633,7 +633,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const chat = async (itemId: string): Promise<void> => {
     const item = writes.item(itemId), began = shownTag;
     if (item === null) return;
-    const opened = await openChatFromList(session, { item, sessionId: null, from: "stream" });
+    const opened = await openChatFromList(session, { item, sessionId: null });
     if (opened.chatId !== null && stillWhere(began, standing.current)) push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
   };
 

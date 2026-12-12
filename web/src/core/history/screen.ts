@@ -556,7 +556,7 @@ export class UndoAsked<O> {
 // had no path, or came back after John had gone elsewhere.
 export async function openHistoryChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, item: Item, inFront: () => boolean,
   push: (to: Route, state: JsonValue) => void): Promise<void> {
-  const opened = await openChatFromList(session, { item, sessionId: null, from: "history" });
+  const opened = await openChatFromList(session, { item, sessionId: null });
   if (opened.chatId === null || !inFront() || !session.shows.get()) return;
   session.heldChatPushed.set(null);
   push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
