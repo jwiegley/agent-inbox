@@ -1,6 +1,6 @@
-// The runbook's dialog run, its rows that are the chat's own (app/README.md:
-// "Phase 2A's dialog run", rows 7 to 11), against the fixture fleet, in both
-// engines: a prose question's chat, a message sent in it and the reply that
+// The runbook's dialog run, its rows that are the chat's own (the native
+// app's runbook (tag native-final): "Phase 2A's dialog run", rows 7 to 11),
+// against the fixture fleet, in both engines: a prose question's chat, a message sent in it and the reply that
 // joins; a queued message, which reads hera's line; a message into a session
 // at its menu, which is not sent; that menu answered in the bar pinned over
 // the composer, and the message sent again; and Chat with the session, which

@@ -1,5 +1,5 @@
-// Phase 2D's run in the browser (app/README.md, "Phase 2D's run"; the
-// design, section 13's W5 row), against the fixture fleet, in both engines:
+// Phase 2D's run in the browser (the native app's runbook (tag
+// native-final), "Phase 2D's run"; the design, section 13's W5 row), against the fixture fleet, in both engines:
 // each test is one row of the native run, under its number, and declares its
 // own question, so that no row depends on another. A declared, protected
 // poll with its deadline and its default; its answer, recorded, and what the

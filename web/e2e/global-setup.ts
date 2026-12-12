@@ -6,8 +6,8 @@
 // fleet's fake push service behind it, on a free loopback port of its own;
 // and the look's gallery, built into
 // that directory, where no gateway serves it. The gateway's limit by address
-// is the run's own, ten times production's, since every request of a run
-// comes from one address (ADDRESS_PER_MINUTE, below). Nothing of it is
+// is the run's own, two and a half times production's, since every request
+// of a run comes from one address (ADDRESS_PER_MINUTE, below). Nothing of it is
 // production's or the day-to-day development gateway's: the state directory
 // is /tmp/aiw-<random>, and the teardown removes it. Whatever fails here
 // stops what was started and removes the directory before it throws.
@@ -25,10 +25,11 @@ const NO_FLEET = "INBOX_E2E_NO_FLEET";
 // The run's own limit by address, `address_per_minute` in its gateway.toml, a
 // key that the development gateway alone reads and production's configuration
 // refuses (the contracts' C3.1 and C4.6): 3,000 requests a minute with bursts
-// of a fifth of it, 600, where production gives an address 300 with bursts
-// of 60. Every test of a run comes from 127.0.0.1, and at production's
-// number the loads of a run had to keep 1,500 ms apart; at this one `paced`
-// keeps them 150 ms apart (fixtures.ts). That the limit holds at 300, and at
+// of a fifth of it, 600, where production gives an address 1,200 with bursts
+// of 240 (ADDRESS_PER_MINUTE of gateway/agent_inbox/config.py and
+// ADDRESS_BURST_PART of limits.py). Every test of a run comes from
+// 127.0.0.1, and at this number `paced` keeps its loads 150 ms apart
+// (fixtures.ts). That the limit holds at production's number, and at
 // whatever number it is given, is the gateway's own pytest's to prove
 // (gateway/tests/test_limits.py, test_app.py), and no spec's.
 const ADDRESS_PER_MINUTE = 3_000;

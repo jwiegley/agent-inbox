@@ -1,8 +1,8 @@
 // The rows of the native runbooks that no spec held (the parity pass's Task
 // 37), against the fixture fleet, in the projects each test names; and, last,
 // what a browser itself keeps of a field's words (W5's X16, measured). Each
-// test's comment names the rows it holds, by the ids that the parity table
-// gives them (test/PARITY.md, the parity pass's Task 42).
+// test's comment names the rows it holds, by the ids that the parity pass's
+// table gave them (its Task 42).
 //
 // The two sweeps go through the app's own screens (SCREENS of
 // support/look.ts, as the look's spec does): every control that a screen

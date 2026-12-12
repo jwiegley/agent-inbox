@@ -1,6 +1,6 @@
-// The runbook's dialog run, its rows that concern items (app/README.md:
-// "Phase 2A's dialog run", rows 2 to 6, 12 and 13), against the fixture
-// fleet, in both engines: a Reply on the menu's card, sent and undone; Chat
+// The runbook's dialog run, its rows that concern items (the native app's
+// runbook (tag native-final): "Phase 2A's dialog run", rows 2 to 6, 12 and
+// 13), against the fixture fleet, in both engines: a Reply on the menu's card, sent and undone; Chat
 // about this; the permission dialog's Yes, and its No, then chat; the same
 // paths with hera unreachable; the keys; a protected poll, which a digit
 // arms and only Return sends; and Return, which confirms the armed answer

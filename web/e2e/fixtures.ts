@@ -184,16 +184,17 @@ export function cutByLoads(): readonly string[] {
   return cut;
 }
 
-// A gateway gives one address 300 requests a minute, with bursts of 60
-// (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
-// loaded then is hera's refusal as text. Every test of a run comes from one
-// address, so the run's own gateway is given ten times that by its
-// gateway.toml, 3,000 a minute with bursts of 600 (`address_per_minute`,
-// which the development gateway alone reads; global-setup.ts). A load of the
-// page is six requests at the most: the page, its script, its style sheet,
-// the sync, the stream and the worker's script. So a load that is one of
-// many in a row waits until 150 ms have passed since the load before it, in
-// which the address earns 7.5 requests, more than the load spends.
+// A gateway gives one address 1,200 requests a minute, with bursts of 240
+// (ADDRESS_PER_MINUTE of gateway/agent_inbox/config.py), and answers 429
+// beyond them; a page that was loaded then is hera's refusal as text. Every
+// test of a run comes from one address, so the run's own gateway is given
+// more by its gateway.toml, 3,000 a minute with bursts of 600
+// (`address_per_minute`, which the development gateway alone reads;
+// global-setup.ts). A load of the page is six requests at the most: the
+// page, its script, its style sheet, the sync, the stream and the worker's
+// script. So a load that is one of many in a row waits until 150 ms have
+// passed since the load before it, in which the address earns 7.5 requests,
+// more than the load spends.
 //
 // The clock is one for the worker, and the run has one worker
 // (playwright.config.ts): a worker loads this module once, whichever specs it

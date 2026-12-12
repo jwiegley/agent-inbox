@@ -1,4 +1,5 @@
-// The dashboard's run (app/README.md, "Phase 2B's dashboard run"), its rows
+// The dashboard's run (the native app's runbook (tag native-final), "Phase
+// 2B's dashboard run"), its rows
 // 5 to 7, against the fixture fleet, in both engines: what the Fleet shows
 // of a fleet that hera no longer reads fresh. A host that cannot be reached
 // greys its sessions' rows from the snapshot that says so; hera's mail paused

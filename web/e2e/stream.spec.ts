@@ -1,6 +1,6 @@
-// The runbook's rows for the stream (app/README.md: "Task 40's steps", step
-// 1, and the rows of "What fixture mode cannot run" that step 1 owed),
-// against the fixture fleet, in both engines: the fixture stream after
+// The runbook's rows for the stream (the native app's runbook (tag
+// native-final): "Task 40's steps", step 1, and the rows of "What fixture
+// mode cannot run" that step 1 owed), against the fixture fleet, in both engines: the fixture stream after
 // pairing; arrivals that come at the list's end while a pointer is down, and
 // while the list is scrolled; a row kept
 // to read why its item left; the filter's bar; a row's own buttons and its

@@ -1,4 +1,5 @@
-// The dashboard's run (app/README.md, "Phase 2B's dashboard run"), its rows
+// The dashboard's run (the native app's runbook (tag native-final), "Phase
+// 2B's dashboard run"), its rows
 // 8, 10 to 12 and 15, against the fixture fleet, in both engines: three taps
 // from the stream to a session's chat; a session's detail, with its word and
 // reason as hera served them, its open item answered in place and undone, its

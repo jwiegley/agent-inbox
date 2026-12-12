@@ -1,4 +1,5 @@
-// The dashboard's run (app/README.md, "Phase 2B's dashboard run"), its rows
+// The dashboard's run (the native app's runbook (tag native-final), "Phase
+// 2B's dashboard run"), its rows
 // 1 to 4, 9, 13, 14 and 17, against the fixture fleet, in both engines: the
 // Fleet with its own line and its sections; each session's word and reason as
 // hera served them; the rows on screen asked for alone, at the model's pace;

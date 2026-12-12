@@ -1,6 +1,6 @@
 // The dashboard on a wide window (S11; the design's section 8; row 16 of
-// app/README.md's "Phase 2B's dashboard run"), against the fixture fleet, in
-// both engines: the Fleet beside its detail with a keyboard, and the
+// "Phase 2B's dashboard run" in the native app's runbook (tag native-final)),
+// against the fixture fleet, in both engines: the Fleet beside its detail with a keyboard, and the
 // inspector, the fourth pane of a wide window. The sidebar's four entries
 // under Fleet; J, K, Return and O over the list's rows, a held key moving one
 // row; the table's three sorts, the one by last activity held to the exact

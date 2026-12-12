@@ -1,6 +1,6 @@
 // The handover's run (gateway/README.md, "The handover's run", rows 1 to 4, 6
-// and 7; app/README.md, "The handover's run", rows 1 to 6), against the
-// fixture fleet, with hera as the judge of what a message names: in a chat
+// and 7; the native app's runbook (tag native-final), "The handover's run",
+// rows 1 to 6), against the fixture fleet, with hera as the judge of what a message names: in a chat
 // that a discussion binds, a reply is typed only under the message that the
 // chat's list showed at the tap (the design, 7.7; the contracts' C3.4, C8.4,
 // CC-74), and a reply under a message that the director does not hold goes

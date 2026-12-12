@@ -225,7 +225,8 @@ export function agentsAfter(page: Page, id: string): Promise<number> {
 // at the stream, live, under a hold of `hold` seconds, with its taps recorded
 // from its first document on, and what its pages ask and are answered noted.
 // hera paces a device, its typed operations and its reads of an item
-// (web/README.md, "hera paces a device", "A device's reads of an item"), and
+// (web/README.md, "hera paces a device", and "A device's reads of an item"
+// under "The W3 runbook rows"), and
 // the worker's one profile keeps what a test before left in it, a draft or a
 // message that waits: a test on a device of its own has a budget of its own,
 // and meets nothing of another's.

@@ -1,6 +1,6 @@
-// The runbook's rows for the item (app/README.md: "Task 40's steps", step 2,
-// and what the item's screen owes the design), against the fixture fleet, in
-// both engines: an option's tap held, recorded, and seen in the pane; an Undo
+// The runbook's rows for the item (the native app's runbook (tag
+// native-final): "Task 40's steps", step 2, and what the item's screen owes
+// the design), against the fixture fleet, in both engines: an option's tap held, recorded, and seen in the pane; an Undo
 // inside the hold, after which nothing reaches the pane; the screen as the
 // design draws it, for a menu and for a permission dialog; a notice read and
 // the pass taken to its end; a link to an item the page does not hold (D14);

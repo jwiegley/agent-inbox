@@ -37,7 +37,7 @@ import type { Watched } from "./support/page";
 
 // The session these tests chat with.
 const PROSE = "dev-prose";
-// What John writes while the page is cut off (app/README.md, "The handover's run", row 2), and his own quick reply.
+// What John writes while the page is cut off (the native app's runbook (tag native-final), "The handover's run", row 2), and his own quick reply.
 const QUEUED_TEXT = "And the cache size?";
 const REPLY = "Noted, go on.";
 // The line under the composer (C11.7) of a chat that is not listed.
@@ -216,7 +216,7 @@ test("whatWasSentIsWhatTheDomListedAtTheClick", async ({ fresh }, info) => {
   expect(tapped[2]).not.toBe(tapped[0]);
 });
 
-// 7.7's point 4, for the outbox; app/README.md, "The handover's run", row 2's first half.
+// 7.7's point 4, for the outbox; the native app's runbook, "The handover's run", row 2's first half.
 test("aMessageQueuedOfflineCarriesTheValueOfItsTap", async ({ fresh, guard, browserName }, info) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
