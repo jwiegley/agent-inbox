@@ -44,8 +44,7 @@ PRESENT_WITHIN_S = 60  # §9.2: a viewer whose activity is under this old means 
 
 KEEP: tuple[str, ...] = ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                          "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                         "viewers", "parent_session_id", "background_work", "archived", "exit_code",
-                         "tmux_socket_name")
+                         "viewers", "background_work", "archived", "exit_code", "tmux_socket_name")
 # The fields kept as text or None: the others each have a form of their own.
 _TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers", "background_work", "archived",
                                                     "exit_code", "tmux_socket_name"))
@@ -107,7 +106,6 @@ class Session:
     transcript_path: str | None
     last_activity_at: float | None  # Unix seconds
     viewer_activity: tuple[float, ...]  # when each attached terminal was last active
-    parent_session_id: str | None
     background: Background | None = None  # the row's `background_work`; None for none, and for a remote's row
     archived: bool = False
     exit_code: int | None = None  # of a process that exited

@@ -439,11 +439,11 @@ def test_a_session_keeps_the_named_fields_and_times_only():
     assert (remote.substate, remote.substate_detail) == ("background-work", "bash Arm the 15-minute steward tick")
     assert (remote.last_activity_at, remote.viewer_activity) == (1794021308.61824, (1794021287.0,))
     steward = parse_session(ROWS[2], "hera", None)
-    assert (steward.conductor_name, steward.parent_session_id, steward.last_activity_at, steward.viewer_activity) == (
-        "nix-steward", "e78b9a6d-1784130784", 1794021308.0, ())
+    assert (steward.conductor_name, steward.last_activity_at, steward.viewer_activity) == (
+        "nix-steward", 1794021308.0, ())
     first = parse_session(ROWS[0], "hera", None)
     assert (first.title, first.tool, first.status) == ("ares-pipeline", "claude", "waiting")
-    assert (first.substate_detail, first.conductor_name, first.parent_session_id) == (None, None, None)
+    assert (first.substate_detail, first.conductor_name) == (None, None)
     assert (first.claude_session_id, first.codex_session_id, first.tmux_session, first.transcript_path) == (
         ROWS[0]["claude_session_id"], None, ROWS[0]["tmux_session"], ROWS[0]["transcript_path"])
     assert first.last_activity_at == 1794021161.0 and first.viewer_activity == ()
@@ -606,12 +606,12 @@ def test_a_row_is_read_by_the_names_in_keep_and_a_viewer_by_its_activity_alone()
 def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
     assert KEEP == ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                     "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                    "viewers", "parent_session_id", "background_work", "archived", "exit_code",
+                    "viewers", "background_work", "archived", "exit_code",
                     "tmux_socket_name")  # the last since CC-182
     assert [f.name for f in dataclasses.fields(Session)] == [
         "id", "title", "host", "remote", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
         "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-        "viewer_activity", "parent_session_id", "background", "archived", "exit_code", "by_directory", "tmux_socket"]
+        "viewer_activity", "background", "archived", "exit_code", "by_directory", "tmux_socket"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_session(ROWS[0], "hera", None).status = "stopped"
 

@@ -309,7 +309,7 @@ def chats_session():
     return Session(id=SESSION, title="ingest-worker-3", host="hera", remote=None, tool="claude", status="waiting",
                    substate=None, substate_detail=None, group="my-sessions", conductor_name=None,
                    claude_session_id=None, codex_session_id=None, tmux_session=None, transcript_path=None,
-                   last_activity_at=None, viewer_activity=(), parent_session_id=None)
+                   last_activity_at=None, viewer_activity=())
 
 
 def test_a_discussion_that_was_never_published_binds_nothing_while_it_is_new(tmp_path):

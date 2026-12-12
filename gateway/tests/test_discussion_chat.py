@@ -791,7 +791,7 @@ def remote_session():
     return Session(id=SID, title="ingest-worker-3", host="andoria-08", remote="andoria-08", tool="claude",
                    status="waiting", substate=None, substate_detail=None, group="my-sessions", conductor_name=None,
                    claude_session_id=None, codex_session_id=None, tmux_session=None, transcript_path=None,
-                   last_activity_at=None, viewer_activity=(), parent_session_id=None)
+                   last_activity_at=None, viewer_activity=())
 
 def discussion():
     return Discussion(id=DISC, location="andoria-08/ingest-worker-3", identity={"session": SID},
