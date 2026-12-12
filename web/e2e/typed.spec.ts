@@ -42,10 +42,10 @@ import { TYPING_QUIET_MS } from "../src/core/app/typing";
 import { SETTLE_MS } from "../src/core/settle";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { PROSE, SYNCS } from "./support/appPage";
-import { openChat, ownDevice } from "./support/chat";
+import { openChat, ownDevice, served } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { ACT_WAIT_MS, alter, member, setVisibility, stopClock } from "./support/page";
+import { ACT_WAIT_MS, alter, setVisibility, stopClock } from "./support/page";
 import type { Watched } from "./support/page";
 
 // hera's line for a chat that only the terminal can take (the gateway's README: `Answer at the terminal: <session> on <host>`).
@@ -65,18 +65,6 @@ const TYPED_TEST_MS = 240_000;
 // Every POST that `seen` noted but the page's word of whether it is in front, which is no write of John's.
 function posts(seen: Watched): string[] {
   return seen.paths("POST").filter((path) => !path.endsWith("/presence"));
-}
-
-// The chat `id` as hera last served it to the page: read whole where the page read it so, else as a sync listed it.
-function served(seen: Watched, id: string): Record<string, unknown> {
-  const whole = seen.responses("GET", "/v1/items/" + id).map((answer) => member(answer.json, "item")).filter((item) => typeof item === "object" && item !== null).at(-1);
-  if (whole !== undefined) return objectOf(whole);
-  const listed = seen.responses("GET", "/v1/sync").flatMap((answer) => {
-    const events = member(answer.json, "events");
-    return Array.isArray(events) ? events.map((event: unknown) => objectOf(event)) : [];
-  }).filter((event) => event["type"] === "item" && objectOf(event["data"])["id"] === id).at(-1);
-  if (listed === undefined) throw new Error("no answer of hera's that the page read holds the chat " + id);
-  return objectOf(listed["data"]);
 }
 
 // From now on the page's syncs are in the test's hands, for the chat `id`: each is kept back until `give`, and is

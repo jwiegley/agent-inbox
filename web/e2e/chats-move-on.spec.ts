@@ -24,7 +24,7 @@
 // of its own (`ownDevice`).
 import type { Locator, Page } from "@playwright/test";
 import { expect, takeLines, test } from "./fixtures";
-import { agentsAfter, atTheList, chatRow, giveReplies, message, openSessionChat, ownDevice, reopened, rowLeft, said } from "./support/chat";
+import { agentsAfter, answered, atTheList, chatRow, giveReplies, message, openSessionChat, ownDevice, posted, reopened, rowLeft, said } from "./support/chat";
 import { CONFLICT_LINE } from "./support/digest";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, paneText, queueOff, queueOn, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
@@ -51,14 +51,6 @@ const REPLY_WAIT_MS = 60_000, MOVES_TEST_MS = 240_000;
 const LEFT_IN_HOLD_MS = 2_000;
 // How long a chat that came back is watched for staying: a tick of hera's engine and more (TICK_S of gateway/agent_inbox/engine.py).
 const STANDS_MS = 7_000;
-
-// The bodies of the messages that the context's pages posted so far, and what hera answered each, by its status.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
-}
 
 // The screen of the chat `id`, and the question pinned over a chat's composer for the item `item` with its option `key`.
 function chatOf(page: Page, id: string): Locator {

@@ -39,7 +39,7 @@
 import type { Locator, Page, Request } from "@playwright/test";
 import { ROWS_AGAIN_MS, ROWS_MOST, ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { agentsAfter, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
+import { agentsAfter, answered, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
 import { idle, leastTarget, ratioOf } from "./support/look";
@@ -224,11 +224,6 @@ async function chatFromTheFleet(page: Page, title: string): Promise<string> {
   await page.getByTestId("detail-chat").click();
   await expect(listedChat(page, session), "the chat of " + title + ", listed").toBeVisible({ timeout: WRITE_WAIT_MS });
   return session;
-}
-
-// What hera answered each message that the context's pages posted so far, by its status.
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
 }
 
 // The line that hera served for John's message `id` (`delivery.line`, C2.2), in the newest page of a chat's messages

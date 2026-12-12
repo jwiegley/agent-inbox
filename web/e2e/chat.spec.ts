@@ -71,7 +71,7 @@ import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, agentsAfter, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, recordLines, reopened, rowLeft, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, resent, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
@@ -175,29 +175,9 @@ async function mouseLeavesTheBottom(page: Page): Promise<void> {
   await page.mouse.move(list.x + list.width / 2, list.y + 24);
 }
 
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-function pinnedOption(page: Page, id: string, key: string): Locator {
-  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
-// The bodies of the messages that the context's pages posted so far, and of their Send agains.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function resent(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/resend");
-}
-
 // The paths of the Done for nows that the context's pages sent so far.
 function dones(seen: Watched): string[] {
   return seen.paths("POST").filter((path) => path.endsWith("/done"));
-}
-
-// What hera answered each message posted so far, by its status.
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
 }
 
 // The id that hera's answer to the context's `count`th write to a path that ends with `pathEnds` gives its hold, once that answer has come.

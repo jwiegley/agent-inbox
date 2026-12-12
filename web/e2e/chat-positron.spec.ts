@@ -60,7 +60,7 @@ import { seenKey } from "../src/core/store/marks";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
-import { agentsAfter, message, ownDevice, recordLines, said, taps } from "./support/chat";
+import { agentsAfter, answered, listedChat, message, ownDevice, pinnedOf, pinnedOption, posted, recordLines, said, taps } from "./support/chat";
 import { digestOf, HEX64 } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan, typedIn, typedOnce } from "./support/fleet";
@@ -69,7 +69,6 @@ import {
   dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, takeCutLines,
   WRITE_WAIT_MS,
 } from "./support/page";
-import type { Watched } from "./support/page";
 
 // The session these tests chat with, the fleet's one session of the Positron group.
 const POSITRON = "dev-positron";
@@ -186,33 +185,12 @@ async function holdBack(page: Page, named: (url: URL) => boolean): Promise<Held>
   return { asked: () => asked, letGo: () => { release(); } };
 }
 
-// The chat's screen once a page of the chat `id`'s messages has come.
-function listedChat(page: Page, id: string): Locator {
-  return page.locator('[data-testid="chat"][data-listed="true"][data-item="' + id + '"]');
-}
-
-// The question pinned over the composer for the item `id`, and its option of the key `key`.
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-function pinnedOption(page: Page, id: string, key: string): Locator {
-  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
 // The chat's screen, and what stands in it: its title, its list, the composer, Send, and the line under the composer.
 function chat(page: Page): { screen: Locator; title: Locator; list: Locator; composer: Locator; send: Locator; line: Locator } {
   return {
     screen: page.getByTestId("chat"), title: page.getByTestId("chat-title"), list: page.getByTestId("chat-list"), composer: page.getByTestId("composer"),
     send: page.getByTestId("send"), line: page.getByTestId("chat-line"),
   };
-}
-
-// The bodies of the messages that the context's pages posted so far, a message cut on its way among them, and what hera answered each, by its status.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
 }
 
 // Everything the page draws, as its document's markup: the text and every

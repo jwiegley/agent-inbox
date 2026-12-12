@@ -30,7 +30,7 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, atTheList, chatRow, giveReplies, openChat, ownDevice, reopened, rowLeft, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, rowLeft, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
 import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
@@ -56,14 +56,6 @@ const LONG_TEST_MS = 240_000;
 // The chat's screen, and what stands in it: the composer, Send, and the line under the composer.
 function chat(page: Page): { screen: Locator; composer: Locator; send: Locator; line: Locator } {
   return { screen: page.getByTestId("chat"), composer: page.getByTestId("composer"), send: page.getByTestId("send"), line: page.getByTestId("chat-line") };
-}
-
-// The bodies of the messages that the context's pages posted so far, and what hera answered each, by its status.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
 }
 
 // The newest agent message that the document lists now: what a message sent now names. The chat must list one.

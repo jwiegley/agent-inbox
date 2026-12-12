@@ -61,7 +61,7 @@ import { firstLine } from "../src/core/stream/row";
 import { parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, chatRow, openChat, ownDevice, say } from "./support/chat";
+import { agentIds, chatRow, openChat, ownDevice, pinnedOf, pinnedOption, say } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STRICT_TAKEN, typedIn, typedOnce,
@@ -176,14 +176,6 @@ function declaredPoll(ask: string): string {
   ]);
   scan();
   return id;
-}
-
-// The question pinned over a chat's composer for the item `id`, and its option of the key `key`.
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-function pinnedOption(page: Page, id: string, key: string): Locator {
-  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
 }
 
 // The default line of a question whose default is the option `label`, by the clock time `by`, with the time left

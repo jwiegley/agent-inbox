@@ -63,7 +63,7 @@ import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import {
-  AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listTop, longChat, message, openChat, openSessionChat, ownDevice, said, touchScroll, wheel,
+  AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, said, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, later, openForm, paneHolds, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
@@ -185,11 +185,6 @@ const PHONE_ONLY = "the phone projects: a finger";
 
 function isPhone(info: TestInfo): boolean {
   return info.project.name.endsWith("-phone");
-}
-
-// The chat's screen once a page of the chat `id`'s messages has come.
-function listedChat(page: Page, id: string): Locator {
-  return page.locator('[data-testid="chat"][data-listed="true"][data-item="' + id + '"]');
 }
 
 // The seq of the mark of the last message seen that the page keeps of the chat `chatId`; null while it keeps none.

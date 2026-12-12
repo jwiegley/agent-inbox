@@ -42,7 +42,7 @@ import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, recordLines, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, resent, said, say, taps } from "./support/chat";
 import type { Recorded } from "./support/chat";
 import { readEnv } from "./support/env";
 import { bind, later, paneText, pauseLoop, restartFleet, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
@@ -187,14 +187,6 @@ function pane(): string {
 // dev-prose's pane, awaited until it holds `text`, whatever line breaks the terminal put into it.
 async function paneSays(text: string): Promise<void> {
   await expect.poll(pane, { message: "the pane of " + PROSE + " holds: " + text, timeout: RECORDED_WAIT_MS }).toContain(squeezed(text));
-}
-
-// The bodies of the messages that the context's pages posted so far, and of their Send agains.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function resent(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/resend");
 }
 
 // The line under John's message `id`, and its Send again.
