@@ -502,8 +502,9 @@ describe("web push's four calls (C7.10)", () => {
   // hera's key, 87 characters of base64url, and what a browser's subscription gives, at the fleet's fake push service.
   const KEY = "B" + "A".repeat(86);
   const SUB = { endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) };
-  // The device's row as hera serves it.
-  const ROW = { host: "127.0.0.1", endpoint_sha256: "c0ffee".repeat(10) + "0123", created_at: "2026-11-07T22:20:10.000Z", last_ok_at: null, state: "ok" };
+  // The device's row as the page reads it, and the two times hera serves beside it, which the page passes over.
+  const ROW = { host: "127.0.0.1", endpoint_sha256: "c0ffee".repeat(10) + "0123", state: "ok" };
+  const TIMES = { created_at: "2026-11-07T22:20:10.000Z", last_ok_at: null };
   const served = (subscription: unknown, key: unknown = KEY): JsonValue => parseJson(JSON.stringify({ vapid_public_key: key, subscription }));
 
   it("theFourCallsAreC710s", () => {
@@ -532,14 +533,11 @@ describe("web push's four calls (C7.10)", () => {
   it("eachOfTheFourReadsItsOwnAnswer", () => {
     for (const e of [pushState(), putPushSubscription(SUB)]) {
       expect(e.decode(served(null)), e.method).toEqual({ vapid_public_key: KEY, subscription: null });
-      expect(e.decode(served(ROW)), e.method).toEqual({ vapid_public_key: KEY, subscription: ROW });
+      expect(e.decode(served({ ...ROW, ...TIMES })), e.method).toEqual({ vapid_public_key: KEY, subscription: ROW });
       // A row hera's push service has answered for, in each of the three states, kept as sent, and a state this build does not know.
       for (const state of ["ok", "failing", "expired", "paused"])
-        expect(e.decode(served({ ...ROW, last_ok_at: "2026-11-07T22:21:00.000Z", state })).subscription, state)
-          .toEqual({ ...ROW, last_ok_at: "2026-11-07T22:21:00.000Z", state });
-      // A key the row leaves out reads null where it may be null, and a subscription left out reads none.
-      expect(e.decode(served({ host: ROW.host, endpoint_sha256: ROW.endpoint_sha256, created_at: ROW.created_at, state: ROW.state })).subscription?.last_ok_at)
-        .toBeNull();
+        expect(e.decode(served({ ...ROW, ...TIMES, last_ok_at: "2026-11-07T22:21:00.000Z", state })).subscription, state).toEqual({ ...ROW, state });
+      // A subscription left out reads none.
       expect(e.decode(parseJson(JSON.stringify({ vapid_public_key: KEY }))).subscription).toBeNull();
       // What is no answer of the call is refused by its place.
       const refusedAt = (raw: JsonValue | null): string => {
@@ -561,9 +559,6 @@ describe("web push's four calls (C7.10)", () => {
       expect(refusedAt(served("ok"))).toBe("typeMismatch at subscription");
       expect(refusedAt(served({ ...ROW, endpoint_sha256: ROW.endpoint_sha256.toUpperCase() }))).toBe("dataCorrupted at subscription.endpoint_sha256");
       expect(refusedAt(served({ ...ROW, endpoint_sha256: ROW.endpoint_sha256.slice(1) }))).toBe("dataCorrupted at subscription.endpoint_sha256");
-      expect(refusedAt(served({ ...ROW, created_at: "yesterday" }))).toBe("dataCorrupted at subscription.created_at");
-      expect(refusedAt(served({ ...ROW, created_at: null }))).toBe("valueNotFound at subscription.created_at");
-      expect(refusedAt(served({ ...ROW, last_ok_at: "soon" }))).toBe("dataCorrupted at subscription.last_ok_at");
       expect(refusedAt(served({ ...ROW, state: 1 }))).toBe("typeMismatch at subscription.state");
       expect(refusedAt(served({ ...ROW, host: null }))).toBe("valueNotFound at subscription.host");
     }
