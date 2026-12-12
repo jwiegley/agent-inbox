@@ -31,10 +31,9 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "./keys";
 import { TestChannel, TestLocks } from "./locks";
 import { fixture } from "./node";
 import { itemEvent } from "./pages";
-import { ScriptedFetch } from "./scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "./scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "./scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
 export const DEVICE = "7c1e2b9a40d3";
 
 // What the sample stream-basic holds: its events, and the counts and the health its sync serves.

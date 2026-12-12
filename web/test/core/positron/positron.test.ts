@@ -30,11 +30,10 @@ import { TestClock } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { item, itemEvent } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 
 // T0 is 2026-11-07T22:20:05Z, the Swift tests' `t`.
 const LA = "America/Los_Angeles";
-const ORIGIN = "http://127.0.0.1:7444";
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

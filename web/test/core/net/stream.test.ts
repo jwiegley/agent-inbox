@@ -16,10 +16,9 @@ import type { StreamDeps, StreamEnd } from "../../../src/core/net/stream";
 import { fromHex } from "../../../src/core/wire/hex";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, GENERATOR_HEX, scalarOneKey } from "../../support/keys";
-import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
 import type { Answer } from "../../support/scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
 // C0.6's refusal of a cursor that is too old, as the contracts spell it.
 const RESYNC = '{"error": {"code": "resync", "reason": "Too far behind: reloading.", "args": {"oldest": 900, "head": 2000}, "retry_after_s": null}}';
 

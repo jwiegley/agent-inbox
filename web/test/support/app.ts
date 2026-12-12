@@ -14,10 +14,9 @@ import { commitPairing, openDb } from "../../src/core/store/db";
 import { TestClock } from "./clock";
 import { T0 } from "./keys";
 import { TestChannel, TestLocks } from "./locks";
-import { ScriptedFetch, StreamScript } from "./scriptedFetch";
+import { ORIGIN, ScriptedFetch, StreamScript } from "./scriptedFetch";
 import type { SentRequest } from "./scriptedFetch";
 
-export const ORIGIN = "http://127.0.0.1:7444";
 export const BUNDLE = "a".repeat(64);
 // The flow of a page that is gone, which a record planted here names as the one that made it.
 export const GONE = "a-page-that-is-gone";

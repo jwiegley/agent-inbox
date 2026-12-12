@@ -95,11 +95,9 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { item, refusal } from "../../support/pages";
-import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
+import { A_WRITE_ID, ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import { DEVICE, HEALTH, until } from "../../support/session";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
-
-const ORIGIN = "http://127.0.0.1:7444";
 
 // The plan's chat, archive-migrate's, and its message call, which is also the call that reads its messages.
 const CHAT = "chat:e6f7a8b9-1794060000", POST = "/v1/chats/" + CHAT + "/messages";

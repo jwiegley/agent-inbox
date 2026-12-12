@@ -48,11 +48,9 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { CONNECTION, DEVICE, NO_CACHE, change, wholeOf } from "../../support/session";
-
-const ORIGIN = "http://127.0.0.1:7444";
 
 // `of` with the keys of `over` in place of its asker's.
 const withAsker = (of: Item, over: Partial<Asker>): Item => ({ ...of, asker: { ...of.asker, ...over } });

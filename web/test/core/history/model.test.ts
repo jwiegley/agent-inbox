@@ -40,10 +40,9 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
+import { A_WRITE_ID, ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
 const LA = "America/Los_Angeles";
 const HISTORY = "/v1/history";

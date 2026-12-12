@@ -5,6 +5,9 @@
 // no rule takes is refused, so that no test reaches the network.
 import { expect } from "vitest";
 
+// The origin the tests' hera answers at: the development gateway's loopback origin.
+export const ORIGIN = "http://127.0.0.1:7444";
+
 // A request as it was sent.
 export interface SentRequest {
   method: string;

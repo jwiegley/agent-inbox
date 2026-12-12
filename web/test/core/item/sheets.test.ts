@@ -27,11 +27,9 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { item, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 import { DEVICE, show } from "../../support/session";
-
-const ORIGIN = "http://127.0.0.1:7444";
 
 // The body of `request`, as the object its JSON spells.
 const bodyOfRequest = (request: SentRequest): Record<string, unknown> => JSON.parse(new TextDecoder().decode(request.body)) as Record<string, unknown>;

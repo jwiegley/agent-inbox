@@ -27,16 +27,15 @@ import { SecurityState } from "../../../src/core/security/state";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { fromBase64Url } from "../../../src/core/wire/hex";
 import { unreadableRefusal } from "../../../src/core/wire/refusal";
-import { makeApp, pairedAs, setUp as appBench } from "../../support/app";
+import { keyId, makeApp, pairedAs, setUp as appBench } from "../../support/app";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks, closableTab } from "../../support/locks";
 import { refusal, syncPage } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer, SentRequest } from "../../support/scriptedFetch";
 import { dev } from "../../support/security";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const BUNDLE = "a".repeat(64);
 // The one-time code of vector P1, and another, PairingFlowContractTests' second link's.
 const CODE = "day6-mTEWr8OgGabwfPAjg";
@@ -168,10 +167,6 @@ function posts(): SentRequest[] {
 
 function polls(): SentRequest[] {
   return f.requests.filter((sent) => sent.method === "GET" && sent.path === "/v1/sync");
-}
-
-function keyId(sent: SentRequest): string | null {
-  return /keyid="([^"]+)"/.exec(sent.headers["signature-input"] ?? "")?.[1] ?? null;
 }
 
 // Whether what was sent verifies under the generator over C4.2's base, rebuilt from the request as it went.

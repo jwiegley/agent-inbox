@@ -32,11 +32,10 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
-import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
 import type { Answer } from "../../support/scriptedFetch";
 import { wipeAll } from "../../support/stores";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const BUILD = "a".repeat(64);
 const OWN = "7c1e2b9a40d3";
 // The ids of the samples c17-poll, prose-yesno and answered, and the chat of MESSAGE.

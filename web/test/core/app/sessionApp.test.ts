@@ -47,13 +47,14 @@ import { withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
-import { BUNDLE, ORIGIN, makeApp, pairedAs, setUp } from "../../support/app";
+import { BUNDLE, makeApp, pairedAs, setUp } from "../../support/app";
 import type { AppBench } from "../../support/app";
 import { rawMessagesOf } from "../../support/chat";
 import { settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture, sha256Hex } from "../../support/node";
 import { item, itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { ORIGIN } from "../../support/scriptedFetch";
 import type { Answer } from "../../support/scriptedFetch";
 import { CONNECTION, DEVICE, H, HEALTH, POLL, RECORDED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, change, fetchedPositron, following,
   frame, gate, hold, live, page as pageOf, sample, sentTo, show, wholeOf } from "../../support/session";

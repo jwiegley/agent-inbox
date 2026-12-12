@@ -21,10 +21,9 @@ import { parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { TestClock } from "../../support/clock";
 import { GENERATOR_B64URL, GENERATOR_HEX, T0, scalarOneKey } from "../../support/keys";
-import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
 import type { Answer, SentRequest } from "../../support/scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const BUNDLE = "a".repeat(64);
 const GENERATOR = fromHex(GENERATOR_HEX)!;
 

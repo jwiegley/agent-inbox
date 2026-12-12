@@ -21,11 +21,10 @@ import type { JsonObject } from "../../../src/core/wire/json";
 import { TestClock } from "../../support/clock";
 import { AT, IDS, detailBody, fleetBody, paneBody, readsBody, stewardBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, scalarOneKey } from "../../support/keys";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 
 const text = (e: Endpoint<unknown>): string => new TextDecoder().decode(canonicalBytes(e.body));
 
-const ORIGIN = "http://127.0.0.1:7444";
 const HOLD = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
 // The id the Digest is built under here (C3.1's `write_id`; W7's Task 8).
 const W = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b";

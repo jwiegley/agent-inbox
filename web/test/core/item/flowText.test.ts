@@ -64,11 +64,9 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 import { DEVICE, accepted, answerOf, cancelled, deletes, holdOf, readOf, show, until, wholeOf } from "../../support/session";
-
-const ORIGIN = "http://127.0.0.1:7444";
 
 // The items of the sample `name` as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

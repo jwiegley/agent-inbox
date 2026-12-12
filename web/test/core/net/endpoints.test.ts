@@ -30,12 +30,11 @@ import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { TestClock } from "../../support/clock";
 import { GENERATOR_B64URL, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 
 const text = (e: Endpoint<unknown>): string => new TextDecoder().decode(canonicalBytes(e.body));
 const D = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const POLL = "qna:2b3b5c56de32";
 const STQ = "stq:ingest-steward:ingest-2";
 const CHAT = "chat:48d63b54-1793914207";

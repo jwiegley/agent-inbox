@@ -9,9 +9,8 @@ import { committed, openDb, requested } from "../../src/core/store/db";
 import { utf8 } from "../../src/core/wire/hex";
 import { TestClock, settle } from "./clock";
 import { T0, scalarOneKey } from "./keys";
-import { ScriptedFetch, StreamScript } from "./scriptedFetch";
+import { ORIGIN, ScriptedFetch, StreamScript } from "./scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const ECDSA_SHA256 = { name: "ECDSA", hash: "SHA-256" };
 
 // The text of every chunk a body still holds, in order, to its end.

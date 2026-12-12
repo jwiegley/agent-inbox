@@ -46,7 +46,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { AuditPage, AuditSummary } from "../../../src/core/wire/sync";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
-import { BUNDLE, GONE, ORIGIN, keyId, makeApp as appOver, pairedAs as benchPairedAs, setUp as newBench } from "../../support/app";
+import { BUNDLE, GONE, keyId, makeApp as appOver, pairedAs as benchPairedAs, setUp as newBench } from "../../support/app";
 import type { AppBench } from "../../support/app";
 import { TestClock, settle } from "../../support/clock";
 import { IDS, fleetBody } from "../../support/fleetSamples";
@@ -55,6 +55,7 @@ import { closableTab } from "../../support/locks";
 import type { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { ORIGIN } from "../../support/scriptedFetch";
 import type { Answer, ScriptedFetch, SentRequest, StreamScript } from "../../support/scriptedFetch";
 import { A1, auditPage, chain, dev } from "../../support/security";
 

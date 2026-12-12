@@ -54,11 +54,10 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { DEVICE, answerOf, deletes, gate, holdOf, show, until } from "../../support/session";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const LA = "America/Los_Angeles";
 
 // The items of the sample `name` as a sync serves them, in the order of its

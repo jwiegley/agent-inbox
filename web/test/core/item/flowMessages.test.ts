@@ -61,11 +61,9 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 import { DEVICE, accepted, answerOf, cancelled, holdOf, readOf, show, until } from "../../support/session";
-
-const ORIGIN = "http://127.0.0.1:7444";
 
 // The items of stream-basic as a sync serves them (Fixtures.manifestItems).
 const STREAM: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {

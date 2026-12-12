@@ -46,10 +46,8 @@ import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, readText, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { CONNECTION, DEVICE, NO_CACHE, change, gate, listable, wholeOf } from "../../support/session";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-
-const ORIGIN = "http://127.0.0.1:7444";
 
 // A decoded sample, with the keys of `overrides` in place of its own. The sample is taken as a row of the Inbox
 // (support/session.ts's `listable`): the cases' notice is notice-stall, which a conductor says, and their stewards'

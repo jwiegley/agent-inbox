@@ -22,9 +22,8 @@ import { TestClock } from "./clock";
 import { detailBody, fleetBody, readsBody, stewardBody } from "./fleetSamples";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "./keys";
 import { TestLocks } from "./locks";
-import { ScriptedFetch } from "./scriptedFetch";
+import { ORIGIN, ScriptedFetch } from "./scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
 
 // The connection's line the fixture's model shows for a call that got no answer it could read.
