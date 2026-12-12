@@ -14,7 +14,7 @@
 // the parity pass's close.
 //
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
-// are the pill's arrow, the full swipe's star, the deadline's clock and the
+// are the arrow keys' marks, the full swipe's star, the deadline's clock and the
 // Stopped group's mark: this file is ASCII like every other.
 import type { RouterCapabilities } from "./wire/health";
 
@@ -226,16 +226,6 @@ export function noticesHeader(n: number | null): string {
   return n === null ? "NOTICES" : "NOTICES " + n;
 }
 
-// C11.7. The native list's pill over held arrivals when any of them is blocking. The web list holds no arrival back and draws no pill (J91): the line is the contracts', kept to the letter.
-export function newBlocking(n: number): string {
-  return n + " new blocking \u2191";
-}
-
-// C11.7. That pill when none of them is blocking; kept as the line above is.
-export function newArrivals(n: number): string {
-  return n + " new \u2191";
-}
-
 // S5.5. The bar while a filter is on: `what` is the filter's own words, `hidden` the rows it hides and `blocking` those of them hera marks blocking.
 export function filtered(what: string, hidden: number, blocking: number): string {
   return "Filtered: " + what + " \u00B7 " + hidden + " hidden (" + blocking + " blocking) \u00B7 Clear";
@@ -322,8 +312,6 @@ export const more = "More";
 export const done = "Done";
 
 export const select = "Select";
-
-export const review = "Review";
 
 export const undo = "Undo";
 
