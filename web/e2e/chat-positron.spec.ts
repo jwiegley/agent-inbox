@@ -59,14 +59,13 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { seenKey } from "../src/core/store/marks";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import type { Guard } from "./fixtures";
 import { agentsAfter, answered, listedChat, message, ownDevice, pinnedOf, pinnedOption, posted, recordLines, said, taps } from "./support/chat";
 import { digestOf, HEX64 } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { openSession } from "./support/fleetPage";
 import {
-  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, takeCutLines,
+  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, stringsOf, takeTheCut, wholeReadsOf,
   WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -148,11 +147,6 @@ function readsOf(chatId: string): (url: URL) => boolean {
   return (url) => url.pathname === "/v1/items/" + chatId || url.pathname === "/v1/chats/" + chatId + "/messages";
 }
 
-// The read of the item `id` whole.
-function wholeReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items/" + id;
-}
-
 // The reads of a page of the chat `chatId`'s messages, which a chat's own screen alone makes.
 function pageReadsOf(chatId: string): (url: URL) => boolean {
   return (url) => url.pathname === "/v1/chats/" + chatId + "/messages";
@@ -198,13 +192,6 @@ function chat(page: Page): { screen: Locator; title: Locator; list: Locator; com
 // its value is no part of it.
 function drawn(page: Page): Promise<string> {
   return page.evaluate(() => document.documentElement.outerHTML);
-}
-
-// Every string that `value` holds, at any depth, a key of an object not among them.
-function stringsOf(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (typeof value !== "object" || value === null) return [];
-  return Object.values(value).flatMap(stringsOf);
 }
 
 // The lines of dev-positron's pane as a stored message would hold them: each without the white space about it and
@@ -393,13 +380,6 @@ async function outside(part: Locator, frame: Locator): Promise<number> {
   const inner = await part.boundingBox(), outer = await frame.boundingBox();
   if (inner === null || outer === null) throw new Error("what is measured is not drawn");
   return Math.max(0, outer.y - inner.y, inner.y + inner.height - (outer.y + outer.height));
-}
-
-// The lines that Chromium wrote for the requests a test cut are taken out of the guard: at least one there, and none in WebKit, which writes none.
-function takeTheCut(guard: Guard, engine: string): void {
-  const taken = takeCutLines(guard);
-  if (engine === "chromium") expect(taken, "Chromium's lines for the requests that were cut").toBeGreaterThan(0);
-  else expect(taken, "WebKit writes no line for a request that was cut").toBe(0);
 }
 
 test.beforeEach(() => {

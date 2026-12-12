@@ -48,8 +48,8 @@ import { objectOf, withItem } from "./support/digest";
 import { declare, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, TOO_MANY_LINE } from "./support/fleetPage";
 import {
-  alter, answersOf, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
+  actionsOf, alter, answersOf, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, rowReadsOf, setVisibility, stringsOf, takeCutLines, waitedOut, watch, wholeReadsOf, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { refuse } from "./support/parity";
@@ -117,13 +117,6 @@ function ask(): string {
   return id;
 }
 
-// The rows' read of their text that names the item `id`, and the read of that item whole.
-function rowReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items" && (url.searchParams.get("ids") ?? "").split(",").includes(id);
-}
-function wholeReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items/" + id;
-}
 // Every read of the rows' text, whichever items it names.
 function rowReads(url: URL): boolean {
   return url.pathname === "/v1/items" && url.searchParams.has("ids");
@@ -167,11 +160,6 @@ async function textHasCome(page: Page, row: Locator): Promise<void> {
   await expect(row.getByTestId("row-line")).toHaveText(ASK);
 }
 
-// What a row's own buttons do, in their order, by what `data-action` says of each.
-function actionsOf(row: Locator): Promise<(string | null)[]> {
-  return row.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
-}
-
 // The lines of a pane's text that say something: each without the white
 // space about it, and none that holds no letter and no digit, as a line of
 // the composer's frame.
@@ -182,13 +170,6 @@ function linesOf(pane: string): string[] {
 // The last line that a pane shows as typed into its session; undefined where it shows none.
 function lastTyped(pane: string): string | undefined {
   return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
-}
-
-// Every string that `value` holds, at any depth, a key of an object not among them.
-function stringsOf(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (typeof value !== "object" || value === null) return [];
-  return Object.values(value).flatMap(stringsOf);
 }
 
 // Everything the page draws, as its document's markup: the text and every

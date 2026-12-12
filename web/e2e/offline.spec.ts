@@ -36,7 +36,7 @@ import { recordLines } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, STRICT_TAKEN } from "./support/fleet";
 import {
-  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openListAnew, openStream, option, outbox, question, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, kept, live, member, open, openListAnew, openStream, option, outbox, question, ROW_WAIT_MS, rowOf,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
@@ -101,13 +101,6 @@ async function loadedOffline(page: Page, path?: string): Promise<void> {
   await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "paired");
   // The line's words whole: on an item's page in one column they are the name of the dot and word in its bar (J116).
   await expect.poll(() => freshnessWords(page), { message: "the line says since when hera is not heard", timeout: LIVE_WAIT_MS }).toMatch(OFFLINE_SINCE);
-}
-
-// The record of the page's store `store` under `key`, as the page keeps it now; undefined for none.
-async function kept(page: Page, store: string, key: string): Promise<unknown> {
-  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), store);
-  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
-  return member(records.find((record: unknown) => member(record, "key") === key), "value");
 }
 
 // In the page: a wire time as the page's own zone reads its clock, HH:MM:SS.

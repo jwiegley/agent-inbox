@@ -34,7 +34,7 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, leaveTheList, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
+  ACT_WAIT_MS, actionsOf, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, keysOf, leaveTheList, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
   ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeCutLines, takeSelectReports, watch,
 } from "./support/page";
 
@@ -92,16 +92,6 @@ const NOTHING_SENT_MS = 1_500;
 // A page of a profile of the test's own, paired; it stands on Health.
 async function paired(fresh: BrowserContext, name: string): Promise<Page> {
   return (await pairIn(fresh, uniqueName(name))).page;
-}
-
-// The keys of the options that `options` finds, in their order.
-function keysOf(options: Locator): Promise<(string | null)[]> {
-  return options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
-}
-
-// What a row's own buttons do, in their order, by what `data-action` says of each.
-function actionsOf(row: Locator): Promise<(string | null)[]> {
-  return row.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
 }
 
 // dev-permission's dialog answered, in its pane, where it still stands; and the pass that takes its card away.

@@ -25,7 +25,7 @@ import { answerMenuInThePane, menuOf, openForm, paneHolds, settleMenu, STRICT_TA
 import { openFleet } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import {
-  keptHold, live, longStream, member, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold,
+  answerPath, keptHold, live, longStream, member, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { answerFrom, armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedControls } from "./support/parity";
@@ -67,11 +67,6 @@ const SKIPPED = "planted-skipped";
 const PLANTED_LIST = "planted-list";
 const LIST_STOPS = 450;
 const LIST_STOP = "planted-stop";
-
-// The path of the answer call of the item `id`.
-function answerPath(id: string): string {
-  return "/v1/items/" + id + "/answer";
-}
 
 // The statuses of the answers to the answer call of the item `id`, in order.
 function answerStatuses(seen: Watched, id: string): number[] {

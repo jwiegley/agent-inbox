@@ -50,7 +50,7 @@ import {
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
 import type { Screen } from "./support/look";
-import { longStream, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
+import { live, longStream, member, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
 import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -131,11 +131,6 @@ function screen(name: string): Screen {
   const found = SCREENS.find((one) => one.name === name);
   if (found === undefined) throw new Error("no screen is named " + name);
   return found;
-}
-
-// The page's line reads live: its first sync is made and its stream is open.
-async function live(page: Page): Promise<void> {
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
 }
 
 // The pairing screen: a new page of an unpaired profile, once it says that the browser is not paired.
@@ -223,11 +218,6 @@ async function keptRecord(p: { store: string; key: string }): Promise<unknown> {
   } finally {
     db.close();
   }
-}
-
-// A member of a record that was read from a store; nothing where the record is none.
-function member(record: unknown, key: string): unknown {
-  return typeof record === "object" && record !== null ? Reflect.get(record, key) : undefined;
 }
 
 // The theme that the store's settings hold now; nothing where no settings are kept.

@@ -57,7 +57,7 @@ import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, answeredLongAgo, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join,
-  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS,
+  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS,
   ROW_START,
   ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
@@ -2989,15 +2989,6 @@ const TWO_COLUMNS_PX = 800;
 const OPEN_DIALOGS = "dialog[open]";
 // A session's id, as hera names one (C0.5).
 const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
-
-// The list filtered to its polls, by the filter's own controls: the pass, which walks the stream under its
-// filter, then comes to no session's chat, which a screen of its own draws.
-async function onlyPolls(page: Page): Promise<void> {
-  await page.getByTestId("filter-open").click();
-  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-  await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("filter-bar")).toBeVisible();
-}
 
 // Open pane, chosen from the menu of `row` under a pointer that hovers.
 async function openPaneFromTheMenuOf(row: Locator): Promise<void> {

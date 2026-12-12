@@ -54,7 +54,7 @@ import { expect, LIVE_WAIT_MS, paced, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneText } from "./support/fleet";
 import { openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
-import { ACT_WAIT_MS, HAND_MS, itemWrites, member, openItem, openStream, setVisibility, watch } from "./support/page";
+import { ACT_WAIT_MS, HAND_MS, itemWrites, member, openItem, openStream, recordCopies, setVisibility, watch } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
 // `page`. The guard is named so that it is torn down after the page.
@@ -158,21 +158,6 @@ async function drawsTheLine(page: Page, within?: number): Promise<void> {
   await expect(page.getByTestId("pane-elsewhere")).toHaveText(OPEN_ELSEWHERE);
   await expect(page.getByTestId("pane-show-here")).toHaveText(SHOW_IT_HERE);
   await expect(text(page)).toHaveCount(0);
-}
-
-// In the page: from now on what the page writes to the clipboard is kept, in
-// order, and goes nowhere else: the clipboard's own `writeText` is replaced,
-// and where the browser gives the page no clipboard one that keeps is given.
-function recordCopies(name: string): void {
-  const copied: string[] = [];
-  Reflect.set(window, name, copied);
-  const writeText = (written: string): Promise<void> => {
-    copied.push(written);
-    return Promise.resolve();
-  };
-  const clipboard: Clipboard | undefined = navigator.clipboard;
-  if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
 }
 
 // In the page: from now on each text that the control `testid` reads is kept, in order, the text it reads now

@@ -28,12 +28,11 @@
 // content, and runs under no hold on a device of its own (ownDevice).
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
 import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, rowLeft, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
-import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeTheCut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session these tests chat with.
@@ -120,13 +119,6 @@ async function keepSendsCutOff(page: Page): Promise<() => Promise<void>> {
   const cut = (route: Route): Promise<void> => (route.request().method() === "POST" ? cutOff(route) : route.fallback());
   await page.route(sends, cut);
   return () => page.unroute(sends, cut);
-}
-
-// The lines that Chromium wrote for the requests a test cut are taken out of the guard: at least one there, and none in WebKit, which writes none.
-function takeTheCut(guard: Guard, engine: string): void {
-  const taken = takeCutLines(guard);
-  if (engine === "chromium") expect(taken, "Chromium's lines for the requests that were cut").toBeGreaterThan(0);
-  else expect(taken, "WebKit writes no line for a request that was cut").toBe(0);
 }
 
 test.beforeEach(() => {

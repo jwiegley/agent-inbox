@@ -47,7 +47,7 @@ import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
+  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
   standInClipboard,
   stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
@@ -933,17 +933,6 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   expect(itemWrites(seen), "the writes to items").toEqual(["/v1/items/" + id + "/chat"]);
   expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
 });
-
-// The stream's list filtered to its polls, by the filter's own controls: the pass, which walks the stream under
-// its filter, then comes to no session's chat, which a screen of its own draws. The filter offers the kinds that the
-// stream holds, and a poll is always one of them here: each test that calls this has asked for dev-menu's question,
-// and the steward's stands beside it until the last spec of a run spends it.
-async function onlyPolls(page: Page): Promise<void> {
-  await page.getByTestId("filter-open").click();
-  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-  await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("filter-bar")).toBeVisible();
-}
 
 // The one poll that `longStream(page, 0, 1)` joins to a page's syncs (e2e/support/page.ts).
 const JOINED_POLL = "qna:fffffffffff1";

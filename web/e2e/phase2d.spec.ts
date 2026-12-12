@@ -70,7 +70,7 @@ import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
-  rowOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
+  rowOf, rowReadsOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -315,11 +315,6 @@ async function holdBack(page: Page, named: (url: URL) => boolean): Promise<Held>
     await route.continue();
   });
   return { asked: () => asked, letGo: () => { release(); } };
-}
-
-// The rows' read of their text that names the item `id`.
-function rowReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items" && (url.searchParams.get("ids") ?? "").split(",").includes(id);
 }
 
 // How many times the context's pages have asked hera for the item `id` whole.

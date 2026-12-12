@@ -35,7 +35,7 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneText } from "./support/fleet";
 import { openFleet, openSession, paneRequests } from "./support/fleetPage";
 import { resetBreaker } from "./support/gateway";
-import { alter, backToTheStream, itemWrites, member, open, openStream, question, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import { alter, backToTheStream, itemWrites, member, open, openStream, question, recordCopies, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
 
 // Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
 const CARD_READS = "**/v1/items/qna:*";
@@ -79,21 +79,6 @@ const COPIED = "e2eHostileCopied";
 // run code, and one line of two million characters with no end.
 function hostilePane(): string {
   return [HOSTILE, ESCAPE + "[31mred", CODE_LINK, "A".repeat(LONG_LINE)].join("\n");
-}
-
-// In the page: from now on what the page writes to the clipboard is kept, in
-// order, and goes nowhere else (as e2e/pane.spec.ts has it for Copy's own
-// test): here it shows that a click was answered.
-function recordCopies(name: string): void {
-  const copied: string[] = [];
-  Reflect.set(window, name, copied);
-  const writeText = (written: string): Promise<void> => {
-    copied.push(written);
-    return Promise.resolve();
-  };
-  const clipboard: Clipboard | undefined = navigator.clipboard;
-  if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
 }
 
 // The hostile context, for a page whose own origin is `origin`: a heading;

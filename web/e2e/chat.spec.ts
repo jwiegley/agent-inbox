@@ -78,7 +78,7 @@ import {
   typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
+  ACT_WAIT_MS, alter, backToTheStream, cancelled, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
   RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, setVisibility, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -184,12 +184,6 @@ function dones(seen: Watched): string[] {
 async function holdOf(seen: Watched, pathEnds: string, count: number): Promise<string> {
   await expect.poll(() => seen.responses("POST", pathEnds).length, { timeout: WRITE_WAIT_MS }).toBeGreaterThanOrEqual(count);
   return String(member(seen.responses("POST", pathEnds)[count - 1]?.json, "hold_id"));
-}
-
-// hera's word that the hold `hold` was cancelled, awaited: what it answered the page's Undo of it.
-async function cancelled(seen: Watched, hold: string): Promise<void> {
-  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })
-    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
 }
 
 // Whether a request is a message's: a POST to a chat's messages.

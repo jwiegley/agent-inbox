@@ -17,14 +17,13 @@
 // last of a project only while the project's first file allows none.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import { listFiles } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, test, WORKER_WAIT_MS } from "./fixtures";
 import { alarmIds, openHealth, openHistory, openSettings, secondProfile, syncNow, takeSettingsReports } from "./support/appPage";
 import { backToFirstBundle, bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
 import { readEnv } from "./support/env";
 import { inbox, webRoot } from "./support/gateway";
-import { dump, member, WRITE_WAIT_MS } from "./support/page";
+import { dump, member, openLive, WRITE_WAIT_MS } from "./support/page";
 import { answerWith, cards, deliver, newFakeSubscription, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import { apiFromWorker, cacheContents, takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
 
@@ -63,13 +62,6 @@ function cachedPaths(): string[] {
   const files: unknown = member(list, "files");
   if (!Array.isArray(files)) throw new Error(DIST_LIST + " lists no files");
   return ["/index.html", ...files.map(String)].sort();
-}
-
-// The page at the stream, once its line reads live.
-async function openLive(page: Page): Promise<void> {
-  await paced(page);
-  await page.goto("/stream");
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
 }
 
 // The state of each device of the roster by its id, as the terminal lists them (`devices`: id, state, platform, name).

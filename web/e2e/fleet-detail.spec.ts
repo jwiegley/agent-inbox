@@ -46,7 +46,7 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
 import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
 import {
-  ACT_WAIT_MS, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
+  ACT_WAIT_MS, cancelled, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
   WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -103,12 +103,6 @@ async function holdOf(seen: Watched, pathEnds: string, count: number): Promise<s
   const answer = seen.responses("POST", pathEnds)[count - 1];
   expect(answer?.status, "hera holds the write to " + pathEnds).toBe(202);
   return String(member(answer?.json, "hold_id"));
-}
-
-// hera's word that the hold `hold` was cancelled, awaited: what it answered the page's Undo of it.
-async function cancelled(seen: Watched, hold: string): Promise<void> {
-  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })
-    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
 }
 
 // The page made exactly one POST to a path that ends with `pathEnds`: the write a test tapped once was sent once.

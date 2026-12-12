@@ -33,7 +33,7 @@ import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answeredLongAgo, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  answeredLongAgo, answerPath, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
   question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -83,11 +83,6 @@ const DIALOG_FROM_PX = 700;
 const NOTHING_STARTED_MS = 1_500;
 // A button of the review as it is drawn while the sheet waits.
 const WAITING = { disabled: true, busy: "true" };
-
-// The path of the answer call of the item `id`.
-function answerPath(id: string): string {
-  return "/v1/items/" + id + "/answer";
-}
 
 // The one answer that waits in the page's outbox, once it is kept there.
 async function waiting(page: Page): Promise<unknown> {

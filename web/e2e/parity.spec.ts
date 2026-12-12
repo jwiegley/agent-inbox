@@ -44,7 +44,7 @@ import { logEvents } from "./support/log";
 import { atRest, SCREENS, screensFor } from "./support/look";
 import type { Screen } from "./support/look";
 import {
-  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, keysOf, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -173,11 +173,6 @@ function windowOf(page: Page): { width: number; height: number } {
   const size = page.viewportSize();
   if (size === null) throw new Error("the page has no viewport of its own to change");
   return size;
-}
-
-// The keys of the options that `options` finds, in their order.
-function keysOf(options: Locator): Promise<(string | null)[]> {
-  return options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
 }
 
 // Whether `element` shows all that it holds: nothing of it is cut off by its own box, across or down.
