@@ -67,7 +67,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.readers.pinative import NONE, Reading, _entry_of, opened, tail_lines, unknown
+from agent_inbox.readers.pinative import NONE, Reading, _entry_of, _text, opened, tail_lines, unknown
 
 if TYPE_CHECKING:
     from agent_inbox.config import Config
@@ -423,10 +423,6 @@ def _questions(given: object) -> tuple[Question, ...]:
                 previews=_previews(given),
                 unlisted=(len(given) if isinstance(given, list) else 0 if given is None else 1) != len(options)))
     return tuple(found)
-
-
-def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value.strip() else None
 
 
 def _previews(given: object) -> tuple[str | None, ...]:

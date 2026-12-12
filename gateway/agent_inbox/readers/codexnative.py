@@ -72,8 +72,8 @@ from agent_inbox.clock import zoned_seconds
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import piheld
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.claudenative import Question
-from agent_inbox.readers.pinative import HELD, NONE, Reading, _entry_of, opened, unknown
+from agent_inbox.readers.claudenative import _UUID, Question
+from agent_inbox.readers.pinative import HELD, NONE, Reading, _entry_of, _text, opened, unknown
 from agent_inbox.readers.scanstate import HERA
 
 if TYPE_CHECKING:
@@ -109,7 +109,6 @@ _OWN = re.compile(rb'"type"\s*:\s*"(?:compacted|world_state|session_meta|turn_co
                   rb'retained_context)"')
 _OWN_HEAD = 256
 _CONTEXT = re.compile(rb'"type"\s*:\s*"turn_context"')  # the line that names a turn's directory
-_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _ID = re.compile(_UUID)  # a Codex thread's id: nothing else is made part of a name that is looked for
 ROLLOUT = re.compile(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(" + _UUID + r")\.jsonl")
 
@@ -155,10 +154,6 @@ def roots_of(cfg: "Config") -> tuple[Path, ...]:
 
 
 # The reading of a record's lines.
-
-def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value.strip() else None
-
 
 def _questions(arguments: object) -> tuple[tuple[Question, ...], tuple[str, ...]]:
     """The questions of a `request_user_input` call and their ids, from its `arguments`, a JSON text; none of

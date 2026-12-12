@@ -29,10 +29,10 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.common import asker_block, names_terminal
-from agent_inbox.shape.escapes import card_escapes, permission_options
+from agent_inbox.shape.escapes import _PARSED_ONLY, card_escapes, permission_options
 # The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
 # risk report drop the same options (ruling s1120-8).
-from agent_inbox.shape.risk import ESCAPES, assess, is_escape, norm_label
+from agent_inbox.shape.risk import _RECOMMENDED, ESCAPES, assess, is_escape, norm_label
 from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, RECEIPTS, REFUSALS
 
 # The router's pattern for an option it will not type, since choosing one opens a text field (discord_qna.py:21-22,
@@ -49,13 +49,11 @@ CUSTOM_CHOICE = re.compile(
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _CHOICE_NEEDS_PANE = REFUSALS["choice_needs_pane"][1]
 
-_RECOMMENDED = "(Recommended)"  # what ends the label of the option Claude recommends (C1.2)
 _REVIEWS = ({"1": "Submit answers", "2": "Cancel"}, {"1": "Submit these answers"})  # Claude's review, then Pi's
 # A yes/no menu's two options begin with one of these words, whole: "Yes, ship it" affirms and "Yesterday" does not.
 _AFFIRMING = re.compile(r"(?:Yes|Confirm|Submit|Approve|Proceed|Allow)\b")
 _REFUSING = re.compile(r"(?:No|Cancel|Deny|Reject)\b")
 _CONFIRM = re.compile(r"Confirm\b")
-_UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's own parse (§4.9)
 # A tool_use_id as `thread_transcript.py` reads one: Claude's `toolu_`, then the characters of the reader's TOKEN,
 # `[A-Za-z0-9_.-]`, 160 in all at most (director/thread_transcript.py:36).
 _TOOL_USE_ID = re.compile(r"toolu_[A-Za-z0-9_.-]{1,154}")
@@ -318,7 +316,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     in_pane = False  # a permission dialog that only the pane can answer
     if source == "permission":
         real, in_pane = permission_options(row.id, snapshot, real, caps)
-    parsed_only = snapshot.get("tool") in _UNJOINED_TOOLS  # a Pi or Codex card: its labels are the pane's, sanitized
+    parsed_only = snapshot.get("tool") in _PARSED_ONLY  # a Pi or Codex card: its labels are the pane's, sanitized
     needs_join = source in ("menu", "review") and not parsed_only
     joined = join if needs_join and join is not None and join.ok else None
     if joined is not None and len(joined.labels) != (len(real) if source == "menu" else 0):

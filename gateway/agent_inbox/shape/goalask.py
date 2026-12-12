@@ -51,12 +51,11 @@ Every word of a question, an answer and a task is the session's, so each is clea
 item is Positron's as its session is (C1.6).
 """
 from agent_inbox.executors import tasksbox
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALLS, QuestAsked, ReviewAsked, TasksAsked
-from agent_inbox.shape.piask import REVIEW_ASK, served, shape_native
+from agent_inbox.shape.piask import REVIEW_ASK, no_terminal, served, shape_native
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SUBMIT_ANSWERS
+from agent_inbox.vocab import ANSWER_IN_PANE, SUBMIT_ANSWERS
 
 TASKS_RULE = "goal-task-list"  # C1.2's rule of the risk that stands on the task list's own floor
 TASKS_ASK = tasksbox.TITLE
@@ -87,12 +86,6 @@ def is_tasks(item: dict) -> bool:
     return _call(item).startswith(TASKS_CALLS) and item["risk"]["rule"] == TASKS_RULE
 
 
-def _needs(session: Session) -> str | None:
-    """Why the inbox does not answer in this session's pane, None where it does: a session with no tmux
-    session's name that the gateway may give to tmux says so (NO_TERMINAL)."""
-    return None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
-
-
 def shape_quest(session: Session, asked: QuestAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
                 progress: object | None = None) -> dict:
     """The item of `asked`, the tab that a questionnaire's dialog shows in the pane of `session`: all of it but
@@ -107,7 +100,7 @@ def shape_quest(session: Session, asked: QuestAsked, *, positron_hosts: tuple[st
         context = "\n\n".join(part for part in (which, served(asked.context)) if part) or None
         ask, titled = served(asked.question), [(served(option) or "", None) for option in asked.options]
     item = shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=_needs(session))
+                        first_seen=first_seen, needs=no_terminal(session))
     if asked.question is None:  # C1.2's Form at its review: `executors.ownsubmit` knows it by this, and submits it
         item["form"] = {"step": asked.step, "steps": asked.step, "review": True}
         item["native"]["question_index"] = asked.step - 1
@@ -134,7 +127,7 @@ def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[st
                  GATED if asked.gate else None)
     context = "\n\n".join(part for part in parts if part) or None
     return shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(asked.last)),
-                        positron_hosts=positron_hosts, first_seen=first_seen, needs=_needs(session),
+                        positron_hosts=positron_hosts, first_seen=first_seen, needs=no_terminal(session),
                         floor="risky", floor_rule=TASKS_RULE)
 
 
@@ -148,7 +141,7 @@ def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[
     text = "\n".join([FENCE[0], *shown, FENCE[1]])
     context = "\n\n".join(part for part in (served(asked.summary), text, TURNS.format(pages=pages)) if part)
     # A line that is not served as the dialog shows it: the item cannot stand for the pages (the reader makes none)
-    needs = _needs(session) or (None if shown == list(asked.lines) else ANSWER_IN_PANE)
+    needs = no_terminal(session) or (None if shown == list(asked.lines) else ANSWER_IN_PANE)
     return shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(True)),
                         positron_hosts=positron_hosts, first_seen=first_seen, needs=needs,
                         floor="risky", floor_rule=TASKS_RULE)

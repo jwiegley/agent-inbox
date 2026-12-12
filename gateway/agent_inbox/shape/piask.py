@@ -83,9 +83,7 @@ def answerable(session: Session, asked: Asked) -> str | None:
     elif _served(asked.question) is None or not 2 <= len(asked.options) <= OPTIONS_MOST or asked.overlay \
             or any(_served(title) is None for title, _ in asked.options):
         return ANSWER_IN_PANE
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
-        return NO_TERMINAL
-    return None
+    return no_terminal(session)
 
 
 def as_form(asked: Asked) -> bool:
@@ -123,6 +121,12 @@ def _batch(asked: Asked) -> str:
                             for title, description in titled)]
         parts.append("\n".join(lines))
     return "\n\n".join(parts)
+
+
+def no_terminal(session: Session) -> str | None:
+    """Why the inbox does not answer in this session's pane, None where it does: a session with no tmux
+    session's name that the gateway may give to tmux says so (NO_TERMINAL, `ids.TMUX_NAME`)."""
+    return None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
 
 
 def shape_native(session: Session, call_id: str, asked_at: float | None, ask: str | None, context: str | None,

@@ -82,7 +82,7 @@ from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID, TMUX_NAME, TMUX_SOCKET
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import goalstate, goaltasks, wardenheld
-from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
+from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session, _every
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.shape.fleet import busy, halted
@@ -2612,18 +2612,10 @@ class PiNative:
         """Read until `stop` is set, or this is cancelled: hera's sessions every LOCAL_PERIOD_S, the catalog's own
         pace for hera, and the remotes' every REMOTE_PERIOD_S. A round that fails is logged, and the next reads
         again."""
-        async def every(name: str, refresh: Callable[[], Awaitable[None]], period: float) -> None:
-            loop = asyncio.get_running_loop()
-            while True:
-                started = loop.time()
-                try:
-                    await refresh()
-                except Exception as error:
-                    log_event("pinative.round_failed", source=name, error=type(error).__name__.lower())
-                await asyncio.sleep(max(0.0, period - (loop.time() - started)))
-        tasks = [asyncio.create_task(every("local", self.refresh_local, LOCAL_PERIOD_S)),
-                 asyncio.create_task(every("remotes", self.refresh_remotes, REMOTE_PERIOD_S)),
-                 asyncio.create_task(every("early", self.refresh_early, EARLY_TICK_S))]
+        rounds = (("local", self.refresh_local, LOCAL_PERIOD_S), ("remotes", self.refresh_remotes, REMOTE_PERIOD_S),
+                  ("early", self.refresh_early, EARLY_TICK_S))
+        tasks = [asyncio.create_task(_every(source, refresh, period, "pinative.round_failed"))
+                 for source, refresh, period in rounds]
         try:
             await stop.wait()
         finally:

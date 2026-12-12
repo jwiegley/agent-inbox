@@ -36,11 +36,9 @@ session is (C1.6).
 """
 import re
 
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.wardenheld import HOLD_CALL, HeldCall, WardenHeld
-from agent_inbox.shape.piask import served, shape_native
-from agent_inbox.vocab import NO_TERMINAL
+from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 WARDEN_RULE = "warden-hold"  # C1.2's rule of the risk that stands on this item's own floor
 LABELS = ("Approve", "Decline")  # the two options, in their order
@@ -153,7 +151,7 @@ def shape_warden_hold(session: Session, asked: WardenHeld, *, positron_hosts: tu
     answers it, and its Reply takes his own words (`executors.wardensteer`); but for a session with no tmux
     session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), as every item of a
     session's own call does. `progress` is a form's, which this is none of."""
-    needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
+    needs = no_terminal(session)
     ask = ASK_SEVERAL.format(n=len(asked.calls)) if len(asked.calls) != 1 else ASK.format(
         a="an" if asked.calls[0].tool[:1].lower() in "aeiou" else "a", tool=asked.calls[0].tool)
     titled = [(LABELS[0], said_under(asked, APPROVE)), (LABELS[1], said_under(asked, DECLINE))]

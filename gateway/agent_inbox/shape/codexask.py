@@ -46,12 +46,11 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
 """
 from agent_inbox.executors import codexbox
 from agent_inbox.formsteps import Progress
-from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexApproval, CodexAsked
 from agent_inbox.shape.claudeask import PREVIEW_CUT, _listed, _ticks
-from agent_inbox.shape.piask import DIGITS_MOST, _served, _titled, shape_native
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_QUESTIONS
+from agent_inbox.shape.piask import DIGITS_MOST, _served, _titled, no_terminal, shape_native
+from agent_inbox.vocab import ANSWER_IN_PANE, SEVERAL_QUESTIONS
 
 # The options of a question that is answered: its dialog has one row more, and an option's key is one digit
 OPTIONS_MOST = min(codexbox.ROWS_MOST - 1, DIGITS_MOST)
@@ -86,9 +85,7 @@ def answerable(session: Session, asked: CodexAsked) -> str | None:
     if _served(only.question) is None or not 2 <= len(only.options) <= OPTIONS_MOST \
             or any(_served(label) is None for label, _ in only.options):
         return ANSWER_IN_PANE
-    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
-        return NO_TERMINAL
-    return None
+    return no_terminal(session)
 
 
 def shape_codex_ask(session: Session, asked: CodexAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
@@ -189,7 +186,7 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
     session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), and for a command or a
     patch that the item does not show whole (ANSWER_IN_PANE, `_whole`, `_patch`). `progress` is a form's, which
     this is none of."""
-    needs = None if isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) else NO_TERMINAL
+    needs = no_terminal(session)
     command = None
     if asked.kind == "edits":
         placed = asked.destinations if len(asked.destinations) == len(asked.files) else asked.files
