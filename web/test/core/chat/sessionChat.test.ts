@@ -18,9 +18,8 @@
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
-import { openSessionChat, titleBeforeLoading } from "../../../src/core/chat/sessionChat";
+import { openSessionChat } from "../../../src/core/chat/sessionChat";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
-import { kindSpoken } from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
 import { openDb } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -87,14 +86,6 @@ describe("SessionChatContractTests.swift", () => {
     expect(await openSessionChat(flow, UNLISTED, offlineLine)).toEqual({ chatId: null, line: "Chat with this session at its terminal for now." });
     expect(await openSessionChat(flow, LISTED, offlineLine)).toEqual({ chatId: null, line: OFFLINE });
     expect(bodies()).toEqual(['{"session":"7e8f9a0b-1794020000"}', '{"session":"ffffffff-1790000000"}', '{"session":"7e8f9a0b-1794020000"}']);
-  });
-});
-
-describe("DialogAppContractTests.swift", () => {
-  it("aChatsTitleBeforeItLoadsIsNeverItsId", () => {
-    expect(titleBeforeLoading(true)).toBe("Positron item");
-    expect(titleBeforeLoading(false)).toBe("Chat");
-    expect(titleBeforeLoading(false)).toBe(kindSpoken("chat"));
   });
 });
 

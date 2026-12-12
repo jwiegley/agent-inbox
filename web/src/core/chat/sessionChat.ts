@@ -37,10 +37,3 @@ export async function openSessionChat(flow: Pick<AnswerFlow, "call">, sessionId:
     case "unreadable": return { chatId: null, line: offlineLine() };
   }
 }
-
-// The title of a chat's screen before anything of the chat is loaded: a
-// fixed line, never the chat's id. `Positron item` for a chat a Positron item
-// asked for, else `Chat`, the kind as it is spoken.
-export function titleBeforeLoading(positron: boolean): string {
-  return positron ? L.positronItem : L.kindSpoken("chat");
-}
