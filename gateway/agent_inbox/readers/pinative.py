@@ -251,7 +251,6 @@ class Reading:
     where: str | None = dataclasses.field(default=None, compare=False)
 
 
-UNKNOWN = Reading("unknown")
 NONE = Reading("none")
 
 

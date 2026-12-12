@@ -87,8 +87,7 @@ def test_the_entries_are_the_four_kinds_that_the_tracker_reads():
              for run in (*RUNS.values(), *OFF.values()) for one in run["entries"]}
     assert {("custom", goalstate.FOCUS), ("custom_message", goalstate.EVENT), ("custom", goalstate.LIVE),
             ("message", "update_goal")} <= kinds
-    assert "update_goal" in goalstate.TOOLS and goalstate.STATES == ("active", "paused", "blocked", "budget_limited",
-                                                                    "complete")
+    assert "update_goal" in goalstate.TOOLS
 
 
 # A tail.

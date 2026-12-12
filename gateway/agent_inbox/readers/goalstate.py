@@ -80,7 +80,6 @@ from agent_inbox.clock import carried, parse_ts
 
 TOOLS = frozenset({"create_goal", "get_goal", "update_goal", "set_goal_tasks", "update_goal_task",
                    "goal_questionnaire", "propose_goal_draft"})  # pi-goal-x's own tools (its goal-tool-names.ts)
-STATES = ("active", "paused", "blocked", "budget_limited", "complete")  # pi-goal-x's GoalStatus
 EVENT, FOCUS, LIVE = "pi-goal-event", "pi-goal-focus", "pi-goal-live-tails"
 STATE = re.compile(r"[a-z][a-z_]{0,31}")  # a state's form: a word of pi-goal-x's, never a session's own text
 GOAL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
