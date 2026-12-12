@@ -34,12 +34,10 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
   `direct_threads` defines `submit_main`; `discord_qna.APP_OPS` holds `text` and `chat`; `discord_qna.APP_ONE_TIME`
   is True; `APP_OPS` holds `no-then-chat`; `direct_threads.APP_HANDOVER` is True. It reads no store.
 
-The development fleet's six (Task 39; Task 13 of the dialog plan; Task 6 of the handover plan), each refused, exit 3
+The development fleet's five (Task 39; Task 13 of the dialog plan; Task 6 of the handover plan), each refused, exit 3
 and nothing imported, for a `--data` inside the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`,
 by whatever name (`in_live_conductor`), and each run with Discord stood in (below):
 - `init-stores`: both stores made, empty, by the copy's own `connect()`.
-- `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
-  scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
 - `dev-bind`: stdin `{"where", "identity", "context", "request"}`, and where a main-channel surface is wanted
   `"surface"` and `"human"` beside them; the copy's `direct_threads.save`. With no `surface`, or with `thread`, the
   discussion is then marked `active`, the state that a thread's opening leaves it in, its `thread` left unset, and
@@ -64,7 +62,7 @@ by whatever name (`in_live_conductor`), and each run with Discord stood in (belo
   no such discussion stands, or `request` or `human` is no name, it ends so with nothing written and no store made,
   so that it never opens a discussion.
 - `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
-  "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
+  "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row, `kind` C1.2's
   page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; a
   `question` entry may also carry `discussion_id`, 24 lowercase hex, the discussion whose own message the question
   is, which the pass writes on that question's entry beside `question_id`, as the scanner's page of a discussion's
@@ -310,12 +308,6 @@ def run_init_stores(monitor_sessions, discord_qna, direct_threads) -> None:
     print(json.dumps({"router_db": str(discord_qna.DB), "discussion_db": str(direct_threads.DB)}))
 
 
-def run_dev_register(monitor_sessions, discord_qna, direct_threads) -> None:
-    event = json.load(sys.stdin)
-    print(json.dumps({"question_id": discord_qna.register(event["where"], event["session"], event["text"],
-                                                          event["question"])}))
-
-
 def surface_of(direct_threads, key: str) -> str | None:
     """The `kind` of the discussion `key`'s row of `surfaces`, read through the copy's own `connect()`; None where
     it has no row, which the copy reads as a thread's."""
@@ -477,10 +469,10 @@ def run_dev_tick(monitor_sessions, discord_qna, direct_threads) -> None:
 
 SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
                "identity": run_identity, "schema": run_schema, "probe": run_probe, "capabilities": run_capabilities,
-               "init-stores": run_init_stores, "dev-register": run_dev_register, "dev-bind": run_dev_bind,
-               "dev-later": run_dev_later, "dev-scan": run_dev_scan, "dev-tick": run_dev_tick}
+               "init-stores": run_init_stores, "dev-bind": run_dev_bind, "dev-later": run_dev_later,
+               "dev-scan": run_dev_scan, "dev-tick": run_dev_tick}
 # the development fleet's, which live data refuses and for which Discord is stood in
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-later", "dev-scan", "dev-tick")
+DEV_ONLY = ("init-stores", "dev-bind", "dev-later", "dev-scan", "dev-tick")
 
 
 def in_live_conductor(data: Path) -> bool:

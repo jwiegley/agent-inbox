@@ -28,7 +28,7 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
         {"name": "dev-remote"}]
 
 # amended for Task 6 of the handover plan: `dev-later` joins the development subcommands
-@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind", "dev-later"])
+@pytest.mark.parametrize("sub", ["init-stores", "dev-bind", "dev-later"])
 def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
     home = tmp_path / "home"
     live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
@@ -226,22 +226,6 @@ def test_init_stores_makes_both_stores_empty_with_the_copy_s_own_connect(tmp_pat
     assert sorted(path.name for path in code.iterdir()) == sorted(DEV_STUBS)  # no bytecode in the copy
 
 
-# amended for Task 13 of the dialog plan: the stub registers a menu that it reads on the pane, as the copy does, since a
-# scan offers it every question the fleet asks
-@pytest.mark.parametrize("text,question_id", [(MENU, ROUTER_ID), ("no menu", None)])
-def test_dev_register_calls_the_copy_s_register_as_the_scanner_does(tmp_path, text, question_id):
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    session = {"id": MENU_ID, "title": "dev-menu", "tool": "claude"}
-    out = launcher(code, data, "dev-register", {"where": "local/dev-menu", "session": session, "text": text,
-                                                "question": panes.MENU_QUESTION})
-    assert out.returncode == 0 and json.loads(out.stdout) == {"question_id": question_id}
-    assert [json.loads(line) for line in (tmp_path / "copy/registered.jsonl").read_text().splitlines()] == [
-        ["local/dev-menu", session, text, panes.MENU_QUESTION]]
-    if question_id is not None:  # the copy's own store, under --data
-        with closing(sqlite3.connect(data / "discord-qna.sqlite3")) as db:
-            assert db.execute("SELECT * FROM questions").fetchall() == [(ROUTER_ID, "local/dev-menu")]
-
-
 def test_dev_bind_saves_through_the_copy_and_leaves_the_discussion_active(tmp_path):
     code, data = code_and_data(tmp_path, DEV_STUBS)
     identity = {"session": PROSE_ID, "tool": "claude", "runtime": {}}
@@ -321,7 +305,7 @@ def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
 
 # amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands; and for Task 6
 # of the handover plan: `dev-later`
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-later", "dev-scan", "dev-tick")
+DEV_ONLY = ("init-stores", "dev-bind", "dev-later", "dev-scan", "dev-tick")
 
 
 def dev_runs(tmp_path, home, data):
@@ -1648,7 +1632,7 @@ SEVEN_ANSWERED = ('User has answered your questions: "Which lane should the eval
 def test_the_seven_option_menu_is_claudes_layout_with_seven_rows_and_one_call_names_them_all():
     assert panes.MENU_SEVEN == SEVEN_DRAWN
     assert panes.labels(SEVEN_DRAWN) == {**dict(enumerate(SEVEN_LABELS, 1)), 8: "Type something.", 9: "Chat about this"}
-    assert panes.input_row(SEVEN_DRAWN) == 8 and panes.input_row(MENU) == panes.MENU_DRAFT_ROW == 3
+    assert panes.input_row(SEVEN_DRAWN) == 8 and panes.input_row(MENU) == 3
     assert panes.asked("seven", None) == panes.asked("seven", 2) == "Which lane should the evaluation run first?"
     name, ask = fleet._call(fleet._fixture("dev-menu"), "seven")
     (question,) = ask["questions"]
@@ -3768,7 +3752,7 @@ BIND = {"where": "local/dev-prose", "identity": IDENTITY, "context": panes.PROSE
 CHANNEL = {**BIND, "surface": "channel", "human": "t:r"}
 LATER = {"where": "local/dev-prose", "identity": IDENTITY, "context": "One more thing.", "request": "t:r", "human": "t:r"}
 ASKED = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "q"}
-PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None, "dev-register": ASKED,
+PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None,
             "dev-scan": {"questions": [{**ASKED, "kind": "question"}], "sessions": {}}}
 
 
