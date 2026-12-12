@@ -123,11 +123,11 @@ def client_for(app: web.Application) -> TestClient:
 
 # The signed writes that are no answer and no message (C3.1; the parity pass's Task 8, John's J54): each names a
 # `write_id` of the device's making, a DELETE in its query and any other in its body. Since the fix wave's Task 50
-# they include a chat opened with no hold, by its session and from an item, and the build's approval. Chat on an
+# they include a chat opened with no hold, by its session and from an item. Chat on an
 # item is one of them only in its unheld form: its held form names a `message_id` and no `write_id` (C3.3).
 _NAMES_A_WRITE = {
     "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat)|chats|chats/[^/]+/done|"
-                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|builds/approve|push/test|"
+                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|push/test|"
                        r"settings/auto-approve)"),
     "PUT": re.compile(r"/v1/push/subscription"),
     "DELETE": re.compile(r"/v1/(?:holds/[^/]+|push/subscription)")}
@@ -464,8 +464,7 @@ def _test_director(cfg: Config, tmp_path: Path) -> Path:
     return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
 
 
-def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False,
-             app_repo: Path | None = None) -> Context:
+def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
     attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
@@ -484,9 +483,6 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and, from Task 30c, the sources
     that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
 
-    `app_repo` (Task 37) is written into `gateway.toml` as the app's repository, whose commits the builds' review and
-    approval read; without it a context keeps the default, John's own checkout on hera, which no test reads.
-
     Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
     the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
     program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
@@ -502,8 +498,6 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
         conductor = tmp_path / "conductor"
         shutil.copytree(FIXTURES / "conductor", conductor)
         settings += f"conductor_dir = {json.dumps(str(conductor))}\n"  # a JSON string is a TOML basic string
-    if app_repo is not None:
-        settings += f"app_repo = {json.dumps(str(app_repo))}\n"
     (tmp_path / "gateway.toml").write_text(settings)
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)

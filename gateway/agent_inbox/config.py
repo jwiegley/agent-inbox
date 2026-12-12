@@ -92,7 +92,7 @@ ADDRESS_PER_MINUTE_RANGE = (60, 6000)
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
-                  "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
+                  "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
                   "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model", "pi_idle_send"})
 # `asks_model`'s values (the contracts' C1.8, rule 11): `off`, the fixed rule alone, and `jev`, a model's reading
 # of a chat's newest agent turn through OpenRouter (`asksmodel`). The development gateway is always `off`.
@@ -145,14 +145,6 @@ class StatePaths:
     @property
     def router_copy_dir(self) -> Path:
         return self.state_dir / "router"
-
-    @property
-    def refresh_dir(self) -> Path:
-        return self.state_dir / "refresh"
-
-    @property
-    def builds_dir(self) -> Path:
-        return self.state_dir / "builds"
 
     @property
     def log_path(self) -> Path:
@@ -216,7 +208,6 @@ class Config(StatePaths):
     port: int
     conductor_dir: Path
     conductor_python: Path
-    app_repo: Path
     tz: str
     positron_hosts: tuple[str, ...]
     factor: str  # "localauth", "yubikey" or "none"
@@ -522,7 +513,6 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         port=port,
         conductor_dir=conductor_dir,
         conductor_python=conductor_dir / "venv/bin/python3",
-        app_repo=Path(_setting(raw, "app_repo", str, "/Users/johnw/src/sys/agent-inbox")).expanduser(),
         tz=_setting(raw, "tz", str, "America/Los_Angeles"),
         positron_hosts=tuple(hosts),
         factor=factor,

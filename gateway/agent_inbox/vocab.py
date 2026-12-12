@@ -53,8 +53,6 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "breaker_not_tripped": (409, "The breaker is not tripped."),
     "already_approved": (409, "Already approved."),
     "review_stale": (409, "The review changed: look again."),
-    "not_home": (409, "Refresh needs the home Wi-Fi."),
-    "refresh_running": (409, "A refresh is already running."),
     "nonce_invalid": (409, "That button no longer works."),
     "nonce_used": (409, "That button was already used."),
     "nonce_expired": (409, "That button has expired."),
@@ -111,7 +109,6 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "no_subscription": (422, "Web push is not on for this browser."),
     "rate_limited": (429, "Too many requests: wait {n} s."),
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
-    "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
     "internal": (500, "Gateway error: nothing sent."),
     # Rewritten for John's J99 of 2026-12-01: each says in plain words what happened and what he should do, and
     # none names a refresh, a copy or a path. `router_drift` takes `path` as before, in its error's args alone.
@@ -469,8 +466,6 @@ NOTICE_ASKS: dict[str, str] = {
     "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
                      "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
-    "refresh-failed": "Refresh failed on hera: {cause} · the {name}'s build expires {date}",
-    "build-unapproved": "Installed build matches no approved commit",
     "reconcile": "Reconciliation: {n} pages reached Discord but not the app",
     "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",
     "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",

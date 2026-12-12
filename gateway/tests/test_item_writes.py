@@ -1029,9 +1029,7 @@ from agent_inbox.devfleet import fakepush, review
 from agent_inbox.executors.conductor import conductor_session, new_chat
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.store import open_store
-from agent_inbox.builds import approve_build
 from tests.helpers import push_ctx
-from tests.test_builds import app_repo, commit_to
 from tests.test_conductor_route import setup as steward_ctx
 from tests.test_devfleet_review import approved
 from tests.test_routercopy import PIN
@@ -1047,9 +1045,8 @@ WRITES = {  # each write, by the name John knows it by: how it is staged, and th
     "the undo of a hold": ("steward", "hold-cancel"), "approve": ("review", "router-approve"),
     "a push subscription put": ("push", "push-subscribe"),
     "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test"),
-    # the fix wave's Task 50: a chat opened with no hold, by its session and from an item, and the build's approval
+    # the fix wave's Task 50: a chat opened with no hold, by its session and from an item
     "a chat opened": ("steward", "chat"), "chat on an item": ("steward", "chat"),
-    "a build approved": ("build", "build-approve"),
     # Auto-approve set (C3.8, C8.22): the gateway's own setting, set in the signing device's name
     "auto-approve set": ("setting", "auto-approve-set")}
 
@@ -1071,12 +1068,6 @@ def staged(tmp_path, name):
                       switches=Switches(store, cfg), addresses=AddressLimiter())
         d = enrol(ctx)
         return ctx, d, ("POST", "/v1/router/approve", {"commit": review.change(cfg)["head"]})
-    if rig == "build":
-        repo, first = app_repo(tmp_path)
-        ctx = make_ctx(tmp_path / "s", app_repo=repo)
-        d = enrol(ctx)
-        approve_build(ctx.db, ctx.cfg, first, "terminal", float(NOW), listed_only=False)
-        return ctx, d, ("POST", "/v1/builds/approve", {"commit": commit_to(repo, "app/Main.swift", "// 2\n", "two")})
     if rig == "setting":
         ctx = make_ctx(tmp_path / "s")
         return ctx, enrol(ctx), ("POST", "/v1/settings/auto-approve", {"enabled": True})

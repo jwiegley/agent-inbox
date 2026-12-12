@@ -77,7 +77,7 @@ steward call to a question that another write holds, or that is decided, is `alr
 A write that is no answer and no message names an id of the device's making, `write_id`, a lowercase UUID v4 (C3.1;
 the web app's design, 5.5; John's decision J54): More, Drop, a read, an unread, a batch and a chat opened with no hold
 in their bodies and the undo of a hold in its query, as a chat opened by its session, Done for now, Digest and D-n
-undo (`api.chats`), the router's approval (`api.router`), the build's (`api.builds`) and web push's three writes
+undo (`api.chats`), the router's approval (`api.router`) and web push's three writes
 (`api.push`) name theirs. One that names none, or one out of form, is `malformed`, the first
 check of the body's shape, and nothing is bound to the id: it is no idempotency key. It is kept with the request's
 signature in every record made of the request (`signed_write`, `audit.audit_body`), and a refusal's record names it

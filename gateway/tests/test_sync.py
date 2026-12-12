@@ -14,10 +14,6 @@ def add(ctx, n, positron=False):
     return put_item(ctx.db, item, float(NOW), ctx.tag_key)
 
 def test_sync_pages_to_head_and_withholds_positron(tmp_path):
-    # The development gateway, whose device's `dev` build passes the build check, so that no sync here raises a notice
-    # of its own: the coordinator's ruling on Task 37 (in 40c), that a sync judges the build its device reports
-    # whenever it differs from the one judged last (`devices.judged_build`, null after pairing), so that the build a
-    # device paired with is judged at its first sync, which on production raises the notice (tests/test_builds.py).
     ctx = make_ctx(tmp_path, "dev")
     add(ctx, 1); add(ctx, 2); add(ctx, 3, positron=True)
     d = enrol(ctx)                                   # two roster events, seq 4 and 5
@@ -93,7 +89,7 @@ from aiohttp import web
 from yarl import URL
 from agent_inbox.api import reads
 from agent_inbox.api.reads import current_counts, sse_event, sse_frame, sync_body
-from agent_inbox.audit import append_audit, audit_body, audit_summaries
+from agent_inbox.audit import audit_summaries
 from agent_inbox.bus import Bus
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.engine import Engine
@@ -129,8 +125,6 @@ async def frames(resp, n):
     return [await asyncio.wait_for(next_frame(resp), 60) for _ in range(n)]
 
 def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_checkpoint(tmp_path):
-    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
-    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
     ctx = make_ctx(tmp_path, "dev"); d = enrol(ctx)                # audit records 1 and 2, events 1 and 2
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -189,9 +183,6 @@ def test_a_sync_whose_query_is_out_of_c24s_shape_is_malformed_and_keeps_nothing(
 def test_a_sync_keeps_the_build_its_device_reports_and_appends_no_event(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     second = enrol(ctx, 4, 5)                                     # approved by the first (Task 31)
-    # B is approved, so that the build reported raises no build-unapproved notice (Task 37's check, which
-    # tests/test_builds.py tests): the report itself appends no event.
-    append_audit(ctx.db, audit_body("build-approve", NOW, commit=B, by="terminal", verdict="accepted"), NOW)
     expires = "2026-11-14T22:20:00.000Z"
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -209,8 +200,6 @@ def test_a_sync_keeps_the_build_its_device_reports_and_appends_no_event(tmp_path
 def test_resync_takes_the_compaction_mark_never_the_oldest_event_kept_and_refuses_a_cursor_past_the_head(tmp_path):
     # The coordinator's ruling on Task 5: an open item's latest event is kept below the mark, so a cursor between it
     # and the mark would miss what compaction deleted. A cursor past the head is none this store gave.
-    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
-    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
     ctx = make_ctx(tmp_path, "dev")
     add(ctx, 2)                                                   # seq 1, open: compaction keeps it
     a = add(ctx, 1)                                               # seq 2
@@ -396,8 +385,6 @@ def test_a_stream_is_refused_before_it_starts_from_a_cursor_it_cannot_serve(tmp_
 
 def test_a_stream_replays_from_its_cursor_in_pages_whatever_last_event_id_says(tmp_path, monkeypatch):
     monkeypatch.setattr(reads, "PAGE", 2)
-    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
-    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
     ctx = make_ctx(tmp_path, "dev"); d = enrol(ctx)              # seq 1 and 2
     add(ctx, 1); add(ctx, 2, positron=True); add(ctx, 3)        # seq 3 to 5
     ctx.keepalive_s = 0.1

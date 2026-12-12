@@ -90,7 +90,7 @@ option key     [1-9][0-9]? for a router card's numbers; [A-Z] for a steward's le
 
 - A lowercase UUID is required: Swift's `UUID().uuidString` is uppercase, and the app must lowercase it. The gateway refuses an uppercase one with 400, so that one answer never has two spellings.
 - Ids appear in URL paths without percent-encoding: every id alphabet above is legal in a path segment as it stands.
-- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `refresh-failed`, `build-unapproved`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, `ha-down`, `ha-limit`, `ha-refused`, `ha-unsent`, `push-down`, `pi-unread-<host>` and `not-delivered`. The episode counts up from 1 for each check each time its condition newly arises.
+- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, `ha-down`, `ha-limit`, `ha-refused`, `ha-unsent`, `push-down`, `pi-unread-<host>` and `not-delivered`. The episode counts up from 1 for each check each time its condition newly arises.
 - **The pseudo device `ha`** stands where a device id would for an answer from a notification (C7.7). It is outside the device id's alphabet, so it is never a device of the roster, and no key id names it.
 
 ### 0.6 Errors (§12.7; CC-7)
@@ -223,7 +223,7 @@ What this does not stop: a process on hera. It connects to the loopback listener
 | `reason` | Reason | yes | why it left the unread stream, C1.5 | 4.7 |
 | `answer` | Answer | yes | the latest answer given in the app or from a notification (C7.3), with its receipt, kept when another surface then decides the item; `null` when none was given in either. It never carries the winner of an item decided elsewhere, which travels in `reason` and in C3.1's 409 | 4.2, 12.5 |
 | `marks` | Marks | no | C1.2 | 5.2 |
-| `notice_action` | string | yes | `review-router` or `review-builds` on the notices of §12.1 and §14.3; `undelivered` on the notice of an answer that was not delivered, whose two acts are `redeliver` and `reanswer` (C8.21) | 12.1 |
+| `notice_action` | string | yes | `review-router` on the notice of §12.1; `undelivered` on the notice of an answer that was not delivered, whose two acts are `redeliver` and `reanswer` (C8.21) | 12.1 |
 | `about` | About | yes | on the notice of an answer that was not delivered, the question it is about and the answer's key, `{"item_id", "key"}` (C8.21): `item_id` the id of the item that was answered, by which the app reads the question's own words and the chosen option's label under that item's own rules (C1.6), and `key` the option's key, or `(text)` for John's own words; `null` on every other item | 4.2 |
 | `tag` | string | no | C7.1 | 4.9 |
 | `notified` | Notified | yes | the item's notification, through Home Assistant or by web push (C1.2, C7.5); `null` until one is sent for it or it joins the summary (C7.8) | 4.2, 9 |
@@ -653,7 +653,7 @@ Its winner is the pane's, as rule 7's is, at the tick's time. An item that left 
 - **A page's fold outlasts a shaping** (CC-128). A page that the scanner paged and the engine folded into a discussion's chat marks that chat (`native.kind` `question`, with the page's place and its key), and the chat is judged as a page while it is so marked: a yes or no, a go-ahead, a choice and a question's box show it. The chat's shaper reads the discussion store alone and knows no page, so when the chat is shaped again, at any change of a discussion, a turn or its session's listing, the mark is kept for as long as the page's message is the chat's newest agent message, one stored under the page's key or the direct route's reply that the page was matched to. It is let go when anything stands after that message, an agent's message or one of John's, by either route, stored or made by that shaping, and when rule 3 has withdrawn the page, the chat closed `Answered at the terminal`. A reply of the direct route clears the mark when it is stored, as before; a shaping with no reply and no newer message clears nothing. So a page's question neither leaves as `Nothing asked` while its page stands, nor outlives rule 3's reading of its pane. With the mark the chat keeps its reading too, while the approved copy carries no marker (C8.3, "Without the marker"; CC-136).
 - **Rule 12, a notice past its day.** A notice stays only while what it reports is still true, and an event's notice, which nothing ever clears, for no longer than one day: it then leaves as `cleared`, `expired`, `Expired {time}`. Rule 6 and the gateway's own checks still clear a notice whose condition cleared, with `cleared`'s texts.
   - **A gateway's notice** (`pipe:`, C11.8). While its check's episode is open, its condition holds, and it never expires. An event's notice (`ha-unsent`, a day's `reconcile`) has a day from its `since`; a notice that was settled, its episode ended with the notice left as an event's (`reconcile`, `ha-limit`), has a day from the settling.
-  - **The security notices never expire** (ruling 5 of the decision, and the coordinator's ruling of 2026-11-29 for the sixth): `answer-unsigned`, `roster-unseen`, `build-unapproved`, `breaker`, `router-drift` and `ha-refused`, the one sign of a forged call, whether an event's, open or settled. Each stays until John reads it or its condition clears. Nor does `not-applied`, which says that an answer of John's own was not applied (the coordinator's ruling on the review of 8c4abc88): it stays until he reads it.
+  - **The security notices never expire** (ruling 5 of the decision, and the coordinator's ruling of 2026-11-29 for `ha-refused`): `answer-unsigned`, `roster-unseen`, `breaker`, `router-drift` and `ha-refused`, the one sign of a forged call, whether an event's, open or settled. Each stays until John reads it or its condition clears. Nor does `not-applied`, which says that an answer of John's own was not applied (the coordinator's ruling on the review of 8c4abc88): it stays until he reads it.
   - **A page** (`page:`, C8.10). A stall is no item (C8.2, "A stall is no page"). A page's condition stands while the scanner's latest pass lists the page, and a held key's while that pass still carries its hold; with no pass read, or with holds that cannot be read, nothing is known and the page stays. A pass that does not list the page says that its condition is gone only where it read the page's place: where it did not read the page's location cleanly, its host not listed or an error at the place itself, and for a stale steward's page where its check of the stewards failed whole, nothing is known and the page stays, since such a pass lists no page there because it could not look, and the next may list it again. A page that the latest pass read the place of and no longer lists, and that rule 6 did not clear, as where that pass was read before a restart, leaves a day after its `since`.
   - A notice that a Mark read holds is not judged, and a notice never returns.
 - **Nothing enters to leave at once** (ruling 10 of the decision). A chat that one of rules 9 to 11 would take out is never put into the stream: a new chat is stored closed, `resolved_elsewhere` with that rule's reason, and listed in the history; and an agent's new message brings a closed chat back (rule 5) only where the chat is then current. A chat kept out by its turn is brought back once that turn is finished, with no further message. The reply to a continuation that typed nothing of John's brings back a chat that rule 11 judges only where the reply asks; a reply to a write of his own is not held to that (above, "What answers a message of John's"). A chat that a reply leaves out is no longer parked, the turn that parked it being finished (C1.4). This governs every place in these contracts that says an agent's new message, a turn's reply, a later message, a message shown after a hold or a reply of the direct route's brings a chat back to the stream (§7.3; C3.3, C8.3, C8.6, C8.12): it brings the chat back where the chat is then current, and else joins it where it is.
@@ -3819,8 +3819,6 @@ It rides in every sync and in `health` stream frames:
                   "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
   "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal", "device": null, "push": {"state": "off", "devices": 0}},
   "executors": {"router": 0, "discussion": 0, "conductor": 0},
-  "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "<40 hex>", "profile_expires_at": "<timestamp>", "approved": true,
-              "last_refresh": {"at": "<timestamp>", "status": "ok", "cause": null}}],
   "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
   "auto_approve": {"enabled": false, "changed_at": null, "changed_by": null},
   "web": {"bundle": "<64 hex>", "origin": "https://inbox.hera.lan"},
@@ -3929,8 +3927,6 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `breaker_not_tripped` | 409 | `The breaker is not tripped.` |
 | `already_approved` | 409 | `Already approved.` |
 | `review_stale` | 409 | `The review changed: look again.` |
-| `not_home` | 409 | `Refresh needs the home Wi-Fi.` |
-| `refresh_running` | 409 | `A refresh is already running.` |
 | `nonce_invalid` | 409 | `That button no longer works.` |
 | `nonce_used` | 409 | `That button was already used.` |
 | `nonce_expired` | 409 | `That button has expired.` |
@@ -3974,7 +3970,6 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `no_subscription` | 422 | `Web push is not on for this browser.` |
 | `rate_limited` | 429 | `Too many requests: wait {n} s.` |
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
-| `refresh_too_soon` | 429 | `A refresh was asked for in the last 6 hours.` |
 | `internal` | 500 | `Gateway error: nothing sent.` |
 | `writes_disabled` | 503 | `Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.` |
 | `breaker_tripped` | 503 | `Answers paused: too many in a short time. Clear it from a paired device's roster.`; from a gateway in the web mode (C0.7), where no device has a roster key: `Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.` |
@@ -4177,8 +4172,6 @@ The item's `ask`, by check:
 | `host-<host>` | `{host} unreachable 15 min with {n} open items` |
 | `router-drift` | `The director's router copy on hera is not approved, so {what} are answered at the terminal. To approve it, at hera's terminal: agent-inbox approve-router` |
 | `router-changed` | `Router changed: {n} files, {m} commits · Review` (not time-sensitive) |
-| `refresh-failed` | `Refresh failed on hera: {cause} · the {name}'s build expires {date}` |
-| `build-unapproved` | `Installed build matches no approved commit` |
 | `reconcile` | `Reconciliation: {n} pages reached Discord but not the app` |
 | `answer-unsigned` | `An answer was recorded in your {name}'s name that it did not send` |
 | `not-applied` | `Default applied after your answer: {q-id}, your {key} was not applied` |

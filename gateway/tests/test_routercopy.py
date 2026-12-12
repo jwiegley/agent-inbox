@@ -896,8 +896,7 @@ def test_a_copy_gone_from_the_repository(tmp_path, store, monkeypatch, capsys):
     assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
 
 def test_approve_router_says_when_the_copy_cannot_be_written(tmp_path, store, monkeypatch, capsys):
-    # approve-router's dialogue is approve-build's (the Task 37 review): a copy that cannot be written is said on
-    # stderr, not raised, and nothing is recorded.
+    # A copy that cannot be written is said on stderr, not raised, and nothing is recorded.
     db, cfg, a, b = setup(tmp_path, store)
     monkeypatch.setattr(builtins, "input", lambda prompt: "y")
     def full(path, data, mode):

@@ -54,9 +54,9 @@ PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, CHANNEL, QID, UUID4, DEVICE_ID, KEY_ID
 # The `<check>` of a `pipe:<check>:<episode>` notice (C0.5), in its order; `<host>` stands for the unreachable host's
 # name. `push-down` is web push's outage (C7.10), and `pi-unread-<host>` that of the reader of Pi's session files on
 # a remote (C8.13).
-PIPE_CHECKS = ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed", "build-unapproved",
-               "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit",
-               "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>", "not-delivered")
+PIPE_CHECKS = ("scanner-silent", "host-<host>", "router-drift", "router-changed", "reconcile", "answer-unsigned",
+               "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit", "ha-refused", "ha-unsent",
+               "push-down", "pi-unread-<host>", "not-delivered")
 
 
 def new_uuid() -> str:

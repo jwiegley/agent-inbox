@@ -59,7 +59,7 @@ conductor route's replies, settles the steward answers and John's discussion mes
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
 holds; the reader of the Pi and the Claude sessions' own files (`readers.pinative.PiNative.run`, C8.13, C8.14); the
 notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
-where gateway.toml holds Home Assistant's keys; the refresh results and the pending devices every minute;
+where gateway.toml holds Home Assistant's keys; the pending devices every minute;
 compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
@@ -86,7 +86,6 @@ from agent_inbox.api import chats, dialog, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.asksmodel import AsksReader
 from agent_inbox.audit import verify_chain
-from agent_inbox.builds import read_results
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
@@ -125,7 +124,7 @@ from agent_inbox.vocab import RECEIPTS
 # 30c, 31 and 33).
 APPLIER_MODULES = (writes, chats, dialog)
 
-RESULTS_S = 60.0  # the refresh results are read, and the pending devices dropped, this often
+RESULTS_S = 60.0  # the pending devices are dropped this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
 LISTEN_RETRY_S = 30.0  # a listener whose address could not be bound is tried again this often (M25 and M69)
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
@@ -714,13 +713,10 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     context has one (`readers.pinative.PiNative.run`, C8.13, C8.14); the
     notifier's step, where the context has a notifier (`Notifier.run`); the answer intake's look at what its tasks
     left, every `api.ha.LOOK_S` (`api.ha.run`), only where gateway.toml holds Home Assistant's keys, a notifier of
-    web push alone having no intake; every minute the refresh script's results
-    (C9.3) and the pending devices and rekeys past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and
+    web push alone having no intake; every minute the pending devices and rekeys past their 10 minutes (C6.3);
+    every hour the log's compaction (C2.5) and
     the store's pruning (§12.9); and every LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried
     again (`_rebind`)."""
-    def results(now: float) -> None:
-        read_results(ctx.db, ctx.cfg, ctx.health_checks.notices, now)
-
     def expire(now: float) -> None:
         expire_pending(ctx.db, now)
 
@@ -734,7 +730,7 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
             "holds": ctx.holds.run(stop),
             # the tries of the answers of John's that were not delivered, each when it is due (C8.21)
             "redelivery": Redelivery(ctx).run(stop),
-             "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
+             "minute": _every(stop, RESULTS_S, ctx.clock, {"expire_pending": expire}),
              "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
              "listeners": _rebind(stop, listeners)}
     if ctx.pinative is not None:

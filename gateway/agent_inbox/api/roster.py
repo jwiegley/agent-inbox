@@ -16,7 +16,6 @@ from aiohttp import web
 from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, KEYID, _refusal_recorded, json_body, json_response, request_sig
 from agent_inbox.context import Context
-from agent_inbox.health import Notices
 from agent_inbox.pairing import approve_device, begin_pairing, revoke_device
 from agent_inbox.vocab import GatewayError
 
@@ -43,8 +42,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     async def revoke(request: web.Request) -> web.Response:
         """C3.6: the signing device revokes another one, once the body confirms it: `{"confirmed": true}`. The revoked
         device's event streams end at once (C2.4), the others woken by the same word (`Bus.close_device`), and its
-        presence is forgotten, so that it counts as present no longer (§9.2; the coordinator's ruling on Task 27), and
-        its failed refresh counts in the refresh notice no longer (the coordinator's ruling on Task 37, in 40c). A
+        presence is forgotten, so that it counts as present no longer (§9.2; the coordinator's ruling on Task 27). A
         revocation at the terminal reaches neither the streams nor the presence: its device's presence goes stale within
         a minute, since a revoked device can report none. Where gateway.toml holds the notifier's configuration, the
         revocation is told what names its iPhone, `ha_iphone`'s device id or pairing's name, whose nonces and queue
@@ -55,7 +53,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             if json_body(request).get("confirmed") is not True:
                 raise GatewayError("needs_confirmation")
             device = revoke_device(ctx.db, target, by, ctx.clock.now(), request_sig=request_sig(request),
-                                   notices=Notices(ctx), ha_iphone=None if ha is None else ha.iphone)
+                                   ha_iphone=None if ha is None else ha.iphone)
         ctx.presence.pop(device["device_id"], None)
         ctx.bus.close_device(device["device_id"])
         return json_response({"device": device})

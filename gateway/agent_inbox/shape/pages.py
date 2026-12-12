@@ -81,7 +81,7 @@ GATEWAY_TITLE = "agent-inbox"  # the asker of the gateway's own notices
 PI_UNREAD = "pi-unread-"  # the head of the check of a remote whose Pi sessions' files cannot be read (C8.13)
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu
 _MENU_ASK = "Menu open {minutes} min, not read by the scanner"  # §4.3 row 19
-_NOTICE_ACTIONS = ("review-router", "review-builds", "undelivered")  # C1.1's `notice_action`
+_NOTICE_ACTIONS = ("review-router", "undelivered")  # C1.1's `notice_action`
 # The detail of a stale steward STATUS, `conductor-<steward> STATUS unchanged since <stamp> (...)` (the scanner's
 # `steward_status_alert`): only that line, from its start, names the steward that went quiet.
 _STALE_STEWARD = re.compile(r"conductor-(\S+) STATUS unchanged since ")
@@ -302,7 +302,7 @@ def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str
     A health notice says that the stream itself may be incomplete, so it is time-sensitive, `how` `health`; the two
     that are not are `router-changed` (§4.5) and `pi-unread-<host>` (C8.13), a remote whose Pi sessions' files the
     gateway cannot read, which the scanner still watches. A notice is never blocking and stays `routine`. It is no
-    session's and holds none of a session's words, so it is not Positron's. `notice_action` is `review-router`, `review-builds` or None
+    session's and holds none of a session's words, so it is not Positron's. `notice_action` is `review-router` or None
     (C1.1); anything else is a ValueError, and so is a check and an episode that make no id of C0.5."""
     item_id = f"pipe:{check}:{episode}"
     if not ITEM_ID.fullmatch(item_id):  # the id's own prefix leaves its `pipe:` form the only one that can match

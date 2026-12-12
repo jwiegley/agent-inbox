@@ -50,10 +50,8 @@ from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, KEYID, json_body, json_response
 from agent_inbox.audit import audit_summaries
-from agent_inbox.builds import check_report
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.health import Notices
 from agent_inbox.ids import TAG
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
@@ -87,8 +85,7 @@ class _Overtaken(Exception):
 
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def sync(request: web.Request) -> web.Response:
-        """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row and
-        checked when it is not the last one checked for the device (C9.4)."""
+        """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row."""
         after = _count(request, "after")
         limit = _count(request, "limit", default=PAGE, low=1, high=PAGE)
         audit_after = _count(request, "audit_after")
@@ -223,17 +220,14 @@ def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: i
     the audit's summaries after `audit_after`, the roster, the counts and the health. The device's `build` is kept on
     its row, as the device last reported it (C6.5), so the roster shows it; a report is no change that C2.1 announces
     (pairing, approval, revocation), so no roster event is appended and no audit record (the coordinator's ruling on
-    Task 27). A build that is not the last one checked for the device is checked (`builds.check_report`, Task 37):
-    the one it paired with at its first sync, though the row holds it already, and each other at the first sync that
-    reports it (§14.4); one that no one approved raises its notice, whose event this sync serves. What the store holds
-    is read in one transaction, so that `head` is the head of the events served and the audit's base, records and head
-    are read together (the coordinator's ruling on Task 6). A cursor that cannot be served is 410 `resync`
-    (`_check_cursor`), and then nothing is kept or checked. `server_time` is the gateway's clock at the response."""
+    Task 27). What the store holds is read in one transaction, so that `head` is the head of the events served and
+    the audit's base, records and head are read together (the coordinator's ruling on Task 6). A cursor that cannot be
+    served is 410 `resync` (`_check_cursor`), and then nothing is kept. `server_time` is the gateway's clock at the
+    response."""
     with txn(ctx.db):
         _check_cursor(ctx.db, after)
         _keep_build(ctx.db, device)
-        check_report(ctx.db, Notices(ctx), device, ctx.clock.now())
-        head = head_seq(ctx.db)  # after the check, whose notice this sync serves
+        head = head_seq(ctx.db)
         events = _served(ctx.db, events_after(ctx.db, after, limit))
         audit = audit_summaries(ctx.db, audit_after)
         devices = _roster(ctx.db)
@@ -354,7 +348,7 @@ def _check_cursor(db: sqlite3.Connection, after: int) -> None:
     """Refuse a cursor `after` that the log cannot be served from, 410 `resync`, whose `oldest` is the lowest cursor
     served (C2.5): one below the highest seq that compaction deleted, below which events were missed whatever older
     event an open item kept, and one above the head, above which this store wrote none. It returns nothing: the sync
-    reads its head after its build's check, whose notice it serves (`sync_body`), and the stream from each page."""
+    reads its head itself (`sync_body`), and the stream from each page."""
     head, oldest = head_seq(db), compacted_through(db)
     if not oldest <= after <= head:
         raise GatewayError("resync", oldest=oldest, head=head)

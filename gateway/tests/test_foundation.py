@@ -132,26 +132,24 @@ def test_default_state_directories_and_derived_paths(tmp_path, monkeypatch):
         d.mkdir(parents=True); write_toml(d)
         cfg = load_config(env)
         assert cfg.state_dir == d
-        assert (cfg.tls_dir, cfg.router_copy_dir, cfg.refresh_dir, cfg.builds_dir, cfg.bin_dir, cfg.log_path) == (
-            d / "tls", d / "router", d / "refresh", d / "builds", d / "bin", d / "gateway.log")
+        assert (cfg.tls_dir, cfg.router_copy_dir, cfg.bin_dir, cfg.log_path) == (
+            d / "tls", d / "router", d / "bin", d / "gateway.log")
     with pytest.raises(dataclasses.FrozenInstanceError):
         cfg.port = 1
 
 def test_optional_keys_and_their_defaults(tmp_path):
     write_toml(tmp_path)
     defaults = load_config("prod", state_dir=tmp_path)
-    assert (defaults.app_repo, defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == (
-        Path("/Users/johnw/src/sys/agent-inbox"), "agent-deck", None, False)
+    assert (defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == ("agent-deck", None, False)
     assert defaults.agent_mail == "agent-mail"
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera-test"\nport = 8443\ntz = "UTC"\n'
                          'positron_hosts = ["andoria-08", "andoria-t2"]\nconductor_dir = "~/conductor"\n'
-                         'app_repo = "/srv/agent-inbox"\nagent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
+                         'agent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
     cfg = load_config("prod", state_dir=tmp_path)
     assert (cfg.name, cfg.port, cfg.tz, cfg.positron_hosts) == ("hera-test", 8443, "UTC", ("andoria-08", "andoria-t2"))
     assert cfg.conductor_dir == Path.home() / "conductor"
     assert cfg.conductor_python == cfg.conductor_dir / "venv/bin/python3"
-    assert (cfg.app_repo, cfg.agent_deck, cfg.remote_delivery_proven) == (
-        Path("/srv/agent-inbox"), "/opt/bin/agent-deck", True)
+    assert (cfg.agent_deck, cfg.remote_delivery_proven) == ("/opt/bin/agent-deck", True)
 
 # The dashboard's Task 6 (C3.7): `agent_mail` is the agent-mail command, gateway.toml's in production and the fixture
 # fleet's stand-in in development whatever the file says, as `agent_deck` is agent-deck's.
@@ -436,7 +434,7 @@ def test_config_takes_every_key_it_lists(tmp_path):
     write_toml(tmp_path, 'listen = "addresses"\n'
                          'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
-                         'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
+                         'conductor_dir = "~/c"\nagent_deck = "agent-deck"\n'
                          'agent_mail = "agent-mail"\nremote_delivery_proven = false\nasks_model = "off"\n'
                          'pi_idle_send = "hold"\n')
     config = load_config("prod", state_dir=tmp_path)

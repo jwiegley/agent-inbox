@@ -8,13 +8,12 @@ from agent_inbox.api.app import build_app
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import ts
 from agent_inbox.config import load_config
-from agent_inbox.health import Health
 from agent_inbox.pairing import (awaiting_terminal, begin_pairing, build_report, comparison_code, comparison_code_v2,
                                  confirm_pairing, issue_pair_code, lookup_key, pair_url, pair_urls, roster)
 from agent_inbox.store import open_store
 from agent_inbox.vocab import GatewayError, pair_confirm_prompt
 from tests.helpers import (BUNDLE_ID, CTX_NOW, HA_SECRET_SHA256, WEB_ORIGIN, as_loopback, b64url, client_for, enrol,
-                           enrol_web, make_ctx, open_ids, point_of, run, signed)
+                           enrol_web, make_ctx, point_of, run, signed)
 from tests.test_pairing import PIN, ROSTER, SIG, T0, FakeFactor, at_hera, body, qrencode_on_path
 
 # Every store this module opens by its own `open_store` is closed when the test ends (conftest's `stores_closed`). A
@@ -199,7 +198,8 @@ def test_a_web_device_refused_by_the_breaker_is_told_of_the_terminals_reset_and_
         for _ in range(3):
             ctx.switches.note_ha_refusal(ctx.clock.now())
         async with client_for(build_app(ctx)) as c:
-            r = await signed(c, "POST", "/v1/refresh", keyid=device + ".sig", scalar=1, created=NOW, body=b"{}")
+            r = await signed(c, "POST", "/v1/router/approve", keyid=device + ".sig", scalar=1, created=NOW,
+                             body=json.dumps({"commit": "a" * 40}).encode())
             return r.status, (await r.json())["error"]
     ctx = as_loopback(make_ctx(tmp_path / "web"))
     assert run(refresh(ctx, enrol_web(ctx))) == (503, {"code": "breaker_tripped", "reason": web_line, "args": {},
@@ -227,7 +227,7 @@ def test_a_web_devices_build_is_its_bundles_id_alone():
         build_report(report)                                                  # 64 hex is no native device's build
 
 
-def test_a_browser_pairs_over_http_syncs_once_confirmed_and_its_bundle_raises_no_notice(tmp_path):
+def test_a_browser_pairs_over_http_and_syncs_once_confirmed(tmp_path):
     ctx = as_loopback(make_ctx(tmp_path))
     code = issue_pair_code(ctx.db, ctx.cfg, None, CTX_NOW, name="Phone Safari").code
     raw = json.dumps(web_body(code, build={"commit": BUNDLE_ID, "profile_expires_at": None})).encode()
@@ -249,8 +249,6 @@ def test_a_browser_pairs_over_http_syncs_once_confirmed_and_its_bundle_raises_no
                           f"build={BUNDLE_ID}&profile_expires=2027-01-01T00:00:00.000Z"):
                 assert await refused(await sync(c, d, build)) == (400, "malformed"), build
     run(go())
-    assert not [item for item in open_ids(ctx) if item.startswith("pipe:build-unapproved")]
-    assert Health(ctx).snapshot(CTX_NOW)["builds"] == []
 
 
 # `agent-inbox pair` in the web mode (C6.1; the design of 2026-11-16, 5.2 and 5.3).

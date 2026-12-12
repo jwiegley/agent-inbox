@@ -679,7 +679,7 @@ def test_the_first_tick_after_a_start_follows_the_first_listing_and_writes_no_it
     assert [event for event in first[0] if event[0] == "item"] == []
 
 
-def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path, monkeypatch):
+def test_serving_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
     monkeypatch.setattr(server, "RESULTS_S", 0.05)
     monkeypatch.setattr(server, "MAINTENANCE_S", 0.05)
@@ -689,9 +689,6 @@ def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_pru
             "roster_key": b64url(point_of(2)), "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
     begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, T0)  # pending, and not yet 10 minutes old at the start
     ctx.db.execute("INSERT INTO seen_nonces VALUES ('k', 'n', ?)", (T0 + 1,))
-    results = ctx.cfg.refresh_dir / "results"
-    results.mkdir(parents=True)
-    (results / "run-1.json").write_text("{}")  # out of C9.3's shape: moved to done/ all the same
     paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     def pending():
         return ctx.db.execute("SELECT COUNT(*) FROM devices WHERE state = 'pending'").fetchone()[0]
@@ -700,7 +697,7 @@ def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_pru
         await until(lambda: ctx.runners, timeout=10.0)
         assert pending() == 1
         ctx.clock.advance(700)  # the device's 10 minutes and the nonce's are past
-        await until(lambda: pending() == 0 and (results / "done/run-1.json").exists()
+        await until(lambda: pending() == 0
                     and ctx.db.execute("SELECT COUNT(*) FROM seen_nonces").fetchone()[0] == 0, timeout=10.0)
         os.kill(os.getpid(), signal.SIGTERM)
         await serving

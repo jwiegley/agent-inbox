@@ -1199,10 +1199,10 @@ def test_a_revocation_that_names_no_iphone_and_one_that_fails_touch_no_nonce_and
     poll(ctx); ha_due(ctx)
     with txn(ctx.db):
         ctx.notifier.sender.enqueue("52594a91128aeb51", "summary", ctx.clock.now())
-    # the revocation and what it voids and drops are one transaction: a failure after them leaves all as it was
-    monkeypatch.setattr("agent_inbox.pairing.recount_refreshes", lambda *args: 1 / 0)
+    # the revocation and what it voids and drops are one transaction: a drop that fails leaves all as it was
+    monkeypatch.setattr("agent_inbox.notify.sender.drop_queue", lambda *args: 1 / 0)
     with pytest.raises(ZeroDivisionError):
-        revoke_device(ctx.db, iphone, "terminal", ctx.clock.now(), notices=object(), ha_iphone=iphone)
+        revoke_device(ctx.db, iphone, "terminal", ctx.clock.now(), ha_iphone=iphone)
     assert nonce_states(ctx.db) == {"unused"} and len(ctx.notifier.sender.queued()) == 1 and ctx.notifier.on()
     revoke_device(ctx.db, iphone, "terminal", ctx.clock.now())              # with no configuration: none named
     assert nonce_states(ctx.db) == {"unused"} and len(ctx.notifier.sender.queued()) == 1 and not ctx.notifier.on()
