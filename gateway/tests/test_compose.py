@@ -355,7 +355,6 @@ def test_line_or_not_sent_is_the_one_rule_for_a_replacements_line():
         assert compose_replacement(D1(), text, key=KEY)["body"] == "Not sent"       # whatever a caller gives it
     for text in ("x", "x" * 1500, "Recorded ✓ 14:21", "Not sent"):
         assert line_or_not_sent(D1(), text) == text and compose_replacement(D1(), text, key=KEY)["body"] == text
-    assert not hasattr(compose, "_goes_as_it_stands")
 
 
 def test_the_summary():

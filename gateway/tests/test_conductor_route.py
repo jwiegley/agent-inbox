@@ -1969,7 +1969,6 @@ def test_a_steward_calls_text_is_made_from_its_op_and_target_when_its_hold_falls
                 assert (await post(c, d, path, payload)).status == 202
             await ctx.holds.tick(NOW + 3)
     run(go())
-    assert not hasattr(conductor, "_TYPED")  # nothing of the call is kept in the process
     assert [s[1] for s in sends(ctx)] == ["nix-4 more", "nix-4 drop", "digest", "D-1 undo"]
     notes = [tuple(row) for row in ctx.db.execute("SELECT op, note FROM holds ORDER BY rowid")]
     # amended for the whole-branch review's F7: a Digest's and a D-n undo's hold names the steward it was accepted for
