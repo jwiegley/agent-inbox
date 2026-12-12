@@ -164,8 +164,14 @@
   margin-block: calc(-1 * var(--s-1));
 }
 
-/* A conductor's word and the reason after it, which wraps under it where it must. */
-.fleet-status {
+/* A word and the reason after it, which wraps under it where it must: a
+   conductor's in the Fleet's table, and a row's in a detail's head. And a
+   session's goal in its detail and in the inspector: `Goal: `, the state's
+   word in the look's tag, and since when, which wraps under them where it
+   must. */
+.fleet-status,
+.side-status,
+.side-goal {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -337,26 +343,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   row-gap: var(--s-2);
-}
-
-/* A word and the reason after it, which wraps under it where it must. */
-.side-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-2) var(--s-3);
-  min-width: 0;
-}
-
-/* A session's goal in its detail and in the inspector: `Goal: `, the state's
-   word in the look's tag, and since when, which wraps under them where it
-   must. */
-.side-goal {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-2) var(--s-3);
-  min-width: 0;
 }
 
 /* The host, the role's mark and the age, on one line while they fit. */
