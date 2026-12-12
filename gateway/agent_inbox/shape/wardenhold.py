@@ -144,13 +144,13 @@ def _context(asked: WardenHeld) -> str | None:
     return "\n\n".join(parts) or None
 
 
-def shape_warden_hold(session: Session, asked: WardenHeld, *, positron_hosts: tuple[str, ...], first_seen: float,
-                      progress: object | None = None) -> dict:
+def shape_warden_hold(session: Session, asked: WardenHeld, *, positron_hosts: tuple[str, ...],
+                      first_seen: float) -> dict:
     """The item of `asked`, a hold of `session` that waits on the user: all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills (the module's docstring). Its options are enabled, a tap
     answers it, and its Reply takes his own words (`executors.wardensteer`); but for a session with no tmux
     session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), as every item of a
-    session's own call does. `progress` is a form's, which this is none of."""
+    session's own call does."""
     needs = no_terminal(session)
     ask = ASK_SEVERAL.format(n=len(asked.calls)) if len(asked.calls) != 1 else ASK.format(
         a="an" if asked.calls[0].tool[:1].lower() in "aeiou" else "a", tool=asked.calls[0].tool)

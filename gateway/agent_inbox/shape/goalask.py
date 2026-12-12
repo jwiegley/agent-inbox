@@ -86,11 +86,10 @@ def is_tasks(item: dict) -> bool:
     return _call(item).startswith(TASKS_CALLS) and item["risk"]["rule"] == TASKS_RULE
 
 
-def shape_quest(session: Session, asked: QuestAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                progress: object | None = None) -> dict:
+def shape_quest(session: Session, asked: QuestAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, the tab that a questionnaire's dialog shows in the pane of `session`: all of it but
     `seq`, `rev`, `display_digest` and `tag`, which the store fills (the module's docstring). A tap answers it
-    (`executors.nativegoalask`). `progress` is a form's, which this is none of."""
+    (`executors.nativegoalask`)."""
     if asked.question is None:
         answers = [served(answer) for answer in asked.answers]
         context = "\n".join(f"- q{number}: {answer}" for number, answer in enumerate(answers, 1) if answer) or None
@@ -107,11 +106,10 @@ def shape_quest(session: Session, asked: QuestAsked, *, positron_hosts: tuple[st
     return item
 
 
-def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                progress: object | None = None) -> dict:
+def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, a task list that waits for its confirmation in the pane of `session`: all of it but
     `seq`, `rev`, `display_digest` and `tag` (the module's docstring). A tap answers it
-    (`executors.nativegoalask`). `progress` is a form's, which this is none of."""
+    (`executors.nativegoalask`)."""
     def indented(line: str, mark: str = "") -> str | None:
         text = served(line.strip())
         return None if text is None else f"{' ' * (len(line) - len(line.lstrip(' ')))}{mark}{text}"
@@ -131,11 +129,10 @@ def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[st
                         floor="risky", floor_rule=TASKS_RULE)
 
 
-def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                 progress: object | None = None) -> dict:
+def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, a task list's whole review that waits in the pane of `session` at its first page:
     all of it but `seq`, `rev`, `display_digest` and `tag` (the module's docstring). A tap answers it
-    (`executors.nativegoalask`). `progress` is a form's, which this is none of."""
+    (`executors.nativegoalask`)."""
     shown = [sanitize(strip_ansi(line)) for line in asked.lines]
     pages = "1 page" if asked.pages == 1 else f"{asked.pages} pages"
     text = "\n".join([FENCE[0], *shown, FENCE[1]])

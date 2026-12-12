@@ -65,12 +65,12 @@ def _context(asked: WardenAsked) -> str | None:
     return "\n\n".join(part for part in (served(why), served(jev)) if part) or None
 
 
-def shape_warden_dialog(session: Session, asked: WardenAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                        progress: object | None = None) -> dict:
+def shape_warden_dialog(session: Session, asked: WardenAsked, *, positron_hosts: tuple[str, ...],
+                        first_seen: float) -> dict:
     """The item of `asked`, a held call of `session` whose dialog the screen showed whole: all of it but `seq`,
     `rev`, `display_digest` and `tag`, which the store fills (the module's docstring). Its options are enabled,
     a tap answers it (`executors.nativewarden`); but for a session with no tmux session's name that the gateway
-    may give to tmux, whose item says so (NO_TERMINAL). `progress` is a form's, which this is none of."""
+    may give to tmux, whose item says so (NO_TERMINAL)."""
     needs = no_terminal(session)
     return shape_native(session, asked.call_id, asked.asked_at, ASK.format(tool=asked.tool), _context(asked),
                         [(label, None) for label in ROWS], positron_hosts=positron_hosts, first_seen=first_seen,

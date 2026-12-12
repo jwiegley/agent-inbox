@@ -121,11 +121,10 @@ def is_limit(item: dict) -> bool:
             and item["risk"]["rule"] == LIMIT_RULE)
 
 
-def shape_limit_menu(session: Session, asked: LimitAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                     progress: object | None = None) -> dict:
+def shape_limit_menu(session: Session, asked: LimitAsked, *, positron_hosts: tuple[str, ...],
+                     first_seen: float) -> dict:
     """The item of `asked`, the rate-limit options menu of `session` as its screen showed it whole: all of it but
-    `seq`, `rev`, `display_digest` and `tag`, which the store fills (the module's docstring). `progress` is a
-    form's, which this is none of."""
+    `seq`, `rev`, `display_digest` and `tag`, which the store fills (the module's docstring)."""
     pressed = [typed(label) and reaches(asked.rows, asked.pointer, number)
                for number, label in enumerate(asked.rows, 1)]
     named = isinstance(session.tmux_session, str) and TMUX_NAME.fullmatch(session.tmux_session) is not None

@@ -45,7 +45,6 @@ the reader saw whole (`readers.codexscreen`): a `poll` in the blocking run, its 
 - it takes no typed answer.
 """
 from agent_inbox.executors import codexbox
-from agent_inbox.formsteps import Progress
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexApproval, CodexAsked
 from agent_inbox.shape.claudeask import PREVIEW_CUT, _listed, _ticks
@@ -88,11 +87,9 @@ def answerable(session: Session, asked: CodexAsked) -> str | None:
     return no_terminal(session)
 
 
-def shape_codex_ask(session: Session, asked: CodexAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                    progress: Progress | None = None) -> dict:
+def shape_codex_ask(session: Session, asked: CodexAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, an open `request_user_input` call of `session` (the module's docstring): all of it
-    but `seq`, `rev`, `display_digest` and `tag`, which the store fills. `progress` is a form's, which this is
-    none of."""
+    but `seq`, `rev`, `display_digest` and `tag`, which the store fills."""
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, context, titled = _served(only.question), _served(only.header), _titled(only.options)
@@ -179,13 +176,12 @@ def _patch(cmd: str) -> tuple[str | None, str | None, bool]:
 
 
 def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hosts: tuple[str, ...],
-                         first_seen: float, progress: Progress | None = None) -> dict:
+                         first_seen: float) -> dict:
     """The item of `asked`, a call of `session` that Codex asks an approval for, whose dialog the screen showed
     whole (the module's docstring): all of it but `seq`, `rev`, `display_digest` and `tag`, which the store
     fills. Its options are enabled, a tap answers it (`executors.nativecodex`); but for a session with no tmux
     session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL), and for a command or a
-    patch that the item does not show whole (ANSWER_IN_PANE, `_whole`, `_patch`). `progress` is a form's, which
-    this is none of."""
+    patch that the item does not show whole (ANSWER_IN_PANE, `_whole`, `_patch`)."""
     needs = no_terminal(session)
     command = None
     if asked.kind == "edits":

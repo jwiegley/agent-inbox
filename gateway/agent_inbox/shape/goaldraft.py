@@ -63,13 +63,11 @@ def _context(asked: GoalAsked) -> str | None:
     return "\n\n".join(part for part in parts if part) or None
 
 
-def shape_goal_draft(session: Session, asked: GoalAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
-                     progress: object | None = None) -> dict:
+def shape_goal_draft(session: Session, asked: GoalAsked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, a pending `propose_goal_draft` call of `session` whose dialog the screen showed
     whole: all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills (the module's
     docstring). Its options are enabled, a tap answers it (`executors.nativegoal`); but for a session with no
-    tmux session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL). `progress` is a
-    form's, which this is none of."""
+    tmux session's name that the gateway may give to tmux, whose item says so (NO_TERMINAL)."""
     needs = no_terminal(session)
     return shape_native(session, asked.call_id, asked.asked_at, ASKS[kind_of(asked.mode)], _context(asked),
                         [(label, None) for label in LABELS], positron_hosts=positron_hosts, first_seen=first_seen,

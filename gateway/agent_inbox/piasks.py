@@ -199,7 +199,9 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
         shape_quest if isinstance(asked, QuestAsked) else \
         shape_tasks if isinstance(asked, TasksAsked) else \
         shape_review if isinstance(asked, ReviewAsked) else shape_pi_ask
-    return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
+    if shape in (shape_claude_ask, shape_pi_ask):  # the two whose call may be a form's, at a step
+        return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
+    return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen)
 
 
 shaped = _shaped  # for the executor, which shapes a form anew at the step that its answer left it at
