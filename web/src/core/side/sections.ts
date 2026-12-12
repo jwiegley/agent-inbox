@@ -153,9 +153,6 @@ export function matching(sections: FleetSections, query: string): FleetSections 
 // The orders the Fleet's table can take (S11): by host, by status or by last activity.
 export type FleetSort = "host" | "status" | "lastActivity";
 
-// The three orders, as the table's headers stand.
-export const FLEET_SORTS: readonly FleetSort[] = ["host", "status", "lastActivity"];
-
 // The order's name on the table's header (C11.10).
 export function sortTitle(sort: FleetSort): string {
   switch (sort) {

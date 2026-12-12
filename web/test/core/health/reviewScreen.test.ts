@@ -187,20 +187,20 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
   it("approveAsksByTheHeadsFirstSevenAndItsActTakesNothingForASettleTime", async () => {
     const clock = new HandClock(), fx = await loaded(), opener = { name: "the Approve button" };
     const asked = new ApproveAsked<typeof opener>(fx.model, clock.now, fx.fault);
-    expect([asked.drawn(false), asked.covers(), asked.waits(), asked.waitsFor(), asked.confirm()]).toEqual([null, false, false, null, false]);
+    expect([asked.drawn(false), asked.waitsFor(), asked.confirm()]).toEqual([null, null, false]);
     expect(asked.ask(opener)).toBe(true);
     // The question stands from the tap itself, in the lines' words, and its act waits.
     expect(asked.drawn(false)).toEqual({ head: HEAD, question: "Approve 9e8d7c6?", action: "Approve", waits: true, opener });
     expect([asked.drawn(false)!.question, asked.drawn(false)!.action]).toEqual([L.approveCommit(L.shortCommit(HEAD)), L.approve]);
-    expect([asked.covers(), asked.waits(), asked.waitsFor(), asked.changes.get()]).toEqual([true, true, SETTLE_MS, 1]);
+    expect([asked.drawn(false) !== null, asked.drawn(false)!.waits, asked.waitsFor(), asked.changes.get()]).toEqual([true, true, SETTLE_MS, 1]);
     // A press made in the wait approves nothing, and the question stands.
     expect(asked.confirm()).toBe(false);
     clock.advance(SETTLE_MS - 1);
     expect([asked.drawn(false)!.waits, asked.waitsFor(), asked.confirm()]).toEqual([true, 1, false]);
     await settle();
-    expect([sent(fx.f), asked.covers()]).toEqual([["GET " + ROUTER], true]);
+    expect([sent(fx.f), asked.drawn(false) !== null]).toEqual([["GET " + ROUTER], true]);
     clock.advance(1);
-    expect([asked.drawn(false)!.waits, asked.waits(), asked.waitsFor()]).toEqual([false, false, null]);
+    expect([asked.drawn(false)!.waits, asked.waitsFor()]).toEqual([false, null]);
   });
 
   it("confirmApprovesTheHeadAskedAboutOnceAndTheReviewIsReadAgain", async () => {
@@ -211,7 +211,7 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
     fx.gets.push(approvedReply());
     expect(asked.confirm()).toBe(true);
     // The question has closed in the press itself, and Approve waits from then: a second press finds nothing asked.
-    expect([asked.drawn(false), asked.covers(), fx.model.view.get().approving]).toEqual([null, false, true]);
+    expect([asked.drawn(false), fx.model.view.get().approving]).toEqual([null, true]);
     expect(reviewScreen(fx.model.view.get(), clock.now()).foot).toEqual({ type: "approve", waits: true });
     expect(asked.confirm()).toBe(false);
     await settle();
@@ -257,7 +257,7 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
     asked.ask(null);
     // Cancel never waits.
     expect(asked.cancel()).toBe(true);
-    expect([asked.drawn(false), asked.covers(), asked.confirm(), asked.changes.get()]).toEqual([null, false, false, 2]);
+    expect([asked.drawn(false), asked.confirm(), asked.changes.get()]).toEqual([null, false, 2]);
     await settle();
     expect(sent(fx.f)).toEqual(["GET " + ROUTER]);
     // Asked again, the wait begins anew.
@@ -273,16 +273,16 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
     // A read that gives the same head leaves the question as it stands.
     fx.gets.push(routerReply());
     await fx.model.load();
-    expect([asked.covers(), asked.drawn(false)!.head, asked.changes.get()]).toEqual([true, HEAD, 1]);
+    expect([asked.drawn(false)!.head, asked.changes.get()]).toEqual([HEAD, 1]);
     // A read that gives another head: John was asked about a commit that is the head no longer, and the question goes with nothing sent.
     fx.gets.push(routerReply({ head: LATER }));
     await fx.model.load();
-    expect([asked.covers(), asked.drawn(false), asked.confirm(), asked.changes.get()]).toEqual([false, null, false, 2]);
+    expect([asked.drawn(false), asked.confirm(), asked.changes.get()]).toEqual([null, false, 2]);
     // A purge forgets the review, and the question it asked.
     asked.ask(null);
     expect(asked.drawn(false)!.head).toBe(LATER);
     fx.model.forget();
-    expect([asked.covers(), asked.drawn(false), asked.confirm()]).toEqual([false, null, false]);
+    expect([asked.drawn(false), asked.confirm()]).toEqual([null, false]);
     await settle();
     expect(approvals(fx.f)).toEqual([]);
   });
@@ -293,7 +293,7 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
     clock.advance(SETTLE_MS);
     // The drawing that covers the root draws none; and none stands again, unasked, when the page is shown.
     expect(asked.drawn(true)).toBeNull();
-    expect([asked.drawn(false), asked.covers(), asked.confirm()]).toEqual([null, false, false]);
+    expect([asked.drawn(false), asked.confirm()]).toEqual([null, false]);
     await settle();
     expect(approvals(fx.f)).toEqual([]);
   });
@@ -315,7 +315,7 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
     expect(listening).toBe(1);
     asked.ask(null);
     asked.gone();
-    expect([asked.drawn(false), asked.covers(), asked.confirm(), asked.ask(null), listening]).toEqual([null, false, false, false, 0]);
+    expect([asked.drawn(false), asked.confirm(), asked.ask(null), listening]).toEqual([null, false, false, 0]);
     const changes = asked.changes.get();
     fx.model.forget();
     expect(asked.changes.get()).toBe(changes);
@@ -330,9 +330,9 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
       throw thrown;
     });
     expect(asked.ask(null)).toBe(true);
-    expect([asked.covers(), fx.faults]).toEqual([true, [thrown]]);
+    expect([asked.drawn(false) !== null, fx.faults]).toEqual([true, [thrown]]);
     // The forgetting goes on though the question's listener throws as it closes.
     fx.model.forget();
-    expect([asked.covers(), fx.model.view.get(), fx.faults]).toEqual([false, NOTHING, [thrown, thrown]]);
+    expect([asked.drawn(false), fx.model.view.get(), fx.faults]).toEqual([null, NOTHING, [thrown, thrown]]);
   });
 });
