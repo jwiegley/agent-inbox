@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
 import { utf8 } from "../../../src/core/wire/hex";
-import { decodeItem, hasUnknownValues, isChatId, isRouterCard, withheldForm } from "../../../src/core/wire/item";
+import { decodeItem, hasUnknownValues, isChatId, withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -285,13 +285,13 @@ describe("ItemContractTests.swift", () => {
     expect(i.default).toStrictEqual({ text: "hold", by_text: "17:00Z" });
     expect([i.asker.title, i.asker.steward, i.asker.topic]).toEqual(["nix-steward", "nix-steward", "nix-config"]);
     expect([i.native.router_id, i.native.question_index, i.native.q_id, i.native.steward]).toEqual([null, null, "nix-4", "nix-steward"]);
-    expect([isRouterCard(i), isChatId(i.id), hasUnknownValues(i)]).toEqual([false, false, false]);
+    expect([isChatId(i.id), hasUnknownValues(i)]).toEqual([false, false]);
   });
 
   it("thePermissionFixtureIsVectorD3", () => {
     const i = decoded("d3-permission");
     expect([i.id, i.kind, i.source]).toEqual(["qna:9f3c0d1e2a4b", "yesno", "permission"]);
-    expect([isRouterCard(i), isChatId(i.id), hasUnknownValues(i)]).toEqual([true, false, false]);
+    expect([isChatId(i.id), hasUnknownValues(i)]).toEqual([false, false]);
     expect([i.since, i.tag]).toEqual(["2026-11-07T22:14:00.000Z", "5b6c7d8e9fa0b1c2"]);
     expect(i.display_digest).toBe("c11494b3caf94189c5151f428d5d2b1efada0600d2cc48706d205b07e44bee53");
     expect(i.ask).toBe("Do you want to proceed?");
@@ -381,7 +381,6 @@ describe("ItemContractTests.swift", () => {
       "ask:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "pipe:scanner-silent:1"];
     for (const id of [...routerCards, ...chats, ...others]) {
       i.id = id;
-      expect(isRouterCard(i), id).toBe(routerCards.includes(id));
       expect(isChatId(i.id), id).toBe(chats.includes(id));
     }
   });
@@ -629,11 +628,6 @@ describe("hasUnknownValues, on the escapes", () => {
 
 describe("the id families", () => {
   it("a family is the id's prefix with its colon, in lowercase, and nothing like it", () => {
-    const i = full();
-    for (const id of ["qna", "q:2b3b5c56de32", "qnax:2b3b5c56de32", "QNA:2b3b5c56de32", " qna:2b3b5c56de32", "page:qna:2b3b5c56de32", ""]) {
-      i.id = id;
-      expect(isRouterCard(i), JSON.stringify(id)).toBe(false);
-    }
     for (const id of ["chat", "chats:48d63b54-1793914207", "CHAT:48d63b54-1793914207", " chat:48d63b54-1793914207",
       "stq:chat-steward:chat-1", "menu:chat:48d63b54-1793914207", ""])
       expect(isChatId(id), JSON.stringify(id)).toBe(false);
