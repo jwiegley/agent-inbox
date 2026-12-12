@@ -26,8 +26,6 @@ const FULL_TENTHS = 6;
 export const SWIPE_SLOP_PX = 10;
 // One revealed button's width; a release past it leaves the buttons showing.
 export const SWIPE_BUTTON_PX = 72;
-// Of the row's width: past it a full swipe commits on release.
-export const SWIPE_FULL_FRACTION = FULL_TENTHS / 10;
 // A swipe to the right that starts nearer the screen's left edge is the browser's Back.
 export const SWIPE_EDGE_PX = 24;
 

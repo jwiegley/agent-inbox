@@ -554,7 +554,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       openGroups.value = new Set([...openGroups.value, found.group]);
       return;
     }
-    const row = [...list.current.querySelectorAll("li[data-item]")].find((one) => one.getAttribute("data-item") === found.itemId);
+    const row = rowOf(found.itemId);
     if (row === undefined) return;
     link.made();
     row.scrollIntoView({ block: "center" });

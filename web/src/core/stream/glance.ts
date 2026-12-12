@@ -47,17 +47,6 @@ function statusColour(status: string): GlanceColour {
   }
 }
 
-// What a goal says over the status, where it says anything (John,
-// 2026-12-04: "I can see very clearly that tron-dsv41f is blocked (the
-// pi-goal-x status reports it as such). Why is it showing up with a green
-// icon and Working?"). Where the goal decides is the Fleet's own rule
-// (`decidingGoal` of side/goal.ts, which the Fleet's rows mark by too): a
-// goal that reads blocked or has failed always; and one that is paused, out
-// of its budget, or active with a wait scheduled (John's choice of
-// 2026-12-06, "Scheduled wait shows yellow") unless the status is an
-// error's, since an error is the worse news and red already. `active` with
-// no wait, `complete` and a state this build does not know decide nothing.
-
 // The colour of a session's line: red where its goal is blocked or has
 // failed, whatever its status says; yellow where its goal is paused, out of
 // its budget or waiting by its own schedule, unless its status is red; and

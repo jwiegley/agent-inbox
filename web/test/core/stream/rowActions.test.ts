@@ -17,7 +17,7 @@ import type { TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { offeredWrites, ROW_BUTTONS_MOST, ROW_OPTIONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite, typesAnswer } from "../../../src/core/stream/rowActions";
+import { offeredWrites, ROW_OPTIONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite, typesAnswer } from "../../../src/core/stream/rowActions";
 import type { RowAction, RowActions, RowKey } from "../../../src/core/stream/rowActions";
 import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
@@ -323,11 +323,10 @@ describe("RowContractTests.swift", () => {
     expect(rowButtons(actions(item(CHAT)))).toEqual({ options: [], actions: [OPEN, CHAT_ACTION] });
     for (const of of [poll(), poll({ options: numbered(7) }), chatty(3), chatty(7), item("d3-permission"), item(STEWARD), item(NOTICE), item(CHAT)]) {
       const own = rowButtons(actions(of));
-      expect(own.actions.length + 1, of.id).toBeLessThanOrEqual(ROW_BUTTONS_MOST);
+      expect(own.actions.length + 1, of.id).toBeLessThanOrEqual(4);
       expect(own.actions.some((action) => action.type === "answer" || action.type === "more" || action.type === "doneForNow"), of.id).toBe(false);
       expect(own.options.filter((action) => action.type === "answer").length, of.id).toBeLessThanOrEqual(ROW_OPTIONS_MOST);
     }
-    expect(ROW_BUTTONS_MOST).toBe(4);
   });
 
   // A session's own question that takes only a typed answer, as hera shapes one (J189; `shape_native` of the

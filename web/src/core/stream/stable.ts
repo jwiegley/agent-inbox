@@ -273,13 +273,12 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
 // of what was is one, with the rows inside it.
 export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } {
   if (rows.gathering) return { rows, gone: [] };
-  const was = isWas;
   const sections = rows.sections.map((one) => ({ section: one.section, slots: [...one.slots] })), appended = [...rows.appended];
   const gone: string[] = [];
   // From the list's end back: what came since first, then each section from the last.
   const parts = [appended, ...sections.map((one) => one.slots).reverse()];
   for (const part of parts) {
-    while (was(part.at(-1))) gone.push(part.pop()?.key ?? "");
+    while (isWas(part.at(-1))) gone.push(part.pop()?.key ?? "");
     if (part.length > 0) break;
   }
   return gone.length === 0 ? { rows, gone } : { rows: { gathering: false, sections: sections.filter((one) => one.slots.length > 0), appended }, gone };

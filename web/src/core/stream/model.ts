@@ -90,7 +90,7 @@ export const DEPARTURES_KEPT = 100;
 
 // The director's fixed words for a Pi session's goal draft that it could not verify (the director's
 // monitor_sessions.py): an item that carries them asks nothing that can be answered here.
-export const LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified";
+const LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified";
 
 // What a key asks of the stream (section 8): J, K, and Return or O.
 export type StreamKey = "next" | "previous" | "open";
@@ -220,10 +220,12 @@ function eachSection(sections: Record<Section, readonly StreamRow[]>, each: (row
   return { questions: each(sections.questions), chats: each(sections.chats), notices: each(sections.notices) };
 }
 
-// The rows with only the items `keep` accepts: each group cut to the items it
-// accepts and dropped when none is left, and the outbox's rows, which are no
+// The rows `filter` leaves: the items it matches, each group cut to its items
+// that match and dropped when none does, and the outbox's rows, which are no
 // items.
-function keeping(rows: readonly StreamRow[], keep: (item: Item) => boolean): StreamRow[] {
+function under(filter: StreamFilter | null, rows: readonly StreamRow[]): StreamRow[] {
+  if (filter === null) return [...rows];
+  const keep = (item: Item): boolean => filterMatches(filter, item);
   const kept: StreamRow[] = [];
   for (const row of rows) {
     if (row.type === "notSent") kept.push(row);
@@ -235,12 +237,6 @@ function keeping(rows: readonly StreamRow[], keep: (item: Item) => boolean): Str
     }
   }
   return kept;
-}
-
-// The rows `filter` leaves: the items it matches, each group cut to its items
-// that match and dropped when none does, and the outbox's rows.
-function under(filter: StreamFilter | null, rows: readonly StreamRow[]): StreamRow[] {
-  return filter === null ? [...rows] : keeping(rows, (item) => filterMatches(filter, item));
 }
 
 

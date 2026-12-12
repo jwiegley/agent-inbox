@@ -111,8 +111,7 @@ export const ROW_OPTIONS_MOST = 4;
 // build does not know is never read as routine. A risky or protected item is
 // opened to be answered.
 function mayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
-  const onItsWay = local.sending.has(item.id) || local.queued.has(item.id);
-  return deviceCanAct(item) && item.risk.level === "routine" && !onItsWay && !hostUnreachable;
+  return buttonsMayAct(item, local, hostUnreachable) && item.risk.level === "routine";
 }
 
 // Whether the row's own buttons may answer the item: as mayAct, whatever the item's risk. A button is a deliberate
@@ -230,10 +229,6 @@ function listedOptions(item: Item, shown: readonly RowAction[]): ListedOptions |
   const more = plain.length > labels.length && !shown.some((action) => action.type === "more");
   return { labels, more, reason: optionsReason(all, item.marks.needs_pane) };
 }
-
-// How many buttons a row draws at its end, at the most: Open, the two of
-// its trailing edge, and the button of its menu.
-export const ROW_BUTTONS_MOST = 4;
 
 // The row's own buttons, in their two places (S5.6; J82; the look's 4.3).
 //

@@ -52,7 +52,7 @@ import type { VNode } from "preact";
 import { more, moreOptions, notSent, rowHost } from "../../core/lines";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
-import { rowActionName, rowButtons } from "../../core/stream/rowActions";
+import { rowActionName, rowButtons, startsWrite } from "../../core/stream/rowActions";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
 import type { ScreenRow } from "../../core/stream/screen";
 import type { RowPress } from "../../core/stream/stillness";
@@ -61,7 +61,7 @@ import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 import { Time } from "../look/Time";
 import { flag } from "../side/SessionRow";
-import { actionCode, actionIcon, RowMenu, startsWrite } from "./RowMenu";
+import { actionCode, actionIcon, RowMenu } from "./RowMenu";
 
 // What a row offers without being opened, and what its screen does with it.
 export interface RowControls {
