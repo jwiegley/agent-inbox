@@ -1,5 +1,5 @@
-"""A local git repository, read through its objects (contracts C3.2, C3.5): the git that the router copy (`routercopy`),
-the app's builds (`builds`) and the gateway's own commit (`health`) run; the review of the commits since an approved one
+"""A local git repository, read through its objects (contracts C3.2, C3.5): the git that the router copy (`routercopy`)
+and the gateway's own commit (`health`) run; the review of the commits since an approved one
 that change given paths, with their diff; and the checks an approval of a commit meets before anything is written.
 
 Git runs without its own environment variables, so that `-C` alone names the repository, even under a hook that set
@@ -146,8 +146,8 @@ def _utf8(data: bytes) -> bool:
 
 def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str, approved: str | None, *,
                    listed_only: bool, whole: tuple[str, ...] = ()) -> None:
-    """The checks an approval of `commit` in `repo` meets first, the router copy's (`routercopy.approve`) and a
-    build's (`builds.approve_build`) alike. `by` is `terminal` or `device:<id>`, and any other is a ValueError; a
+    """The checks an approval of `commit` in `repo` meets first, the router copy's (`routercopy.approve`).
+    `by` is `terminal` or `device:<id>`, and any other is a ValueError; a
     commit not of C0.5's form is `unknown_commit`. With `listed_only`, as for the phone (C3.5), which approves only
     what a review showed it: any commit before the first approval (`approved` None), which is the terminal's, since
     the phone has been shown nothing to approve then (§16.0), and a commit that is neither `repo`'s HEAD nor one of
