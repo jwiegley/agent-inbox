@@ -1002,7 +1002,6 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
 // the screen that answers for it, which keep listeners and so are read from
 // their text and proved in a browser by the end-to-end tests.
 describe("a swipe on a row (S5.6)", () => {
-  const NOTICE = "page:0123456789abcdef0123456789abcdef";
   const STAR = "1 \u00B7 File (2) only \u2605";
 
   function controlsOf(of: Item, more: Partial<RowControls> = {}): RowControls {

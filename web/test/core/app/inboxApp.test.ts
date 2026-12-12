@@ -18,7 +18,6 @@
 // it and closes it. What the watch of a pairing checks is watch.test.ts's;
 // here, that the app makes it, starts it, hands it each change, asks its
 // engine's pages from its checkpoint, shows its alarms and stops it.
-import type { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
 import { POLL_MS } from "../../../src/core/app/pairingFlow";
@@ -52,7 +51,7 @@ import { TestClock, settle } from "../../support/clock";
 import { IDS, fleetBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
 import { closableTab } from "../../support/locks";
-import type { TestChannel, TestLocks } from "../../support/locks";
+import type { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { ORIGIN } from "../../support/scriptedFetch";
@@ -94,8 +93,6 @@ let factory: IDBFactory;
 let db: IDBDatabase;
 // The browser's Web Locks: every app a test makes is a tab or a window of it.
 let locks: TestLocks;
-// The channel between those tabs and windows.
-let channel: TestChannel;
 let keys: KeyStore;
 let cache: Cache;
 // The body of each stream that `GET /v1/stream` answered with, in order: each opening gets a body of its own.
@@ -114,7 +111,7 @@ let apps: InboxApp[];
 // A bench of its own for a test, or for a second part of one: nothing of the last is kept.
 async function setUp(): Promise<void> {
   bench = await newBench();
-  ({ f, clock, factory, db, locks, channel, keys, cache, streams, streamOf, mismatches, faults } = bench);
+  ({ f, clock, factory, db, locks, keys, cache, streams, streamOf, mismatches, faults } = bench);
   closed = new Set();
 }
 

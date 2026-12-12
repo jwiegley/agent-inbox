@@ -32,7 +32,7 @@ import { fixture } from "../../support/node";
 import { item } from "../../support/pages";
 
 const LA = "America/Los_Angeles";
-const POLL = "qna:2b3b5c56de32", SECOND = "qna:aaaaaaaaaaaa", POSITRON = "qna:7d0e4b1c9a2f", NOTICE = "page:0123456789abcdef0123456789abcdef", CLIO_MENU = "qna:c1c2c3c4c5c6";
+const POLL = "qna:2b3b5c56de32", SECOND = "qna:aaaaaaaaaaaa", POSITRON = "qna:7d0e4b1c9a2f", CLIO_MENU = "qna:c1c2c3c4c5c6";
 const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachable: {} };
 // clio unreachable, as a sync serves it.
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));

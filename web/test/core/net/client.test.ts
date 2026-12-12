@@ -9,7 +9,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
-import type { QueryItem } from "../../../src/core/crypto/query";
 import { EMPTY_DIGEST, contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { notSentHeraRefused } from "../../../src/core/lines";
 import { CALL_TIMEOUT_MS, GatewayClient, GatewayError } from "../../../src/core/net/client";

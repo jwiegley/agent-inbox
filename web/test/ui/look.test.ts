@@ -19,7 +19,6 @@ import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
-import type { Theme } from "../../src/core/store/settings";
 import { freshnessParts, freshnessText } from "../../src/core/stream/freshness";
 import type { Segment } from "../../src/core/stream/freshness";
 import { Frame } from "../../src/ui/Frame";

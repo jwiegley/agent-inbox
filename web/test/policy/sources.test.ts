@@ -26,7 +26,7 @@ describe("the scans, on planted text", () => {
     const planted = ["a.innerHTML = b", "x.outerHTML", "el.insertAdjacentHTML('beforeend', s)", "<p dangerouslySetInnerHTML={x} />",
       "document.write(s)", "new DOMParser()", "r.createContextualFragment(s)", "f.srcdoc = s", "eval(s)", "new Function(s)",
       'setTimeout("x", 1)', "setInterval(`x`, 1)", 'await import("./x")', "localStorage.a = 1", "sessionStorage.getItem(k)", "document.cookie"];
-    planted.forEach((line, i) => expect(scanSinks("src/x.ts", "ok()\n" + line + "\n"), line).toEqual([expect.objectContaining({ line: 2 })]));
+    planted.forEach((line) => expect(scanSinks("src/x.ts", "ok()\n" + line + "\n"), line).toEqual([expect.objectContaining({ line: 2 })]));
     expect(scanSinks("src/ui/x.tsx", '<p style="color:red" />')).toHaveLength(1);
     expect(scanSinks("src/x.ts", 'import { a } from "./a";\nsetTimeout(() => f(), 1);\nconst important = 1;\n')).toEqual([]);
     for (const line of ['import { readFileSync } from "node:fs";', "const home = process.env.HOME;", "Buffer.from(x)"])

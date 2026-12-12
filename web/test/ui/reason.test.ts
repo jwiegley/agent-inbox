@@ -8,7 +8,6 @@
 // read, the filter's selects, a detail's foot and the terminal view's Copy.
 // The detail's foot is held in side.test.ts, beside the foot's other cases.
 import { describe, expect, it } from "vitest";
-import * as L from "../../src/core/lines";
 import { filterChoices } from "../../src/core/stream/choices";
 import { filterParts } from "../../src/core/stream/tools";
 import { ItemBar, itemMenu } from "../../src/ui/item/ItemBar";

@@ -2099,7 +2099,7 @@ describe("the answer flow: this client's own", () => {
   // `hold_not_found` or `hold_applied`, which would say undone, or too late,
   // of a hold that still stands.
   it("anUndoThatDidNotReachHeraIsOfferedAgainWhileItsHoldStands", async () => {
-    const offered = (w: World, text: string): Strip => ({ text, undoable: true, tone: "neutral", target: POLL, untilMs: T0 + 3000, holdId: H });
+    const offered = (text: string): Strip => ({ text, undoable: true, tone: "neutral", target: POLL, untilMs: T0 + 3000, holdId: H });
     const rateLimited: Scripted = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 1 s.", args: {}, retry_after_s: 1 } } };
     const cases: [string, Scripted, string][] = [["a proxy's 502", { status: 502, text: BAD_GATEWAY }, OFFLINE], ["no answer", { fail: true }, OFFLINE],
       ["a proxy's 404", { status: 404, text: BAD_GATEWAY }, OFFLINE], ["a proxy's 409", { status: 409, text: BAD_GATEWAY }, OFFLINE],
@@ -2111,7 +2111,7 @@ describe("the answer flow: this client's own", () => {
       await w.flow.answer(show(sample(POLL)), "1", null, "screen");
       await w.clock.advance(1000);
       expect(await w.flow.undo(), label).toEqual({ type: "refused", line });
-      expect([sending(w), w.flow.strip.get()], label).toEqual([[POLL], offered(w, line)]);
+      expect([sending(w), w.flow.strip.get()], label).toEqual([[POLL], offered(line)]);
       expect(offersUndoOfHold(w.flow.strip.get(), H), label).toBe(true);
       // The strip's Undo sends the DELETE again, and hera's 200 undoes the hold.
       w.f.on("DELETE", holdOf(H), cancelled(H));
@@ -3075,7 +3075,7 @@ describe("a hold on a device whose clock is off hera's", () => {
   // A hold that the flow learns of from a sync or a frame, and not from its own 202, ends by hera's clock as well: one reported while the call was
   // out, by the hold's frame and the item's (`heldBeforeReply`), and one that the item names after the call was lost (`learn`).
   it("aHoldLearnedFromAFrameOrAnItemEndsByHerClockToo", async () => {
-    const held = (w: World, answerId: string): Item => withAnswer(sample(YESNO, { stream: null, state: "held" }), heldReceipt(POLL_LINE), answerId,
+    const held = (answerId: string): Item => withAnswer(sample(YESNO, { stream: null, state: "held" }), heldReceipt(POLL_LINE), answerId,
       { hold_id: H, due_at: HERAS_DUE });
     for (const aheadMs of [8_000, -8_000]) {
       for (const [seconds, undone] of [[2, true], [3, false]] as const) {
@@ -3087,7 +3087,7 @@ describe("a hold on a device whose clock is off hera's", () => {
         const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
         await arrived(w.f, 1);
         w.flow.holdsChanged([hold(w, H, YESNO, "held", { due_at: HERAS_DUE })], null);
-        w.flow.itemsChanged([held(w, firstAnswerId(w.f))], null);
+        w.flow.itemsChanged([held(firstAnswerId(w.f))], null);
         posted.open();
         expect(await answering, label).toEqual({ type: "uncertain", line: UNCERTAIN });
         await settle();
@@ -3098,7 +3098,7 @@ describe("a hold on a device whose clock is off hera's", () => {
         k.f.on("POST", answerOf(YESNO), { fail: true });
         k.f.on("DELETE", holdOf(H), cancelled(H, YESNO));
         expect(await k.flow.answer(show(sample(YESNO)), "1", null, "screen"), label).toEqual({ type: "uncertain", line: UNCERTAIN });
-        k.flow.itemsChanged([held(k, firstAnswerId(k.f))], null);
+        k.flow.itemsChanged([held(firstAnswerId(k.f))], null);
         await settle();
         await k.clock.advance(seconds * 1000);
         expect([await k.flow.undo(), deletes(k.f)], label).toEqual(undone ? [{ type: "undone" }, [holdOf(H)]] : [{ type: "nothing" }, []]);

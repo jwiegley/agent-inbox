@@ -12,7 +12,6 @@ import { chatAndPane, keyRowTarget, keyRows, makeSections, matching, others, row
   sortTitle, sorted, targetOf } from "../../../src/core/side/sections";
 import type { FleetRowTarget, FleetSections, FleetSort } from "../../../src/core/side/sections";
 import { shownKey } from "../../../src/core/side/shown";
-import type { FleetShown } from "../../../src/core/side/shown";
 import { decodeFleetSnapshot } from "../../../src/core/wire/fleet";
 import type { FleetSession } from "../../../src/core/wire/fleet";
 import type { JsonValue } from "../../../src/core/wire/json";

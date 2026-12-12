@@ -162,13 +162,6 @@ const ORDER = [...QUESTIONS, "qna:c1c2c3c4c5c6", ...CHATS, ...NOTICES, "page:001
 // A moment after every `since` of the sample: an arrival asked then stands first in its section.
 const NEWEST = "2026-11-07T22:19:00.000Z";
 
-// The row of the item `id` among those the model shows, in whichever section; null where none is shown.
-function shownItem(m: StreamModel, id: string): Item | null {
-  for (const row of [...view(m).sections.questions, ...view(m).sections.chats, ...view(m).sections.notices])
-    if (row.type === "item" && row.item.id === id) return row.item;
-  return null;
-}
-
 // The view's title and its three headers, in the page's order.
 function numbers(v: StreamView): string[] {
   return [v.title, v.headers.questions, v.headers.chats, v.headers.notices];
