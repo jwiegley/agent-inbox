@@ -25,7 +25,7 @@ When hera does not answer, or refuses an answer without having told John itself,
 
 Every pattern ends in `\Z`, not `$`, so a final newline is refused. The script and the two automations that carry nonces store no traces and run queued, in order. Both `rest_command`s verify the certificate that they are shown (`verify_ssl: true`), which is the gateway's name's in the web mode and hera's own with a gateway in the `addresses` mode (step 4), and time out after 20 s.
 
-The package holds one address, the origin in `link_re`: `https://inbox.hera.lan`, the gateway's `origin` in production, written into the pattern as a literal and read from no secret and from no call (C7.2). Every other address lives in `secrets.yaml`. A body whose link is any other address is refused, the native app's link among them: `agentinbox://item/<tag>` and `agentinbox://stream`, which a gateway in the `addresses` mode composes (C7.1), fail the script's check as any other site's address does. So a gateway in the `addresses` mode is no caller of the package as it stands here. It is served by the package as it stood before `link_re` held the origin, which this repository's history keeps, and what the steps below say of the `addresses` mode is said of that arrangement.
+The package holds one address, the origin in `link_re`: `https://inbox.hera.lan`, the gateway's `origin` in production, written into the pattern as a literal and read from no secret and from no call (C7.2). Every other address lives in `secrets.yaml`. A body whose link is any other address is refused.
 
 For the gateway: the webhook body (C7.2) is posted as JSON, with a JSON `Content-Type`, to `/api/webhook/<agent_inbox_webhook_id>` on Home Assistant's LAN address, and answers arrive at hera's `/v1/ha/answer` with the header `X-Agent-Inbox-Secret`.
 
@@ -33,7 +33,7 @@ For the gateway: the webhook body (C7.2) is posted as JSON, with a JSON `Content
 
 - Home Assistant 2024.10 or later: the package uses the `triggers:`, `conditions:` and `actions:` keys of that release.
 - The by-hand tests of design §16.2 are done: they come first, before any step below, as the gateway's README has it too ("What John does first"). They need neither this package nor a gateway, and they settle what the answer event carries, which Home Assistant does not document (C7.3), so that what they show may change the package before it is installed (below, "Tests").
-- The companion app is on the iPhone. For step 4's check in the web mode, the gateway's name answers on hera's nginx, which needs no gateway behind it; with a gateway in the `addresses` mode, hera's gateway is listening on its LAN address. The gateway need not have the notifier on: it answers `/v1/ha/*` with 404 until its `gateway.toml` holds the notifier's five keys (step 9; the gateway's README, "Notifications through Home Assistant").
+- The companion app is on the iPhone. For step 4's check, the gateway's name answers on hera's nginx, which needs no gateway behind it. The gateway need not have the notifier on: it answers `/v1/ha/*` with 404 until its `gateway.toml` holds the notifier's five keys (step 9; the gateway's README, "Notifications through Home Assistant").
 
 ## John's steps
 
@@ -58,13 +58,13 @@ Copy the five keys of `secrets.example.yaml` into Home Assistant's `secrets.yaml
 |---|---|
 | `agent_inbox_webhook_id` | `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'`, 32 characters |
 | `agent_inbox_secret` | `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`, 43 characters from 32 bytes (C7.3) |
-| `agent_inbox_answer_url` | `https://inbox.hera.lan/v1/ha/answer` in the web mode; `https://<hera's LAN address>:7443/v1/ha/answer` with a gateway in the `addresses` mode |
-| `agent_inbox_report_url` | `https://inbox.hera.lan/v1/ha/report` in the web mode; `https://<hera's LAN address>:7443/v1/ha/report` with a gateway in the `addresses` mode |
+| `agent_inbox_answer_url` | `https://inbox.hera.lan/v1/ha/answer` |
+| `agent_inbox_report_url` | `https://inbox.hera.lan/v1/ha/report` |
 | `agent_inbox_notify_action` | his iPhone's notify action: in Developer tools > Actions, search `notify.mobile_app_` and copy the iPhone's name, not the iPad's. It is not a secret: it keeps the iPhone's name out of the pasted package |
 
 Make the two random values on Home Assistant's host, so that the secret never exists on hera.
 
-In the web mode the two addresses hold the gateway's own name, the host of its `origin`, and no port. The name is a virtual host of hera's own nginx (John's decision of 2026-11-18: the service runs on hera, with no proxy on Vulcan), so the name resolves to hera, Home Assistant calls it there, and hera's nginx hands the call on to the gateway on hera's loopback (the gateway's README, "The web mode"). The secrets hold the name and never an address of hera's. With a gateway in the `addresses` mode, hera's LAN address is the `lan` address in the gateway's `gateway.toml`, and 7443 is production's port (CC-1).
+The two addresses hold the gateway's own name, the host of its `origin`, and no port. The name is a virtual host of hera's own nginx (John's decision of 2026-11-18: the service runs on hera, with no proxy on Vulcan), so the name resolves to hera, Home Assistant calls it there, and hera's nginx hands the call on to the gateway on hera's loopback (the gateway's README, "The web mode"). The secrets hold the name and never an address of hera's.
 
 Check that no placeholder is left. This prints nothing when none is:
 
@@ -85,7 +85,7 @@ system_log:
 
 ### 4. Trust the certificate the gateway's name presents
 
-In the web mode the two `rest_command`s call the gateway's name, `inbox.hera.lan`, on port 443, with `verify_ssl: true`, and `verify_ssl: false` is no more an option than it was. The certificate that they are shown is the name's own, on hera's nginx. The gateway's CA has no part in it: a gateway in the web mode makes no certificate. Home Assistant's host must therefore trust the root of John's own authority, the one that signed the name's certificate, in the bundle that `REQUESTS_CA_BUNDLE` names in Home Assistant's environment.
+The two `rest_command`s call the gateway's name, `inbox.hera.lan`, on port 443, with `verify_ssl: true`, and `verify_ssl: false` is not an option. The certificate that they are shown is the name's own, on hera's nginx. The gateway makes no certificate of its own. Home Assistant's host must therefore trust the root of John's own authority, the one that signed the name's certificate, in the bundle that `REQUESTS_CA_BUNDLE` names in Home Assistant's environment.
 
 Whether that bundle holds the root already is not written in this repository, so check it with Home Assistant's own interpreter, the same Python that runs it, with `REQUESTS_CA_BUNDLE` set to that file as it is in the service's environment:
 
@@ -99,29 +99,6 @@ It prints the version of TLS that hera's nginx agreed to, as `TLSv1.3`: a printe
 - one of the four lines that the list below gives for Python 3.13 and later: the certificate that is refused is then the root or the name's own, which John's authority issues again, and nothing of the gateway's.
 - `Name or service not known`, or another failure to find the address: Home Assistant's host does not resolve the name.
 - a refused or timed-out connection: the name's virtual host is not up on hera, or hera does not take a connection from Home Assistant's machine on port 443.
-
-**With a gateway in the `addresses` mode**
-
-The two `rest_command`s call hera over TLS 1.3 with `verify_ssl: true`; `verify_ssl: false` is not an option (design §18). Home Assistant must therefore trust the CA that signs the gateway's certificate: `ca.pem`, in the gateway's `tls/` directory on hera (`~/.local/share/agent-inbox/tls/ca.pem`). It is a public certificate. Never copy `leaf.key`.
-
-Home Assistant reads the bundle named by `REQUESTS_CA_BUNDLE` in its environment, so name one bundle that holds the public CAs and hera's `ca.pem` together. On a NixOS host:
-
-```nix
-security.pki.certificateFiles = [ ./agent-inbox-ca.pem ];  # hera's ca.pem
-systemd.services.home-assistant.environment.REQUESTS_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
-```
-
-Check the bundle with Home Assistant's own interpreter, the same Python that runs it, with `REQUESTS_CA_BUNDLE` set to that file as it will be in the service's environment. Put hera's LAN address in place of `<hera LAN>`, in both places:
-
-```sh
-python3 -c 'import os, socket, ssl; c = ssl.create_default_context(cafile=os.environ["REQUESTS_CA_BUNDLE"]); s = c.wrap_socket(socket.create_connection(("<hera LAN>", 7443)), server_hostname="<hera LAN>"); print(s.version())'
-```
-
-It prints `TLSv1.3`. The restart of step 7 then applies the setting to the service itself. If the check fails:
-
-- `unable to get local issuer certificate`: the bundle does not hold `ca.pem`.
-- `CA cert does not include key usage extension`, `Basic Constraints of CA cert not marked critical`, `Missing Authority Key Identifier`, or `Subject empty and Subject Alt Name extension not critical`: Python 3.13 and later verify certificates strictly by default. They refuse a CA certificate that has no `keyUsage` extension or whose BasicConstraints is not marked critical, and a leaf that has no authority key identifier, or that has an empty subject and a subject alternative name extension that is not critical. The gateway's certificates have to carry what CC-2 names: a critical BasicConstraints on the CA, and a subject (`CN=hera`) on the leaf. Home Assistant has no setting for it.
-- a refused or timed-out connection: nothing listens at that address and port yet.
 
 ### 5. Keep the nonces out of the recorder
 
@@ -281,4 +258,4 @@ They need only Python and PyYAML. They hold the patterns to C7.2's field table a
 
 When jinja2 can be imported, six more tests run the package's templates in jinja2, with a stand-in for Home Assistant's reading of rendered values. Four check that `42`, `1.50`, `True`, `None`, `-0`, ` 42 ` and a tag of sixteen digits arrive as the strings they were. Two run the answer automation's own rules against C7.3: its condition keeps an identifier of the inbox's, Mark read's and Done for now's among them, and drops Later's, any other notification's and an action that is no string; and its `status`, `notified` and `fallback` step sends the automation's line for a refusal without `"notified": true`, as a 403 that says `"notified": false`, and none for a response that says `"notified": true`, as a 409. Without jinja2 the six are skipped: the gateway's venv has it, so `gateway/.venv/bin/python -I -m unittest discover -s homeassistant/tests` runs them all. Step 8 runs the templates in Home Assistant itself.
 
-**The package is unchanged in phase 2C** (H-1), the phase that builds the gateway's notifier and its answer intake, and the by-hand tests of design §16.2 are John's own, which no build runs. If they show other event fields than `sourceDeviceID` and `sourceDeviceName`, no `reply_text` for text typed on the Watch, or another log name for a failed notify, two things of the package are what change, the answer automation, `agent_inbox_answer`, and the notify-failures automation, `agent_inbox_notify_failures`, with the vectors of `homeassistant/tests/test_ha_package.py`. Two places of the gateway then follow: `ha_watch_id`, by which it tells the Watch's answers apart, and C7.4's reading of a report, which takes `rate_limited` for the relay's limit only when its detail names the rate limit. The gateway's own tests render part of this package as well, read from `packages/agent_inbox.yaml` itself, for its development fleet's fake Home Assistant (the gateway's README, "The fake Home Assistant"): the script's `problems` with its patterns but for `link_re`, the `data` of the script's refusal step, the webhook automation's `call`, the `data` of the answer automation's call of hera, and the two `rest_command` payloads. A change to one of those is run against the gateway's tests too. `link_re` is the one pattern the fake does not take from the package: it reads a link by the pattern of its own configuration's origin, or of the native app's links where it has none (C4.6), since the package's literal takes production's origin alone. The gateway's tests hold that literal word for word, as the pattern of production's origin, so a change to it fails there until `hapackage.link_re_for` follows; the fake itself never reads it. A changed `link_re` is checked by this directory's tests and in Home Assistant itself. The fake renders nothing else of the package. Which taps the answer automation keeps, by its condition and `answer_action_re`, how its `status`, `notified` and `fallback` step reads hera's response, and the tag of the line it then sends are written by hand in the fake, from C7.3; the notify-failures automation's `kind` and `detail` and the script's own calls of the notify action are not run there at all. The tests of this directory alone hold those, most of them in the six that need jinja2, so a change to one of them is checked by this directory's tests and in Home Assistant itself, and no test of the gateway's would show it.
+**The package is unchanged in phase 2C** (H-1), the phase that builds the gateway's notifier and its answer intake, and the by-hand tests of design §16.2 are John's own, which no build runs. If they show other event fields than `sourceDeviceID` and `sourceDeviceName`, no `reply_text` for text typed on the Watch, or another log name for a failed notify, two things of the package are what change, the answer automation, `agent_inbox_answer`, and the notify-failures automation, `agent_inbox_notify_failures`, with the vectors of `homeassistant/tests/test_ha_package.py`. Two places of the gateway then follow: `ha_watch_id`, by which it tells the Watch's answers apart, and C7.4's reading of a report, which takes `rate_limited` for the relay's limit only when its detail names the rate limit. The gateway's own tests render part of this package as well, read from `packages/agent_inbox.yaml` itself, for its development fleet's fake Home Assistant (the gateway's README, "The fake Home Assistant"): the script's `problems` with its patterns but for `link_re`, the `data` of the script's refusal step, the webhook automation's `call`, the `data` of the answer automation's call of hera, and the two `rest_command` payloads. A change to one of those is run against the gateway's tests too. `link_re` is the one pattern the fake does not take from the package: it reads a link by the pattern of its own configuration's origin (C4.6), since the package's literal takes production's origin alone. The gateway's tests hold that literal word for word, as the pattern of production's origin, so a change to it fails there until `hapackage.link_re_for` follows; the fake itself never reads it. A changed `link_re` is checked by this directory's tests and in Home Assistant itself. The fake renders nothing else of the package. Which taps the answer automation keeps, by its condition and `answer_action_re`, how its `status`, `notified` and `fallback` step reads hera's response, and the tag of the line it then sends are written by hand in the fake, from C7.3; the notify-failures automation's `kind` and `detail` and the script's own calls of the notify action are not run there at all. The tests of this directory alone hold those, most of them in the six that need jinja2, so a change to one of them is checked by this directory's tests and in Home Assistant itself, and no test of the gateway's would show it.
