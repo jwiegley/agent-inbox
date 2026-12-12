@@ -1,6 +1,6 @@
 # The agent inbox for iPhone and iPad: design
 
-*Note, 2026-12-12. The native app is archived (John's J20): its code and what only it used stand at the tag `native-final`, on the branch `archive/native`, and the app is the web client. Sections 3.3, 11, 13.1, 13.3 and 14.3 to 14.6 of this design are superseded by the web app's design, `2026-11-16-agent-inbox-web-app-design.md`, and the rest stands.*
+*Note, 2026-12-12. The native app is archived (John's J20): its code and what only it used stand at the tag `native-final`, on the branch `archive/native`, and the app is the web client. Sections 3.3, 11, 13.1, 13.3 and 14.3 to 14.6 of this design are superseded by the web app's design, `2026-11-16-agent-inbox-web-app-design.md`, and the rest stands. Of the files it cites under `notes/`, this repository held two, `decisions.md` and `john-answers-2026-11-07.md`, in `docs/superpowers/research/`; they are read at that tag, as the plans of `docs/superpowers/plans/` that are finished are.*
 
 *The synthesis of drafts d1 (speed first), d2 (backend first) and d3 (fit and increment) under judgements J1 and J2, revised under three adversarial reviews (security, platform, John's experience), written 2026-11-07 for John and for the builder. It was written read-only against the system. John's conductor repository was read at 57d039d (2026-11-07 09:45 PST), the commit the judges and reviewers read, and agent-mail at c10e9b3.*
 
