@@ -2,13 +2,13 @@
 // Focus 5 and its decisions 15 and 18). A run is recorded as the parity
 // pass's proof only where its summary reads `green`, so each way a run can
 // pass and not be whole is a test here: a suite that failed or never ran, a
-// project missing or one that skipped everything, a failed test, a row of
-// the parity table none of whose tests ran, the last specs out of their
-// place, a tree that was not the commit's, a process left behind, and a
-// fixture fleet whose loop was dead when the run ended. And, since the fix
-// wave's Task 58 (the whole-branch review's L1 and L3): a pytest suite that
-// exited 0 with every test skipped, which pytest does, and a tree that was
-// the commit's as the run began and another's, or changed, as it ended.
+// project missing or one that skipped everything, a failed test, the last
+// specs out of their place, a tree that was not the commit's, a process left
+// behind, and a fixture fleet whose loop was dead when the run ended. And,
+// since the fix wave's Task 58 (the whole-branch review's L1 and L3): a
+// pytest suite that exited 0 with every test skipped, which pytest does, and
+// a tree that was the commit's as the run began and another's, or changed,
+// as it ended.
 //
 // The summary is read off small reports built here in the form Playwright's
 // JSON reporter writes. The two programs, scripts/acceptance.sh and the
@@ -18,8 +18,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWING, LAST, PROJECTS, parityRows, summarize } from "../scripts/acceptance-summary.mjs";
-import type { ParityRow, PlaywrightJson, ReportSuite, Summary } from "../scripts/acceptance-summary.mjs";
+import { ALLOWING, LAST, PROJECTS, summarize } from "../scripts/acceptance-summary.mjs";
+import type { PlaywrightJson, ReportSuite, Summary } from "../scripts/acceptance-summary.mjs";
 import { exists, listFiles, nodePath, readText, removeDir, tempDir, webRoot, writeText } from "./support/node";
 
 // ---------------------------------------------------------------------------
@@ -102,26 +102,6 @@ function startedBefore(rans: Ran[], file: string, other: string, project = "chro
 const SIX = ["vitest", "build", "pytest", "pytest-hera", "ha", "e2e"];
 const STEPS: Record<string, number> = { vitest: 0, build: 0, pytest: 0, "pytest-hera": 0, ha: 0, e2e: 0 };
 
-// Four rows of a parity table: one held by a test that every project runs,
-// one by a test of `chromium-desktop` alone, one by two tests, and one that
-// no end-to-end test holds.
-const PARITY: ParityRow[] = [
-  { row: "T40.1", e2e: [{ file: "e2e/stream.spec.ts", title: "theFixtureStreamShowsAfterPairing" }] },
-  { row: "2B.11", e2e: [{ file: "e2e/zz-steward.spec.ts", title: "theStewardsQuestionFromMoreToApplied" }] },
-  { row: "2D.4", e2e: [{ file: "e2e/zzzz-notifier.spec.ts", title: "rows3And4" }, { file: "e2e/stream.spec.ts", title: "aRowOpensItsItem" }] },
-  { row: "T40.3.2", e2e: [] },
-];
-
-// The same four rows as test/PARITY.md writes them.
-const TABLE = [
-  "# The parity table", "",
-  "| Row | Applies | Held by | Note |", "|---|---|---|---|",
-  "| `T40.1` | yes | `e2e/stream.spec.ts#theFixtureStreamShowsAfterPairing`; `test/core/net/client.test.ts#aUnitTestIsNoneOfTheRuns`; `john:J8.8` | a note that names `e2e/stream.spec.ts#aTestTheRowIsNotHeldBy` |",
-  "| `2B.11` | part | `e2e/zz-steward.spec.ts#theStewardsQuestionFromMoreToApplied` | what is left is said here |",
-  "| `2D.4` | yes | `e2e/zzzz-notifier.spec.ts#rows3And4`; `gateway/tests/test_notify.py`; `e2e/stream.spec.ts#aRowOpensItsItem` | |",
-  "| `T40.3.2` | no | - | no Secure Enclave |",
-].join("\n") + "\n";
-
 // The router copy's commit that a run is given, and the worktree's HEAD as the stand-in for git says it.
 const COMMIT = "01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc";
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -145,7 +125,7 @@ type Input = Parameters<typeof summarize>[0];
 
 function input(over: Partial<Input> = {}): Input {
   return {
-    steps: { ...STEPS }, logs: { ...LOGS }, report: report(whole()), parity: PARITY,
+    steps: { ...STEPS }, logs: { ...LOGS }, report: report(whole()),
     commit: HEAD + "\n", commitAfter: HEAD + "\n", dirty: "", dirtyAfter: "", left: "", loop: "alive 4242\n", ...over,
   };
 }
@@ -156,7 +136,6 @@ const WHOLE: Summary = {
   pytest: { pytest: { passed: 8454, failed: 0, skipped: 0 }, "pytest-hera": { passed: 50, failed: 0, skipped: 9 } },
   projects: { "webkit-phone": SKIPPING, "chromium-phone": SKIPPING, "webkit-desktop": SKIPPING, "chromium-desktop": { passed: 8, failed: 0, skipped: 0 } },
   failed: [],
-  paritySkipped: [],
   order: null,
   dirty: false,
   left: false,
@@ -219,16 +198,14 @@ afterEach(() => {
   for (const dir of made.splice(0)) removeDir(dir);
 });
 
-// A worktree's shape with nothing of the project in it but the two programs
-// and a parity table of four rows: `web/scripts`, `web/test/PARITY.md`,
-// `gateway/.venv/bin/python`, `homeassistant/tests`, and `bin` with the
-// stand-ins. Removed after the test.
+// A worktree's shape with nothing of the project in it but the two programs:
+// `web/scripts`, `gateway/.venv/bin/python`, `homeassistant/tests`, and `bin`
+// with the stand-ins. Removed after the test.
 function tree(): string {
   const root = tempDir("inbox-acceptance-");
   made.push(root);
   mkdirSync(root + "/web/scripts", { recursive: true });
   for (const program of ["acceptance.sh", "acceptance-summary.mjs"]) copyFileSync(webRoot + "/scripts/" + program, root + "/web/scripts/" + program);
-  writeText(root + "/web/test/PARITY.md", TABLE);
   mkdirSync(root + "/homeassistant/tests", { recursive: true });
   mkdirSync(root + "/stub");
   for (const [path, text] of [["bin/npm", NPM], ["bin/git", GIT], ["gateway/.venv/bin/python", PYTHON]] as const) {
@@ -314,8 +291,8 @@ describe("the acceptance run's summary (W7, Task 44)", () => {
       const missing = Object.fromEntries(Object.entries(STEPS).filter(([step]) => step !== name));
       expect(summarize(input({ steps: missing })), name + " missing").toEqual({ ...WHOLE, steps: missing, green: false });
     }
-    // No report: no project ran, and no row of the table was held by anything that did.
-    expect(summarize(input({ report: null }))).toEqual({ ...WHOLE, projects: {}, paritySkipped: ["T40.1", "2B.11", "2D.4"], green: false });
+    // No report: no project ran.
+    expect(summarize(input({ report: null }))).toEqual({ ...WHOLE, projects: {}, green: false });
   });
 
   it("aFailedOrTimedOutTestIsNamed", () => {
@@ -347,27 +324,6 @@ describe("the acceptance run's summary (W7, Task 44)", () => {
       ],
       green: false,
     });
-  });
-
-  it("aParityRowWhoseTestsAllSkippedIsNotGreen", () => {
-    // 2B.11's one test is skipped in three projects of a whole run and passes in the fourth. Skipped there too, nothing held the row.
-    const skipped = changed(whole(), { project: "chromium-desktop", file: "zz-steward.spec.ts" }, { statuses: ["skipped"] });
-    expect(summarize(input({ report: report(skipped) }))).toEqual({
-      ...WHOLE, projects: { ...WHOLE.projects, "chromium-desktop": { passed: 7, failed: 0, skipped: 1 } }, paritySkipped: ["2B.11"], green: false,
-    });
-    // 2D.4 has two tests: with one skipped everywhere the other still held it.
-    const oneOfTwo = changed(whole(), { file: "zzzz-notifier.spec.ts" }, { statuses: ["skipped"] });
-    expect(summarize(input({ report: report(oneOfTwo) })).paritySkipped).toEqual([]);
-    // A test that ran and failed was not skipped: it is one of the failed, and its row is not named twice.
-    const failed = changed(whole(), { project: "chromium-desktop", file: "zz-steward.spec.ts" }, { statuses: ["failed"] });
-    expect(summarize(input({ report: report(failed) })).paritySkipped).toEqual([]);
-    // A test that the report does not have, and a title that ran in another file than the row names: absent, both.
-    const parity = [
-      ...PARITY,
-      { row: "L.3", e2e: [{ file: "e2e/stream.spec.ts", title: "aTestThatNoProjectRan" }] },
-      { row: "L.4", e2e: [{ file: "e2e/zz-steward.spec.ts", title: "theFixtureStreamShowsAfterPairing" }] },
-    ];
-    expect(summarize(input({ parity }))).toEqual({ ...WHOLE, paritySkipped: ["L.3", "L.4"], green: false });
   });
 
   // The order as the pre-flight rulings give it: in `chromium-desktop`,
@@ -478,19 +434,6 @@ describe("the acceptance run's summary (W7, Task 44)", () => {
     // The last file is one of them, and by its name the last of them.
     expect([...ALLOWING].sort().at(-1)).toBe(LAST);
   });
-
-  it("theParityTablesRowsAreReadWithTheTestsOfARunThatHoldThem", () => {
-    // A test of the unit suite, a file of the gateway's, a row of John's and a name in a note are none of a run's.
-    expect(parityRows(TABLE)).toEqual(PARITY);
-    // The table as it stands: every row, most of them held by a test of a run, each such test a spec under e2e/ and a title.
-    const rows = parityRows(readText("test/PARITY.md"));
-    expect(rows.length).toBe(199);
-    expect(rows.filter((row) => row.e2e.length > 0).length).toBeGreaterThan(100);
-    for (const row of rows) for (const held of row.e2e) {
-      expect(held.file, row.row).toMatch(/^e2e\/[A-Za-z0-9_.\/-]+\.spec\.ts$/);
-      expect(held.title, row.row).toMatch(/^[A-Za-z0-9]+$/);
-    }
-  });
 });
 
 describe("the acceptance run's two programs (W7, Task 44)", () => {
@@ -574,10 +517,10 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     leave(out);
     removeDir(out + "/report.json");
     expect(command(root, [out]).status).toBe(1);
-    expect(summary()).toEqual({ ...WHOLE, projects: {}, paritySkipped: ["T40.1", "2B.11", "2D.4"], green: false });
+    expect(summary()).toEqual({ ...WHOLE, projects: {}, green: false });
     writeText(out + "/report.json", "{\"suites\": [");
     expect(command(root, [out]).status).toBe(1);
-    expect(summary()).toEqual({ ...WHOLE, projects: {}, paritySkipped: ["T40.1", "2B.11", "2D.4"], green: false });
+    expect(summary()).toEqual({ ...WHOLE, projects: {}, green: false });
 
     // No `dirty` and no `left`: what was not written is not read as clean.
     leave(out);
