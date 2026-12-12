@@ -103,7 +103,6 @@ describe("WirePrimitivesContractTests.swift", () => {
       streamRun: ["blocking", "rest"],
       riskLevel: ["routine", "risky", "protected"],
       contextFormat: ["markdown", "pane", "plain"],
-      escapeVia: ["router-text", "discussion", "steward-condition", "native-text", "router-chat", "conductor", "no-then-chat"],
       chatRoute: ["discussion", "conductor", "pane"],
       chatTurn: ["agent", "john"],
       answerBy: ["app", "ha", "discord", "pane", "policy", "steward-default", "worker", "unknown"],
@@ -117,16 +116,7 @@ describe("WirePrimitivesContractTests.swift", () => {
       answerVia: ["iphone", "watch"],
       answerPath: ["screen", "swipe", "keyboard", "text", "chat", "notification", "watch"],
       eventType: ["item", "message", "hold", "roster"],
-      messageFrom: ["agent", "john", "other"],
-      deliveryState: ["in_hold", "saved", "waiting", "not_picked_up", "sending", "sent", "replied", "held_unsent", "held_uncertain", "held_no_reply",
-        "session_stopped", "refused", "cancelled"],
-      holdState: ["held", "applied", "cancelled", "dropped"],
-      holdOp: ["answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest", "undo-decision"],
-      deviceState: ["pending", "active", "revoked"],
-      proxyState: ["ok", "no_forwarded_address"],
       fleetStatus: ["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"],
-      fleetRole: ["director", "steward", "conductor"],
-      decisionBy: ["john", "default", "worker", "other"],
     };
     expect(Object.keys(KNOWN)).toEqual(Object.keys(wire));
     for (const [name, values] of Object.entries(wire)) {
@@ -268,8 +258,6 @@ describe("the wire's primitives, as the plan gives them", () => {
   // who made a steward's decision (C3.7).
   it("theFleetsListsAreC38sAndC37s", () => {
     expect([...KNOWN.fleetStatus]).toEqual(["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"]);
-    expect([...KNOWN.fleetRole]).toEqual(["director", "steward", "conductor"]);
-    expect([...KNOWN.decisionBy]).toEqual(["john", "default", "worker", "other"]);
     expect(isKnown(KNOWN.fleetStatus, "napping")).toBe(false);
   });
 });

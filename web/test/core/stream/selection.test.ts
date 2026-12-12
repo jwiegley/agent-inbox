@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
 import { DrawnStream } from "../../support/movingList";
 import { NO_MARKS } from "../../../src/core/stream/local";
-import { StreamModel } from "../../../src/core/stream/model";
+import { rowId, StreamModel } from "../../../src/core/stream/model";
+import type { StreamKey } from "../../../src/core/stream/model";
 import { clearOfItsFoot, menuHangs, rowInView, selectedRow, StreamSelection } from "../../../src/core/stream/selection";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
@@ -32,9 +33,29 @@ const counts = { unread: 3, blocking: 2, rest: 1, badge: 2, check: 0, unreachabl
 // clio unreachable, as a sync serves it.
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
 
+// The model as the rows the keys move through, for the cases here: its own rows in their order, less those of an
+// unreachable host's group that is not open, walked as the list on screen walks the rows it drew (stable.ts).
+class KeyedModel extends StreamModel {
+  keyedIds(openGroups: ReadonlySet<string>): string[] {
+    const { questions, chats, notices } = this.view.get().sections;
+    return [...questions, ...chats, ...notices].flatMap((row) => {
+      if (row.type === "item") return [row.item.id];
+      return row.type === "unreachable" && openGroups.has(rowId(row)) ? row.items.map((one) => one.id) : [];
+    });
+  }
+
+  keyTarget(key: StreamKey, shown: string | null, openGroups: ReadonlySet<string>): string | null {
+    const ids = this.keyedIds(openGroups);
+    const place = shown === null ? -1 : ids.indexOf(shown);
+    if (place < 0) return ids[0] ?? null;
+    const step = key === "next" ? 1 : key === "previous" ? -1 : 0;
+    return ids[place + step] ?? null;
+  }
+}
+
 // A model that has taken one update of `items`, and the items by their ids.
-function modelOf(items: Item[], health: ReturnType<typeof decodeHealth> | null = null): { model: StreamModel; byId: Map<string, Item> } {
-  const model = new StreamModel(() => T0);
+function modelOf(items: Item[], health: ReturnType<typeof decodeHealth> | null = null): { model: KeyedModel; byId: Map<string, Item> } {
+  const model = new KeyedModel(() => T0);
   model.update(items, counts, health, NO_MARKS);
   return { model, byId: new Map(items.map((one) => [one.id, one])) };
 }
@@ -337,7 +358,7 @@ describe("the stream's selection and its keys (section 8)", () => {
   it("aChangedDigestThenADigitGivesNoAnswerAndNoSelection", () => {
     const v1 = item("c17-poll"), notice = item("notice-stall");
     const v2: Item = { ...v1, rev: v1.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
-    const model = new StreamModel(() => T0), drawn = new DrawnStream(), sel = new StreamSelection(), none = new Set<string>();
+    const model = new KeyedModel(() => T0), drawn = new DrawnStream(), sel = new StreamSelection(), none = new Set<string>();
     const moves = (id: string): number => drawn.digestMovesOf(id);
     const take = (items: Item[]): void => {
       model.update(items, counts, null, NO_MARKS);

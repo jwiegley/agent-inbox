@@ -592,11 +592,6 @@ export function keptForm(item: Item): Item {
   return item.positron && !item.withheld ? withheldForm(item) : item;
 }
 
-// True for a router card, whose id is qna: (C0.5); a multi-question form uses its first tab's id.
-export function isRouterCard(item: Item): boolean {
-  return item.id.startsWith("qna:");
-}
-
 // True when the id is a chat's, chat:<session> (C0.5).
 export function isChatId(id: string): boolean {
   return id.startsWith("chat:");

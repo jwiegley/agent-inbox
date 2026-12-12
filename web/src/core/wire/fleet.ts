@@ -85,7 +85,7 @@ export interface FleetSession {
   tool: string | null;
   group: string | null;
   positron: boolean;
-  // As sent. A value outside KNOWN.fleetRole is to be read as no role (C3.7).
+  // As sent: `director`, `steward` or `conductor`. Any other value is to be read as no role (C3.7).
   role: string | null;
   // Its `conductor_name`, when its row names one.
   conductor: string | null;
@@ -275,7 +275,7 @@ export interface StewardDecision {
   // Null for `-`.
   letter: string | null;
   option: string;
-  // As sent. A value outside KNOWN.decisionBy reads `other` (C3.7).
+  // As sent: `john`, `default`, `worker` or `other`. Any other value reads `other` (C3.7).
   by: string;
   // The `by:` field as written.
   who: string;

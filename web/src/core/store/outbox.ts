@@ -643,14 +643,6 @@ export class Outbox {
     await committed(store.transaction);
   }
 
-  // Removes every record of the store. A pairing's commit and a revocation
-  // do not call it: each empties the store in its own transaction (db.ts).
-  async empty(): Promise<void> {
-    const store = this.#write();
-    store.clear();
-    await committed(store.transaction);
-  }
-
   // The entry of a record of the store that is a message of this device's; null for any other record, and for none.
   #messageOf(stored: unknown): OutboxEntry | null {
     const entry = isOf(stored, this.#deviceId) ? entryOf(stored) : null;

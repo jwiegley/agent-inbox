@@ -158,12 +158,12 @@ import { offersOptions } from "../../core/chat/questions";
 import { chipsDrawn, ownReplies, watchOwnReplies } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import { ChatList } from "../../core/chat/scroll";
-import { titleBeforeLoading } from "../../core/chat/sessionChat";
 import { Writing } from "../../core/chat/writing";
 import type { ChatPart } from "../../core/chat/writing";
 import type { TypeSize } from "../../core/item/answerBar";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import { focusAtShut, focusGoesBack, openerComesIntoView } from "../../core/stream/over";
+import { navigationTitle } from "../../core/stream/row";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText, pointerCanRest } from "../../ports";
@@ -812,8 +812,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     };
   }, [keys, over]);
 
-  // Before the chat has its model the screen says what the item says: its fixed title, and no message.
-  const title = view?.navigationTitle ?? titleBeforeLoading(chat.positron);
+  // Before the chat has its model the screen says what the item says: its title, by the rule the model's is made by, and no message.
+  const title = view?.navigationTitle ?? navigationTitle(chat);
   // The sheet that stands over the chat in this drawing, and the question it was opened on, as its panel shows it.
   const sheet = stood.sheet;
   const asked = sheet === null ? null : questions.find((question) => question.id === sheet.itemId) ?? null;

@@ -222,8 +222,6 @@ describe("OutboxTests.swift", () => {
     expect(targets(await outbox.review(NOW))).toEqual([STEWARD]);
     expect(await notSentAt(NOW)).toEqual({ blocking: 1, rest: 0 });
     expect((await outbox.expiredMessages(NOW)).map((entry) => entry.text)).toEqual(["hi"]);
-    await outbox.empty();
-    expect(await outbox.all()).toEqual([]);
   });
 
   // The window runs 600 s either side of now, so an answer dated far ahead,
@@ -446,8 +444,7 @@ describe("OutboxContractTests.swift", () => {
   });
 
   // `remove` takes only the entry it names, of either kind, and an id not
-  // kept changes nothing. `empty` takes every entry, young and old, and the
-  // outbox takes new ones after.
+  // kept changes nothing.
   it("removeTakesOneAndEmptyTakesAll", async () => {
     const answerId = await answer(sample(POLL), { at: ago(0) });
     const oldAnswer = await answer(sample(STEWARD), { key: "A", at: ago(900_000) });
@@ -459,14 +456,6 @@ describe("OutboxContractTests.swift", () => {
     expect(new Set(ids(await outbox.all()))).toEqual(new Set([answerId, oldAnswer]));
     await outbox.remove(answerId);
     expect(ids(await outbox.all())).toEqual([oldAnswer]);
-
-    await message("hi", { at: ago(0) });
-    await outbox.empty();
-    expect([await outbox.all(), await outbox.due(NOW), await outbox.review(NOW)]).toEqual([[], [], []]);
-    expect(await notSentAt(NOW)).toEqual({ blocking: 0, rest: 0 });
-    expect(await records()).toEqual([]);
-    await answer(sample(POLL), { at: ago(0) });
-    expect((await outbox.all()).length).toBe(1);
   });
 
   // Every field of both kinds comes back over a second connection, and the
@@ -966,7 +955,6 @@ describe("the outbox, beside what the Swift holds", () => {
     await expect(answer(sample(STEWARD), { key: "A", at: ago(0) })).rejects.toThrow("ended");
     await expect(outbox.remove(kept)).rejects.toThrow("ended");
     await expect(outbox.take(kept)).rejects.toThrow("ended");
-    await expect(outbox.empty()).rejects.toThrow("ended");
     // A chat's message likewise: its entering, its move to a draft and its taking, each of which opens a transaction of its own.
     await expect(outbox.enqueueMessage(HANDOVER, said)).rejects.toThrow("ended");
     await expect(outbox.moveMessageToDraft(kept)).rejects.toThrow("ended");
@@ -977,8 +965,7 @@ describe("the outbox, beside what the Swift holds", () => {
   });
 
   // A record no call of the outbox wrote is no entry: no read lists it, it
-  // is never sent, and it stands in no answer's way. `empty` takes it with
-  // the rest.
+  // is never sent, and it stands in no answer's way.
   it("aRecordThatIsNoEntryIsPassedOver", async () => {
     const entry: OutboxEntry = { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer", target: POLL, key: "1", condition: null,
       path: "screen", digest: "0".repeat(64), text: null, title: "ares-pipeline", run: "blocking", given_at: ago(900_000), hold_ms: 3000,
@@ -999,8 +986,6 @@ describe("the outbox, beside what the Swift holds", () => {
     const id = await answer(sample(POLL), { at: ago(0) });
     expect(ids(await outbox.all())).toEqual([id]);
     expect((await records()).length).toBe(strays.length + 1);
-    await outbox.empty();
-    expect(await records()).toEqual([]);
   });
 
   // Each entry is kept with the id of the device it was given under, and an

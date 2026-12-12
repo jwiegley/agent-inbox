@@ -217,14 +217,13 @@ describe("FleetWireContractTests.swift", () => {
     const f = decodeFleetSnapshot(parseJson(json));
     const s = f.sessions[2]!;
     expect([s.status, isKnown(KNOWN.fleetStatus, s.status), s.reason.text]).toEqual(["napping", false, "napping until 15:00"]);
-    expect([s.role, isKnown(KNOWN.fleetRole, s.role ?? "")]).toEqual(["overseer", false]);
+    expect(s.role).toBe("overseer");
     expect(Object.keys(s)).not.toContain("mood");
     expect(f.conductors[1]!.steward!.status!.doorbell).toBe("silenced");
     const steward = decodeStewardDetail(parseJson('{"conductor": ' + BARE_STEWARD + ', "members": [], "decisions": [{"decision": "D-9", '
       + '"at": "2026-11-07T21:40:00.000Z", "q_id": null, "letter": null, "option": "wait", "by": "committee", "who": "the committee"}], "digest": null}'));
     expect(steward.decisions).toEqual([{ decision: "D-9", at: "2026-11-07T21:40:00.000Z", q_id: null, letter: null, option: "wait", by: "committee",
       who: "the committee" }]);
-    expect(isKnown(KNOWN.decisionBy, steward.decisions[0]!.by)).toBe(false);
     const detail = decodeSessionDetail(detailWith({ text: "<p>x</p>", format: "html", at: null, truncated: false }));
     expect(detail.last_response).toEqual({ text: "<p>x</p>", format: "html", at: null, truncated: false });
   });
@@ -388,8 +387,6 @@ describe("FleetWireContractTests.swift", () => {
     expect(STATUS_PRECEDENCE).toEqual(["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"]);
     expect([...KNOWN.fleetStatus]).toEqual([...STATUS_PRECEDENCE]);
     expect(KNOWN.fleetStatus.size).toBe(9);
-    expect([...KNOWN.fleetRole]).toEqual(["director", "steward", "conductor"]);
-    expect([...KNOWN.decisionBy]).toEqual(["john", "default", "worker", "other"]);
   });
 
   // The details' rule: a row that differs only in `as_of` and `last_activity_at` has the same content.

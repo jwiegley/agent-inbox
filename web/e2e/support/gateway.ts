@@ -25,7 +25,6 @@ export const webRoot: string = resolve(import.meta.dirname, "../..");
 export const repoRoot: string = resolve(webRoot, "..");
 
 const AGENT_INBOX = join(repoRoot, "gateway/bin/agent-inbox");
-const GATEWAY_PYTHON = join(repoRoot, "gateway/.venv/bin/python");
 const SERVE_OUTPUT = "e2e-serve.out";      // what serve prints, beside its gateway.log
 const FLEET_OUTPUT = "e2e-fleet-run.out";  // what the fleet's loop prints
 const PUSH_OUTPUT = "e2e-fleet-push.out";  // what the fake push service prints
@@ -508,26 +507,6 @@ export function pauseGateway(): void {
 
 export function resumeGateway(): void {
   process.kill(readEnv().servePid, "SIGCONT");
-}
-
-const VERIFY_RAW = [
-  "import json, sys",
-  "from agent_inbox.sigs import verify_raw",
-  "point, signature, base = json.loads(sys.stdin.readline())",
-  "print(verify_raw(bytes.fromhex(point), bytes.fromhex(signature), base.encode('utf-8')))",
-].join("\n");
-
-// The gateway's own `agent_inbox.sigs.verify_raw`: whether the raw signature
-// `signatureHex` is the key `pointHex`'s over `base`, by hera's code and not
-// by the client's.
-export function verifyRaw(pointHex: string, signatureHex: string, base: string): boolean {
-  const done = spawnSync(GATEWAY_PYTHON, ["-P", "-c", VERIFY_RAW], {
-    env: { ...childEnv(), PYTHONPATH: join(repoRoot, "gateway") },
-    input: JSON.stringify([pointHex, signatureHex, base]) + "\n", encoding: "utf8", timeout: COMMAND_WAIT_MS,
-  });
-  if (done.error !== undefined) throw done.error;
-  if (done.status !== 0) throw new Error("verify_raw could not be run; it printed:\n" + done.stdout + done.stderr);
-  return done.stdout === "True\n";
 }
 
 // A device's name that no other pairing of the run has: the prefix, the

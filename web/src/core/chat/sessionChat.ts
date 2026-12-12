@@ -1,8 +1,7 @@
 // The chat of any session (the system design's S7.8; C3.4): `POST /v1/chats`
 // opens the chat with a session of hera's catalog, or makes it now. An item's
 // menu and the conductors' list open theirs alike. `SessionChat.open` of
-// SessionChat.swift, carried, and the title a chat's screen has before
-// anything of it is loaded (RowPresentation.swift).
+// SessionChat.swift, carried.
 import { unsentLine } from "../item/answerFlow";
 import type { AnswerFlow } from "../item/answerFlow";
 import * as L from "../lines";
@@ -36,11 +35,4 @@ export async function openSessionChat(flow: Pick<AnswerFlow, "call">, sessionId:
     case "lost":
     case "unreadable": return { chatId: null, line: offlineLine() };
   }
-}
-
-// The title of a chat's screen before anything of the chat is loaded: a
-// fixed line, never the chat's id. `Positron item` for a chat a Positron item
-// asked for, else `Chat`, the kind as it is spoken.
-export function titleBeforeLoading(positron: boolean): string {
-  return positron ? L.positronItem : L.kindSpoken("chat");
 }

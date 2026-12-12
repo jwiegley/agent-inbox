@@ -6,7 +6,6 @@
 // Every expected value is written out here, never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { DecodeError } from "../../../src/core/wire/decode";
-import { KNOWN, isKnown } from "../../../src/core/wire/enums";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -134,7 +133,6 @@ describe("DialogWireContractTests.swift", () => {
     const json = '{"hold_id":"6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b","due_at":"2026-11-07T22:20:08.123Z","op":"chat","target":"qna:4e7a1c9b0d2f","answer_id":null,"message_id":"' + CHAT_MESSAGE + '","replayed":false,"receipt":{"state":"held","code":"no_then_chat","text":"No, then chat \u00b7 ingest-worker-2 \u00b7 Undo","at":null},"chat_id":"chat:c3d4e5f6-1794010000"}';
     const held = decodeHoldAccepted(parseJson(json));
     expect(held.op).toBe("chat");
-    expect(isKnown(KNOWN.holdOp, held.op)).toBe(true);
     expect(held.chat_id).toBe("chat:c3d4e5f6-1794010000");
     expect(held.receipt).toEqual({ state: "held", code: "no_then_chat", text: "No, then chat \u00b7 ingest-worker-2 \u00b7 Undo", at: null });
     expect([held.message_id, held.answer_id]).toEqual([CHAT_MESSAGE, null]);

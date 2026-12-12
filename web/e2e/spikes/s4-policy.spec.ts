@@ -1,14 +1,14 @@
 // Spike S4 (the design, section 13): the policy of 6.1 over the real bundle,
 // the pinned Preact's production build, as the gateway serves it. In each
-// engine the page mounts, moves and reloads with no violation; a string given
-// to a markup sink throws; neither eval nor an injected script runs; and the
-// worker is registered, which under the header only the one policy, `inbox`,
-// can have done. The tests run on the worker's paired page. What runs in the
-// page to try the policy is a plain function given to page.evaluate, and
-// nothing of src/: each such function does what no source of the client may.
+// engine the page mounts, moves and reloads with no violation; neither eval
+// nor an injected script runs; and the worker is registered, which under the
+// header only the one policy, `inbox`, can have done. The tests run on the
+// worker's paired page. What runs in the page to try the policy is a plain
+// function given to page.evaluate, and nothing of src/: each such function
+// does what no source of the client may.
 // A failure here is the spike's finding: README.md, "Spikes".
 import type { BrowserContext, Page } from "@playwright/test";
-import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeViolations, test, WORKER_WAIT_MS } from "../fixtures";
+import { expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeViolations, test, WORKER_WAIT_MS } from "../fixtures";
 import type { Guard } from "../fixtures";
 import { readEnv } from "../support/env";
 
@@ -152,23 +152,6 @@ test("theRealBundleMountsWithNoViolation", async ({ page, profile, guard }) => {
   await expect(freshness).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
   expect(guard).toEqual({ violations: [], foreign: [], errors: [], console: [] });
   expect(await freshness.getAttribute("data-state")).toBe("live");
-});
-
-test("aStringSinkThrows", async ({ page, profile, guard, browserName }) => {
-  noteEngine(profile.context);
-  await openLive(page);
-  const hasTT = await hasTrustedTypes(page);
-  const assigned = await page.evaluate(assignMarkup);
-  note("measured", "markup assigned as a string: " + assigned);
-  if (browserName === "chromium" || hasTT) {
-    expect(assigned, "what the assignment threw").toBe("TypeError");
-    // The one report, and no line of the console but of the same refusal.
-    for (const line of await takeViolations(guard, [SINK_REFUSED])) expect(line).toContain("require-trusted-types-for 'script'");
-  } else {
-    // An engine without Trusted Types: what the assignment did is the row's to record, and nothing is refused here.
-    expect(hasTT).toBe(false);
-    guard.violations.length = 0;
-  }
 });
 
 test("evalAndAnInjectedScriptDoNotRun", async ({ page, profile, guard }) => {

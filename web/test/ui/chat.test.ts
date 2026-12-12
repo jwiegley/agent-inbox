@@ -537,8 +537,8 @@ describe("the chat's list", () => {
     expect(screen).toContain("if (shows && !model.chat.positron) void model.load();");
     // That John has seen the chat is noted once for a model, after a drawing that lists it.
     expect(screen).toContain("if (model === null || !listed || seen.current === model) return;\n    seen.current = model;\n    void model.markSeen();");
-    // Before the chat has its model the title is the fixed one, and after it the model's, which is never a Positron chat's own.
-    expect(screen).toContain("const title = view?.navigationTitle ?? titleBeforeLoading(chat.positron);");
+    // Before the chat has its model the title is the item's by the model's own rule, and after it the model's, which is never a Positron chat's own.
+    expect(screen).toContain("const title = view?.navigationTitle ?? navigationTitle(chat);");
     // The record is made for the chat's id, which every tap taken of it names (W7's Task 22): a model sends under no tap of another chat's record.
     for (const made of ["new DrawnList(id), [session, id]", "new ChatList(now)", "new ListControls({"]) expect(screen, made).toContain(made);
     // What the list's controls offer and whether they wait is asked in the drawing, of core's record, and the list is handed both as the record

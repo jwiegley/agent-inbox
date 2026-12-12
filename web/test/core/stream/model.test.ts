@@ -222,10 +222,6 @@ describe("the stream's model: the plan's cases", () => {
     expect(model.orderedIds).toEqual([a.id, b.id, c.id, e.id, d.id, h.id, u.id, g.id]);
     // The rows', and never the gateway's counts' (J126, John's word of 2026-12-03: a badge of 1 stood over an empty list): the eight listed, an unreachable host's among them.
     expect([numbers(v), v.listed]).toEqual([["Inbox 8 \u00B7 2 on clio", "QUESTIONS 3", "CHATS 2", "NOTICES 3"], 8]);
-    expect(model.keyedIds(new Set())).toEqual([a.id, b.id, e.id, d.id, h.id, u.id]);                // a closed group's rows take no key
-    expect(model.keyedIds(new Set(["unreachable-questions-clio"]))).toEqual([a.id, b.id, c.id, e.id, d.id, h.id, u.id]);
-    expect([model.keyTarget("next", null, new Set()), model.keyTarget("next", a.id, new Set()), model.keyTarget("previous", a.id, new Set())]).toEqual([a.id, b.id, null]);
-    expect([model.keyTarget("next", b.id, new Set()), model.keyTarget("previous", h.id, new Set())]).toEqual([e.id, d.id]);   // the keys go on from one section into the next
   });
 
   // Two items asked at the same moment stand by their ids, in each section.
@@ -765,32 +761,6 @@ describe("StreamModelContractTests.swift", () => {
     expect(m.rows.map((one) => one.id)).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
   });
 
-  // The keys' rows: J, K, O and Return pass over the items of an unreachable
-  // host's group drawn closed, whose rows do not show, and move through them
-  // once John opens it.
-  it("theKeysPassOverAClosedUnreachableGroup", () => {
-    const m = modelOf();
-    const clio = ["qna:c1c2c3c4c5c6", "page:00112233445566778899aabbccddeeff"];
-    const open = new Set(["unreachable-questions-clio", "unreachable-notices-clio"]);
-    const none = new Set<string>();
-    expect(m.orderedIds).toEqual(expect.arrayContaining(clio));
-    expect(m.keyedIds(none)).toEqual(m.orderedIds.filter((id) => !clio.includes(id)));
-    expect(m.keyedIds(open)).toEqual(m.orderedIds);
-    expect(m.keyedIds(new Set(["unreachable-notices-clio"]))).toEqual(m.orderedIds.filter((id) => id !== "qna:c1c2c3c4c5c6"));
-    // J from the last question before clio's group: the chats' first row
-    // while the group is closed, clio's item once it is open; K back from the
-    // chats' first row likewise.
-    expect(m.keyTarget("next", "qna:2b3b5c56de32", none)).toBe("page:fedcba9876543210fedcba9876543210");
-    expect(m.keyTarget("next", "qna:2b3b5c56de32", open)).toBe("qna:c1c2c3c4c5c6");
-    expect(m.keyTarget("previous", "page:fedcba9876543210fedcba9876543210", none)).toBe("qna:2b3b5c56de32");
-    // With none shown, or one the keys pass over, O opens the first; K before the first and J after the last open nothing.
-    expect(m.keyTarget("open", null, none)).toBe("stq:nix-steward:nix-4");
-    expect(m.keyTarget("open", "qna:c1c2c3c4c5c6", none)).toBe("stq:nix-steward:nix-4");
-    expect(m.keyTarget("open", "qna:7d0e4b1c9a2f", none)).toBe("qna:7d0e4b1c9a2f");
-    expect(m.keyTarget("previous", "stq:nix-steward:nix-4", none)).toBeNull();
-    expect(m.keyTarget("next", "page:0123456789abcdef0123456789abcdef", none)).toBeNull();
-  });
-
 });
 
 describe("the stream's model: this client's own", () => {
@@ -799,7 +769,6 @@ describe("the stream's model: this client's own", () => {
     expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, title: "Inbox", listed: null, showing: null,
       headers: { questions: "QUESTIONS", chats: "CHATS", notices: "NOTICES" }, filter: null, filterBar: null, generation: 0 });
     expect([m.orderedIds, m.rows, m.departedSince(0).size]).toEqual([[], [], 0]);
-    expect(m.keyTarget("open", null, new Set())).toBeNull();
   });
 
   // The view is one value: a listener is told once for each change, whole, and never for a call that changed nothing.
