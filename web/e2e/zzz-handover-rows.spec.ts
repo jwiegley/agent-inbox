@@ -42,11 +42,11 @@ import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, REPLY_WAIT_MS, resent, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, reopened, REPLY_WAIT_MS, resent, said, say, taps } from "./support/chat";
 import type { Recorded } from "./support/chat";
 import { readEnv } from "./support/env";
 import { bind, later, paneText, pauseLoop, restartFleet, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
-import { goOffline, goOnline, member, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, member, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The one project these rows run in: the last of a run.
@@ -82,8 +82,6 @@ const HELD = "Held: nothing sent";
 const SENT_NO_REPLY = "Sent; no reply matched yet";
 // The lines of a discussion's turn that is on its way, and so not settled.
 const ON_ITS_WAY = /^(?:Saved|Sending|Sent \d\d:\d\d:\d\d)$/;
-// The line under the composer for a message that waits in the outbox (C11.7).
-const QUEUED = "Queued: sends when hera answers";
 // The lead that the director gives a turn from the inbox, and the words before the message a turn answers and before John's own.
 const LEAD = "John replied in the agent inbox for this session.";
 const CONTEXT = "Question/context:";
@@ -212,13 +210,18 @@ async function typedAsATurn(page: Page, lines: Recorded, id: string): Promise<vo
   expect(read, "nor sent by the direct route").not.toContain(SENT_NO_REPLY);
 }
 
-// The page is cut off from hera, and `text` is sent in the chat on screen: it waits in the outbox, and the line
-// under the composer says so. The newest agent message that the document listed at the click.
+// The page is cut off from hera, and `text` is sent in the chat on screen: it waits in the outbox, with what the
+// document listed at the click. Since J210 the outbox's keeping is a taking, as hera's 202 is: the pane goes on
+// from the chat, whose row stands, since nothing parks a chat before hera has the message (handover.spec.ts). The
+// newest agent message that the document listed at the click.
 async function queuedOffline(page: Page, text: string): Promise<string | undefined> {
+  const sentIn = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   await goOffline(page);
   const shown = (await agentIds(page)).at(-1);
   await say(page, text);
-  await expect(page.getByTestId("chat-line")).toHaveText(QUEUED);
+  await expect.poll(() => outbox(page), "the outbox keeps the message").toHaveLength(1);
+  expect((await outbox(page))[0]).toMatchObject({ kind: "message", text, shown_message_id: shown });
+  await expect(page.locator('[data-testid="chat"][data-item="' + sentIn + '"]'), "the pane went on from the chat once the outbox kept the message").toHaveCount(0);
   return shown;
 }
 
@@ -230,8 +233,8 @@ function cutOff(route: Route): Promise<void> {
 // The message that waited goes once hera answers again: its id, with `shown` as what every send of it names.
 //
 // hera is in reach again for everything but the send: the sends of a message alone (POST of the chat's
-// `/messages`) stay cut off, by a route of the page's own, until the chat on screen lists the session's message
-// `newer`, which hera's chat took while the page was cut off. A send that got no answer keeps its entry, and ends
+// `/messages`) stay cut off, by a route of the page's own, until the chat, opened from its row again, lists the
+// session's message `newer`, which hera's chat took while the page was cut off. A send that got no answer keeps its entry, and ends
 // its flush. Then the sends are let through, and the message goes at the page's next flush, after a sync
 // (syncNow), by a request that is made anew: so the send that hera takes is made with the later message on
 // screen, and the row cannot pass because the flush came before the page had learned of that message, when a send
@@ -244,6 +247,7 @@ async function sentFromTheOutbox(page: Page, seen: Watched, text: string, shown:
   await page.route(sends, cut);
   try {
     await goOnline(page);
+    await openChat(page, PROSE);
     await expect(saying(page, newer), "the chat lists the later message, the send held back: " + newer).toHaveCount(1, { timeout: ROW_WAIT_MS });
     expect(answers(), "no send of the message has an answer while the sends are cut off").toEqual([]);
   } finally {
@@ -313,17 +317,25 @@ test.afterAll(({}, info) => {
 test("row1AReplyUnderTheOpeningIsTypedUnderIt", async ({ fresh }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const shown = await opening(page, seen, []);
   const lines = await recordLines(page);
   // At once: the reply is bound by what it names, and by no time that has passed since the opening.
   const id = await said(page, seen, ROW1_TEXT);
   expect(member(posted(seen)[0], "shown_message_id")).toBe(shown);
   expect(await taps(page), "the one tap, and the opening that the document listed at it").toEqual([shown]);
-  await typedAsATurn(page, lines, id);
+  // Since J210 a reply in a chat that was opened from its row parks it, and the pane goes on once hera took the
+  // message (src/core/chat/goOn.ts, `repliesPark`).
+  expect(member(posted(seen)[0], "park"), "the reply parks its chat").toBe(true);
+  await expect(page.locator('[data-testid="chat"][data-item="' + chat + '"]'), "the pane went on from the chat").toHaveCount(0);
   // The pane's prompt: the director's lead, the opening as its context, and John's words.
   await paneSays(LEAD);
   await paneSays(CONTEXT);
   await paneSays(JOHNS + " " + ROW1_TEXT);
+  // The session's reply brings the chat back as a row. Opened from it, hera reads the message as a turn that was
+  // typed, and the reply stands after it.
+  await reopened(page, chat, REPLY_WAIT_MS);
+  await typedAsATurn(page, lines, id);
   await expect.poll(() => agentsAfter(page, id), { message: "the session's reply joins after John's message", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   expect(await lines.delivery(id), "the message was never held").not.toContain(HELD);
   expect(posted(seen)).toHaveLength(1);
@@ -387,6 +399,7 @@ test("row3ALaterMessageBringsTheChatBackToTheStream", async ({ fresh }) => {
 test("row4AMessageShownAfterAHoldIsAnswered", async ({ fresh, guard }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const lines = await recordLines(page);
   // A message waits in the outbox while the session says more twice, the second time with nothing posted.
   const stale = await queuedOffline(page, ROW4_HELD_TEXT);
@@ -406,10 +419,15 @@ test("row4AMessageShownAfterAHoldIsAnswered", async ({ fresh, guard }) => {
   const id = await said(page, seen, ROW4_TEXT);
   expect(member(posted(seen).at(-1), "shown_message_id")).toBe(newest);
   expect((await taps(page)).at(-1), "the tap of the reply, and the message shown after the hold").toBe(newest);
-  await typedAsATurn(page, lines, id);
+  // The reply parks the chat, and the pane goes on (J210): what was typed is read off the pane, and the chat is
+  // opened again from the row that the session's reply brings back.
+  expect(member(posted(seen).at(-1), "park"), "the reply parks its chat").toBe(true);
+  await expect(page.locator('[data-testid="chat"][data-item="' + chat + '"]'), "the pane went on from the chat").toHaveCount(0);
   await paneSays(CONTEXT + " " + ROW4_SHOWN);
   await paneSays(JOHNS + " " + ROW4_TEXT);
   expect(pane(), "nothing of the held message is on the pane").not.toContain(squeezed(ROW4_HELD_TEXT));
+  await reopened(page, chat, REPLY_WAIT_MS);
+  await typedAsATurn(page, lines, id);
   await expect.poll(() => agentsAfter(page, id), { message: "the session's reply joins after the reply", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   takeTheCut(guard);
 });
@@ -418,6 +436,7 @@ test("row4AMessageShownAfterAHoldIsAnswered", async ({ fresh, guard }) => {
 test("row6AReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute", async ({ fresh }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const lines = await recordLines(page);
   const everAnswered = await noteAnsweredInThePane(page);
 
@@ -432,8 +451,15 @@ test("row6AReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute", async 
   const id = await said(page, seen, ROW6_TEXT);
   expect(member(posted(seen)[0], "shown_message_id")).toBe(question);
   expect(await taps(page)).toEqual([question]);
-  await expect.poll(() => lines.delivery(id), { message: "the lines under the reply", timeout: TURN_WAIT_MS }).toContain(SENT_NO_REPLY);
+  // The reply parks the chat, and the pane goes on (J210), so hera's line for a message sent by the direct route,
+  // which stands only until the reply is matched, is under no message on screen. What the route typed is read off
+  // the pane: John's words alone, once, and nowhere after the director's word for them.
+  expect(member(posted(seen)[0], "park"), "the reply parks its chat").toBe(true);
+  await expect(page.locator('[data-testid="chat"][data-item="' + chat + '"]'), "the pane went on from the chat").toHaveCount(0);
   await typedOnce(PROSE, typed, "> " + ROW6_TEXT);
+  expect(pane(), "the reply was typed with no lead of the director's").not.toContain(squeezed(JOHNS + " " + ROW6_TEXT));
+  // The session's reply brings the chat back as a row: opened from it, the reply stands after John's.
+  await reopened(page, chat, REPLY_WAIT_MS);
   await expect.poll(() => agentsAfter(page, id), { message: "the session's reply joins after the reply", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   expect(await lines.delivery(id), "the reply was sent by the direct route, and by no turn of the discussion")
     .not.toContainEqual(expect.stringMatching(SENT_LINE));
@@ -449,6 +475,7 @@ test("row6AReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute", async 
 test("row7ADirectReplyWaitsForTheDiscussionsOwnWriter", async ({ fresh }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
+  const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const before = await agentIds(page);
   // The fleet as new again, with its discussion, and the chat read anew: its newest agent message is the new opening.
   await newFleetWithADiscussion();
@@ -459,17 +486,23 @@ test("row7ADirectReplyWaitsForTheDiscussionsOwnWriter", async ({ fresh }) => {
   let first = "", second = "";
   pauseLoop();
   try {
-    // A message under the opening, which no worker takes up: its turn stays as it was received.
+    // A message under the opening, which no worker takes up: its turn stays as it was received. The message parks
+    // the chat, and the pane goes on (J210).
     first = await said(page, seen, ROW7_FIRST_TEXT);
-    expect(member(posted(seen)[0], "shown_message_id")).toBe(shown);
-    await expect(lineOf(page, first)).toHaveText(SAVED, { timeout: WRITE_WAIT_MS });
-    // The session asks a question that the director does not hold, the chat's newest; and a reply under it.
+    expect(posted(seen)[0]).toEqual(expect.objectContaining({ shown_message_id: shown, park: true }));
+    await expect(page.locator('[data-testid="chat"][data-item="' + chat + '"]'), "the pane went on from the chat").toHaveCount(0);
+    // The session asks a question that the director does not hold, which brings the chat back as a row: opened
+    // from it, the first message reads that it is saved, and the question is the chat's newest; and a reply under it.
     later(PROSE, ROW7_QUESTION, { unposted: true });
     scan();
+    await reopened(page, chat, ROW_WAIT_MS);
+    await expect(lineOf(page, first)).toHaveText(SAVED, { timeout: WRITE_WAIT_MS });
     const question = await newestSaying(page, ROW7_QUESTION);
     second = await said(page, seen, ROW7_TEXT);
-    expect(member(posted(seen)[1], "shown_message_id")).toBe(question);
+    expect(posted(seen)[1]).toEqual(expect.objectContaining({ shown_message_id: question, park: true }));
     // The direct route types nothing while a turn of the discussion is unsettled: held, for as long as it is read.
+    // A message that did not reach its session brings its chat back as a row, for him to review: it is read there.
+    await reopened(page, chat, TURN_WAIT_MS);
     await expect(lineOf(page, second)).toHaveText(HELD, { timeout: TURN_WAIT_MS });
     await page.waitForTimeout(HELD_FOR_MS);
     await expect(lineOf(page, second)).toHaveText(HELD);
