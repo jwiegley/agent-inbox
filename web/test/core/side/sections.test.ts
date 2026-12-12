@@ -294,7 +294,7 @@ describe("FleetTableTests.swift", () => {
   // while the table draws it; a steward's row and a topic's name none. What
   // the detail on top shows comes first, and is the keys' own to say
   // (keys.test.ts).
-  it("cAndPActOnWhatTheDetailShowsElseOnTheSelectedSessionsRow", () => {
+  it("cAndPActOnTheSelectedRowsSession", () => {
     const rows = keyRows(makeSections(fleetFull()), "host", new Set());
     expect(chatAndPane(rows, { type: "session", id: IDS.andoria })).toEqual({ type: "session", id: IDS.andoria });
     for (const selected of [{ type: "steward", name: "nix-steward" }, { type: "topic", channel: "fleet" }, null, { type: "session", id: "ffffffff-1794000000" }] as (FleetRowTarget | null)[])

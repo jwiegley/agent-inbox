@@ -805,7 +805,7 @@ describe("the item screen's model: the plan's own cases", () => {
     expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome])).toEqual([[STEWARD, "left"], [NOTICE, "skipped"], [STEWARD, "left"]]);
   });
 
-  it("thePassEndsOnTheLineThatAccountsForEverything", async () => {
+  it("thePassEndsAfterItsLastItemAndTheUpChevronComesBackFromTheEnd", async () => {
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
     expect(m.view.get().ended).toBe(false);
     m.skip();

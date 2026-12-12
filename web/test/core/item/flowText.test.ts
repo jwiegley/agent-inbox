@@ -3011,7 +3011,7 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
   // After hera's 409 `item_changed` the flow reads the item again and keeps
   // the text; the Reply sent against the item as it then stands carries its
   // digest, and hera takes it.
-  it("afterItemChangedTheSheetShowsTheItemReadAgain", async () => {
+  it("afterItemChangedTheFlowReadsTheItemAgainAndKeepsTheText", async () => {
     const w = await world();
     const now = { ...(parseJson(fixture("c17-poll-r6")) as Record<string, unknown>), rev: 3, ask: "Write both migrations now?" };
     w.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
@@ -3322,7 +3322,7 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
   // again. A Positron draft the purge could not yet know, of an item the
   // read shows to be Positron's now, goes as the purge would have taken it.
   // A personal item's draft is kept across a purge.
-  it("aPositronCopyReadAgainAcrossAPurgeIsNotKept", async () => {
+  it("noPositronDraftIsKeptWhenAPurgeCameBeforeTheItemsReadReturned", async () => {
     const fetched = fetchedPositron();
     const whole: Scripted = { status: 200, json: { item: { ...fetched, rev: fetched.rev + 1 } } };
     const paths = (w: World): string[] => w.f.requests.map((request) => request.method + " " + request.path);

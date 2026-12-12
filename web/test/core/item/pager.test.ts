@@ -254,7 +254,7 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.slots(walk(pager))).toEqual([]);
   });
 
-  it("skippingThroughThePassVisitsEveryItemJohnCanActOnThenEndsOnTheLineThatAccountsForTheRest", () => {
+  it("skippingThroughThePassVisitsEveryItemJohnCanActOnAndThenThePassHasEnded", () => {
     const pager = new ItemPager(poll);
     const visited: string[] = [];
     // At most one visit more than there are ids, so that a pass that never ends fails this test and does not hang it.
@@ -437,10 +437,10 @@ describe("ItemPagerContractTests.swift", () => {
   });
 
   // W7's Task 15 (M9): the hosts the gateway counts items on as unreachable
-  // are one rule, the pass's (unreachableHosts), which the pager's walk and
-  // the line the pass ends on both take: a host whose count is zero is none,
-  // and the hosts stand by name in code unit order.
-  it("theHostsCountedUnreachableAreOneRuleForThePagerAndTheEndLine", () => {
+  // are one rule, the pass's (unreachableHosts), which the pager's walk
+  // takes: a host whose count is zero is none, and the hosts stand by name
+  // in code unit order.
+  it("theHostsCountedUnreachableAreTheRuleOfThePagersWalk", () => {
     expect(unreachableHosts({ zeta: 1, clio: 2, hera: 0, Clio: 3 })).toEqual([["Clio", 3], ["clio", 2], ["zeta", 1]]);
     expect(unreachableHosts({})).toEqual([]);
     // The pager passes over an item on a host that is counted, and comes to one whose host's count is zero.
@@ -478,7 +478,7 @@ describe("ItemPagerContractTests.swift", () => {
 });
 
 describe("PassContractTests.swift", () => {
-  it("aPassThroughTheFixtureStreamEndsOnTheLineThatAccountsForIt", () => {
+  it("aPassThroughTheFixtureStreamAccountsForEveryItemOfIt", () => {
     const model = new StreamModel(() => T0);
     const counts = decodeCounts(BASIC.counts), health = decodeHealth(BASIC.health);
     model.update([...ITEMS], counts, health, NO_MARKS);
@@ -512,7 +512,7 @@ describe("PassContractTests.swift", () => {
     expect(plain.visited.length + onDownHosts).toBe(counts.unread);
     expect(plain.pass).toEqual(skipping(plain.visited));
 
-    // With the agent holding a chat, John is not shown it and the line says so, without counting it as skipped.
+    // With the agent holding a chat, John is not shown it, and it is not counted as skipped.
     const agentHolds = byId(ITEMS.map((one) => (one.id === chat ? withTurn(one, "agent") : one)));
     const held = through(agentHolds);
     expect(held.visited).toEqual(plain.visited.filter((id) => id !== chat));
@@ -521,7 +521,7 @@ describe("PassContractTests.swift", () => {
 });
 
 describe("the pager, on what no Swift test holds", () => {
-  it("a new pager goes forward with no move waiting, and its pass is its own", () => {
+  it("a new pager stands on its item, and its pass is its own", () => {
     const pager = new ItemPager(poll), other = new ItemPager(poll);
     expect(stateOf(pager)).toEqual({ current: poll, pass: new Pass() });
     pager.skip();

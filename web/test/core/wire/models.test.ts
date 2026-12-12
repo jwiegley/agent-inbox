@@ -324,7 +324,7 @@ describe("WireModelsContractTests.swift", () => {
     });
   });
 
-  it("aValueOutsideTheListsStillDecodesAndIsNotKnown", () => {
+  it("aValueOutsideTheListsStillDecodesAndAFormatOutsideItsListIsNotKnown", () => {
     const text = MESSAGE_JSON.replace('"from": "john"', '"from": "robot"').replace('"format": "plain"', '"format": "html"')
       .replace('"state": "sent"', '"state": "teleported"');
     const odd = decodeChatMessage(parseJson(text));

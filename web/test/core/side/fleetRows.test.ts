@@ -127,7 +127,7 @@ describe("FleetModelContractTests.swift", () => {
 
   // The rows on screen are asked for in one call, and a row that has left
   // the screen is asked for no more and keeps its line.
-  it("twoViewsRowsAreAskedForTogetherAndOneViewsLeavingKeepsTheOthers", async () => {
+  it("theRowsOnScreenAreAskedForTogetherAndARowThatLeavesKeepsItsLine", async () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f); serveRows(f, clock);
     await model.show({ type: "fleet" });
@@ -415,7 +415,7 @@ describe("FleetModelContractTests.swift", () => {
 
   // The list's rows are asked for in screen order, each id once, the first
   // 50 of them.
-  it("theViewsRowsKeepTheirViewsOrderAndTheFirstFiftyAreAsked", async () => {
+  it("theRowsAreAskedForInScreenOrderEachOnceAndTheFirstFiftyOfThem", async () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f);
     await model.show({ type: "fleet" });
