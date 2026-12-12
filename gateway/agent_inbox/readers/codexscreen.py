@@ -45,15 +45,15 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, EXEC_TOOL, TOOL, CodexApproval
 from agent_inbox.readers.scanstate import HERA
+from agent_inbox.readers.wardenscreen import NO_DIALOG, _UNREAD, _look, _seen  # a look's causes, and what notes them
 
 if TYPE_CHECKING:  # the reader's own modules import this one inside a function
     from agent_inbox.executors.codexbox import Approval
     from agent_inbox.readers.codexnative import CodexRecords
     from agent_inbox.readers.pinative import PiNative, Reading
 
-NO_DIALOG = "no-dialog"  # the cause of a look that read the pane and found no dialog in it at all
 SOON_S = 3.0  # how long after the first reading of waiting calls the session is read again, and its pane looked at
-_UNREAD = ("no_terminal", "scrolled", "look-failed")  # the causes that are a look's, and say nothing of a dialog
+_UNSEEN, _LOOK_FAILED = "codexnative.dialog_unseen", "codexnative.look_failed"  # the log's events of these looks
 
 
 def asked_of(reading: "Reading", call_id: str, box: "Approval") -> CodexApproval | None:
@@ -93,14 +93,14 @@ async def screened(records: "CodexRecords", reader: "PiNative", session: Session
     records._soon.pop(session.id, None)  # this reading takes the place of whatever a timer would read
     if not ids:
         records._asking.pop(session.id, None)
-        _seen(reader, session, "", None)
+        _seen(reader, session, "", None, _UNSEEN)
         return reading
     if records._asking.get(session.id) != ids:  # first read so: most such calls are commands that run
         records._asking[session.id] = ids
-        _seen(reader, session, APPROVAL_CALL + ",".join(ids), None)
+        _seen(reader, session, APPROVAL_CALL + ",".join(ids), None, _UNSEEN)
         records._soon[session.id] = asyncio.get_running_loop().create_task(_again(records, reader, session, ids))
         return reading
-    found, cause = await _look(reader, session, reading)
+    found, cause = await _look(reader, session, reading, _on_screen, _LOOK_FAILED)
     return _kept(reader, session, reading, ids, found, cause)
 
 
@@ -122,7 +122,7 @@ async def _again(records: "CodexRecords", reader: "PiNative", session: Session, 
         reading = await asyncio.to_thread(records.read, listed)
         if not mine() or _waiting(reading) != ids:  # an output, other calls, a turn that is over: the round's to read
             return
-        found, cause = await _look(reader, listed, reading)
+        found, cause = await _look(reader, listed, reading, _on_screen, _LOOK_FAILED)
         if not mine():
             return
         reader._readings[session.id] = _kept(reader, listed, reading, ids, found, cause)
@@ -134,47 +134,19 @@ async def _again(records: "CodexRecords", reader: "PiNative", session: Session, 
             del records._soon[session.id]
 
 
-async def _look(reader: "PiNative", session: Session, reading: "Reading") -> tuple["Reading | None", str | None]:
-    """`_on_screen`, with a look that fails for any reason as one that could not be had."""
-    from agent_inbox.readers.pinative import unknown  # which imports the reader's module
-    try:
-        return await _on_screen(reader, session, reading)
-    except Exception as error:
-        log_event("codexnative.look_failed", session=session.id, error=type(error).__name__.lower())
-        return unknown("screen-unread"), "look-failed"
-
-
 def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[str, ...],
           found: "Reading | None", cause: str | None) -> "Reading":
     """The reading to keep for `session` once a look at its pane gave `found` for `cause` (`_on_screen`), in
     place of `reading`, its record's own, which shows the calls `ids` with no output; and the note of it for
     the log and for Health (`_seen`)."""
     from agent_inbox.readers.pinative import Reading
-    _seen(reader, session, APPROVAL_CALL + ",".join(ids), cause)
+    _seen(reader, session, APPROVAL_CALL + ",".join(ids), cause, _UNSEEN)
     if cause in _UNREAD:  # nothing was seen: a dialog's item that stands is not closed by it, and nothing else is said
         kept = reader._readings.get(session.id)
         stood = kept is not None and kept.state == "pending" and isinstance(kept.asked, CodexApproval) \
             and kept.asked.call_id in {APPROVAL_CALL + call_id for call_id in ids}
         return found if stood else reading
     return found if isinstance(found, Reading) else reading
-
-
-def _seen(reader: "PiNative", session: Session, key: str, cause: str | None) -> None:
-    """Note what a look made of the waiting calls `key` of `session`: the log's one line for a new cause, and,
-    for a cause that is a dialog's own, the beginning of the run that Health counts
-    (`PiNative.unread_sessions`); a question, a pane with no dialog and a look that could not be had each end
-    such a run."""
-    if cause is None or cause == NO_DIALOG:
-        reader._goal_unseen.pop(session.id, None)
-        reader._goal_unread.pop(session.id, None)
-        return
-    if reader._goal_unseen.get(session.id) != (key, cause):
-        reader._goal_unseen[session.id] = (key, cause)
-        log_event("codexnative.dialog_unseen", session=session.id, cause=cause)
-    if cause in _UNREAD:
-        reader._goal_unread.pop(session.id, None)
-    elif reader._goal_unread.get(session.id, ("",))[0] != key:  # these calls' first look of the kind
-        reader._goal_unread[session.id] = (key, reader._ctx.clock.now(), session.host)
 
 
 async def _on_screen(reader: "PiNative", session: Session, reading: "Reading") -> tuple["Reading | None", str | None]:
