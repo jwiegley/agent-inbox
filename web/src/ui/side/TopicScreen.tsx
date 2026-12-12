@@ -25,12 +25,9 @@ import { stateFor } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
-import { DetailLine, DetailSection, SideFrame, useArriving, useHeadingFocus, useSideKeys } from "./DetailParts";
+import { DetailLine, DetailSection, NOTHING_OVER, SideFrame, useArriving, useHeadingFocus, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
 import { flag } from "./SessionRow";
-
-// The topic has no sheet: nothing ever stands over it.
-const NOTHING_OVER = { covers: (): boolean => false };
 
 export interface TopicScreenDrawnProps {
   // The topic's channel, without its `+`.

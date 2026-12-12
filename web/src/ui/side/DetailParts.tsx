@@ -259,6 +259,10 @@ export function useShownNow(state: HistoryState): () => string | null {
   return () => (standing.current === null ? null : topKey(sideScreenOf(standing.current.state)));
 }
 
+// The record of a screen that has no sheet and no menu of its own, the
+// Fleet's list, the pane and a topic: nothing ever stands over it.
+export const NOTHING_OVER = { covers: (): boolean => false };
+
 // The page's key listener finds this screen for as long as it stands, and
 // always its latest drawing's hands (section 8; S11). What a key comes to is
 // plain code's to say (sideKey of ui/keys.ts); `over` is the screen's record

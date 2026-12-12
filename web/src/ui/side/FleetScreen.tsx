@@ -57,7 +57,7 @@ import type { InboxSession } from "../../core/app/session";
 import { detailBeside, fleetScreen, keyChat, keyPane, ListTurn, rowToBringBack, sectionKey } from "../../core/side/fleetScreen";
 import type { FleetKept, FleetScreenModel, FleetSection } from "../../core/side/fleetScreen";
 import { detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../core/side/keys";
-import { openFleetChat, screenOf, sideScreenOf, stateFor, topKey } from "../../core/side/screens";
+import { openFleetChat, screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
 import { rowNamed, sameTarget } from "../../core/side/sections";
 import type { FleetRowTarget, FleetSort } from "../../core/side/sections";
 import { shownKey } from "../../core/side/shown";
@@ -69,6 +69,7 @@ import { signalOf } from "../cells";
 import { fleetKey, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { ConductorRow } from "./ConductorRow";
+import { NOTHING_OVER, useShownNow } from "./DetailParts";
 import { FleetHeader } from "./FleetHeader";
 import { useSettled } from "../look/useSettled";
 import { flag, SessionRow } from "./SessionRow";
@@ -77,9 +78,6 @@ import { TopicRow } from "./TopicRow";
 
 // The Fleet itself, as the model is told a view of it stands.
 const THE_FLEET: FleetShown = { type: "fleet" };
-
-// The list has no sheet and no menu of its own: nothing ever stands over it.
-const NOTHING_OVER = { covers: (): boolean => false };
 
 export interface FleetListProps {
   // The screen, as core made it.
@@ -292,12 +290,7 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // front holds; and null once the screen has gone. A chat that hera opens
   // after a wait is pushed only where the page still stands where it was
   // asked for.
-  const standing = useRef<{ state: HistoryState } | null>(null);
-  standing.current = { state };
-  useEffect(() => () => {
-    standing.current = null;
-  }, []);
-  const shownNow = (): string | null => (standing.current === null ? null : topKey(sideScreenOf(standing.current.state)));
+  const shownNow = useShownNow(state);
 
   // A row's open control: the row is selected, and its screen is pushed at
   // the Fleet's own path, the entry's state naming it by its identifier.

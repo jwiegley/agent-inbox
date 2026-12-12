@@ -65,11 +65,8 @@ import { signalOf } from "../cells";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { useSettled } from "../look/useSettled";
-import { useHeadingFocus, useSideKeys } from "./DetailParts";
+import { NOTHING_OVER, useHeadingFocus, useSideKeys } from "./DetailParts";
 import { flag } from "./SessionRow";
-
-// The pane's screen has no sheet: nothing ever stands over it.
-const NOTHING_OVER = { covers: (): boolean => false };
 
 // The pane's box as the foot's record reads and moves it: where it is
 // scrolled to, how much of its text it shows, and how tall that text is. An
