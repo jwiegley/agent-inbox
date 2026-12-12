@@ -191,7 +191,7 @@ def _millis(value: object) -> float | None:
 
 
 class Tracker:
-    """What a record's entries say of the session's goal, fed each in its order (`note`); `goal` is what the
+    """What a record's entries say of the session's goal, fed each in its order (`note`); `told` is what the
     newest of them leaves."""
 
     def __init__(self) -> None:
@@ -199,9 +199,6 @@ class Tracker:
         self._said = False  # whether anything of a goal was said before, so that a change is a beginning
         self._focus: str | None = None  # the goal last focused on with nothing known of its state (`Told.focus`)
         self._seen: dict[str, Goal] = {}  # by goal: what was last said of it, for a goal that is focused on again
-
-    def goal(self) -> Goal | None:
-        return self._goal
 
     def told(self) -> Told | None:
         """What the entries noted told of the goal; None where none of them said anything of one."""

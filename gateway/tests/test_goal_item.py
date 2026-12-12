@@ -12,7 +12,7 @@ from agent_inbox.piasks import is_native
 from agent_inbox.readers.pinative import NONE, GoalAsked, Reading, call_key
 from agent_inbox.shape.goaldraft import AUDITOR_OFF, AUDITOR_ON, CHANGES_GOAL, GOAL_RULE, is_goal, shape_goal_draft
 from agent_inbox.shape.piask import shape_pi_ask
-from agent_inbox.shape.risk import assess, find_action
+from agent_inbox.shape.risk import _entries, assess
 from agent_inbox.store import get_item, open_items, put_item
 from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
 from agent_inbox.withdrawal import asks as holds_place
@@ -110,7 +110,7 @@ def test_it_is_risky_by_a_floor_of_its_own_and_the_drafts_words_neither_raise_no
         item = of(mode=mode)
         plain = assess(ask=item["ask"], options=item["options"], command=None, context=None)
         assert plain["level"] == "routine"
-        assert find_action(CHANGES_GOAL) is None and find_action(AUDITOR_ON + AUDITOR_OFF) is None
+        assert next(_entries(CHANGES_GOAL), None) is None and next(_entries(AUDITOR_ON + AUDITOR_OFF), None) is None
 
 
 def test_every_word_of_the_draft_is_sanitized_as_every_other_text_is():

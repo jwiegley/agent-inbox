@@ -219,9 +219,9 @@ def test_the_same_state_said_again_keeps_its_first_time_and_another_goal_begins_
     for one in (focus(GOAL, "created"), result(status="paused"), live(f"[PI GOAL PAUSED goalId={GOAL}]\n"),
                 result(status="paused", updatedAt="2026-12-05T04:00:00.000Z")):
         tracker.note(one)
-    assert ts(tracker.goal().since) == "2026-12-05T03:34:01.399Z"
+    assert ts(tracker.told().goal.since) == "2026-12-05T03:34:01.399Z"
     tracker.note(result(status="paused", id="g2", updatedAt="2026-12-05T04:00:00.000Z"))
-    assert (tracker.goal().state, ts(tracker.goal().since)) == ("paused", "2026-12-05T04:00:00.000Z")
+    assert (tracker.told().goal.state, ts(tracker.told().goal.since)) == ("paused", "2026-12-05T04:00:00.000Z")
 
 
 def test_the_reading_is_what_it_was_and_the_goal_is_no_part_of_what_a_reading_is_compared_by():

@@ -5,7 +5,7 @@ import json
 import pytest
 from agent_inbox import cli
 from agent_inbox.cli import main
-from agent_inbox.shape.risk import ESCAPES, LEVELS, VOCAB, assess, find_action, is_escape, norm_label, risk_report
+from agent_inbox.shape.risk import ESCAPES, LEVELS, VOCAB, _entries, assess, is_escape, norm_label, risk_report
 from tests.helpers import make_router_db, router_row
 
 def opts(*labels):
@@ -32,7 +32,7 @@ def test_floors_raise_and_never_lower():
                   floor="risky", floor_rule="permission-dialog")["rule"] == "vocab:rm -rf"
     assert assess(ask="Push it?", options=opts("Yes", "No"), command=None, context=None,
                   floor="protected", floor_rule="steward-protected")["rule"] == "steward-protected"
-    assert find_action("pushing and pushes") is None
+    assert next(_entries("pushing and pushes"), None) is None
 
 def test_report_share(tmp_path):
     rows = [router_row(id=f"{i:012x}") for i in range(2)] + [router_row(id="ffffffffffff", snapshot={
@@ -89,7 +89,7 @@ def test_vocabulary_is_the_briefs_in_its_order():
 
 @pytest.mark.parametrize("entry,ask", ASKS.items())
 def test_each_entry_protects_by_its_own_rule(entry, ask):
-    assert find_action(ask) == entry
+    assert next(_entries(ask), None) == entry
     r = assess(ask=ask, options=opts("Yes", "No"), command=None, context=None)
     assert r == {"level": "protected", "rule": f"vocab:{entry}", "context_word": None}
 
@@ -102,7 +102,7 @@ def test_each_entry_protects_by_its_own_rule(entry, ask):
     # the whole-branch review's F11: a hyphen after a word still bounds it, and its compounds' past forms hold none
     "force-pushed", "force-pushing", "a drop-down menu", "push-button", "--force-y", "x--force"])
 def test_only_base_forms_and_whole_words_match(text):
-    assert find_action(text) is None
+    assert next(_entries(text), None) is None
 
 
 @pytest.mark.parametrize("text,entry", [
@@ -115,7 +115,7 @@ def test_only_base_forms_and_whole_words_match(text):
 def test_a_hyphen_before_an_action_word_hides_it_no_longer(text, entry):
     # The whole-branch review's F11: the hyphen is no bound before an action word, so a compound that ends in one
     # names it; the compounds of the command vocabulary are its own entries.
-    assert find_action(text) == entry
+    assert next(_entries(text), None) == entry
     r = assess(ask=text, options=opts("Yes", "No"), command=None, context=None)
     assert (r["level"], r["rule"]) == ("protected", f"vocab:{entry}")
 
@@ -125,11 +125,11 @@ def test_a_hyphen_before_an_action_word_hides_it_no_longer(text, entry):
     ("run `rm -rf build`", "rm -rf"), ("push\nit", "push"), ("--force", "--force"), ("x --force y", "--force"),
     ("it's another Session's Files", "another session's files"), ("1.push", "push")])
 def test_matching_is_by_whole_word_in_any_case(text, entry):
-    assert find_action(text) == entry
+    assert next(_entries(text), None) == entry
 
 
 def test_no_text_holds_no_entry():
-    assert find_action(None) is None and find_action("") is None
+    assert next(_entries(None), None) is None and next(_entries(""), None) is None
 
 
 @pytest.mark.parametrize("text,entry", [
@@ -141,13 +141,13 @@ def test_no_text_holds_no_entry():
 def test_a_multi_word_entry_holds_across_any_white_space_and_either_apostrophe(text, entry):
     # The coordinator's ruling on Task 19: a wrapped pane line, a doubled space or a typographic apostrophe keeps the
     # protection, since rm -rf, reset --hard, gh release and the three phrases have no single word to fall back on.
-    assert find_action(text) == entry
+    assert next(_entries(text), None) == entry
 
 
 @pytest.mark.parametrize("text", ["reset--hard", "rewritehistory", "another sessions files", "another session`s files",
                                   "gh-release"])
 def test_a_multi_word_entry_still_needs_its_words_apart_and_an_apostrophe(text):
-    assert find_action(text) is None
+    assert next(_entries(text), None) is None
 
 
 @pytest.mark.parametrize("where", ["ask", "label", "description", "command"])
