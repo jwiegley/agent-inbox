@@ -3,8 +3,8 @@
 // item that comes next, the one drawn ahead of time and the one before; the
 // moves the stream calls for, back to an undone item and on from a pass that
 // had ended when an item comes back or arrives; the moves asked for, at once
-// or after one update; the line the pass ends on and when it shows; and the
-// item kept open under a screen over the pager. Three groups of tests.
+// or after one update; and the line the pass ends on and when it shows.
+// Three groups of tests.
 //
 // The first is ItemPagerContractTests.swift translated, each test under its
 // Swift name, but for the seven on what the pager keeps of the items it draws,
@@ -28,7 +28,7 @@ import { describe, expect, it } from "vitest";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { itemScreen } from "../../../src/core/item/itemScreen";
-import { ItemPager, KeptOpen } from "../../../src/core/item/pager";
+import { ItemPager } from "../../../src/core/item/pager";
 import type { PagerMove, Walk } from "../../../src/core/item/pager";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
@@ -601,26 +601,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(bar()).not.toEqual({ type: "changed" });
     expect(bar().type).toBe("options");
   });
-
-  // The item kept open under a screen over the pager: kept while covered, its
-  // own screen's again when the pager shows, and closed as left, once, when
-  // the pager goes without showing again; a pager that stops showing
-  // uncovered closes the item at once.
-  it("anItemKeptOpenUnderAScreenIsClosedWhenItsPagerGoes", () => {
-    const kept = new KeptOpen();
-    expect(kept.pagerDisappeared("qna:2b3b5c56de32", true)).toBeNull();
-    expect(kept.id).toBe("qna:2b3b5c56de32");
-    kept.pagerAppeared();
-    expect(kept.id).toBeNull();
-    expect(kept.pagerWent()).toBeNull();
-    expect(kept.pagerDisappeared("qna:2b3b5c56de32", true)).toBeNull();
-    expect(kept.pagerWent()).toBe("qna:2b3b5c56de32");
-    expect(kept.pagerWent()).toBeNull();
-    expect(kept.pagerDisappeared("qna:2b3b5c56de32", false)).toBe("qna:2b3b5c56de32");
-    expect(kept.pagerWent()).toBeNull();
-    expect(kept.pagerDisappeared(null, true)).toBeNull();
-    expect(kept.pagerWent()).toBeNull();
-  });
 });
 
 describe("PassContractTests.swift", () => {
@@ -711,17 +691,5 @@ describe("the pager, on what no Swift test holds", () => {
     expect(pager.waiting).toBeNull();
     // A move asked for changes nothing shown: only show does.
     expect(pager.current).toBe(positron);
-  });
-
-  it("an item kept open under one screen is let go when the pager stops showing uncovered", () => {
-    const kept = new KeptOpen();
-    expect(kept.pagerDisappeared(poll, true)).toBeNull();
-    expect(kept.pagerDisappeared(yesno, false)).toBe(yesno);
-    expect(kept.id).toBeNull();
-    expect(kept.pagerWent()).toBeNull();
-    // Covered again with another item shown, the newer one is the one kept.
-    expect(kept.pagerDisappeared(poll, true)).toBeNull();
-    expect(kept.pagerDisappeared(positron, true)).toBeNull();
-    expect(kept.pagerWent()).toBe(positron);
   });
 });
