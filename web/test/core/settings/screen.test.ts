@@ -4,8 +4,7 @@
 // change of the hold, of `Double the hold` and of the full swipe comes to;
 // the theme's choice told to the other tabs once it is kept; the quick
 // replies' editor, whose fields' texts and whose wait are its own; what the
-// web push block draws of each view; and the time log's export. These are
-// this client's own cases: the Swift package has no such screen in its core.
+// web push block draws of each view; and the time log's export.
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
 // in Los Angeles. Every character outside ASCII is written as its escape: the

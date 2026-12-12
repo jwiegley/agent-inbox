@@ -12,14 +12,6 @@
 // as each has; the model is handed none. Time is the test's clock, at T0,
 // which is 14:20:05 on Saturday 7 November 2026 in Los Angeles.
 //
-// Two Swift tests have their counterparts here, each named beside its case:
-// `InboxAppContractTests.eachChangeTheStoreTakesIsAnUpdateTheHistoryReadsAgainOn`,
-// changed by the design, which keeps no store of the history (7.3): what the
-// native view read from its store at each update is what `departed` is
-// handed; and the decision's half of
-// `InboxAppContractTests.chatOpenedAndADecisionUndoneCorrectAFullSwipeWithinTenMinutes`,
-// on the model, which is handed the session's way of correcting an answer.
-//
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";

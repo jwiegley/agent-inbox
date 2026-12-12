@@ -1,8 +1,7 @@
 // The lines the client composes (C11.0): each member's text to the letter, as
 // the contracts' C11.7, the design or Lines.swift has it. The middle dot of
 // C10.2's lines is written as its escape, since this file is ASCII like every
-// other. A test under a Swift test's name is that test translated, from the
-// file its block names; the others are this client's own.
+// other.
 import { describe, expect, it } from "vitest";
 import * as L from "../../src/core/lines";
 import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWithin } from "../../src/core/stream/ages";

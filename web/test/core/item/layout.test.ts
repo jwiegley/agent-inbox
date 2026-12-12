@@ -1,7 +1,6 @@
 // Whether an item's screen is laid out as one page (John's word of
 // 2026-11-30: a question of six lines over three long options was cut
-// above a panel that scrolled in itself). This client's own cases: the
-// native screen keeps its panel pinned at every length.
+// above a panel that scrolled in itself).
 import { describe, expect, it } from "vitest";
 import { FLOW_SLACK_PX, STRIP_ROOM_REM, flowsAsOnePage, keepsScroll } from "../../../src/core/item/layout";
 import { readText } from "../../support/node";

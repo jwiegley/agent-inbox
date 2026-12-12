@@ -8,28 +8,23 @@
 // case of FleetModelContractTests.swift that needs a detail; and the plan's
 // own.
 //
-// Where a web test differs from the Swift's, each for a rule of the web's:
-// - hera's answers are scripted. `hera` below is the Swift's fake gateway of
-//   the manifest `fleet-basic`: it serves the sample fleet, each session's
-//   detail as of the test's clock with the row the fleet has for it now, and
-//   each steward's detail; `once` is the fake's one scripted answer, after
+// How the cases stand:
+// - hera's answers are scripted. `hera` below serves the sample fleet, each
+//   session's detail as of the test's clock with the row the fleet has for
+//   it now, and each steward's detail; `once` is one scripted answer, after
 //   which the path is served as before.
 // - A read whose reply hera has given and the model has not had yet is a
-//   call of the model's that the test holds (`holding`), where the Swift
-//   holds a listener of its fake: held there, the client's own 15 s cannot
-//   give the request up while the test's clock moves.
+//   call of the model's that the test holds (`holding`): held there, the
+//   client's own 15 s cannot give the request up while the test's clock
+//   moves.
 // - A moment is a number of milliseconds on the test's clock, which starts
-//   at T0, the `at` of the samples; the Swift's 29 s is 29,000.
-// - The Swift's `tick(now:)` is the two calls it is made of, `clockMoved()`
+//   at T0, the `at` of the samples. A tick is the two calls `clockMoved()`
 //   and `readDue(nowMs)`, which the session makes apart.
 // - The call is the answer flow's (`call`), which alone reads what a failed
-//   call means, where the Swift's model catches its client's errors. The
-//   connection's line is `Offline \u00B7 last synced 14:20` as the fixture
-//   gives it, where the Swift's fixture says `Offline`.
+//   call means. The connection's line is as the fixture gives it,
+//   `Offline \u00B7 last synced 14:20`.
 // - What the model holds is read off its one cell, `state`; a detail's line
 //   is under its shownKey, `session:<id>` or `steward:<name>`.
-// - Every fleet this client reads serves its sessions: there is no older
-//   gateway, and no web read has a task to cancel.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

@@ -1,18 +1,14 @@
 // The chat of any session (the system design's S7.8; C3.4, `POST /v1/chats`):
 // what the call comes to, and a chat's title before anything of it is loaded.
 // Groups of tests, each named for where its tests come from: a Swift file's
-// tests translated, each under its Swift name, then this client's own. The
-// last group is the session's keeping of a chat's model while a side screen
-// stands in the chat's place (W7, Task 20), on a session of its own
-// (test/support/session.ts).
+// tests, then this client's own. The last group is the session's keeping of
+// a chat's model while a side screen stands in the chat's place (W7, Task
+// 20), on a session of its own (test/support/session.ts).
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
-// - hera's answers are scripted, in the order the Swift's fake gives them.
-// - The call is the flow's (`call`), which alone reads what a failed call
-//   means (the pre-flight's D11), where the Swift's is the client's.
-// - There is one origin, so a call that got no answer is one POST, and the
-//   scripted fetch records it, where the Swift's fake records no call that
-//   neither listener took: the bodies sent are the Swift's two and that one.
+// Hera's answers are scripted. The call is the flow's (`call`), which alone
+// reads what a failed call means (the pre-flight's D11). There is one
+// origin, so a call that got no answer is one POST, and the scripted fetch
+// records it.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

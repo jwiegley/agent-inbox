@@ -1,9 +1,7 @@
 // What the device can act on (S5.6, S6.4), what Reply and Chat do on an item
 // (C1.2, S6.4, S6.9), and which Undo takes a chat's screen back to the item
-// beneath it (S6.6, C3.3). A test under a Swift test's name is that test
-// translated, from the file its block names: an item the Swift takes from a
-// stream by id is the wire sample of that id here, as the samples stream-basic
-// and dialog-basic list them. The others are this client's own.
+// beneath it (S6.6, C3.3). An item is the wire sample of that id, as the
+// samples stream-basic and dialog-basic list them.
 import { describe, expect, it } from "vitest";
 import { deviceCanAct, isRefusing, optionAtDigit } from "../../../src/core/item/canAct";
 import type { UndoOutcome } from "../../../src/core/item/answerFlow";

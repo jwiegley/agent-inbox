@@ -1,9 +1,7 @@
 // The settings (the design, 7.3 and section 8): the hold, the full swipe with
 // the trip that turned it off, E17's switch to double the hold, the theme
 // (the look's addendum, 2.2) and John's quick replies (its section 8), kept as
-// the one record `settings` of the store `settings`. A test under a Swift
-// test's name is that test translated, from MeasureContractTests.swift; the
-// others are this client's own.
+// the one record `settings` of the store `settings`.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { committed, openDb, requested } from "../../../src/core/store/db";

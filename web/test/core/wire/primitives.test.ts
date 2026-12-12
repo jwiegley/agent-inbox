@@ -1,7 +1,5 @@
 // The wire's primitives: JSON as the wire carries it, the decoding errors and
-// readers, times, ids, hex and base64, and the lists of known values. A test
-// under a Swift test's name is that test translated, from the file its block
-// names; the others are this client's own.
+// readers, times, ids, hex and base64, and the lists of known values.
 import { describe, expect, it } from "vitest";
 import { DecodeError, arr, bool, hex64, int, intOrNull, json, obj, objOrNull, str, strArr, strOrNull, time, timeOrNull } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";

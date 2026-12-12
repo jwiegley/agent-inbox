@@ -13,16 +13,11 @@
 // for, so that its fingerprint and its comparison code are known: 734394 for
 // CODE under that key and that origin (pairing.test.ts).
 //
-// InboxAppTests.swift, InboxAppContractTests.swift and
-// PairingFlowContractTests.swift are the Swift files these tests translate
-// from, with the two cases of FleetAppContractTests.swift that need the app
-// itself; the port ledger says which Swift test each web test holds. A test
-// under a Swift test's name is that test on this app. What the session of a
-// pairing does is session.test.ts's, and what it does with its fleet
-// sessionFleet.test.ts's; here, that the app makes it, feeds it and closes
-// it. What the watch of a pairing checks is watch.test.ts's; here, that the
-// app makes it, starts it, hands it each change, asks its engine's pages
-// from its checkpoint, shows its alarms and stops it.
+// What the session of a pairing does is session.test.ts's, and what it does
+// with its fleet sessionFleet.test.ts's; here, that the app makes it, feeds
+// it and closes it. What the watch of a pairing checks is watch.test.ts's;
+// here, that the app makes it, starts it, hands it each change, asks its
+// engine's pages from its checkpoint, shows its alarms and stops it.
 import type { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";

@@ -19,17 +19,14 @@
 // reaches a network or a real session: the scripts and the lines are in a
 // directory of their own, which is removed afterwards.
 //
-// Those three run on macOS alone, as the Swift's do, where the three shells
-// are.
+// Those three run on macOS alone, where the three shells are.
 //
-// Where a web test differs from the Swift's (X6 of W4's fix wave): a host
-// that holds a control character or a lone surrogate has no command at all
-// here, where the Swift's quoted it, since a terminal acts on pasted control
+// A host that holds a control character or a lone surrogate has no command
+// at all (X6 of W4's fix wave), since a terminal acts on pasted control
 // bytes before a shell reads the quotes. So the host `hera` with a newline
-// after it gives none, where the Swift's case has its quoted line, and the
-// host with a newline in it is no line the shells are handed. An id is as
-// the Swift's has it: C0.5 gives it hex digits and `-` alone, and the tests
-// that hand a newline in one hold the quoting only.
+// after it gives none, and the host with a newline in it is no line the
+// shells are handed. C0.5 gives an id hex digits and `-` alone, and the
+// tests that hand a newline in one hold the quoting only.
 //
 // Every character outside ASCII is written as its escape: "\u00e9" is an e
 // with an acute accent, "\u0301" the combining acute accent, and

@@ -1,10 +1,7 @@
 // The alarms a device raises itself (S12.9; the design's 5.5) and the roster
 // watch by the web's rule: any device that reads active and that this browser
-// has not acknowledged. A test in a block named for a Swift file is that
-// file's test translated; the others are this client's own. Where the Swift
-// reads the alarm for a device nobody saw approved, `unseen:<id>`, the web
-// reads the design's own, `device:<id>` with its line `New device paired: ...`
-// (5.5), and Face ID's alarm has no counterpart.
+// has not acknowledged. The alarm for a device nobody saw approved is the
+// design's own, `device:<id>` with its line `New device paired: ...` (5.5).
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";

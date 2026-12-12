@@ -2,9 +2,7 @@
 // design's S7.2; the look-and-feel addendum, 4.5 and 12.2 rule 7): how many
 // rows the composer has, what its leaving writes, whether it offers Not a
 // question, and that one write of the bottom's is under way at a time, its
-// controls held from the press until the write has its answer. This
-// client's own cases: the native screen kept these in its view, and no
-// Swift test names them.
+// controls held from the press until the write has its answer.
 import { describe, expect, it } from "vitest";
 import { BottomWrites, COMPOSER_ROWS, composerRows, leaveWord, offersNotAQuestion, wrappedRows } from "../../../src/core/chat/bottom";
 import type { ChatView } from "../../../src/core/chat/model";

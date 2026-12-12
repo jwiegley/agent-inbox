@@ -12,11 +12,6 @@
 // time. The comparison codes were computed in Python (hashlib) from
 // the design's formula, never by the code under test: 734394 for CODE and
 // 435884 for OTHER, under that key and that origin.
-//
-// PairingFlowTests.swift, PairingFlowContractTests.swift and
-// MacPairingTests.swift are the Swift files these tests translate from; the
-// port ledger says which Swift test each web test holds. A test under a Swift
-// test's name is that test on this flow.
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pairingInFront } from "../../../src/core/app/inboxApp";

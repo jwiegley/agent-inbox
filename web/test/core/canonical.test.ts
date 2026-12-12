@@ -1,8 +1,6 @@
 // Canonical JSON (C5.2): the bytes the display digest hashes and a request's
-// signature covers. A test under a Swift test's name is that test translated,
-// from the file its block names; the others are this client's own. Every
-// expected value is written out here or is C12's, never made by the code
-// under test.
+// signature covers. Every expected value is written out here or is C12's,
+// never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { CanonicalError, canonicalBytes } from "../../src/core/canonical";
 import { DecodeError } from "../../src/core/wire/decode";

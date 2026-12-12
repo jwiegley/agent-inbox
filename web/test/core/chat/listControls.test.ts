@@ -2,11 +2,6 @@
 // which of Undo and Send again stands under a message of John's, and that
 // neither takes a tap for the settle time after the controls of the list
 // changed, nor while a write of the list's is under way.
-//
-// `ChatView.undoable(_:)` of ChatView.swift is the first case's rule, which
-// the native screen kept in its view; no Swift test names it. The wait and
-// the one write at a time are this client's own (the pre-flight's rule of
-// stillness), and no Swift test names them.
 import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
 import { ListControls, SAME_PLACE_PX, boxChanged, changed, placesMoved, rowControls } from "../../../src/core/chat/listControls";

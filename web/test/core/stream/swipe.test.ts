@@ -1,7 +1,6 @@
 // The swipe's own rule (S5.6, section 8): when a touch becomes a swipe, how
-// far it has gone, and what its release does. The geometry is this client's:
-// natively it was SwiftUI's. The first five tests are the plan's; the others
-// hold the rule's edges.
+// far it has gone, and what its release does. The first five tests are the
+// plan's; the others hold the rule's edges.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605".

@@ -3,14 +3,6 @@
 // screen in front has a key for, the conductors that have a session, the
 // sessions and the items. Groups of tests, each named for where its tests
 // come from.
-//
-// The first is PaletteHighlightTests.swift translated, each test under its
-// Swift name: the highlight is an object here where the Swift's is a value,
-// and `place(in:)`, `entry(in:)`, `found(_:for:)` and `move(down:in:)` are
-// `place`, `entry`, `found` and `move`, the ids first, and `found` takes the
-// page's clock after them, which the Swift's has none of (W7's Task 25: the
-// settle time of what arrives). The second is the plan's own cases, and the
-// last this client's own.
 import { describe, expect, it } from "vitest";
 import { KEY_PROBES, keyAction, keyHelp } from "../../../src/core/app/keyMap";
 import type { KeyAction, KeyContext } from "../../../src/core/app/keyMap";

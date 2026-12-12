@@ -1,28 +1,22 @@
 // The fleet's model (C2.4, C3.7, C1.6): what it holds, what is shown, when
 // it reads the snapshot, what a read that fails leaves, and what a purge
 // drops. Groups of tests, each named for where its tests come from: a Swift
-// file's tests translated, each under its Swift name, then the plan's own,
-// and last the fixture's, which the later tests of the fleet share.
+// file's tests, then the plan's own, and last the fixture's, which the later
+// tests of the fleet share.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
+// How the cases stand:
 // - hera's answers are scripted, and a read that hera is slow to answer is a
-//   rule that answers when the test says so, where the Swift holds a
-//   listener of its fake.
+//   rule that answers when the test says so.
 // - A moment is a number of milliseconds on the test's clock, which starts
-//   at T0, the `at` of the samples; the Swift's 29 s is 29,000.
-// - The Swift's `tick(now:)` is the two calls it is made of, `clockMoved()`
+//   at T0, the `at` of the samples. A tick is the two calls `clockMoved()`
 //   and `readDue(nowMs)`, which the session makes apart.
 // - The call is the answer flow's (`call`), which alone reads what a failed
-//   call means, where the Swift's model catches its client's errors.
-// - There is one origin, so a read counted is one request, where the Swift
-//   counts its fake's two listeners.
-// - Every fleet this client reads serves its sessions: there is no older
-//   gateway, and nothing here reads `servesSessions`.
+//   call means.
+// - There is one origin, so a read counted is one request.
 // - A chat's opening gives its line with its result, `{ chatId, line }`,
-//   and keeps none in the model, where the Swift's `openChat` returns the id
-//   and keeps the line as the model's own: `line` here is the snapshot's
-//   read's alone. The fixture's model opens a chat as the session's
-//   `startChat` does, by `openSessionChat` over the same flow.
+//   and keeps none in the model: `line` here is the snapshot's read's alone.
+//   The fixture's model opens a chat as the session's `startChat` does, by
+//   `openSessionChat` over the same flow.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

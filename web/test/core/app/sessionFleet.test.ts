@@ -7,25 +7,14 @@
 // the plan's own; and the cases of the pre-flight's rulings, on the panes a
 // session opens.
 //
-// Where a web test differs from the Swift's, each for a rule of the web's:
-// - The Swift launches an app over its fake gateway. Each case here stands on
-//   a real session over a scripted hera (test/support/session.ts), which is
-//   handed the engine's changes and its connection where the Swift's app
-//   follows its stream, and is made visible and hidden where the Swift's is
-//   brought to the front and sent back. The two cases that need the app
-//   itself, a revocation and a pairing that replaces another, are
-//   inboxApp.test.ts's, and the engine's own is sync.test.ts's.
-// - The Swift's `tick` is the session's, which moves the fleet's clock and
-//   then reads what is due unless the read before it has not ended.
-// - A read that hera is slow to answer is a rule that answers when the test
-//   says so, where the Swift holds a listener of its fake. A call gives up
-//   after 15 s of the client's own clock, so the ticks that pass while a read
-//   is held are handed their times and the test's clock stands.
-// - The Swift reads the bytes of its store's directory. Here the nine stores
-//   of the one database are read, every record of each, as text.
-// - There is one origin, so a read counted is one request.
-// - The Mac's screen lock has no counterpart: a page that is locked away is
-//   hidden, and the hidden page's purge is the same one.
+// Each case stands on a real session over a scripted hera
+// (test/support/session.ts), which is handed the engine's changes and its
+// connection, and is made visible and hidden. The two cases that need the
+// app itself, a revocation and a pairing that replaces another, are
+// inboxApp.test.ts's, and the engine's own is sync.test.ts's. A read that
+// hera is slow to answer is a rule that answers when the test says so. A
+// call gives up after 15 s of the client's own clock, so the ticks that pass
+// while a read is held are handed their times and the test's clock stands.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

@@ -4,42 +4,33 @@
 // and a batch of notices read, each held with its line and its Undo. Groups
 // of tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others but the last is a
-// Swift file's tests translated, each under its Swift name, as
-// answerFlow.test.ts translates them: an item the Swift takes from a manifest
-// by id is the item of that id as the sample of that name serves it; a moment
-// is a number of milliseconds; the Swift's item handed to a write is the
-// version a screen's copies show of it; its connection is a boolean; and
-// hera's answers are scripted. The helpers are that file's, copied. The last
-// group is this client's own.
+// The first is the plan's own cases. The others but the last are named for
+// Swift files: an item is the item of that id as the sample of that name
+// serves it; a moment is a number of milliseconds; the item handed to a
+// write is the version a screen's copies show of it; the connection is a
+// boolean; and hera's answers are scripted. The last group is this client's
+// own.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
-// - The Swift's gateway is its fake, which takes a Reply, holds it, replays
-//   it and serves what became of it. Here each answer of hera's is scripted
-//   as the fake would give it (the 202 under the message id the request
-//   carried, `replayed` on a second send, the receipt the test names), and
-//   what a sync would bring is built as the Swift test reads it and handed to
-//   `itemsChanged` and `holdsChanged`. The Swift's lines that read the fake's
-//   own log (one hold of op `reply` or `chat` on the item) have no
-//   counterpart: this client has no fake to ask.
-// - There is one origin, so a lost call is one POST where the Swift counts
-//   two listeners'.
+// How the cases stand:
+// - Each answer of hera's is scripted (the 202 under the message id the
+//   request carried, `replayed` on a second send, the receipt the test
+//   names), and what a sync would bring is built by the test and handed to
+//   `itemsChanged` and `holdsChanged`.
+// - There is one origin, so a lost call is one POST.
 // - The line of a write refused or undone while hera cannot be heard is
-//   `Offline`, where the Swift's is `Offline \u00B7 last synced 14:20`: the
-//   flow is told whether hera is heard and not when it last was.
+//   `Offline`: the flow is told whether hera is heard and not when it last
+//   was.
 // - The drafts are a database, read with a wait: `sheetDraft` gives the draft
 //   the flow keeps, and for an item it keeps none for it looks in the store
 //   and at the item's answer, and the draft is there once that has ended
-//   (`settle`), where the Swift's store answers at once.
+//   (`settle`).
 // - After hera's 409 `item_changed` the flow reads the item again by its own
-//   call (`GET /v1/items/{id}`), which each such test scripts, where the
-//   Swift's flow is handed a closure the app sets.
+//   call (`GET /v1/items/{id}`), which each such test scripts.
 // - A write that is no answer takes no hold it got no 202 for (W7's Task 13;
-//   the parity plan's decision 6), where the Swift's takes a held hold of
-//   its op on its item that this device placed: every window of the browser
-//   is this device, and such a hold may be another window's. A Digest's is
-//   the exception, known by the chat of its steward's session, which the
-//   op names here (`sessionId`) and the Swift's does not.
+//   the parity plan's decision 6): every window of the browser is this
+//   device, and a hold of its op on its item may be another window's. A
+//   Digest's is the exception, known by the chat of its steward's session,
+//   which the op names (`sessionId`).
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the check mark "\u2713", the warning sign "\u26A0".

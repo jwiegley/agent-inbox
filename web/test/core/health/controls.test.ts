@@ -4,8 +4,7 @@
 // own acknowledgement is under way; the question before a Reload that would
 // drop a Positron draft, whose act takes nothing for a settle time after it
 // opens; whether an update is ready; and which
-// row's value is a commit. This client's own cases: the native Health had no
-// alarm of a paired device, cleared its breaker itself and never reloaded.
+// row's value is a commit.
 //
 // The clock is the tests' own, moved by hand; SETTLE_MS is read by its name.
 import { describe, expect, it } from "vitest";

@@ -1,28 +1,22 @@
 // The fleet model's on-screen read (C3.7, CC-53): which rows the views tell
 // it are on screen, when it asks hera for their said and doing lines, what it
 // keeps of the reply, and what an ask that fails leaves. Two groups of tests:
-// the cases of FleetModelContractTests.swift on the on-screen read, each
-// under its Swift name, then the plan's own.
+// the cases of FleetModelContractTests.swift on the on-screen read, then the
+// plan's own.
 //
-// Where a web test differs from the Swift's, each for a rule of the web's:
+// How the cases stand:
 // - hera's answers are scripted, a rule standing until a newer one takes its
-//   place, where the Swift's fake answers one request from a script and the
-//   next from its fixture. So a test that makes one ask fail scripts the
-//   served answer again once that ask has failed.
+//   place. So a test that makes one ask fail scripts the served answer again
+//   once that ask has failed.
 // - An ask hera is slow to answer is a rule that answers when the test says
-//   so, where the Swift holds a listener of its fake.
+//   so.
 // - A moment is a number of milliseconds on the test's clock, which starts at
-//   T0, the `at` of the samples; the Swift's 29 s is 29,000.
-// - The Swift's `tick(now:)` is the two calls it is made of, `clockMoved()`
-//   and `readDue(nowMs)`, which the session makes apart.
-// - A view is named by a string, where the Swift's is named by a UUID.
+//   T0, the `at` of the samples. A tick is the two calls `clockMoved()` and
+//   `readDue(nowMs)`, which the session makes apart.
+// - A view is named by a string.
 // - The call is the answer flow's (`call`), which alone reads what a failed
-//   call means, where the Swift's model catches its client's errors. There is
-//   one origin, so an ask that got no answer is one request the scripted
-//   gateway met, where the Swift's fake records no call that neither of its
-//   two listeners took.
-// - Every fleet this client reads serves its sessions: there is no older
-//   gateway, and no test here reads `servesSessions`.
+//   call means. There is one origin, so an ask that got no answer is one
+//   request the scripted gateway met.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

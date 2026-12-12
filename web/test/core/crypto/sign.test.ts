@@ -1,9 +1,8 @@
 // Request signatures (C4) and the query's encoding (C4.2): the three headers,
 // the signature base, signing and verifying with WebCrypto, the nonce, and the
-// bytes a query is written in. A test under a Swift test's name is that test
-// translated, from the file its block names; the others are this client's own.
-// Every expected value is C12's (vector S1, and P1's point of the scalar 2), the
-// contracts' own grammar or the Swift test's, never made by the code under test.
+// bytes a query is written in. Every expected value is C12's (vector S1, and
+// P1's point of the scalar 2), the contracts' own grammar or the Swift
+// test's, never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import type { QueryItem } from "../../../src/core/crypto/query";

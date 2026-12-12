@@ -1,11 +1,8 @@
 // The row of the stream as it reads (S5.2), the ages it and the item screen
-// spell, and the device's own marks. A test under a Swift test's name is that
-// test translated, from the file its block names: an item the Swift takes
-// from its stream by id is the wire sample of that id here (the poll
-// qna:2b3b5c56de32 is c17-poll, the permission dialog qna:9f3c0d1e2a4b is
-// d3-permission, and so on, as the sample stream-basic lists them); a moment
-// is a number of milliseconds where the Swift has a Date; and VoiceOver's
-// label is any screen reader's. The other tests are this client's own.
+// spell, and the device's own marks. An item is the wire sample of that id
+// (the poll qna:2b3b5c56de32 is c17-poll, the permission dialog
+// qna:9f3c0d1e2a4b is d3-permission, and so on, as the sample stream-basic
+// lists them), and a moment is a number of milliseconds.
 //
 // Every character outside ASCII is written as its escape: the deadline's
 // clock is "\u23F2".

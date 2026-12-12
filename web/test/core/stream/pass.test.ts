@@ -3,15 +3,12 @@
 // tests.
 //
 // The first is the plan's own two cases. The second and the third are
-// PassTests.swift and PassContractTests.swift translated, each test under its
-// Swift name: the Swift's fixture stream is the sample stream-basic, each of
-// its events read by decodeEvent as a sync serves it; a moment is a number of
-// milliseconds where the Swift has a Date, and a zone its IANA name; the
-// items are a Map by id, the hosts that `next` passes over a Set, and the
-// gateway's count for each host a record, as `counts.unreachable` is decoded;
-// the Swift's Advance.next, previous(of:) and position(of:) are advanceNext,
-// advancePrevious and position. A Swift test changes an item in place; here
-// the item is copied with the change. The last group is this client's own.
+// PassTests.swift and PassContractTests.swift: the fixture stream is the
+// sample stream-basic, each of its events read by decodeEvent as a sync
+// serves it; a moment is a number of milliseconds, and a zone its IANA name;
+// the items are a Map by id, the hosts that `next` passes over a Set, and
+// the gateway's count for each host a record, as `counts.unreachable` is
+// decoded. The last group is this client's own.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

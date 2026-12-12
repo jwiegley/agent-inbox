@@ -1,9 +1,7 @@
 // The cache (the design, 7.3): the cursor, the unread stream's snapshots and
 // the last sync's counts, health and roster, in the store `cache`. Each write
 // is one transaction, so the cursor never moves without what it stands for; a
-// context is never kept, and of a Positron item no words (C1.6). A test under
-// a Swift test's name is that test translated, from InboxStoreTests.swift or
-// InboxStoreContractTests.swift; the others are this client's own. Each test
+// context is never kept, and of a Positron item no words (C1.6). Each test
 // takes a database of its own from a new IDBFactory of fake-indexeddb. The
 // last block is the chat plan's row X1: what a Positron snapshot's write
 // takes out of the stores `drafts` and `outbox`.

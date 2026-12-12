@@ -3,30 +3,23 @@
 // again and Done for now, each naming what its tap took from what the chat's
 // list had drawn. Groups of tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others is a Swift file's
-// tests translated, each under its Swift name: an item the Swift takes from a
-// manifest by id is the sample of that id (`chat-discussion` is
-// ingest-worker-3's chat, `chat-handover` archive-migrate's, `prose-chat`
-// ares-pipeline's, `prose-page` the page that is a chat by its kind); a
-// moment is a number of milliseconds; a Swift test changes an item in place
-// where here the item is copied with the change; and hera's answers are
-// scripted, in the order the Swift's gateway gives them.
+// The first is the plan's own cases. The others are named for Swift files.
+// An item is the sample of that id (`chat-discussion` is ingest-worker-3's
+// chat, `chat-handover` archive-migrate's, `prose-chat` ares-pipeline's,
+// `prose-page` the page that is a chat by its kind); a moment is a number of
+// milliseconds; and hera's answers are scripted.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
-// - What a message names is what the list drew (the design, 7.7 point 2).
-//   Where the Swift's model reads its own entries at the tap, a test here
-//   commits the model's entries to a record of what was drawn and takes the
-//   tap from it (`tap`), and a send takes that tap and nothing else.
-// - No store holds a chat's messages (the design, 7.3). What the Swift keeps
-//   in its store before a chat opens, hera serves here as the chat's page;
-//   what the Swift hands a model after a sync (`messagesChanged`) is here the
-//   messages a change of the stream brought (`incoming`).
+// How the cases stand:
+// - What a message names is what the list drew (the design, 7.7 point 2). A
+//   test commits the model's entries to a record of what was drawn and takes
+//   the tap from it (`tap`), and a send takes that tap and nothing else.
+// - No store holds a chat's messages (the design, 7.3). Hera serves the
+//   chat's page, and the messages a change of the stream brought are handed
+//   in by `incoming`.
 // - A chat that is not listed takes no send (7.7 point 6): a tap of a list
 //   that drew no listed chat is no tap, and the line reads `Offline: opens
-//   when hera answers`, where the Swift's chat, listed from its store, sends
-//   and names none.
-// - There is one origin, so a call that got no answer is one POST, where the
-//   Swift's two listeners make it two.
+//   when hera answers`.
+// - There is one origin, so a call that got no answer is one POST.
 // - The controls of the chat's bottom that start a write, a chip and Done
 //   for now, take nothing for SETTLE_MS after the bottom moved (the
 //   pre-flight's D4): a test moves the clock on before it taps one
@@ -37,9 +30,8 @@
 //   confirm that must send nothing for a reason of its own.
 // - A chip also takes nothing while the chat's list shows a message of John's
 //   in its hold, and every send that was taken is a move of the bottom (the
-//   fix wave's W3): where a Swift test taps a chip straight after a send, the
-//   test here first has hera list that message as sent on, out of its hold,
-//   and moves the clock on.
+//   fix wave's W3): where a test taps a chip after a send, it first has hera
+//   list that message as sent on, out of its hold, and moves the clock on.
 // - A message this model queued that leaves the outbox while hera's page
 //   does not list it comes back to the composer (the fix wave's W4): where a
 //   test takes such a message out of the outbox by hand, as after another
@@ -63,7 +55,7 @@
 //   the page contradicts, a message from its oldest on that hera lists no
 //   longer.
 // - The connection's line is the session's to compose (D13), and is stubbed.
-// - John's own edit of the composer is `typed`, where the Swift sets `draft`.
+// - John's own edit of the composer is `typed`.
 // - A text that stays with John after a send that may have reached hera, and
 //   one that came back out of the outbox, is kept with its message id (D3):
 //   the same text sent again goes under that id, with the new tap's value.

@@ -7,9 +7,7 @@
 // (item/over.ts), on a chat: one thing stands at a time; a sheet is its
 // question's, and is drawn for no other; under the root's cover everything
 // is closed, and at a purge a Positron question's sheet; and what the page's
-// key listener is told stands over the screen is the record's own word. This
-// client's own cases: the native screen kept these in its view, and no Swift
-// test names them.
+// key listener is told stands over the screen is the record's own word.
 import { describe, expect, it } from "vitest";
 import { ChatOver, promptQuestion } from "../../../src/core/chat/over";
 import type { ChatSheetOf } from "../../../src/core/chat/over";

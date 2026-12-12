@@ -6,14 +6,8 @@
 // health and counts report amiss, in C10.2's order, and the line joins them
 // with a middle dot between spaces.
 //
-// The tests under a Swift file's name are that file's tests: the Swift's
-// ConnectionState.live is the state live, and its offline is any other state,
-// here backoff; its `refusal` is the connection's refusalLine. A moment is a
-// number of milliseconds where the Swift has a Date, so its 4.999 s is
-// 4,999 ms. The Swift's `buildDaysLeft` and its `Build expires` segment have
-// no counterpart, a web client having no build expiry (the port ledger), so
-// an expected line is the Swift's without that segment. Every Health is read
-// by decodeHealth, never built as a value.
+// A moment is a number of milliseconds. Every Health is read by decodeHealth,
+// never built as a value.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

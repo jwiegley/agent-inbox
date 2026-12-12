@@ -1,9 +1,6 @@
 // Presence (CC-16; the design, 7.8): which reports a tab posts, and the one
-// voice the tabs of a browser speak with. The throttle is Net/Presence.swift's:
-// a test under a Swift test's name is that test translated, from the file its
-// block names, with the wire's own keys in place of the Swift properties and
-// a moment as milliseconds. The voice across tabs is this client's own; its
-// tabs share one lock manager, one channel and one clock, as the tabs of a
+// voice the tabs of a browser speak with. The tabs of the voice's cases
+// share one lock manager, one channel and one clock, as the tabs of a
 // browser do. Every expected value is written out here, never made by the
 // code under test.
 import { beforeEach, describe, expect, it } from "vitest";

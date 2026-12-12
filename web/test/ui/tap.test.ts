@@ -1,8 +1,6 @@
 // The listener of a control that sends in a chat (the design, 7.7 point 3):
 // what the chat's list had drawn is taken at the tap, first, and handed to
-// the act, with nothing waited for between. This client's own case: the
-// native screen read its model at the tap, and no Swift test names a record
-// of what was drawn.
+// the act, with nothing waited for between.
 import { describe, expect, it } from "vitest";
 import { DrawnList } from "../../src/core/chat/drawn";
 import { chatEntries } from "../../src/core/chat/entries";

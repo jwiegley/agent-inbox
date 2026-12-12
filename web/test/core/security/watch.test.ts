@@ -2,9 +2,7 @@
 // design's 5.5): the audit chain from the stored checkpoint, the answers
 // recorded in this device's name against its journal, and the roster against
 // what this browser acknowledged; what each writes, in one transaction, and
-// the alarms that stand. A test in a block named for a Swift file is that
-// file's test on the watch, which is handed a change where the Swift's engine
-// is asked for a sync; the others are this client's own. Every test has a
+// the alarms that stand. The watch is handed each change. Every test has a
 // database of its own, and waits for the watch to be idle after each change.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";

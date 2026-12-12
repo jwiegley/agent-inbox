@@ -2,17 +2,12 @@
 // that says what happens if John does nothing (S4.6, S6.1). Three groups of
 // tests.
 //
-// The first is ItemTextTests.swift's two on these lines, each under its Swift
-// name with the plan's own lines before the Swift's. The second is
-// ItemTextContractTests.swift's 33 on the header and the default line, each
-// under its Swift name: an item the Swift takes from its stream by id is the
-// item of that id as the sample stream-basic serves it, each event read by
-// decodeEvent as a sync serves it, with no context; a moment is a number of
-// milliseconds where the Swift has a Date; a zone is its IANA name; and a
-// Swift test changes an item in place where here the item is copied with the
-// change. A string compares by its code units here, so what the Swift
-// compares byte for byte is compared as it stands. The last group is this
-// client's own.
+// The first is ItemTextTests.swift's two on these lines. The second is
+// ItemTextContractTests.swift's 33 on the header and the default line: an
+// item is the item of that id as the sample stream-basic serves it, each
+// event read by decodeEvent as a sync serves it, with no context; a moment
+// is a number of milliseconds; and a zone is its IANA name. The last group
+// is this client's own.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

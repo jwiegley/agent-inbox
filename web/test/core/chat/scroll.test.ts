@@ -3,23 +3,17 @@
 // native rule, the browser's rule around it, and the place kept. Three
 // groups, each named for where its tests come from.
 //
-// The first is ChatScrollTests.swift, its 21 tests on `ChatScroll`, each
-// under its Swift name with the Swift's measures and values: a Swift
-// `ChatScroll.Measure` is a `Measure` field for field, its `standsAtEnd` the
-// function of that name, a `Move` an object with a `type` where the Swift has
-// an enum's case, and the rule a class where the Swift has a struct, so the
-// Swift's helper `atEnd` gives a new one each time.
+// The first is ChatScrollTests.swift, its 21 tests on `ChatScroll`.
 //
 // The second is the chat plan's own cases on `ChatList`, the browser's rule
 // around that one, and on the place kept: a browser has no scroll phases, so
 // every scroll event the screen cannot prove its own is John's, a move
 // refused while he scrolls is never made later, and a list that does not
-// stand at its end keeps what he reads where it was. No Swift test names
-// them. The last is this client's own, what those leave open, and the two
-// places where the rule goes beyond the plan's words, each for what the
-// end-to-end run found after Send again: John's own act ends his scroll,
-// and the browser's bound of the offset, which a layout must prove, is no
-// scroll of his.
+// stand at its end keeps what he reads where it was. The last is this
+// client's own, what those leave open, and the two places where the rule
+// goes beyond the plan's words, each for what the end-to-end run found after
+// Send again: John's own act ends his scroll, and the browser's bound of the
+// offset, which a layout must prove, is no scroll of his.
 //
 // Time is the test's clock, moved by hand; nothing here sleeps.
 import { beforeEach, describe, expect, it } from "vitest";

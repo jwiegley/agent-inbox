@@ -1,8 +1,6 @@
 // The item (C1.1, C1.2): its decoder, the values this build does not know,
-// the withheld form of C1.6 and the id families. A test under a Swift test's
-// name is that test translated, from the file its block names; the others are
-// this client's own. Every expected value is written out here, never made by
-// the code under test.
+// the withheld form of C1.6 and the id families. Every expected value is
+// written out here, never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";

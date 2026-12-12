@@ -1,13 +1,11 @@
 // The state of the read history's search (S5.4, C3.2): which query an answer
 // belongs to, what each end of a search shows, the pages it asks for, and
-// the line of a page that did not come. A test in the block named for a
-// Swift file is that file's test translated; the others are this client's
-// own.
+// the line of a page that did not come.
 //
-// A search is an object here where the Swift's is a value, so two states are
-// compared by what they hold, their query and their phase (`state`), and a
-// state that must be the very one handed in by identity. Every character
-// outside ASCII is written as its escape: the middle dot is "\u00B7".
+// Two states of a search are compared by what they hold, their query and
+// their phase (`state`), and a state that must be the very one handed in by
+// identity. Every character outside ASCII is written as its escape: the
+// middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { HistorySearch, SEARCH_DEBOUNCE_MS, SEARCH_LIMIT, hasNothing, phaseFor, searchAsking, searchLine, trimmedQuery } from "../../../src/core/history/search";
 import { failedLine } from "../../../src/core/item/answerFlow";

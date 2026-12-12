@@ -7,8 +7,6 @@
 // its place, or nothing; and the question asked before an approval, whose
 // act takes nothing for a settle time after it opens, approves the head it
 // asked about once, and goes when the review no longer offers that head.
-// This client's own cases: the native view kept its question and its
-// `sending` flag in the view itself.
 //
 // The model is the real one, over a scripted gateway and the answer flow, as
 // the session wires it. The clock is the tests' own, moved by hand;

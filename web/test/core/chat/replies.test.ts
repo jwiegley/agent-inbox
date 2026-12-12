@@ -2,8 +2,7 @@
 // addendum, section 8; the pre-flight's D22): when the strip is drawn, and
 // when its chips take no tap. It never stands in place of, or beside, a
 // question's own answers, so that one tap cannot be taken for the answer to
-// a question on screen. This client's own cases: the native app has no such
-// strip, and no Swift test names one.
+// a question on screen.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";

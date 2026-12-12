@@ -1,11 +1,6 @@
 // Inline Markdown's small subset (P3, E14), on its table of vectors
 // (test/fixtures/inline.json) and on what holds of every text.
 //
-// The inline reader has no Swift source: natively it was Apple's
-// (MarkdownBlocks.swift:73-85). So its tests are this plan's own, and the
-// four that ItemTextContractTests.swift has on a context's links and its
-// inline Markdown are translated in links.test.ts, where the link rule is.
-//
 // A span is written here as the fixture writes it: {"text"}, {"code"},
 // {"strong": [...]}, {"em": [...]}, {"link": "<dest>", "children": [...]}.
 // Every character outside ASCII is written as its escape.

@@ -2,8 +2,7 @@
 // C3.2, C3.3): the local day an item left the stream on and the titles of the
 // days, the order inside a day, each reason's place in the day's line and its
 // median, what the history offers by an item's state, Recently Answered, and
-// the batch of notices. A test in a block named for a Swift file is that
-// file's test translated; the others are this client's own.
+// the batch of notices.
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
 // in Los Angeles, on standard time (UTC-8) since the first of the month,

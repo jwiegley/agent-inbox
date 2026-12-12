@@ -1,55 +1,40 @@
-// HeraAsFixedContractTests.swift, translated (W7, Task 3; the plan's decision
-// 3): what the client does with the gateway as its dialog branch's review
-// left it. hera's refusals of a Reply's and a No, then chat's text shown as
-// they stand, the item read again after `item_changed`, a winner with no key,
-// the command question for every tool, a dialog that expired, a chat that
-// follows its item events, the same question drawn twice, the direct route's
-// delivery lines, a hold dropped after it was applied, the outbox's messages
-// of a chat that turns Positron, and an item back in its run with its escapes
-// disabled. All 22 tests of the Swift file are here, each under its Swift
-// name, with the Swift's inputs and its expected values: the rule of each is
+// What the client does with the gateway as its dialog branch's review left
+// it (W7, Task 3; the plan's decision 3; the 22 cases of
+// HeraAsFixedContractTests.swift, carried): hera's refusals of a Reply's and
+// a No, then chat's text shown as they stand, the item read again after
+// `item_changed`, a winner with no key, the command question for every tool,
+// a dialog that expired, a chat that follows its item events, the same
+// question drawn twice, the direct route's delivery lines, a hold dropped
+// after it was applied, the outbox's messages of a chat that turns Positron,
+// and an item back in its run with its escapes disabled. The rule of each is
 // held elsewhere under other names and with other values (flowText.test.ts,
 // flowMessages.test.ts, the chat's modelRead.test.ts and modelSend.test.ts,
-// the app's session.test.ts), and no test there holds the inputs and the
-// values of one of these, so test/ledger/map.json has no entry for the file.
+// the app's session.test.ts).
 //
-// The Swift's world is its fake gateway with a client, a store, an outbox
-// and a flow over it, and chat models it makes by hand over those. Here it
-// is one session of a pairing over a scripted hera (test/support/session.ts),
-// the session being what wires this client's flow, outbox, drafts and cache;
-// and a chat's model is made by hand over the session's parts (`modelOf`),
-// as the Swift's is. An item the Swift takes from the manifest `dialog-basic`
-// by id is the item of that id as that sample serves it; a moment is a
-// number of milliseconds; and the Swift's item handed to a write is the
-// version a screen's copies show of it.
+// Each case stands on one session of a pairing over a scripted hera
+// (test/support/session.ts), the session being what wires this client's
+// flow, outbox, drafts and cache; and a chat's model is made by hand over
+// the session's parts (`modelOf`). An item is the item of that id as the
+// sample `dialog-basic` serves it; a moment is a number of milliseconds; and
+// the item handed to a write is the version a screen's copies show of it.
 //
-// Where a test here differs from the Swift's, each for a rule of the web's:
-// - The Swift's gateway is its fake, which follows hera: it refuses, holds,
-//   settles and serves what became of a write by itself. The fake is not
-//   ported (the design, 7.2), so each answer of hera's is scripted as the fake
-//   gives it, with hera's code and hera's line (C11.1), and what a sync would
-//   bring is built from the samples as the fake would write it and handed to
-//   the session as the engine hands a change (`sync`), after the cache's
-//   write of each snapshot. What the fake itself is held to, the order of
-//   its own hold events among them, is the gateway's own tests'.
-// - No store holds a chat's messages (the design, 7.3). What the Swift's
-//   store holds of a chat, hera serves here as the chat's page, and what the
-//   Swift hands a model from its store after a sync (`messagesChanged`) is
-//   the messages the change itself brought (`bring`). A Swift line that
-//   reads the store's messages has no counterpart.
-// - The Swift's flow asks its store what its write removed from the outbox
-//   as a chat turned Positron, at each change and as a call returns. Here
-//   the session hands the flow what the cache's write removed, with the
-//   change that brings the snapshot (`tells`): where the Swift's test writes
-//   its store alone and has the flow hear of it later, the test here writes
-//   the cache alone (`stores`) and hands the change in at that place.
+// How the cases stand:
+// - Each answer of hera's is scripted, with hera's code and hera's line
+//   (C11.1), and what a sync would bring is built from the samples and
+//   handed to the session as the engine hands a change (`sync`), after the
+//   cache's write of each snapshot.
+// - No store holds a chat's messages (the design, 7.3). Hera serves the
+//   chat's page, and the messages a change brought are handed in by `bring`.
+// - The session hands the flow what the cache's write removed from the
+//   outbox as a chat turned Positron, with the change that brings the
+//   snapshot (`tells`); a test that writes the cache alone does so by
+//   `stores`, and hands the change in at that place.
 // - The session begins a flush of the outbox itself at each change while
-//   hera is heard, where the Swift's test calls its flow's: the one test
-//   whose order that touches says how it keeps the Swift's.
+//   hera is heard.
 // - What a message names is what the chat's list drew (7.7 point 2): a send
 //   takes the tap of a record that committed the model's entries (`tapOn`).
-// - John's own edit of the composer is `typed`, where the Swift sets
-//   `draft`; and the drafts are a database, read once it has settled.
+// - John's own edit of the composer is `typed`; and the drafts are a
+//   database, read once it has settled.
 // - The controls of a chat's bottom that start a write, a chip and a
 //   confirmation's Send among them, take nothing for SETTLE_MS after the
 //   bottom moved (W3's D4), and Send waits as long after the model joined a
@@ -57,19 +42,14 @@
 //   before it taps one.
 // - An item that holds a value this build does not know needs the pane
 //   (C0.2), the name of a tool outside C1.2's three among them, which hera
-//   serves as null and the Swift's fake by its name: the one test with such
-//   a tool says so, and holds the Swift's values for the item as hera
-//   serves it.
+//   serves as null: the one test with such a tool says so.
 // - There is one origin, so a call that got no answer is one POST, which the
-//   scripted hera counts, where the Swift fails two listeners and its fake
-//   counts none.
+//   scripted hera counts.
 // - After hera's 409 `item_changed` the flow reads the item again by its own
-//   call, which a test scripts, where the Swift's flow is handed a closure.
-// - The Swift's flow takes what its store's write removed from the outbox
-//   at the purge itself. Here the session's purge hands the flow what the
-//   cache's write removed (`InboxSession.purge`): the one test that purges
-//   before the flow has heard of a chat's turn calls the session's purge,
-//   where the Swift's calls its flow's.
+//   call, which a test scripts.
+// - The session's purge hands the flow what the cache's write removed
+//   (`InboxSession.purge`): the one test that purges before the flow has
+//   heard of a chat's turn calls the session's purge.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the pane's record mark "\u23FA".

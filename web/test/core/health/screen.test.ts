@@ -1,15 +1,12 @@
 // What Health draws of the snapshot (C10.1, C10.2, S12.10; the design,
 // section 8): the freshness line whole, the time of hera's snapshot, the
 // device's alarms that stand, and one section for each block the snapshot
-// holds, in C10.1's order. A test in a block named for a Swift file is that
-// file's test translated; the others are this client's own.
+// holds, in C10.1's order.
 //
-// Where the Swift calls `HealthLines.reconciliation`, the reconciliation's
-// line is read here as Health draws it, the row `line` of the section
-// `reconciliation`, and its nil is a snapshot without the block, which has no
-// such section. A router copy is read by decodeHealth from C10.1's JSON, as
-// the Swift's own helper decodes one, and its capabilities besides as
-// Health's row `capabilities` shows them.
+// The reconciliation's line is read as Health draws it, the row `line` of
+// the section `reconciliation`, and a snapshot without the block has no such
+// section. A router copy is read by decodeHealth from C10.1's JSON, and its
+// capabilities besides as Health's row `capabilities` shows them.
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
 // in Los Angeles. Every character outside ASCII is written as its escape: the

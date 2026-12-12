@@ -4,8 +4,7 @@
 // purge and under the root's cover and holds what the palette's closing
 // owes the page until the page has drawn without it; what the page shows
 // now, for the watch of updates; and the holder the page's start makes of
-// it, which the root fills. The client's own cases: the native app drew
-// both as sheets of SwiftUI, and has no test of either.
+// it, which the root fills.
 import { describe, expect, it } from "vitest";
 import { AppOver, ScreenHolder, screenNow, standsAt } from "../../../src/core/app/over";
 import type { ScreenNow } from "../../../src/core/app/session";

@@ -4,11 +4,9 @@
 // and whoever takes it over reads no sooner than the hand-over's wait after:
 // hera's second for a device's captures, and a quarter second over.
 //
-// No Swift file is translated here: natively one app had one pane view, and
-// the coordination between tabs is new with the design. So every case is the
-// plan's own, in three groups: what two tabs do, on the pane's screen model
-// as a screen uses it; the lease's own rule, on viewers that record what
-// they were told; and what the screen model draws.
+// Three groups: what two tabs do, on the pane's screen model as a screen
+// uses it; the lease's own rule, on viewers that record what they were
+// told; and what the screen model draws.
 //
 // The tabs of a test share one lock manager and one channel, as the tabs of
 // a browser do (test/support/locks.ts), and one scripted gateway, whose

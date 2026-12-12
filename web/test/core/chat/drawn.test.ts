@@ -3,17 +3,12 @@
 // after each render that reached the DOM, the name read from it, and the
 // value a tap takes of it. Three groups.
 //
-// The first is ChatModelContractTests.swift's one test of what a chat showed,
-// under its Swift name: the chat plan gives a case of that name, whose text
-// is the case, and the Swift's own inputs and values are added to it. The
-// second is the plan's own cases, which no Swift test names: the record is of
-// what was committed and never of what the model holds by then, it is a copy,
-// and a chat not listed gives no tap. The last is this client's own, what
-// those leave open.
+// The first is ChatModelContractTests.swift's one test of what a chat showed.
+// The second is the plan's own cases: the record is of what was committed
+// and never of what the model holds by then, it is a copy, and a chat not
+// listed gives no tap. The last is this client's own, what those leave open.
 //
-// Where the Swift reads a model's `entries` to learn what a send names, the
-// web names a message from the record of what was drawn (7.7 point 2). That
-// a tap is a value nothing else can make is the compiler's to judge:
+// That a tap is a value nothing else can make is the compiler's to judge:
 // test/types/tap.typetest.ts, compiled by test/policy/types.test.ts.
 import { describe, expect, it } from "vitest";
 import { DrawnList, newestAgentFace, newestAgentMessageId } from "../../../src/core/chat/drawn";

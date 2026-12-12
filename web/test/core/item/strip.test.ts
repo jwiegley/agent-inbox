@@ -1,14 +1,11 @@
 // The hold's value (S6.6, C3.1) and the strip, the line about John's latest
 // write (S6.5, S6.6, C11.2). Three groups of tests.
 //
-// The first is the plan's own two cases, `holdPolicy` under its Swift name
-// with the Swift's lines after the plan's. The second is the Swift's tests on
-// the strip's line (AnswerFlowContractTests.swift) and the settings' two lines
-// on the hold (MeasureContractTests.swift), translated: the Swift's `line` is
-// `stripLine`, VoiceOver's place is the setting `double_hold`'s (E17), and
-// where the Swift reads a strip off its flow after an answer, the strip here
-// is one built with hera's text as it stands, the flow's part being its own.
-// The last is this client's own.
+// The first is the plan's own two cases. The second is the tests on the
+// strip's line (AnswerFlowContractTests.swift) and the settings' two lines
+// on the hold (MeasureContractTests.swift): the strip is one built with
+// hera's text as it stands, the flow's part being its own. The last is this
+// client's own.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the check mark "\u2713".

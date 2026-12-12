@@ -7,10 +7,8 @@
 // the control away from under the pointer before the hand's mouseup, and the
 // press was taken by nothing.
 //
-// This client's own cases: the native screen collapsed its panels by the
-// keyboard's coming and going, and no Swift test names the rule. What a
-// press or a focus landed on is the screen's to say, by the part of the chat
-// it stands in (ui/chat/part.ts, with its own cases).
+// What a press or a focus landed on is the screen's to say, by the part of
+// the chat it stands in (ui/chat/part.ts, with its own cases).
 import { describe, expect, it } from "vitest";
 import { TAP_MS, Writing } from "../../../src/core/chat/writing";
 import type { ChatPart } from "../../../src/core/chat/writing";

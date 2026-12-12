@@ -1,8 +1,5 @@
 // When a session's and a steward's detail is read (C3.7), and what a reply
-// with nothing read leaves of the detail held. FleetDetailPace of
-// Side/FleetDetails.swift has no test file of its own in the Swift package,
-// where the model's tests hold it through the model; so every case here is
-// the plan's own. The model's cases, each under its Swift name, are in
+// with nothing read leaves of the detail held. The model's cases are in
 // fleetDetails.test.ts.
 //
 // A moment is a number of milliseconds on the device's clock, handed in: the

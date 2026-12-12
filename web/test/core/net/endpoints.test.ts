@@ -1,15 +1,13 @@
 // The item reads and an item's writes as the endpoints build them (C3.1 to
 // C3.3, CC-16's presence), and the five chat calls (C3.2's page of messages,
 // C3.4): what goes to hera, byte for byte, under which key, with which
-// journal id, and how the answer is read. A test under a Swift
-// test's name is that test translated, from the file its block names; the
-// others are this client's own. The fleet's six calls have their own cases in
-// fleetEndpoints.test.ts and, here, their rows in the Swift's table of every
-// call. The history's read and the decision's undo (C3.2, C3.4) have a block
-// of their own and their rows in that table, and so have the router review's
-// read and its approval (C3.2, C3.5), and web push's four calls (C7.10). No
-// test reaches a network: where a call is made, fetch is the scripted
-// stand-in.
+// journal id, and how the answer is read. The fleet's six calls have their
+// own cases in fleetEndpoints.test.ts and, here, their rows in the Swift's
+// table of every call. The history's read and the decision's undo (C3.2,
+// C3.4) have a block of their own and their rows in that table, and so have
+// the router review's read and its approval (C3.2, C3.5), and web push's
+// four calls (C7.10). No test reaches a network: where a call is made, fetch
+// is the scripted stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";

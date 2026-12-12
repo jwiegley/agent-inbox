@@ -1,7 +1,6 @@
 // The refusals of a chat's send that do not end by themselves (John's item
 // of 2026-11-30: a send hera refuses must say so by the field, and a switch
-// that stands must say so before he types). This client's own cases: the
-// native screen keeps no such record, and no Swift test names one.
+// that stands must say so before he types).
 import { describe, expect, it } from "vitest";
 import { StandingRefusals } from "../../../src/core/chat/standing";
 import type { Health, Writes } from "../../../src/core/wire/health";

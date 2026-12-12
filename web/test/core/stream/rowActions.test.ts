@@ -1,11 +1,7 @@
 // What a row offers without being opened (S5.6): its swipes, its menu, and
-// the key a digit, Y or N answers on the selected row (section 8). A test
-// under a Swift test's name is that test translated, from the file its block
-// names: an item the Swift takes from a stream by id is the wire sample of
-// that id here, as the samples stream-basic and dialog-basic list them, and
-// VoiceOver's name of an action is any screen reader's. `swipes` and
-// `aRiskyRowOffersOnlyOpenToEverySwipeAndKey` hold the plan's own lines, the
-// first before the Swift's. The other tests are this client's own.
+// the key a digit, Y or N answers on the selected row (section 8). An item
+// is the wire sample of that id, as the samples stream-basic and
+// dialog-basic list them.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605", the dash of the second option "\u2014".

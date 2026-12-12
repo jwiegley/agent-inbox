@@ -4,18 +4,6 @@
 // letter as the reader holds it, and the key help's rows as the map itself
 // gives them. Groups of tests, each named for where its tests come from.
 //
-// The first is the plans' own cases. Each of the others is a Swift file's
-// tests translated, each under its Swift name: a key is named as
-// KeyboardEvent.key gives it (`Enter`, ` `, `Escape`, `ArrowUp`), where the
-// Swift names it `return`, `space`, `escape`, `upArrow`; the Swift's context
-// of a focused list or item, with a text field active or not, is the screen,
-// `fieldFocused` and `sheetOpen` here; an item the Swift takes from a manifest
-// by id is the item of that id as the sample of that name serves it, each
-// event read by decodeEvent as a sync serves it, with no context; a moment is
-// a number of milliseconds where the Swift has a Date; and a Swift test
-// changes an item in place where here the item is copied with the change.
-// The last group is this client's own.
-//
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7" and the star "\u2605".
 import { describe, expect, it } from "vitest";

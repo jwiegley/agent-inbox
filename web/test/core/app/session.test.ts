@@ -9,34 +9,15 @@
 // pairing (the chat plan's Task 13): that plan's own cases, then this
 // client's own on what its pre-flight ruled; and Settings' rules as the
 // session keeps them, with a change of the settings told to the browser's
-// other tabs (W5's Task 13). After those, four Swift files' tests
-// translated, each under its Swift name, on a session where the Swift has
-// its app, but for seven of DialogAppContractTests.swift, which are on an
-// app as a whole and say so:
-// - The Swift's gateway is its fake, which syncs, holds and serves what
-//   became of an answer. Here the session is handed each change as the
-//   engine would report it (net/sync.ts), built from the wire samples, and
-//   hera's answers to the session's own calls are scripted.
-// - The app is brought to the front and sent back where the page is made
-//   visible and hidden, and a sync the Swift asks for by a network change is
-//   a change handed in. `Live` is the engine's state, told by
-//   connectionChanged.
-// - The Swift's item handed to a swipe is the version a screen's copies show
-//   of it. Its `undo()` of the app is the flow's own, which tells the session
-//   of the write it takes.
-// - A lost call is one POST where the Swift counts two listeners'.
-// - There is no store of every item: what the Swift reads from its store is
-//   `stored`, the session's snapshot, or the cache where the test says so.
-// - The Swift's count of the Positron cache is read by what `whole` gives
-//   while the page is hidden: nothing is stored then, so it gives the
-//   cache's copy, and none once the cache is empty.
-// - No store holds a chat's messages (the design, 7.3). What the Swift's
-//   store holds of a chat before its screen opens, hera serves here as the
-//   chat's page, and what the Swift's app hands a model from its store after
-//   a sync is here the messages the change itself brought.
-// - What a message names is what the chat's list drew (the design, 7.7
-//   point 2): a send takes the tap of a record that committed the model's
-//   entries (`tapOn`), where the Swift's model reads its own.
+// other tabs (W5's Task 13). After those, the groups named for four Swift
+// files, on a session, but for seven of DialogAppContractTests.swift, which
+// are on an app as a whole and say so.
+//
+// The session is handed each change as the engine would report it
+// (net/sync.ts), built from the wire samples, and hera's answers to the
+// session's own calls are scripted. A send in a chat takes the tap of a
+// record that committed the model's entries (`tapOn`): what a message names
+// is what the chat's list drew (the design, 7.7 point 2).
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

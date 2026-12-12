@@ -4,10 +4,8 @@
 // message read as the frame its name says; and how long the client waits
 // before it opens a stream again.
 //
-// A test under a Swift test's name is that test translated, from the file its
-// block names, with the wire's own keys in place of the Swift properties and
-// milliseconds in place of durations; the others are this client's own. Every
-// expected value is written out here, never made by the code under test.
+// Every expected value is written out here, never made by the code under
+// test.
 import { describe, expect, it } from "vitest";
 import { ReconnectPolicy } from "../../../src/core/net/reconnect";
 import { SseLines, SseParser, decodeFrame } from "../../../src/core/net/sse";

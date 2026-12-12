@@ -5,16 +5,10 @@
 //
 // The first is the plan's own two cases. The second and the third are
 // PositronTests.swift's two on the cache and the pace and the 18 of
-// PositronContractTests.swift, translated, each under its Swift name: the
-// Swift's fixture stream is the sample stream-basic, each of its events read
-// by decodeEvent as a sync serves it; a moment is a number of milliseconds
-// where the Swift has a Date, so its `t + 0.5` is `T0 + 500`; a dictionary is
-// a Map and a Set a Set; the Swift's `PositronMerge.display` is
-// `mergeDisplay`, its `RowPresentation.make` is `presentRow`, and its
-// `failed(_:)` with no error is `failed` with a call that was lost, which
-// holds nothing but the pace. Where the Swift's gateway is its fake, hera's
-// two item reads are scripted with the copies. The last group is this
-// client's own.
+// PositronContractTests.swift: the fixture stream is the sample
+// stream-basic, each of its events read by decodeEvent as a sync serves it;
+// a moment is a number of milliseconds; and hera's two item reads are
+// scripted with the copies. The last group is this client's own.
 import { describe, expect, it } from "vitest";
 import { digestDocument, digestOfItem } from "../../../src/core/digest";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";

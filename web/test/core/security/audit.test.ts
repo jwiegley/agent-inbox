@@ -1,10 +1,9 @@
 // The audit chain as the device checks it at every sync (C4.5, C2.4; the
 // design's 5.5): one link, and a page's records verified from a checkpoint or
-// from the audit's base. A test in a block named for a Swift file is that
-// file's test translated; the others are this client's own. Every expected
-// hash is C12's vector A1, one of the Swift file's own (each held here to the
-// hash of its record's canonical JSON), or one of the helper's history, which
-// links by Node's own SHA-256 and never by the code under test.
+// from the audit's base. Every expected hash is C12's vector A1, one of the
+// Swift file's own (each held here to the hash of its record's canonical
+// JSON), or one of the helper's history, which links by Node's own SHA-256
+// and never by the code under test.
 import { beforeAll, describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { chainPruned } from "../../../src/core/security/alarms";

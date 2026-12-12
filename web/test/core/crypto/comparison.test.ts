@@ -1,9 +1,8 @@
 // The comparison code of a web pairing, version 2 (the design, 5.2; E3): six
-// digits over the one-time code, the new key and the page's origin. A test
-// under a Swift test's name is that test in version 2's form, from the file its
-// block names; vectorP2 is PairingTests.swift's comparisonCode. Every expected
-// value was computed in Python (hashlib) from the design's formula, never by
-// the code under test: the SHA-256 of each input stands beside its six digits.
+// digits over the one-time code, the new key and the page's origin. Every
+// expected value was computed in Python (hashlib) from the design's formula,
+// never by the code under test: the SHA-256 of each input stands beside its
+// six digits.
 import { describe, expect, it } from "vitest";
 import { comparisonCode } from "../../../src/core/crypto/comparison";
 import { GENERATOR_B64URL } from "../../support/keys";

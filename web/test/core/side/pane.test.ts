@@ -1,27 +1,21 @@
 // A session's pane (S6.9, C3.2): its reads, one at a time and 2 s apart,
 // what a read that fails leaves, what forgetting drops, and what is drawn of
 // its text. Groups of tests, each named for where its tests come from: a
-// Swift file's tests translated, each under its Swift name, then the plan's
-// own.
+// Swift file's tests, then the plan's own.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
+// How the cases stand:
 // - hera's answers are scripted, one for each read in its order, and a read
-//   that hera is slow to answer is a rule that answers when the test says so,
-//   where the Swift holds a gate of its transport.
-// - A run ends by its signal, where the Swift cancels a task or has its
-//   sleep throw; and a wait is the test's clock, moved by hand, so that a
-//   wait of 2 s is a read that goes at 2,000 ms and not at 1,999, where the
-//   Swift lists the durations its sleep was handed.
+//   that hera is slow to answer is a rule that answers when the test says so.
+// - A run ends by its signal; and a wait is the test's clock, moved by hand,
+//   so that a wait of 2 s is a read that goes at 2,000 ms and not at 1,999.
 // - The call is the answer flow's (`call`), which alone reads what a failed
-//   call means, where the Swift's model catches its client's errors. So a
-//   429 that brought no body of C0.6's is not hera's word, and is read with
-//   a proxy's other answers (`aProxysAnswerShowsTheOfflineLine`), where the
-//   Swift waits a second for it.
+//   call means. So a 429 that brought no body of C0.6's is not hera's word,
+//   and is read with a proxy's other answers
+//   (`aProxysAnswerShowsTheOfflineLine`).
 // - The time of a capture is the wire's own string.
 // - The offline line is the connection's, handed in: the model has no line
 //   of its own for a device that never synced.
-// - The session is the samples' `ares`, where the Swift's contract tests
-//   name a session of their own.
+// - The session is the samples' `ares`.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the ellipsis "\u2026" and a drawn control character "\uFFFD".

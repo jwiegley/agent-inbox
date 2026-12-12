@@ -8,26 +8,17 @@
 // the one case of FleetTableTests.swift that needs the model; and the plan's
 // own.
 //
-// Where a web test differs from the Swift's, each for a rule of the web's:
-// - The Swift's members of FleetModel are plain functions here that are
-//   handed the model: `m.detailRow(of:now:timeZone:)` is
-//   `detailRow(model, id, nowMs, timeZone)`, and so each of them.
-// - hera's answers are scripted. `hera` below is the Swift's fake gateway of
-//   the manifest `fleet-basic`, as the test file of the details has it: it
-//   serves the sample fleet, each session's detail as of the test's clock
-//   with the row the fleet has for it now, and each steward's detail; `once`
-//   is the fake's one scripted answer, `followClock` its `fleetFollowsClock`
-//   and `drops` its `catalogDrops`.
+// How the cases stand:
+// - hera's answers are scripted. `hera` below serves the sample fleet, each
+//   session's detail as of the test's clock with the row the fleet has for
+//   it now, and each steward's detail; `once` is one scripted answer.
 // - A moment is a number of milliseconds on the test's clock, which starts
-//   at T0, the `at` of the samples; the Swift's `tick(now:)` is the two calls
-//   it is made of, `clockMoved()` and `readDue(nowMs)`.
-// - The Swift's `lastResponseAsOf` gives a wire time, which its view writes
-//   as `as of {time}`; here the view's whole reading is one value,
-//   `lastResponseView`, whose `asOf` is that line.
-// - The connection's line is `Offline \u00B7 last synced 14:20` as the
-//   fixture gives it, where the Swift's fixture says `Offline`.
-// - Every fleet this client reads serves its sessions: there is no older
-//   gateway.
+//   at T0, the `at` of the samples; a tick is the two calls `clockMoved()`
+//   and `readDue(nowMs)`.
+// - The view's whole reading of the last response is one value,
+//   `lastResponseView`, whose `asOf` is the line `as of {time}`.
+// - The connection's line is as the fixture gives it,
+//   `Offline \u00B7 last synced 14:20`.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

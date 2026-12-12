@@ -3,15 +3,9 @@
 // its close into the store `timing`, the corrections of full-swipe answers,
 // today's answer times, the export, and the 2% rule over the log's records.
 //
-// A test under a Swift test's name is that test translated, from
-// MeasureTests.swift, MeasureContractTests.swift or, for the one on the 30
-// days, InboxStoreContractTests.swift; the others are this client's own. The
-// Swift's fixture stream is the sample stream-basic; a moment is a number of
-// milliseconds where the Swift has a Date or a WireTime, and a span is given
-// in milliseconds where the Swift gives seconds; a record's fields are under
-// the keys the Swift's export writes; where the Swift hands `closed` a
-// FlowResult, a refusal is `refused` true and any other result `refused`
-// false. Each test takes a database of its own from a new IDBFactory.
+// The fixture stream is the sample stream-basic; a moment and a span are
+// numbers of milliseconds. Each test takes a database of its own from a new
+// IDBFactory.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { todayLine } from "../../../src/core/history/days";

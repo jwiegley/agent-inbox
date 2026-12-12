@@ -6,7 +6,7 @@
 // 14:17:00. `fleet-every-word` has hera with 11 sessions and mail paused, and
 // clio. A clock is three numbers of milliseconds and a stamp the wire's own
 // string; a connection is the engine's state and what the page hears of
-// hera, where the Swift has one value for both.
+// hera.
 import { describe, expect, it } from "vitest";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
 import type { FleetClock } from "../../../src/core/side/clock";

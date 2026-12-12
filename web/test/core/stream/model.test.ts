@@ -3,23 +3,15 @@
 // numbers, counted from those rows since J126 where they were the
 // gateway's, and the filter. Three groups of tests.
 //
-// Since J82 the web's stream is laid out by what an item is, the questions,
-// the chats and the notices, where the Swift's has a blocking run and the
-// rest, each oldest first. A test of the Swift's whose subject that changed
-// stands here under a name of the new rule, and the port's map names it for
-// the Swift's (test/ledger/map.json); every other keeps its Swift name, with
-// what it expects in the new order.
+// Since J82 the stream is laid out by what an item is, the questions, the
+// chats and the notices.
 //
 // The first is the plan's own cases, on items made by `mk`. The second and
-// the third are StreamModelTests.swift and StreamModelContractTests.swift
-// translated, each test under its Swift name: the Swift's fixture stream is
-// the sample stream-basic, each of its events read by decodeEvent as a sync
-// serves it; a moment is a number of milliseconds where the Swift has a Date;
-// a Swift Set of kinds is an array; and what the Swift reads off its model
-// (`title`, `pill`, `filter`, `filterBar`, `generation`, and its rows, here
-// `sections`) is read off the model's one view here. The Swift's `departed`, the rows that
-// left in the last update, is `departedSince` of the generation before it.
-// The last group is this client's own.
+// the third are StreamModelTests.swift and StreamModelContractTests.swift:
+// the fixture stream is the sample stream-basic, each of its events read by
+// decodeEvent as a sync serves it; a moment is a number of milliseconds; and
+// what a test reads of the model is read off its one view. The last group
+// is this client's own.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7" and the pill's arrow "\u2191".

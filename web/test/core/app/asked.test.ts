@@ -6,7 +6,6 @@
 // memory holds (ReloadAsked of health/controls.ts). Each of the three keeps
 // its own cases, in its own file, and holds them through this record; this
 // file holds the record itself, with nothing of any of the three in it.
-// The client's own: the native app asked through SwiftUI's own dialogs.
 import { describe, expect, it } from "vitest";
 import { Asked } from "../../../src/core/app/asked";
 import type { AskedHolder } from "../../../src/core/app/asked";

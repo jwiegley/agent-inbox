@@ -4,10 +4,8 @@
 // answers it reads, the stream's opening, the journal before the signature,
 // the fifteen seconds, the caller's signal and the client's end.
 //
-// A test under a Swift test's name is that test translated, from the file its
-// block names, onto the calls this client makes and the one origin it has (the
-// design, 5.5); the others are this client's own. No test reaches a network:
-// fetch is the scripted stand-in, and time the tests' clock.
+// No test reaches a network: fetch is the scripted stand-in, and time the
+// tests' clock.
 import { beforeEach, describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";

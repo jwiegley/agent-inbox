@@ -3,16 +3,11 @@
 // still until John takes the new one, and what goes when the page leaves the
 // front. Four groups of tests.
 //
-// The first is the plan's own two cases, the first of them under its Swift
-// name with the Swift's lines after the plan's. The second and the third are
+// The first is the plan's own two cases. The second and the third are
 // ItemPagerContractTests.swift's tests on the copies and PositronTests.swift's
-// on the merge, translated, each under its Swift name: the Swift's fixture
-// stream is the sample stream-basic, each of its events read by decodeEvent as
-// a sync serves it; the Swift's `took(_:for:live:)`, `keep(only:)` and
-// `version(of:)` are `took`, `keepOnly` and `versionOf`; a version is a
-// Shown<Item> here, so what the Swift compares with an item is the version's
-// `item`; and a Swift test changes an item in place where here the item is
-// copied with the change. The last group is this client's own.
+// on the merge: the fixture stream is the sample stream-basic, each of its
+// events read by decodeEvent as a sync serves it, and a version is a
+// Shown<Item>. The last group is this client's own.
 import { describe, expect, it } from "vitest";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { deviceCanAct } from "../../../src/core/item/canAct";

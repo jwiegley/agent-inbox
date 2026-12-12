@@ -4,7 +4,7 @@
 // named for where its tests come from: the plan's own cases, the cases of
 // the pre-flight's rulings and of this client's own rules, and
 // DeclaredPollContractTests.swift's test of a poll answered in John's own
-// words, translated under its Swift name.
+// words.
 //
 // Each case stands on a real session over a scripted hera that is heard,
 // whose sync brought ares-pipeline's chat (the sample prose-chat) and its

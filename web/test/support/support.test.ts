@@ -1,10 +1,8 @@
 // The tests' own helpers, tested: the scripted fetch that stands in for the
-// network, and the clock that stands in for time. theScriptedFetchFollowsItsScript
-// is GatewayClientContractTests.theScriptedTransportFollowsItsScript translated
-// to this stand-in's rules, which differ from the Swift transport's where the
-// plan says so: a rule stays until a newer one of its method and path takes its
-// place, a path is matched whole, and a request no rule takes is refused instead
-// of answered 404, so that no test reaches the network.
+// network, and the clock that stands in for time. The scripted fetch's
+// rules: a rule stays until a newer one of its method and path takes its
+// place, a path is matched whole, and a request no rule takes is refused, so
+// that no test reaches the network.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 import { committed, openDb, requested } from "../../src/core/store/db";

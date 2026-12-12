@@ -4,19 +4,14 @@
 // The first is ItemTextTests.swift's one on the blocks. The second is
 // ItemTextContractTests.swift's on the block reader, from
 // nothingWrittenIsNoBlocks to aTextOfFortyThousandLinesReadsWhole, and its one
-// on a folded text, each under its Swift name with the Swift's texts and
-// values. The third is MarkdownTableTests.swift's eleven. The last is this
-// plan's own.
+// on a folded text. The third is MarkdownTableTests.swift's eleven. The last
+// is this plan's own.
 //
-// A block is an object with a `type` where the Swift has an enum's case, and a
-// text compares by its code units here, so what the Swift compares byte for
-// byte is compared code point for code point. Of a folded text the Swift's
-// tests read the characters after its inline Markdown was rendered; that half
-// is the inline reader's (inline.ts), and foldedLines gives the lines with
-// their inline Markdown as written, so `**both**` stands where the Swift
-// reads `both`, each line saying whether it is a fenced block's (`code`),
-// which is never read as Markdown: the lines that are not code, read by the
-// inline reader, are the Swift's characters.
+// A block is an object with a `type`, and a text compares by its code units.
+// foldedLines gives the lines of a folded text with their inline Markdown as
+// written, each line saying whether it is a fenced block's (`code`), which
+// is never read as Markdown; rendering the inline Markdown is the inline
+// reader's (inline.ts).
 //
 // Every character outside ASCII, and every control character, is written as
 // its escape: the folded bullet's dot is "\u2022".

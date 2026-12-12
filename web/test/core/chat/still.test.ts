@@ -1,9 +1,7 @@
 // The stillness of a chat's bottom (the pre-flight's D4): one clock for
 // everything under the chat's list, so that a control there that starts a
 // write takes nothing for SETTLE_MS after the bottom last moved by his own
-// act, and for REST_MS after it moved by no act of his (J139). This
-// client's own cases: the native screen has no such wait, and no Swift test
-// names one.
+// act, and for REST_MS after it moved by no act of his (J139).
 import { describe, expect, it } from "vitest";
 import { BottomStill } from "../../../src/core/chat/still";
 import { SETTLE_MS } from "../../../src/core/settle";

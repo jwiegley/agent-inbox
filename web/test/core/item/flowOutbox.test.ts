@@ -3,34 +3,28 @@
 // its answer id and its `given_at`, and an answer 600 s old goes only on
 // John's tap. Groups of tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others but the last is a
-// Swift file's tests translated, each under its Swift name, as
-// answerFlow.test.ts translates them: an item the Swift takes from a manifest
-// by id is the item of that id as the sample of that name serves it; a moment
-// is a number of milliseconds; the Swift's item handed to `answer` is the
-// version a screen's copies show of it; its connection is a boolean; and
-// hera's answers are scripted. The helpers are that file's, copied. The last
-// group is this client's own.
+// The first is the plan's own cases. The others but the last are named for
+// Swift files: an item is the item of that id as the sample of that name
+// serves it; a moment is a number of milliseconds; the item handed to
+// `answer` is the version a screen's copies show of it; the connection is a
+// boolean; and hera's answers are scripted. The last group is this client's
+// own.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
-// - There is one origin, so a lost call is one POST where the Swift counts
-//   two listeners'.
-// - The flush runs under the lock `outbox` and waits for it, where the
-//   Swift's flow lets one flush run at a time: a flush asked for while an
-//   entry is on its way from the review waits for the lock, and finds the
-//   entry gone.
+// How the cases stand:
+// - There is one origin, so a lost call is one POST.
+// - The flush runs under the lock `outbox` and waits for it: a flush asked
+//   for while an entry is on its way from the review waits for the lock, and
+//   finds the entry gone.
 // - A scope a refusal names (a host, a session, a write path) is passed over
-//   for the flush that met it, and the next flush tries it again, where the
-//   Swift passes it over until the health reports it back or the app comes
-//   to the front. What the flow knows of an entry's host and session it
-//   learned at the tap, in this page; the Swift reads its store.
-// - A chat's message in the outbox goes in the flush as the Swift's does
-//   (W3, Task 8). Its own tests are flowMessages.test.ts's; here a message
-//   is planted as the record its entering keeps.
-// - The line an Undo shows while hera cannot be heard is `Offline`, where
-//   the Swift's is `Offline \u00B7 last synced 14:20`.
-// - A store that cannot remove is an Outbox whose `remove` and `take` reject,
-//   where the Swift adds a trigger to SQLite.
+//   for the flush that met it, and the next flush tries it again. What the
+//   flow knows of an entry's host and session it learned at the tap, in this
+//   page.
+// - A chat's message in the outbox goes in the flush (W3, Task 8). Its own
+//   tests are flowMessages.test.ts's; here a message is planted as the
+//   record its entering keeps.
+// - The line an Undo shows while hera cannot be heard is `Offline`.
+// - A store that cannot remove is an Outbox whose `remove` and `take`
+//   reject.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the check mark "\u2713".

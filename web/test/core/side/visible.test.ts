@@ -1,8 +1,7 @@
 // When the rows on screen are asked for their said and doing lines, and which
 // rows a Fleet's screen tells as on screen (C3.7's on-screen read; CC-53).
 // The pace is counted in milliseconds on the device's clock, handed in, from
-// T0; a session is its id alone, and no test here holds a word of one. The
-// Swift's seconds are milliseconds here: its `t + 1.9` is T0 + 1,900.
+// T0; a session is its id alone, and no test here holds a word of one.
 import { describe, expect, it } from "vitest";
 import { SESSIONS_LIMIT } from "../../../src/core/net/endpoints";
 import { makeSections, sessionsDrawn } from "../../../src/core/side/sections";

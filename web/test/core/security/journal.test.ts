@@ -1,8 +1,7 @@
 // The answer journal (the design's 5.5; S12.9): the ids this device signed,
 // each the record `{ kind, at }` under its id in the store `journal`, and the
 // answers and messages recorded in the device's name that the journal lacks.
-// A test in a block named for a Swift file is that file's test translated;
-// the others are this client's own. Every test has a database of its own.
+// Every test has a database of its own.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { JOURNAL_MAX_AGE_MS, JOURNAL_SLACK_MS, Journal, JournalError, strangers } from "../../../src/core/security/journal";

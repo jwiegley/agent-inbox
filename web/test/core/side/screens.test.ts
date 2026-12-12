@@ -1,8 +1,7 @@
 // Which of the fleet's screens an entry of the history names (section 8;
 // D17, P9): the pane, a session's detail, a steward's or a topic, each by an
 // identifier of C0.5 and the client's own word for the screen, and by nothing
-// a session or John wrote. Natively these were SwiftUI's navigation path, so
-// no Swift test names a case here: each is the plan's own.
+// a session or John wrote.
 //
 // A row of the Fleet's list always pushes (the pre-flight's ruling E11), as a
 // row of the stream's list does, so nothing here says how a row opens; what a

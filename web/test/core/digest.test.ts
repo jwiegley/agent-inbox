@@ -1,11 +1,9 @@
 // The display digest (C5.1; the design's 7.6): the document an item's digest
 // covers, its hash, and the one comparison with the digest the gateway served.
-// A test under a Swift test's name is that test translated, from the file its
-// block names; the others are this client's own. Every expected value is C12's,
-// the Swift test's own, a published SHA value, a sample's served digest, or
-// one the gateway's own display_doc gave (the fixture digest_differential.json
-// and the values beside "as the gateway computes it"), never made by the code
-// under test.
+// Every expected value is C12's, the Swift test's own, a published SHA
+// value, a sample's served digest, or one the gateway's own display_doc gave
+// (the fixture digest_differential.json and the values beside "as the
+// gateway computes it"), never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../src/core/canonical";
 import { digestDocument, digestOf, digestOfItem, sameServedDigest, servedDigestDiffers } from "../../src/core/digest";

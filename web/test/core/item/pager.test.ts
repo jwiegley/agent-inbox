@@ -5,21 +5,17 @@
 // had ended when an item comes back or arrives; and when the pass has
 // ended. Three groups of tests.
 //
-// The first is ItemPagerContractTests.swift translated, each test under its
-// Swift name, but for the seven on what the pager keeps of the items it draws,
-// which are ItemCopies' (copies.test.ts); of those, the two lines of one on
-// the answer bar are here, under its name. The second is the one test of
-// PassContractTests.swift that walks a pass through the stream model. The
-// last is this client's own.
+// The first is ItemPagerContractTests.swift's, but for the seven on what the
+// pager keeps of the items it draws, which are ItemCopies' (copies.test.ts);
+// of those, the two lines of one on the answer bar are here, under its name.
+// The second is the one test of PassContractTests.swift that walks a pass
+// through the stream model. The last is this client's own.
 //
-// The Swift's fixture stream is the sample stream-basic, each of its events
-// read by decodeEvent as a sync serves it; a moment is a number of
-// milliseconds where the Swift has a Date, and a zone its IANA name; the
-// walk's items are a Map by id, the ids it passes over a Set and the
-// gateway's count for each host a record; a Swift test changes an item in
-// place where here the item is copied with the change. The Swift's pager is a
-// value, compared whole and copied by assignment; here it is an object, and a
-// test compares what it shows of itself (`stateOf`).
+// The fixture stream is the sample stream-basic, each of its events read by
+// decodeEvent as a sync serves it; a moment is a number of milliseconds, and
+// a zone its IANA name; the walk's items are a Map by id, the ids it passes
+// over a Set and the gateway's count for each host a record. The pager is an
+// object, and a test compares what it shows of itself (`stateOf`).
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

@@ -3,10 +3,10 @@
 // character kept. Three groups of tests.
 //
 // The first is the plan's own. The second is the three tests of
-// ReplyFlowContractTests.swift on the text itself, each under its Swift name
-// and for what `replyRefusal` gives back, the Swift's `ReplyText.refusal`:
-// that the sheet keeps the text and its line, and that no request is made,
-// is the answer flow's (W2's Task 18). The last is this client's own.
+// ReplyFlowContractTests.swift on the text itself, for what `replyRefusal`
+// gives back: that the sheet keeps the text and its line, and that no
+// request is made, is the answer flow's (W2's Task 18). The last is this
+// client's own.
 //
 // Every character outside ASCII, and every invisible one, is written as its
 // escape.

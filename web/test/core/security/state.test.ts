@@ -1,12 +1,9 @@
 // What the store `audit` keeps (the design's 7.3): the audit's checkpoint,
 // the journal's floor, the time of the last audit verified to its head, the
 // devices this browser acknowledged, and the device's alarms, each write one
-// transaction. A test in a block named for a Swift file is that file's test
-// translated; the others are this client's own. SyncEngineContractTests'
-// acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm has none here: a
-// web device's rewound audit takes no acknowledgement and asks for a new
-// pairing (J51; test/ledger/map.json), which aRewindTakesNoAcknowledgement
-// holds. Every test has a database of its own.
+// transaction. A web device's rewound audit takes no acknowledgement and
+// asks for a new pairing (J51), which aRewindTakesNoAcknowledgement holds.
+// Every test has a database of its own.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";

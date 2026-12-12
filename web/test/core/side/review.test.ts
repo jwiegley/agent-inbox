@@ -1,22 +1,18 @@
 // The router review's model (S12.1; C3.2, C3.5): what hera lists of the
 // conductor's repository since the copy of the router that John approved,
 // the one commit this device may approve, and the approval. Groups of tests,
-// each named for where its tests come from: a Swift file's tests translated,
-// each under its Swift name, then the plan's own.
+// each named for where its tests come from: a Swift file's tests, then the
+// plan's own.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
-// - There is one review, the router's: the builds review is not carried over
-//   (the web design, section 8), so the Swift's builds halves have no
-//   counterpart, and its `diff` and `diffTruncated` of the model, which are
-//   the builds', have none either. A file's own `diff_truncated` is read.
-// - hera's answers are scripted, one for each call in its order, as the
-//   Swift's transport queues them.
+// How the cases stand:
+// - There is one review, the router's (the web design, section 8). A file's
+//   own `diff_truncated` is read.
+// - hera's answers are scripted, one for each call in its order.
 // - The call is the answer flow's (`call`), which alone reads what a failed
-//   call means, where the Swift's model catches its client's errors.
+//   call means.
 // - The offline line is the connection's, handed in: the model has no line
 //   of its own for a device that never synced.
-// - A web device has one key, so every request is signed with `sig`, and
-//   there is no Face ID to log.
+// - A web device has one key, so every request is signed with `sig`.
 // - A commit's time is the wire's own string.
 //
 // Every character outside ASCII is written as its escape: the middle dot is

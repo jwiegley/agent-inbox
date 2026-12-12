@@ -3,13 +3,6 @@
 // a 410, the stream's frames one by one, the delays, revocation, and the page
 // hidden and shown again.
 //
-// A test under a Swift test's name is that test translated, from
-// SyncEngineTests.swift, SyncEngineContractTests.swift or
-// SyncEngineRevocationTests.swift, onto this engine: where the Swift asks one
-// sync of its engine, this one is made visible, and where the Swift reads a
-// sync's outcome, this reads the state the machine came to. The others are
-// this engine's own.
-//
 // Each test has an engine over a real Cache on a database of its own, a real
 // GatewayClient over the scripted fetch, and the tests' clock. No test reaches
 // a network or waits for real time.

@@ -1,9 +1,7 @@
 // The answers of the item reads and of an item's writes (C3.1 to C3.3): the
 // 202 of a held write, the hold undone, an item read whole or by its tag, the
-// rows on screen, and the chat an item opens. A test under a Swift test's name
-// is that test translated, from the file its block names, with the wire's own
-// keys in place of the Swift properties; the others are this client's own.
-// Every expected value is written out here, never made by the code under test.
+// rows on screen, and the chat an item opens. Every expected value is
+// written out here, never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeItem } from "../../../src/core/wire/item";

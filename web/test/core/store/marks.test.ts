@@ -5,9 +5,7 @@
 // age. Beside them the store `marks` holds one record that is no mark, the
 // bundle the browser last reloaded for by itself, under `reloaded` (9.3). A
 // draft is John's text under `draft:<item or chat id>` of the store
-// `drafts`, and never a Positron item's. A test under a Swift test's name is
-// that test translated, from InboxStoreContractTests.swift; the others are
-// the plans' own, or this client's.
+// `drafts`, and never a Positron item's.
 //
 // Every character outside ASCII is written as its escape.
 import { IDBFactory } from "fake-indexeddb";

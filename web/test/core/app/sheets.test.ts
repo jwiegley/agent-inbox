@@ -3,9 +3,7 @@
 // as the map itself gives it, each key as its cap reads and each action
 // under its line; what the palette finds, of the screen in front, the
 // fleet's snapshot and the stream's rows as they stand; the palette as one
-// value; and what taking an entry comes to. The client's own cases: natively
-// both were views (KeyMapView.swift, CommandPaletteView.swift), and no Swift
-// test names a case here.
+// value; and what taking an entry comes to.
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z. Every character outside ASCII
 // is written as its escape: the command mark is "\u2318", the shift mark

@@ -4,8 +4,7 @@
 // rows the keys move over and the sessions drawn. Each fleet is read from the
 // samples through the fixture's scripted gateway: `fleet-full` at T0, 14:20:05
 // in Los Angeles, and `fleet-every-word`, which has a session for each word,
-// two stopped ones on hera and a channels' read that was cut. The screen is
-// the web's own, so no Swift test names a case here.
+// two stopped ones on hera and a channels' read that was cut.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7" and the Stopped group's mark "\u203A".

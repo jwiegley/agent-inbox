@@ -7,12 +7,9 @@
 // after them the fix wave of W4's, and the answering controls of John's J60
 // (the parity pass's Task 24).
 //
-// Where a web test differs from the Swift's, each for a rule of the web's:
-// - The Swift's `DetailPanels.ids`, `drawn` and `next` are `panelIds`,
-//   `panelsDrawn` and `panelNext`. `panelNext` is a detail's rule alone: it
-//   takes the bar and nothing else, where the Swift's also says what a chat's
-//   pinned panel does (`onDetail: false`, `leftTheStream`, `collapsed`). The
-//   chat's rule is `offersNext` of chat/questions.ts here, which a chat's
+// How the cases stand:
+// - `panelNext` is a detail's rule alone: it takes the bar and nothing else.
+//   The chat's rule is `offersNext` of chat/questions.ts, which a chat's
 //   screen asks, and its cases are that file's own.
 // - A panel is a pinned question (`OpenQuestions`, the chat's) over a source
 //   of ids, read off one cell, `view`: there is no host object for each.

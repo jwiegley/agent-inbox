@@ -1,18 +1,16 @@
 // The link rule of P3 and the one place an address is set, on the table of
 // hostile links (test/fixtures/links.json); and the four tests that
 // ItemTextContractTests.swift has on a context's links and its inline
-// Markdown, each under its Swift name with the Swift's texts.
+// Markdown.
 //
-// The Swift's tests read Apple's attributed text: its links and the words
-// each covers, and the characters of the whole. Here the inline reader
-// (inline.ts) names every link a text writes, the link rule judges each
-// destination, and a link the rule refuses is drawn as its words, which is
-// what inlineText gives of its children. Three things read otherwise here
-// than there, and each test says where: P3's rule takes the scheme as the
-// eight characters written, so a scheme in capitals is refused; an address in
-// angle brackets is read as one only when it begins https://, so another is
-// text with its brackets; and a destination that holds a parenthesis is no
-// link at all (the vector table's row 23), so its text stands whole.
+// The inline reader (inline.ts) names every link a text writes, the link
+// rule judges each destination, and a link the rule refuses is drawn as its
+// words, which is what inlineText gives of its children. P3's rule takes the
+// scheme as the eight characters written, so a scheme in capitals is
+// refused; an address in angle brackets is read as one only when it begins
+// https://, so another is text with its brackets; and a destination that
+// holds a parenthesis is no link at all (the vector table's row 23), so its
+// text stands whole.
 import { describe, expect, it } from "vitest";
 import { inlineText, parseInline } from "../../../src/core/markdown/inline";
 import type { InlineSpan } from "../../../src/core/markdown/inline";

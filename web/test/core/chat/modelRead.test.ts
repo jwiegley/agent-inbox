@@ -6,37 +6,25 @@
 //
 // The first is the plan's own cases; the next two are the cases of the fix
 // wave that followed the whole-branch review, on the stored draft and on a
-// Positron chat's composer. Each of the others is a Swift file's tests
-// translated, each under its Swift name: an item the Swift takes from a
-// manifest by id is the sample of that id (`chat-discussion` is
-// ingest-worker-3's chat, `prose-page` the page that is a chat by its kind,
-// `notice-stall` the notice); a moment is a number of milliseconds; a Swift
-// test changes an item in place where here the item is copied with the
-// change; and hera's answers are scripted.
+// Positron chat's composer. The others are named for Swift files. An item is
+// the sample of that id (`chat-discussion` is ingest-worker-3's chat,
+// `prose-page` the page that is a chat by its kind, `notice-stall` the
+// notice); a moment is a number of milliseconds; and hera's answers are
+// scripted.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
-// - No store holds a chat's messages (the design, 7.3). What the Swift keeps
-//   in its store before a chat opens, hera serves here as the chat's page,
-//   and every load reads that page; what the Swift hands a model as the
-//   store's whole list after a sync (`messagesChanged`) is here the messages
-//   a change of the stream brought (`changed`). So a Swift expectation that a
-//   personal chat asked hera nothing has no counterpart, and the Swift's five
-//   tests of the refill after a resync come to two: a resync reads the chat
-//   again, and a read that failed runs again once hera is heard.
+// How the cases stand:
+// - No store holds a chat's messages (the design, 7.3). Hera serves the
+//   chat's page, and every load reads that page; the messages a change of
+//   the stream brought are handed in by `changed`.
 // - A chat that is not listed says `Offline: opens when hera answers` under
-//   its composer when its page got no answer (the design, 7.3), where the
-//   Swift says `Offline` with the last sync's time; a chat that is listed
-//   says the connection's line, which the session composes and a test stubs
-//   (the pre-flight's D13).
+//   its composer when its page got no answer (the design, 7.3); a chat that
+//   is listed says the connection's line, which the session composes and a
+//   test stubs (the pre-flight's D13).
 // - A chat's snapshot has one source, what the session holds of it
 //   (`stored`), and the item whole is read as the session reads it (`whole`);
 //   a test answers both from maps, and `trail` tells the reads of the item
 //   among the requests in the order they were made.
-// - John's own edit of the composer is `typed`, where the Swift's tests set
-//   `draft`.
-// - A send, a chip, Send again and leaving are the model's next part
-//   (sending in a chat), and the lines of a Swift test that make one are
-//   translated there.
+// - John's own edit of the composer is `typed`.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

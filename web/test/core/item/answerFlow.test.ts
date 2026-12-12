@@ -3,29 +3,21 @@
 // Undo, the lost and the unreadable 202, and what a sync then says. Groups of
 // tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others is a Swift file's
-// tests translated, each under its Swift name, onto what this flow carries so
-// far, an answer and its Undo: an item the Swift takes from a manifest by id
-// is the item of that id as the sample of that name serves it; a moment is a
-// number of milliseconds where the Swift has a Date; the Swift's item handed
-// to `answer` is the version a screen's copies show of it (the design, 7.6);
-// its connection, offline or not, is a boolean; and where the Swift's gateway
-// is its fake, hera's answers are scripted here, and what a sync would bring
-// is handed to `itemsChanged` and `holdsChanged` as hera serves it. There is
-// one origin, so a call that is lost is sent once where the Swift tries two
-// listeners. Where a Swift test makes a write other than an answer (Mark
-// read, Done for now), which this flow does not carry yet, the same is held
-// on an answer to another item, and the port ledger names each such line and
-// who owes the Swift's own. The last group is this client's own.
+// The first is the plan's own cases. The others are named for Swift files:
+// an item is the item of that id as the sample of that name serves it; a
+// moment is a number of milliseconds; the item handed to `answer` is the
+// version a screen's copies show of it (the design, 7.6); the connection,
+// offline or not, is a boolean; hera's answers are scripted, and what a sync
+// would bring is handed to `itemsChanged` and `holdsChanged` as hera serves
+// it. There is one origin, so a call that is lost is sent once. The last
+// group is this client's own.
 //
-// The line an Undo shows while hera cannot be heard is `Offline` here, where
-// the Swift's is `Offline \u00B7 last synced 14:20`: this flow is told whether hera
-// is heard and not when it last was.
+// The line an Undo shows while hera cannot be heard is `Offline`: this flow
+// is told whether hera is heard and not when it last was.
 //
 // The gateway is the judge of an item's document (digest.ts): a router card
-// without its fingerprint or its row id has one, so where the Swift expects
-// such a card refused it is answered here, and the item with no document is
-// the one with no options at all.
+// without its fingerprint or its row id has one, and is answered, and the
+// item with no document is the one with no options at all.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the check mark "\u2713", the warning sign "\u26A0".

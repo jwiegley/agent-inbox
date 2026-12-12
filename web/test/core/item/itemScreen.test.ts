@@ -2,24 +2,18 @@
 // what is pinned, the answer bar by its rules, and the version that holds the
 // screen still. Groups of tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others is a Swift file's
-// tests translated, each under its Swift name: an item the Swift takes from a
-// manifest by id is the item of that id as the sample of that name
-// (stream-basic, dialog-basic, declared-basic) serves it, each event read by
-// decodeEvent as a sync serves it, with no context; a moment is a number of
-// milliseconds where the Swift has a Date; a zone is its IANA name; a Swift
-// test changes an item in place where here the item is copied with the
-// change; where the Swift passes the digest the screen shows, the test passes
-// the version whose served digest that is; the Swift's size
-// `accessibility3OrLarger` is `large`, which begins at 200% text; and its
-// connection, offline or not, is a boolean. A string compares by its code
-// units here, so what the Swift compares byte for byte is compared as it
-// stands. The last group is this client's own.
+// The first is the plan's own cases. The others are named for Swift files:
+// an item is the item of that id as the sample of that name (stream-basic,
+// dialog-basic, declared-basic) serves it, each event read by decodeEvent as
+// a sync serves it, with no context; a moment is a number of milliseconds; a
+// zone is its IANA name; the size `large` begins at 200% text; and the
+// connection, offline or not, is a boolean. The last group is this client's
+// own.
 //
 // The gateway is the judge of an item's document (digest.ts): a router card
-// without its fingerprint or its row id has one, with a null in its place, so
-// where the Swift expects such a card to need the pane it is answered here,
-// and the item with no document is the one with no options at all.
+// without its fingerprint or its row id has one, with a null in its place,
+// and is answered, and the item with no document is the one with no options
+// at all.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".

@@ -1,9 +1,7 @@
 // The models beside the item: events, chat messages, holds, the roster's
 // device, the sync page, health, refusals, the open items and the pairing's
-// answer. A test under a Swift test's name is that test translated, from the
-// file its block names, with the wire's own keys in place of the Swift
-// properties; the others are this client's own. Every expected value is
-// written out here, never made by the code under test.
+// answer. Every expected value is written out here, never made by the code
+// under test.
 import { describe, expect, it } from "vitest";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";

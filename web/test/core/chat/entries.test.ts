@@ -5,19 +5,14 @@
 //
 // The first is ChatModelTests.swift's on the entries: `folding`, and the
 // entries' half of `entriesUnreadAndBottom`. The second is
-// ChatModelContractTests.swift's on the entries, each under its Swift name:
-// where the chat plan gives a case of that name its text is the case, and the
-// Swift's own inputs and values are added to it; of
+// ChatModelContractTests.swift's on the entries; of
 // `theChatOpensAtTheFirstAgentMessageNotSeen` the half that needs no model is
-// here, on `firstUnread`. The third is the plan's own cases, which no Swift
-// test names: the question set apart, and the tone of a delivery line (D23 of
-// the plan's pre-flight rulings). The last is this client's own, each rule's
-// edges.
+// here, on `firstUnread`. The third is the plan's own cases: the question
+// set apart, and the tone of a delivery line (D23 of the plan's pre-flight
+// rulings). The last is this client's own, each rule's edges.
 //
-// An entry is an object with a `type` where the Swift has an enum's case, a
-// time is the wire's string, and a zone an IANA name. A text compares by its
-// code units here, which is what the Swift's comparison of Unicode scalars
-// asks.
+// A time is the wire's string, and a zone an IANA name. A text compares by
+// its code units.
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";

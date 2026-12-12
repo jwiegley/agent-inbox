@@ -3,10 +3,9 @@
 // and else on through the pass the item's screen walks. And what the
 // leaving of a chat and a send that goes on do around that: nothing inside
 // the bottom's wait (D4), and nothing once the screen shows another chat.
-// This client's own cases: the native screen kept these in its view, and no
-// Swift test names them. Which item the pass then comes to is the item
-// screen's model's, held by `fromAChatThePassGoesToTheFirstItemItWouldComeTo`
-// of test/core/item/screenModel.test.ts.
+// Which item the pass then comes to is the item screen's model's, held by
+// `fromAChatThePassGoesToTheFirstItemItWouldComeTo` of
+// test/core/item/screenModel.test.ts.
 import { describe, expect, it } from "vitest";
 import { cleanHistoryState } from "../../../src/core/app/routes";
 import { answerTaken, goesOn, leaveAndGoOn, repliesPark, thenIfStillShown } from "../../../src/core/chat/goOn";

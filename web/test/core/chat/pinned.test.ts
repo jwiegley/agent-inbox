@@ -3,13 +3,10 @@
 // stay pinned while its screen is open, at most one of them resolved. Groups
 // of tests, each named for where its tests come from.
 //
-// The first is the plan's own case. Each of the others is a Swift file's
-// tests translated, each under its Swift name: the Swift's fixture streams
-// are the samples stream-basic and declared-basic, each of their events read
-// by decodeEvent as a sync serves it; `ChatModel.pinnedItems(for:in:)` and
-// `ChatModel.pinned(open:drawn:stored:)` are `pinnedItems` and `pinned`; a
-// moment is a number of milliseconds; and a Swift test changes an item in
-// place where here the item is copied with the change.
+// The first is the plan's own case. The others are named for Swift files:
+// the fixture streams are the samples stream-basic and declared-basic, each
+// of their events read by decodeEvent as a sync serves it, and a moment is a
+// number of milliseconds.
 //
 // The last group is DeclaredShapesContractTests.swift's test of a chat that
 // a declaration makes blocking, which is the stream's and the row's: it

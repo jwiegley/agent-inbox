@@ -1,14 +1,10 @@
 // Settings' rules (S5.6, S6.6; the design, 5.3 and 10.2): the hold kept in
 // its range, the full swipe's trip and the line that says why it turned off,
-// the device list's rows, and the Home Assistant path as hera serves it. A
-// test in a block named for a Swift file is that file's test translated; the
-// others are the plan's own and this client's.
+// the device list's rows, and the Home Assistant path as hera serves it.
 //
-// Where the Swift's test runs its app over a time log and a clock,
-// `theTripsLineKeepsTheCountsThatTrippedIt` reads the two functions the app's
-// part was carried into, `judged` and `fullSwipeTripLine`: the records a
-// verdict reads are handed in, so those that have aged out of the log's
-// window are the records left out.
+// `theTripsLineKeepsTheCountsThatTrippedIt` reads the two functions `judged`
+// and `fullSwipeTripLine`: the records a verdict reads are handed in, so
+// those that have aged out of the log's window are the records left out.
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
 // in Los Angeles. Every character outside ASCII is written as its escape: the

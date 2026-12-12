@@ -3,29 +3,24 @@
 // text put back, and a waiting message sent with the value its entry kept.
 // Groups of tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others is a Swift file's
-// tests translated, each under its Swift name, as answerFlow.test.ts
-// translates them: an item the Swift takes from a manifest by id is the item
-// of that id as the sample of that name serves it; a moment is a number of
-// milliseconds; its connection is a boolean; and hera's answers are scripted.
+// The first is the plan's own cases. The others are named for Swift files:
+// an item is the item of that id as the sample of that name serves it; a
+// moment is a number of milliseconds; the connection is a boolean; and
+// hera's answers are scripted.
 //
-// Where the web test differs from the Swift's, each for a rule of the web's:
+// How the cases stand:
 // - What a message names is the tap's value, which only the record of what
 //   the chat's list drew makes (7.7 point 2): a test enters a message with
-//   the tap of a list that drew the messages it names, `tapOf`, where the
-//   Swift hands the outbox an id.
+//   the tap of a list that drew the messages it names, `tapOf`.
 // - An open chat is its composer, registered with `chatOpened`, which takes
 //   every text handed to it, with the line and with the id of a message that
 //   came back out of the outbox, so that a send of the same text under that
-//   id is a replay to hera (the pre-flight's D3). The Swift's `putBack` is
-//   one closure for every chat, which may answer that it took nothing: that
-//   answer has no counterpart here.
-// - The Swift's flow asks its store whether it holds a chat as Positron and
-//   takes from it what its write removed. Here the flow is told both: it asks
-//   `heldAsPositron`, which the session answers, and is handed the entries the
-//   cache's write removed (`messagesTurnedPositron`), as the session hands
-//   them after each write. The tests answer the first from a set and from the
-//   cache, and hand the second from the cache's `takeTurnedPositron`.
+//   id is a replay to hera (the pre-flight's D3).
+// - The flow asks `heldAsPositron`, which the session answers, and is handed
+//   the entries the cache's write removed (`messagesTurnedPositron`), as the
+//   session hands them after each write. The tests answer the first from a
+//   set and from the cache, and hand the second from the cache's
+//   `takeTurnedPositron`.
 // - A message is marked in the store as one a send of which was tried before
 //   its POST (the residual round's C3), and such a message never moves to a
 //   stored draft when its 600 s are over: it waits for its chat's composer.

@@ -3,19 +3,13 @@
 // of the store `outbox`, with the digest of the version John was shown, and
 // the 600 s, either way of the clock, that decide whether one goes by itself.
 //
-// A test under a Swift test's name is that test translated, from
-// OutboxTests.swift, OutboxContractTests.swift or
-// HandoverWireContractTests.swift, with the same inputs and the same expected
-// values; the first four are the stream plan's own (two of them under a name
-// the Swift has too), the block after the Swift's is the chat plan's own, and
-// the last group is this client's. Where the Swift reads `[.blocking: 1]`,
-// the count here is the one number of both runs.
+// The first four are the stream plan's own, the block after the Swift files'
+// is the chat plan's own, and the last group is this client's.
 //
 // A chat message is entered with the value of its tap (the design, 7.7 point
-// 4), and the entering takes a tap and no id: where a Swift test names the
-// message shown by its id, the test here takes the tap of a list that drew
-// messages of which that one is the newest agent's (`tapOf`), and where the
-// Swift names none, the tap of a list that drew no message.
+// 4), and the entering takes a tap and no id: a test takes the tap of a list
+// that drew messages of which the one it means is the newest agent's
+// (`tapOf`), or the tap of a list that drew no message.
 //
 // Every character outside ASCII is written as its escape.
 import { IDBFactory } from "fake-indexeddb";
