@@ -51,8 +51,8 @@ import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, fleet, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
-import { TOO_MANY_LINE } from "./support/fleetPage";
+import { answerMenuInThePane, declare, fleet, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { SESSION_ID, TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
@@ -1646,9 +1646,6 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
   await takeSelectReports(guard, browserName, 1);
 });
 
-// The question the fixture fleet's steward asks.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
-
 // How tall a window is in which the item's panel offers its Context button, and stands with the context behind it:
 // a pixel under the client's own measure of a short window (src/ui/item/ItemScreen.tsx).
 const SHORT_WINDOW_PX = 479;
@@ -2980,8 +2977,6 @@ test("aBlurWithAPointerDownHoldsNoArrival", async ({ page }, info) => {
 const TWO_COLUMNS_PX = 800;
 // Every sheet of the app is a modal dialog, and this is every one that is open.
 const OPEN_DIALOGS = "dialog[open]";
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 
 // Open pane, chosen from the menu of `row` under a pointer that hovers.
 async function openPaneFromTheMenuOf(row: Locator): Promise<void> {

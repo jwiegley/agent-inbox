@@ -43,7 +43,7 @@ import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test } 
 import { carriesNoThenChat } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
+import { declare, fleet, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
@@ -58,8 +58,6 @@ const AFTER_UNDO_MS = 8_000;
 // The page's title while no Positron item, and no session that may be a Positron one, is in front (the design, section 8).
 const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
 
-// The steward's question, which the fleet asks once.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 // A tag in form that names no item.
 const NO_SUCH_TAG = "0000000000000000";
 // How long a test looks for a request that must not have gone.

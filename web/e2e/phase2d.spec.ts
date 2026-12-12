@@ -64,7 +64,7 @@ import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } 
 import { agentIds, chatRow, openChat, ownDevice, pinnedOf, pinnedOption, say } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STRICT_TAKEN, typedIn, typedOnce,
+  answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce,
 } from "./support/fleet";
 import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
@@ -80,8 +80,7 @@ const MENU = "dev-menu";
 const LIMITED = "dev-limited";
 const STEWARD = "dev-steward";
 const POSITRON = "dev-positron";
-// The steward's question, which the fleet asks once, and its line under the header (S6.2).
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
+// The line of the steward's question under the header (S6.2).
 const STEWARD_STATUS = "Q dev-1 \u00B7 blocks 1 item";
 
 // The declared poll of rows 1 to 6, as the native run declared it: two options, each with its consequence.

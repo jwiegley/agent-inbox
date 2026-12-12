@@ -61,6 +61,9 @@ export function restoreFleet(): void {
   if (refused.length > 0) throw new Error("the fixture fleet was not put back: " + refused.join("; "));
 }
 
+// A session's id, as hera names one (C0.5).
+export const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+
 // The snapshot's path, and a pane's.
 const FLEET_PATH = "/v1/fleet";
 const PANE_PATH = /^\/v1\/sessions\/[^/]+\/pane$/;

@@ -33,7 +33,7 @@ import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { expect, isPhone, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
-import { lastFleet, noteFleet, openFleet, openSession, paneRequests, section, sessionRow, state } from "./support/fleetPage";
+import { lastFleet, noteFleet, openFleet, openSession, paneRequests, section, SESSION_ID, sessionRow, state } from "./support/fleetPage";
 import {
   ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
@@ -54,8 +54,7 @@ const NAV: readonly (readonly [string, string])[] = [
 // The fixture sessions these tests read, each by its title: one whose pane and chat row 16 opens, one that asks a
 // question, and a second whose chat the dashboard's run opens already (row 13 of fleet.spec.ts).
 const PROSE = "dev-prose", MENU = "dev-menu", OPS = "conductor-dev-ops";
-// A session's id, as hera names one (C0.5), and the path of the read of one session's detail (C3.7).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+// The path of the read of one session's detail (C3.7).
 const DETAIL_PATH = /^\/v1\/sessions\/([^/]+)$/;
 
 // What hera answers a read it serves.

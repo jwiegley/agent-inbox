@@ -33,7 +33,7 @@ import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, HEX64, objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneText } from "./support/fleet";
-import { openFleet, openSession, paneRequests } from "./support/fleetPage";
+import { openFleet, openSession, paneRequests, SESSION_ID } from "./support/fleetPage";
 import { resetBreaker } from "./support/gateway";
 import { alter, backToTheStream, itemWrites, member, open, openStream, question, recordCopies, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
 
@@ -70,8 +70,6 @@ const DRAWN_MOST = PANE_DRAW_LINES * (PANE_DRAW_COLUMNS + 2);
 const ANSWERS_WITHIN_MS = 2_000;
 // The status of a session that stands under its host's shut group, where the list draws no row of it.
 const STOPPED = "stopped";
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 // The name, on a page's `window`, of what the recorder of copies keeps.
 const COPIED = "e2eHostileCopied";
 

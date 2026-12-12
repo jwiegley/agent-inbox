@@ -74,7 +74,7 @@ import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support
 import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, resent, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
+  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STEWARD_QUESTION, STRICT_TAKEN, times, typedIn,
   typedOnce,
 } from "./support/fleet";
 import {
@@ -89,8 +89,6 @@ const PROSE = "dev-prose";
 const MENU = "dev-menu";
 const LIMITED = "dev-limited";
 const STEWARD_PANE = "conductor-dev-steward";
-// The steward's question, which the fleet asks once.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
 // What John writes: row 7's message, row 8's, row 9's, the first message of an empty chat, a command, a steward's control, and a draft.
 const ROW7_TEXT = "Append speed matters more here.";

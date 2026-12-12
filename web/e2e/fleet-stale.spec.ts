@@ -36,12 +36,10 @@ import { OLD_AFTER_MS } from "../src/core/side/clock";
 import { RECONNECT_AGAIN_MS } from "../src/core/side/fleetModel";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { openFleet, restoreFleet, sessionRow, setFleet } from "./support/fleetPage";
+import { openFleet, restoreFleet, SESSION_ID, sessionRow, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway } from "./support/gateway";
 import { alter, member, takeCutLines } from "./support/page";
 
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 // The fleet's two hosts, and the two sessions of the remote one.
 const HERA = "hera", REMOTE = "dev-remote";
 const REMOTE_SESSIONS: readonly string[] = ["dev-remote-workflow", "dev-remote-shell"];

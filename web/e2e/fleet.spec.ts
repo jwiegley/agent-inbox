@@ -42,7 +42,7 @@ import { ROWS_AGAIN_MS, ROWS_MOST, ROWS_PACE_MS } from "../src/core/side/visible
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { agentsAfter, answered, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
 import { readEnv } from "./support/env";
-import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, section, sessionRow, setFleet, state, topicRow } from "./support/fleetPage";
+import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, section, SESSION_ID, sessionRow, setFleet, state, topicRow } from "./support/fleetPage";
 import { coloursOf, idle, leastTarget, ratioOf } from "./support/look";
 import { ACT_WAIT_MS, dump, FRAMES_MS, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
@@ -107,8 +107,6 @@ const FLEET_ONLY_TITLES: readonly string[] = [
 const FLEET_ONLY_TEXTS: readonly string[] = ["turn running", "background workflow running", "at its prompt", "ledger-check", PINS];
 // How much of a said line row 17 looks for.
 const SAID_HEAD = 40;
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 
 // The two sessions that the cases of Task 39 write to: one with a pane, which replies, and the conductor's, which the fleet only lists.
 const PROSE = "dev-prose", OPS = "conductor-dev-ops";

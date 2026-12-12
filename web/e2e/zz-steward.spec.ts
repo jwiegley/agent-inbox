@@ -38,7 +38,7 @@ import { openHistory, syncNow, SYNCS } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
-import { askSteward, dropSteward, openForm, paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
+import { askSteward, dropSteward, openForm, paneHolds, paneText, STEWARD_QUESTION, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
@@ -47,8 +47,7 @@ import {
 } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The steward's question, which the fleet asks once, and the condition John narrows its letter with.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
+// The condition John narrows the letter of the steward's question with.
 const CONDITION = "only on the fixture lock";
 // How long the steward has to take what hera typed into its pane, and to answer it.
 const STEWARD_WAIT_MS = 60_000;

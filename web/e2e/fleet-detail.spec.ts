@@ -44,8 +44,8 @@ import { ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
-import { conductorRow, lastFleet, openFleet, openSession, sessionRow, state, topicRow } from "./support/fleetPage";
+import { MENU_OPEN, openForm, paneHolds, STEWARD_QUESTION, typedIn } from "./support/fleet";
+import { conductorRow, lastFleet, openFleet, openSession, SESSION_ID, sessionRow, state, topicRow } from "./support/fleetPage";
 import {
   ACT_WAIT_MS, cancelled, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
   WRITE_WAIT_MS,
@@ -63,10 +63,7 @@ const MENU = "dev-menu", PROSE = "dev-prose", PERMISSION = "dev-permission", WOR
 const STEWARD = "dev-steward", QUIET_STEWARD = "dev-quiet-steward", STEWARD_PANE = "conductor-dev-steward";
 // A topic of the fleet, by its channel.
 const TOPIC = "dev-fleet";
-// The steward's question, which the fleet asks once.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
-// A session's id, as hera names one (C0.5), and the item's route, under a tag.
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+// The item's route, under a tag.
 const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
 // How long after an Undo a pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;

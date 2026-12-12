@@ -16,7 +16,7 @@
 import { expect, takeLines, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import {
-  conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, TOO_MANY_LINE, topicRow,
+  conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, SESSION_ID, sessionRow, setFleet, TOO_MANY_LINE, topicRow,
 } from "./support/fleetPage";
 import { ACT_WAIT_MS, openStream } from "./support/page";
 
@@ -25,8 +25,6 @@ const IDLE = "dev-idle";
 const HERA = "hera";
 // A fixture session with a pane of its own, whose detail and pane the harness opens.
 const PANED = "dev-prose";
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 // The least the snapshot lists: hera's nineteen sessions and dev-remote's two, an archived one or a missing one allowed for.
 const SESSIONS_AT_LEAST = 20;
 // A path of the gateway's origin that the last test's own route answers 429: hera is asked nothing.

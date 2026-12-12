@@ -34,7 +34,7 @@ import { fixture } from "../test/support/node";
 import { expect, pairIn, test } from "./fixtures";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, openForm } from "./support/fleet";
+import { answerMenuInThePane, openForm, STEWARD_QUESTION } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
@@ -178,9 +178,6 @@ test("markReadSaysWhyItCannotBePressedAndAPickMovesNothing", async ({ fresh }) =
     await end();
   }
 });
-
-// The question the fixture fleet's steward asks.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
 // The same, for the letter sheet of a steward's question, a wire sample joined to the page's syncs: its Send,
 // before a letter is chosen, names the line under the letters, `Choose a letter first.`; a letter chosen empties
