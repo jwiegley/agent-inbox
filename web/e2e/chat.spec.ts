@@ -360,7 +360,7 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
 const DRIFT_REASON = "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.";
 const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 
-test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) => {
+test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
   const composer = page.getByTestId("composer"), send = page.getByTestId("send"), standing = page.getByTestId("chat-standing");
@@ -390,14 +390,6 @@ test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) 
   await expect(standing).toHaveText(DRIFT_REASON);
   expect(posted(seen)).toHaveLength(1);
   expect(takeLines(guard, UNAVAILABLE_LINE)).toBe(1);
-  // With INBOX_E2E_SHOTS naming a directory the screen is pictured there, for a reader to look at. A picture is the
-  // test's own doing: to take one Playwright adds a sheet to the page, which the page's policy refuses and reports.
-  // Those lines are taken here, and no other.
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  if (shots === "") return;
-  await page.screenshot({ path: shots + "/" + info.project.name + "-chat-refused.png", caret: "initial" });
-  for (const lines of [guard.violations, guard.console])
-    lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
 });
 
 // The composer grows with its text as it wraps, and not by line feeds alone (John's item of 2026-11-30: a long line

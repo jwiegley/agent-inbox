@@ -365,9 +365,8 @@ test("anItemThatNeedsThePaneIsNoRowOfTheInbox", async ({ fresh }) => {
 // such an item, which hera marks `needs_pane`, is no row of the Inbox, and its screen is come to by a link to its
 // tag. The screen says the question once, as its heading; lists both options, the first with its description, and
 // under them the reason; keeps the capture under them, shut, until its label is pressed, which opens it in place;
-// and offers the terminal's view under that name. With INBOX_E2E_SHOTS naming a directory, the screen is pictured
-// there in each colour scheme, shut and open, for a reader to look at.
-test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async ({ fresh, guard }, info) => {
+// and offers the terminal's view under that name.
+test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async ({ fresh }) => {
   const page = await paired(fresh, "capture");
   const poll = sample("c17-poll");
   const served = "Answer at the terminal: ares-pipeline on hera";
@@ -401,20 +400,6 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
     .map((id) => Math.round(root.querySelector('[data-testid="' + id + '"]')?.getBoundingClientRect().top ?? -1)));
   expect([tops.every((top) => top >= 0), tops], "each part is drawn, one under another").toEqual([true, [...tops].sort((a, b) => a - b)]);
   expect(new Set(tops).size).toBe(tops.length);
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  const pictured = async (name: string): Promise<void> => {
-    if (shots === "") return;
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme });
-      // The caret is left as it is: to hide it Playwright adds a sheet to the page, which the page's policy refuses, and reports.
-      await page.screenshot({ path: shots + "/" + info.project.name + "-" + name + "-" + colorScheme + ".png", caret: "initial" });
-    }
-    await page.emulateMedia({ colorScheme: null });
-    // A picture is the test's own doing: to take one Playwright adds a sheet to the page, which the page's policy refuses and reports. Those lines are taken here, and no other.
-    for (const lines of [guard.violations, guard.console])
-      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
-  };
-  await pictured("item-shut");
   // Pressed, it opens in place: the terminal's own text, under the options still, and the question is said by the page once.
   await label.click();
   await expect(label).toHaveAttribute("aria-expanded", "true");
@@ -422,7 +407,6 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
   // Its long lines wrap inside the box: nothing of the text lies past the box's right edge, and the box scrolls nowhere sideways.
   expect(await box.locator("pre").evaluate((pre) => [pre.scrollWidth <= pre.clientWidth, getComputedStyle(pre).whiteSpace]), "the capture's text keeps to its box").toEqual([true, "pre-wrap"]);
   await expect(item.getByTestId("panel-question")).toHaveCount(1);
-  await pictured("item-open");
 });
 
 // John's word of 2026-11-30, as he met it on a phone, 390 by 664: a question of six lines over three options whose
@@ -434,8 +418,7 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
 // band (J95), the pane's last part, and takes no room over the item, so that its going moves nothing; the question
 // reads whole from the top; and at the page's end the last option and what stands under it are clear of the strip,
 // and take a press once the item has stood. An item that fits keeps its panel pinned, as the poll before it does in a taller window, and
-// the screen follows the window as it changes. With INBOX_E2E_SHOTS the page is pictured at its top and at its end,
-// for a reader to look at.
+// the screen follows the window as it changes.
 test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
   const page = await paired(fresh, "page");
@@ -516,19 +499,12 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   // freshness line (J116), and ends above the foot band, the pane's last part, in which the strip stands.
   expect([top.stripInBand, Math.abs(top.scrollerTop - top.roomTop) <= 1], "the strip stands in the band at the pane's foot: " + JSON.stringify(top)).toEqual([true, true]);
   expect(rem).toBeGreaterThan(0);
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  if (shots !== "") await page.screenshot({ path: shots + "/" + info.project.name + "-one-page-top.png", caret: "initial" });
   // At the page's end the last option, and Reply and Chat under it, are clear of the strip; and the options take a press once the item has stood.
   await item.locator(".item-scroll").evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
   const end = await read();
   expect([end.lastClear, end.escapesClear], "the page's last controls are clear of the strip: " + JSON.stringify(end)).toEqual([true, true]);
   await expect(item.getByTestId("option").last()).toBeEnabled();
   await expect(item.getByTestId("option").last()).toBeInViewport({ ratio: 1 });
-  if (shots !== "") {
-    await page.screenshot({ path: shots + "/" + info.project.name + "-one-page-end.png", caret: "initial" });
-    for (const lines of [guard.violations, guard.console])
-      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
-  }
 });
 
 // C8.19's typed answer (John's word of 2026-11-30): an item whose Reply hera enables via `native-text` takes John's
@@ -603,9 +579,8 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
 // answers stood over the button until then). Since his word of the same day, "I never want to see an Inbox entry
 // whose only button is "Submit answers"" (3aa75d6e), the session submits such a review for him and lists no row of
 // it; one whose submit hera refuses is listed after all, with its button, and that is the review read here: hera
-// holds no such item and answers the session's one submit with 404. Nothing is pressed. With INBOX_E2E_SHOTS it is
-// pictured.
-test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }, info) => {
+// holds no such item and answers the session's one submit with 404. Nothing is pressed.
+test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }) => {
   const seen = watch(fresh);
   const page = await paired(fresh, "review");
   const poll = sample("c17-poll");
@@ -644,20 +619,14 @@ test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }, info)
   const refused = guard.console.filter((written) => /status of 404/.test(written)).length;
   expect(refused).toBeLessThanOrEqual(1);
   guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 404/.test(written)));
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  if (shots !== "") {
-    await page.screenshot({ path: shots + "/" + info.project.name + "-review.png", caret: "initial" });
-    for (const lines of [guard.violations, guard.console])
-      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
-  }
 });
 
 // C8.16's previews (John's word of 2026-11-30): a question whose options have previews serves them in its context,
 // each a fenced block under its option's number and label, up to 60 lines. On a phone a preview keeps its lines and
 // scrolls sideways in itself, so that neither the page nor what scrolls is wider than the window; and however long
 // the context is, it scrolls under the panel (J124: the description last), whose options stay on the screen and
-// take a press. With INBOX_E2E_SHOTS it is pictured.
-test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fresh, guard }, info) => {
+// take a press.
+test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
   const page = await paired(fresh, "previews");
   await page.setViewportSize({ width: 390, height: 664 });
@@ -691,13 +660,6 @@ test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fr
   await item.locator(".item-scroll").evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
   await expect(item.getByTestId("option").first()).toBeInViewport({ ratio: 1 });
   await expect(item.getByTestId("option").first()).toBeEnabled();
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  if (shots !== "") {
-    await item.locator(".item-scroll").evaluate((scroller) => scroller.scrollTo(0, 0));
-    await page.screenshot({ path: shots + "/" + info.project.name + "-previews.png", caret: "initial" });
-    for (const lines of [guard.violations, guard.console])
-      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
-  }
 });
 
 // The owner's word of 2026-11-30, as he met it: on a phone an answer is given from an item's screen, the page goes
@@ -708,7 +670,7 @@ test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fr
 // in a room at the pane's top; since J95 it stands in the foot band, the pane's last part. Over it the next item's
 // question and its header read whole, right under the bar (J124: the title and its metadata first); its panel is
 // capped under them, with what scrolls under the panel; and nothing of the question or the header is cut by the
-// panel. With INBOX_E2E_SHOTS it is pictured, for a reader to look at.
+// panel.
 test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, the strip in the band under the item");
   const page = await paired(fresh, "strip");
@@ -756,16 +718,6 @@ test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browser
   });
   expect(read.scroller, "what scrolls keeps seven rems under the panel: " + JSON.stringify(read)).toBeGreaterThanOrEqual(7 * rem - 1);
   expect([read.inOrder, read.stripInBand, read.headWhole, read.askWhole], "the question and the header read whole over the panel, what scrolls under it, the strip in the band: " + JSON.stringify(read)).toEqual([true, true, true, true]);
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  if (shots !== "") {
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme });
-      await page.screenshot({ path: shots + "/" + info.project.name + "-strip-over-next-" + colorScheme + ".png", caret: "initial" });
-    }
-    await page.emulateMedia({ colorScheme: null });
-    for (const lines of [guard.violations, guard.console])
-      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
-  }
 });
 
 test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
