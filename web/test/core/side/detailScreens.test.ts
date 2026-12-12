@@ -600,7 +600,7 @@ describe("the plan's own cases", () => {
     const { f, clock, model } = await fleetFixture(); scriptFleet(f);
     expect(detailRow(model, IDS.andoria, clock.now(), LA)).toBeNull();                              // no snapshot to count an age from
     await model.show({ type: "fleet" });
-    model.rowsShown([IDS.andoria], "list");
+    model.rowsShown([IDS.andoria]);
     await model.readDue(clock.now());
     const listed = model.session(IDS.andoria);
     if (listed === null) throw new Error("the sample lists no session on andoria-08");

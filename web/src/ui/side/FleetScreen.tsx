@@ -232,7 +232,7 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   rows.shown = front;
   rows.windowShowsText = shows;
   const tell = (): void => {
-    fleet.rowsShown(rows.told, kept.view);
+    fleet.rowsShown(rows.told);
   };
   // The observer's callback tells with the latest drawing's values.
   const telling = useRef(tell);
@@ -255,7 +255,7 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   }, [rows]);
   // A screen that goes has no row on screen.
   useEffect(() => () => {
-    fleet.rowsShown([], kept.view);
+    fleet.rowsShown([]);
   }, [fleet, kept]);
   // After each drawing core is handed the session rows now in the list, and
   // says which the observer is to watch from now and which no longer; a row

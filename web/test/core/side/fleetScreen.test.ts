@@ -198,7 +198,6 @@ describe("the plan's own cases", () => {
     expect([...kept.openGroups.get()]).toEqual(["hera", "clio"]);
     kept.toggleGroup("hera");
     expect([...kept.openGroups.get()]).toEqual(["clio"]);
-    expect(new FleetKept().view).toBe(kept.view);
   });
 
   // The list is in front but under a side screen in the one column.

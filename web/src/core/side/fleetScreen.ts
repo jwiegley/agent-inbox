@@ -231,9 +231,6 @@ export function detailBeside(layout: Layout, side: SideScreen | null): FleetShow
   return layout === "one" ? null : shownOf(side);
 }
 
-// The name under which the Fleet's list tells the model its rows on screen (FleetModel.rowsShown): a tab has one such list.
-const LIST_VIEW = "list";
-
 // What a drawing of the Fleet's list does for John's place on it
 // (FleetPlace.step).
 //
@@ -391,7 +388,6 @@ export class FleetKept {
   readonly openGroups = new Cell<ReadonlySet<string>>(new Set<string>());
   readonly selection = new FleetSelection();
   readonly place = new FleetPlace();
-  readonly view: string = LIST_VIEW;
 
   // Opens the stopped group of the host `host`, or closes it.
   toggleGroup(host: string): void {

@@ -233,10 +233,8 @@ export class FleetModel {
   #lastReadBeganMs: number | null = null;
   // The device's clock at the last reconnection, while the read that follows it RECONNECT_AGAIN_MS on is still owed; null once that read is made, and while none is owed.
   #reconnectedAtMs: number | null = null;
-  // The session rows each Fleet view has on screen, in screen order, the
-  // views in the order they first told theirs. A view that shows none is not
-  // listed.
-  #rowsByView: { view: string; ids: readonly string[] }[] = [];
+  // The session rows the Fleet's list has on screen, in screen order; none while it shows none.
+  #rows: readonly string[] = [];
   // When the rows on screen are asked for, and which of them.
   readonly #visible = new FleetVisible();
   // An ask for the rows on screen is on its way: none begins until it has ended.
@@ -366,23 +364,16 @@ export class FleetModel {
     this.#detailPace.hidden(key);
   }
 
-  // The Fleet view named `view` has the rows of the sessions `ids` on
-  // screen, in screen order; `[]` when it has none, which drops that view's
-  // rows alone. Two Fleet views can show at once, the list and another
-  // window's, so each view's rows are kept under its own name. The next
-  // `readDue` asks for what is due of them.
-  rowsShown(ids: readonly string[], view: string): void {
-    const place = this.#rowsByView.findIndex((told) => told.view === view);
-    if (ids.length === 0) {
-      if (place >= 0) this.#rowsByView.splice(place, 1);
-    } else if (place >= 0) this.#rowsByView[place] = { view, ids: [...ids] };
-    else this.#rowsByView.push({ view, ids: [...ids] });
+  // The Fleet's list has the rows of the sessions `ids` on screen, in screen
+  // order; `[]` when it has none. The next `readDue` asks for what is due of
+  // them.
+  rowsShown(ids: readonly string[]): void {
+    this.#rows = [...ids];
   }
 
-  // The sessions whose rows are on screen: the views' rows in the order the
-  // views first told theirs, each id once.
+  // The sessions whose rows are on screen, in screen order, each id once.
   #rowsOnScreen(): string[] {
-    return [...new Set(this.#rowsByView.flatMap((told) => told.ids))];
+    return [...new Set(this.#rows)];
   }
 
   // When the snapshot is read.

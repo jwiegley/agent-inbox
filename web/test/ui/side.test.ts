@@ -98,7 +98,7 @@ async function fleetOf(name: "fleet-full" | "fleet-every-word" = "fleet-full", o
   f.on("GET", "/v1/sessions", () => ({ status: 200, json: readsBody(onScreen) }));
   await model.show({ type: "fleet" });
   if (onScreen.length > 0) {
-    model.rowsShown(onScreen, "list");
+    model.rowsShown(onScreen);
     await model.readDue(clock.now());
   }
   const screen = (more: object = {}): FleetScreenModel => fleetScreen({ fleet: model, state: "live", connection: c, health: null, sort: "host", query: "",
@@ -1161,8 +1161,8 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain("void fleet.show(THE_FLEET);");
     expect(screenText).toContain("fleet.hide(THE_FLEET);");
     expect(screenText.match(/fleet\.rowsShown\(/g)).toHaveLength(2);
-    expect(screenText).toContain("fleet.rowsShown(rows.told, kept.view);");
-    expect(screenText).toContain("fleet.rowsShown([], kept.view);");
+    expect(screenText).toContain("fleet.rowsShown(rows.told);");
+    expect(screenText).toContain("fleet.rowsShown([]);");
     expect(screenText).toContain("rows.windowShowsText = shows;");
     expect(screenText).toContain("const screen = fleetScreen({");
     expect(screenText).toContain("idle: !shows,");
