@@ -24,8 +24,6 @@ import warnings
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1364,26 +1362,14 @@ def record_file(steward_dir: Path, record: dict, *, age_s: float = 0, now: float
 
 
 # Phase 2D's declared questions (C8.12): `tools/inbox-declare` in this checkout, which only the development fleet and
-# the tests load, by its path, the name having a hyphen and no `.py` (as tools/tests/declare_fakes.py loads it).
-INBOX_DECLARE = Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
-
-
-@functools.cache
-def _inbox_declare():
-    """The tool as a module, loaded once: loading it runs nothing."""
-    loader = SourceFileLoader("inbox_declare", str(INBOX_DECLARE))
-    module = module_from_spec(spec_from_loader("inbox_declare", loader))
-    loader.exec_module(module)
-    return module
-
-
+# the tests load, as the fleet loads it (`fleet._inbox_declare`).
 def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares-pipeline_0a1b2c3d",
             now: float = CTX_NOW) -> dict:
     """A declaration made by the tool's own code and written into `spool` as the tool writes one (C8.12): the record
     that `build_record(argv, tmux_session, now)` makes, with a new id, which `write_record` leaves as `<id>.json`
     there, making the spool when it is missing. `tmux_session` is ARES's in the fixture catalog, and `now` the
     record's `at`. The record is returned. A malformed record is written by its test as bytes, never by this."""
-    tool = _inbox_declare()
+    tool = fleet._inbox_declare()
     record = tool.build_record(argv, tmux_session, now)
     tool.write_record(record, spool)
     return record
