@@ -124,7 +124,7 @@ describe("AuditContractTests.swift", () => {
 
 describe("the alarms (S12.9; the design's 5.5)", () => {
   // A break and a prune share `chain:<seq>`, as the Swift has them. The
-  // rewind's id is its own here (the mid-stream ruling M2; the port ledger):
+  // rewind's id is its own here (the mid-stream ruling M2):
   // it takes no acknowledgement and stands until a new pairing (J51), so a
   // kept break of the same record must not pass it over, nor it a later
   // break. Its line is the Swift's followed by the instruction.

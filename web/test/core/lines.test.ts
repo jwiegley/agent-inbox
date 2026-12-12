@@ -697,8 +697,7 @@ describe("WirePrimitivesTests.swift", () => {
 
 describe("WirePrimitivesContractTests.swift", () => {
   // The rows that name a member of lines.ts. The two others, on faceIDChanged
-  // and buildExpires, are of lines this client does not compose, and the port
-  // ledger keeps them.
+  // and buildExpires, are of lines this client does not compose.
   it("deviceLinesAreC117Verbatim", () => {
     expect(L.offlineSends).toBe("Offline: sends within 10 min of reconnecting");
     expect(L.queued).toBe("Queued: sends when hera answers");
@@ -928,7 +927,7 @@ describe("FleetLinesTests.swift", () => {
 describe("SideScreenLinesTests.swift", () => {
   // The rows that name a member of lines.ts. The Swift's first, on a
   // listener's name, has no counterpart: the Health of the web client shows no
-  // listener (the design, section 8), and the port ledger says so.
+  // listener (the design, section 8).
   it("appendixALinesOfTheSideScreens", () => {
     expect(L.asOf("14:20:05")).toBe("as of 14:20:05");
     const commit = "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9";

@@ -216,7 +216,7 @@ describe("the store audit (the design's 7.3)", () => {
 
   // J51: a rewound audit's alarm has no acknowledgement. The Swift's rule,
   // which SyncEngineContractTests' acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm
-  // holds there, is not the web's (test/ledger/map.json): the press resolves
+  // holds there, is not the web's: the press resolves
   // false, the alarm stands and the checkpoint is kept.
   it("aRewindTakesNoAcknowledgement", async () => {
     const checkpoint = { seq: 905, hash: "ab".repeat(32) };

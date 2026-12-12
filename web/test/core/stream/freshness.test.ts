@@ -521,7 +521,7 @@ describe("FreshnessAndBuildContractTests.swift", () => {
 
 describe("FreshnessAndBuildTests.swift", () => {
   // The Swift's line holds `Build expires in 2 days` before `1 to check`: a
-  // web client has no build expiry (the port ledger).
+  // web client has no build expiry.
   it("everySegmentInOrder", () => {
     const h = decodeHealth(parseJson('{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 720, "hosts_ok": [], "hosts_failed": ["clio"]}, '
       + '"hosts": [{"host": "clio", "reachable": false, "since": "2026-11-07T20:20:05.000Z", "open_items": 2, "blocking_items": 1}], '
@@ -534,7 +534,7 @@ describe("FreshnessAndBuildTests.swift", () => {
   });
 
   // The Swift's first line also says that a build with five days left adds no
-  // segment: a web client has no build expiry (the port ledger). Each line is
+  // segment: a web client has no build expiry. Each line is
   // held on the first segment and on the segments whole.
   it("offlineAndRefusal", () => {
     expect(connectionSegment("backoff", { ...c, lastSyncedMs: T0 - 3_600_000 }, T0, LA)).toBe("Offline \u00B7 last synced 13:20");

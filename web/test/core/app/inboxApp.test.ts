@@ -2115,7 +2115,7 @@ describe("InboxAppContractTests.swift", () => {
   // none, so the line's first segment is the never-synced `Offline`.
   //
   // The Swift's two rounds of acknowledgement are pressed as it presses
-  // them, and the counts are the web's (J51; the port ledger): a rewound
+  // them, and the counts are the web's (J51): a rewound
   // audit's alarm takes no acknowledgement and stands until a new pairing,
   // so the line never comes down to the Swift's bare `Offline`. The first
   // round leaves two, the rewind's and the last, the stranger's; the second,

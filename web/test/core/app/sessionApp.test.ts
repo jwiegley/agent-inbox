@@ -314,7 +314,7 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
     });
 
     // SyncEngineContractTests.theBadgeIsSetOnceTheSyncIsCaughtUp, changed by
-    // the plan and noted in the ledger: the badge is set at each change that
+    // the plan: the badge is set at each change that
     // carries counts, as the title's count is, so each page of a catch-up
     // sets it, and the last set is the count of the page that reached head.
     it("eachPageOfACatchUpSetsTheBadgeAndTheLastIsTheHeads", async () => {

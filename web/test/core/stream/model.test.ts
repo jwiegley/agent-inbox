@@ -582,7 +582,7 @@ describe("StreamModelContractTests.swift", () => {
   // J82 had a header read its words alone where the gateway sent its section no number, an older gateway's counts
   // and those a device kept from one, since no row was counted in a number's place. Since J126 every header counts
   // its own rows, so what the gateway sends for a section, a number, none or a 0, changes no header: the test keeps
-  // its name for the port's map, and holds that.
+  // its name, and holds that.
   it("aGatewayThatSendsNoSectionCountsLeavesTheHeadersTheirWordsAlone", () => {
     const counted = ["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"];
     const older = modelOf({ counts: basicCounts() });

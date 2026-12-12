@@ -3359,7 +3359,7 @@ describe("InboxAppContractTests.swift", () => {
 
   // Its conductor's chat: one that hera opens and no sync has brought is
   // read whole from hera, and a draft kept of it outlives the start's prune.
-  // Its lines on a context kept offline have no counterpart (the ledger).
+  // Its lines on a context kept offline have no counterpart.
   it("aWholeItemKeepsItsContextOfflineAndAConductorsChatIsStored", async () => {
     const b = await following();
     const conductors = "chat:0d1e2c3f-1793990000";
@@ -3663,8 +3663,7 @@ describe("DialogAppContractTests.swift", () => {
 // The Mac's purge of Positron text after ten idle minutes was every device's
 // here (section 8) until J208 (John's choice of 2026-12-09, "Never drop it
 // while visible"): a page on screen now keeps its text however long he makes
-// no input, and a page's front is its visibility. The Swift file's tests of
-// that purge are entered in the ledger's map with that reason; what is left
+// no input, and a page's front is its visibility. What is left
 // of the front, a page that is hidden and shown again, is held below.
 describe("MacFrontTests.swift", () => {
   // Coming to the front is John's doing: the text may show again. And no

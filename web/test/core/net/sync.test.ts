@@ -657,7 +657,7 @@ describe("an audit that has more (C2.4)", () => {
   // The Swift's third line, that `lastSyncAt` stays nil, is not carried: the
   // page at head is kept, with the time of its sync, before the audit's
   // `more` is read, and what says the audit was verified to its head is the
-  // watch's `verifiedAtMs` (the port ledger). The page's check came to a
+  // watch's `verifiedAtMs`. The page's check came to a
   // checkpoint, the one it began from (no record, no break): the page reads
   // `Offline` under no fault, and the next sync, after the delay, stalls in
   // the same way.

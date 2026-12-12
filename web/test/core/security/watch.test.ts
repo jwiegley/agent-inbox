@@ -224,7 +224,7 @@ describe("SyncEngineContractTests.swift", () => {
     expect(await auditKeys()).toEqual(["alarm:chain:2", "floor"]);
   });
 
-  // The half that survives (the port ledger): the time of the verified audit
+  // The half that survives: the time of the verified audit
   // is written only by a page whose check reached the audit's head. The
   // Swift's 429 between its two pages is the engine's.
   it("lastSyncAtWaitsForTheAuditToBeVerifiedToItsHead", async () => {
@@ -269,7 +269,7 @@ describe("SyncEngineContractTests.swift", () => {
     await take({ audit: auditPage([], { head: 3 }), serverTime: SERVED });
     // The rewind's id is its own here, where the Swift's is `chain:905`, and
     // the web's line carries the instruction after the Swift's: a web
-    // device's rewound audit asks for a new pairing (J51; the port ledger).
+    // device's rewound audit asks for a new pairing (J51).
     expect(standing()).toEqual([["rewind:905", "The audit ends before this device's checkpoint at record 905. Pair this browser again."]]);
     expect(L.auditRewound(905)).toBe("The audit ends before this device's checkpoint at record 905. Pair this browser again.");
     expect(watch.alarms.get()[0]!.kind).toBe("chainRewound");
