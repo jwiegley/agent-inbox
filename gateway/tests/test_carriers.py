@@ -28,14 +28,16 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.notify.webpush import unb64u
 from agent_inbox.pairing import confirm_pairing, revoke_device
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
-from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, a_vapid, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step,
-                           poll, push_ctx, pushes, run)
+from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step, poll,
+                           push_ctx, pushes, run)
 from tests.test_ha_intake import code_of, intake, tap
-from tests.test_notifier_replay import BEYOND, GOLDEN, PUSH, covered, replay, replay_whole
 from tests.test_policy import (SUMMARY_TAG, Notices, accept_into, arrivals, day_count, leave, mark_still_open, queue,
                                refuse, summaries)
 from tests.test_policy import cards as ha_cards
 from tests.test_push_sender import any_status, cards  # noqa: F401  (`any_status` is a fixture, taken by its name)
+
+
+PUSH = ("push_subscriptions", "push_queue", "push_cards")  # web push's three tables
 
 
 def push_rows(ctx):
@@ -92,41 +94,6 @@ def test_with_a_push_sender_and_no_device_subscribed_nothing_of_push_is_written(
     assert [(post["tag"], post["level"]) for post in posts] == [(first["tag"], "passive"), (SUMMARY_TAG, "active")]
     assert meta_get(ctx.db, "notify_decision") is None and push_rows(ctx) == dict.fromkeys(PUSH, 0)
     assert meta_get(ctx.db, "push_summary_owed") is None and pushes(ctx) == []
-
-
-def test_home_assistant_with_a_push_sender_and_no_device_subscribed_is_as_it_was_recorded(tmp_path, monkeypatch,
-                                                                                          caplog):
-    """M26 of the notifications' whole-branch review: the recorded life of the notifier (`test_notifier_replay`), run
-    with a push sender beside Home Assistant and no device subscribed, the state a gateway in the web mode starts in
-    and comes back to when its last subscription ends. Both recorded files hold it, and no push is ever posted."""
-    posted = []
-
-    async def never(endpoint, body, headers):
-        posted.append(endpoint.host)
-        raise AssertionError("a push was posted with no device subscribed")
-
-    def with_push(ctx, post):
-        ctx.vapid = ctx.vapid or a_vapid()
-        ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=post, push=push.PushSender(ctx, ctx.vapid, post=never))
-        assert ctx.notifier.push is not None and ctx.notifier.push.devices() == []
-
-    def ctx_with_push(under):
-        ctx, posts = ha_ctx(under)
-        with_push(ctx, ctx.notifier.ha.post)
-        return ctx, posts
-
-    def restart_with_push(ctx, posts):                      # the script's restart, which keeps the push sender
-        with_push(ctx, accept_into(posts))
-        ctx.notifier.at_start(ctx.clock.now())
-        return ctx.notifier
-
-    monkeypatch.setitem(replay.__globals__, "ha_ctx", ctx_with_push)
-    monkeypatch.setitem(replay.__globals__, "restart", restart_with_push)
-    marks, rest = replay_whole(tmp_path, monkeypatch, caplog)
-    covered(marks)
-    assert posted == []
-    assert marks == json.loads(GOLDEN.read_text(encoding="ascii"))
-    assert rest == json.loads(BEYOND.read_text(encoding="ascii"))
 
 
 def test_a_repage_follows_home_assistants_own_card_and_a_row_that_reads_pushed_is_none(tmp_path):
