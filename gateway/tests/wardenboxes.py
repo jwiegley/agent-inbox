@@ -29,10 +29,10 @@ def rows(pointer: int | None) -> list[str]:
 
 
 def dialog(tool: str = "bash", body: tuple[str, ...] = ("git clean -fd",), pointer: int | None = 1, *, why: str = WHY,
-           jev: str | None = None, width: int = 120, title: str | None = None) -> list[str]:
+           width: int = 120, title: str | None = None) -> list[str]:
     """The dialog's lines, from the rule above its title to its closing rule: `body` is what pi-warden says of
-    the call, a line each as the pane draws them; `jev` a judge's line, where one judged."""
-    said = [*body, "", f"Why: {why}", *([jev] if jev else []), JUDGMENTS]
+    the call, a line each as the pane draws them."""
+    said = [*body, "", f"Why: {why}", JUDGMENTS]
     return [RULE * width, "", f" warden: allow this {tool} call?" if title is None else title,
             *(f" {line}" if line else "" for line in said), "", *rows(pointer), "", HINT, "", RULE * width]
 

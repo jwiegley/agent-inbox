@@ -582,14 +582,12 @@ def real_launcher(ctx: Context, tmp_path: Path) -> Path:
     return stub.with_suffix(".calls")
 
 
-def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = None) -> Catalog:
-    """A Catalog that has read `catalog_list.json` as hera's sessions and `conductor_status.json`'s conductors, or
-    `conductors` in their place, as agent-deck's rows, at `clock`'s time, so that hera is reachable. Its runner is a
+def fixture_catalog(cfg: Config, clock: Clock) -> Catalog:
+    """A Catalog that has read `catalog_list.json` as hera's sessions and `conductor_status.json`'s conductors
+    as agent-deck's rows, at `clock`'s time, so that hera is reachable. Its runner is a
     stand-in that answers only those two calls, so that a later refresh reads the same and nothing reaches the live
     agent-deck."""
     status = json.loads((FIXTURES / "conductor_status.json").read_text())
-    if conductors is not None:
-        status["conductors"] = conductors
     replies = {("list",): json.loads((FIXTURES / "catalog_list.json").read_text()), ("conductor", "status"): status}
     catalog = Catalog(cfg, clock, run=fake_runner(replies, []))
 
