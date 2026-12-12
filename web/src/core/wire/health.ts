@@ -4,7 +4,7 @@
 // gateway leaves out is null. The nested types follow C10.1's fields in its
 // order; their timestamps and causes may be null, since the gateway sends null
 // for a moment that has not happened and a fault that is not there.
-import { DecodeError, asObject, bool, boolOrNull, dict, int, intOrNull, json, part, partOrNull, parts, partsOrNull, str, strArr, strOrNull,
+import { DecodeError, asObject, bool, boolOrNull, dict, int, intOrNull, json, orNone, part, partOrNull, parts, partsOrNull, str, strArr, strOrNull,
   timeOrNull, under } from "./decode";
 import type { Read } from "./decode";
 import { isBundleId } from "./ids";
@@ -256,26 +256,14 @@ const decodePushCarrier: Read<PushCarrier> = (raw, at) => ({
   devices: int(raw, "devices", at),
 });
 
-// What `read` gives, or null where the value it reads is out of its form.
-// For the two keys of the notifier that a gateway may not send yet, and that
-// the page only shows: one that cannot be read costs the snapshot nothing.
-function orNull<T>(read: () => T | null): T | null {
-  try {
-    return read();
-  } catch (error) {
-    if (error instanceof DecodeError) return null;
-    throw error;
-  }
-}
-
 const decodeNotifier: Read<NotifierInfo> = (raw, at) => ({
   state: str(raw, "state", at),
   since: timeOrNull(raw, "since", at),
   sent_today: int(raw, "sent_today", at),
   limit: int(raw, "limit", at),
   mode: str(raw, "mode", at),
-  device: orNull(() => strOrNull(raw, "device", at)),
-  push: orNull(() => partOrNull(raw, "push", at, decodePushCarrier)),
+  device: orNone(() => strOrNull(raw, "device", at)),
+  push: orNone(() => partOrNull(raw, "push", at, decodePushCarrier)),
 });
 
 const decodeUnreadSession: Read<UnreadSession> = (raw, at) => ({
@@ -318,7 +306,7 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     scanner: partOrNull(health, "scanner", path, decodeScanner),
     hosts: partsOrNull(health, "hosts", path, decodeHost),
     sources: partOrNull(health, "sources", path, (sources, at) => dict(sources, at, str)),
-    unread_sessions: orNull(() => partsOrNull(health, "unread_sessions", path, decodeUnreadSession)),
+    unread_sessions: orNone(() => partsOrNull(health, "unread_sessions", path, decodeUnreadSession)),
     writes: partOrNull(health, "writes", path, decodeWrites),
     router_copy: partOrNull(health, "router_copy", path, decodeRouterCopy),
     notifier: partOrNull(health, "notifier", path, decodeNotifier),

@@ -3,7 +3,7 @@
 // rows on screen, and the chat an item opens. An enumerated value is kept as
 // the string it came as (enums.ts), and a key hera may leave out is present
 // and null after decoding.
-import { DecodeError, arr, asObject, bool, boolOrNull, obj, partOrNull, str, strOrNull, timeOrNull, under } from "./decode";
+import { asObject, bool, boolOrNull, eachOrNull, obj, partOrNull, str, strOrNull, timeOrNull, under } from "./decode";
 import { decodeItem, decodeReceipt } from "./item";
 import type { Item, Receipt } from "./item";
 import type { JsonValue } from "./json";
@@ -101,17 +101,7 @@ export function decodeItemResponse(raw: JsonValue, path: string = ""): ItemRespo
 // are kept.
 export function decodeItemsResponse(raw: JsonValue, path: string = ""): ItemsResponse {
   const answer = asObject(raw, path);
-  const at = under(path, "items");
-  return {
-    items: arr(answer, "items", path).map((member, index) => {
-      try {
-        return decodeItem(member, at + "[" + index + "]");
-      } catch (error) {
-        if (error instanceof DecodeError) return null;
-        throw error;
-      }
-    }),
-  };
+  return { items: eachOrNull(answer, "items", path, decodeItem) };
 }
 
 // `POST /v1/items/{notice_id}/redeliver` and `.../reanswer` (C8.21): the question the notice was about, and the state the act left it in,

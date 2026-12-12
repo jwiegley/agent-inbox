@@ -1,7 +1,7 @@
 // The answer of `GET /v1/history` (C3.2): a page of the items out of the
 // stream that carry a reason, newest first, as snapshots, and so with a
 // Positron item's text withheld (C1.6), a search's hits among them.
-import { DecodeError, arr, asObject, nat, strOrNull, under } from "./decode";
+import { asObject, eachOrNull, nat, strOrNull } from "./decode";
 import { decodeItem } from "./item";
 import type { Item } from "./item";
 import type { JsonValue } from "./json";
@@ -22,16 +22,8 @@ export interface HistoryResponse {
 // cannot be read is null and the rest are kept.
 export function decodeHistory(raw: JsonValue, path: string = ""): HistoryResponse {
   const answer = asObject(raw, path);
-  const at = under(path, "items");
   return {
-    items: arr(answer, "items", path).map((member, index) => {
-      try {
-        return decodeItem(member, at + "[" + index + "]");
-      } catch (error) {
-        if (error instanceof DecodeError) return null;
-        throw error;
-      }
-    }),
+    items: eachOrNull(answer, "items", path, decodeItem),
     next_cursor: strOrNull(answer, "next_cursor", path),
     head: nat(answer, "head", path),
   };

@@ -3,7 +3,7 @@
 // ones remain. It is the one source of a Positron chat's messages (C1.6), and
 // how a chat is filled after a resync; the messages it holds live in memory
 // and reach no store (the design, 7.3).
-import { DecodeError, arr, asObject, bool, under } from "./decode";
+import { asObject, bool, eachOrNull } from "./decode";
 import { decodeChatMessage } from "./events";
 import type { ChatMessage } from "./events";
 import type { JsonValue } from "./json";
@@ -22,16 +22,8 @@ export interface MessagesPage {
 // never the value, which can be a Positron chat's text.
 export function decodeMessagesPage(raw: JsonValue, path: string = ""): MessagesPage {
   const answer = asObject(raw, path);
-  const at = under(path, "messages");
   return {
-    messages: arr(answer, "messages", path).map((member, index) => {
-      try {
-        return decodeChatMessage(member, at + "[" + index + "]");
-      } catch (error) {
-        if (error instanceof DecodeError) return null;
-        throw error;
-      }
-    }),
+    messages: eachOrNull(answer, "messages", path, decodeChatMessage),
     more: bool(answer, "more", path),
   };
 }

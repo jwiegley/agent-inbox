@@ -1,11 +1,11 @@
 // The answers of the calls this plan makes besides the sync (C3): the open
 // items, read after a resync, and the pairing's 202. The answers of the other
 // calls join this file with the plans that build those calls.
-import { DecodeError, arr, asObject, nat, str, strArr, strOrNull, under } from "./decode";
+import { asObject, eachOrNull, formed, nat, str, strArr, strOrNull } from "./decode";
 import { isDeviceId } from "./ids";
 import { decodeItem } from "./item";
 import type { Item } from "./item";
-import type { JsonObject, JsonValue } from "./json";
+import type { JsonValue } from "./json";
 
 // `GET /v1/items?state=open` (C3.2): the snapshots, text withheld for Positron
 // items, and the `head` read in the same transaction, which the client resumes
@@ -30,34 +30,15 @@ export interface PairAccepted {
   env: string | null;
 }
 
-// The items of a list, each read on its own under its place in `items`. One
+// The open items that `raw` spells, `path` being the place of `raw` in its
+// document. Each item is read on its own under its place in `items`: one
 // that cannot be read is null and the rest are kept.
-function decodeItems(answer: JsonObject, path: string): (Item | null)[] {
-  const at = under(path, "items");
-  return arr(answer, "items", path).map((member, index) => {
-    try {
-      return decodeItem(member, at + "[" + index + "]");
-    } catch (error) {
-      if (error instanceof DecodeError) return null;
-      throw error;
-    }
-  });
-}
-
-// The open items that `raw` spells, `path` being the place of `raw` in its document.
 export function decodeOpenItems(raw: JsonValue, path: string = ""): OpenItemsResponse {
   const answer = asObject(raw, path);
   return {
-    items: decodeItems(answer, path),
+    items: eachOrNull(answer, "items", path, decodeItem),
     head: nat(answer, "head", path),
   };
-}
-
-// The string under `key`, which must pass `test`: a value out of its form is dataCorrupted at its place.
-function formed(parent: JsonObject, key: string, path: string, test: (text: string) => boolean): string {
-  const text = str(parent, key, path);
-  if (!test(text)) throw new DecodeError("dataCorrupted", under(path, key));
-  return text;
 }
 
 // Six ASCII digits, the comparison code's one form (C6.3).
