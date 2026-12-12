@@ -1,15 +1,10 @@
 // Which screen holds the keys beside the Fleet's screens, what a key comes to
 // there, and the selected row of the Fleet's list (S11, "one screen holds
-// the keys"; section 8's Fleet row: J, K, O, C, P). Of App/SplitColumns.swift,
-// carried: `ListScreen`, `DetailTop`, `Keys` and `keys(list:top:compact:)`,
-// `chatArrives`, and its `selection` for the Fleet's one selected row.
+// the keys"; section 8's Fleet row: J, K, O, C, P).
 //
-// What is not carried: `Keys.shape` and `escapeGoesBack`, and the detail
-// column's path. Natively a screen went back by its stack, by its own
-// dismissal or not at all, by the shape of the window; here the browser's
-// history is the one stack, and Escape is Back wherever the entry on top was
-// pushed, at any width, but in the Fleet's search field, where it is the
-// field's.
+// The browser's history is the one stack, and Escape is Back wherever the
+// entry on top was pushed, at any width, but in the Fleet's search field,
+// where it is the field's.
 //
 // This file says what a key comes to and does none of it: the screen that
 // takes the effect sets the selection, pushes the row's screen, asks for the
@@ -36,8 +31,8 @@ export type ListScreen = "stream" | "fleet" | "history";
 // The screen on top of the detail, as the keys take it: none while nothing
 // is there; an item's screen or a chat's; a session's detail, by the
 // session's id, or a steward's, by the steward's name; a topic; or the pane,
-// which natively was `other`, any other screen, and is named as itself
-// since the key map knows it as a screen of its own (keyAction's `pane`).
+// which is named as itself since the key map knows it as a screen of its
+// own (keyAction's `pane`).
 export type DetailTop = { type: "none" } | { type: "item" } | { type: "chat" } | { type: "session"; id: string } | { type: "steward"; name: string }
   | { type: "topic" } | { type: "pane" };
 

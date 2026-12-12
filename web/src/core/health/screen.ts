@@ -2,11 +2,7 @@
 // section 8): the freshness line whole, the time of hera's snapshot, the
 // device's alarms that stand, those John acknowledged in the last 30 days
 // (his J50), and one section for each block of C10.1 the snapshot holds, in
-// C10.1's order. What HealthView.swift decides of its
-// rows, carried, less the builds, the listener, the roster and its acts (the
-// design, 5.5 and section 8's list of what is not carried over); HealthLines
-// of Stream/Freshness.swift is the reconciliation's first row here and the
-// note of a source.
+// C10.1's order.
 //
 // A screen draws these as they stand and decides nothing: every label and
 // every word of the client's is a member of the lines, and every value of
@@ -29,12 +25,10 @@
 // head and with its alarms, over every section (HealthScreen.tsx).
 // Under the last section stands this device, which has nothing to press.
 //
-// Two things differ from the Swift's view. A row whose time the snapshot
-// gives as null stands with the dash, where the Swift leaves the row out, so
-// that the section reads the same before and after hera's first pass. And a
-// tripped breaker carries a note that says where it is reset, where the
-// Swift offers `Clear the breaker`: no browser clears it (the design, 5.6,
-// row 15; E10), and nothing here names that call.
+// A row whose time the snapshot gives as null stands with the dash, so that
+// the section reads the same before and after hera's first pass. And a
+// tripped breaker carries a note that says where it is reset: no browser
+// clears it (the design, 5.6, row 15; E10), and nothing here names that call.
 import * as L from "../lines";
 import type { Connection, SyncState } from "../net/sync";
 import type { DeviceAlarm } from "../security/alarms";
@@ -66,7 +60,6 @@ export interface HealthAcknowledged { id: string; text: string; at: string }
 // The whole of Health but this device and the controls, which are the screen's.
 export interface HealthScreen {
   freshness: string; unreadable: string | null; asOf: string | null; alarms: HealthAlarm[]; acknowledged: HealthAcknowledged[]; sections: HealthSection[];
-  updateReady: boolean;
 }
 
 // The page's clock and the zone its times are read in.
@@ -238,7 +231,7 @@ function sectionsOf(health: Health, clock: Clock, titleOf: (sessionId: string) =
 // with and the time of its acknowledgement, the dash of an absent value
 // where that cannot be read. The line counts the alarms that stand and no
 // other. `sections` are the snapshot's, none with no snapshot.
-// `updateReady` is the caller's own, for the screen's Reload. `titleOf`
+// `updateReady` is the caller's own, for the line's `Update ready`. `titleOf`
 // gives the title of a session by its id where the page knows it, for the
 // block of the sessions hera cannot read; without it each is named by its
 // id.
@@ -259,6 +252,5 @@ export function healthScreen(p: {
       act: alarm.kind === "chainRewound" ? "pair" : "acknowledge" })),
     acknowledged: p.acknowledged.map((alarm) => ({ id: alarm.id, text: alarm.text, at: timeOf(alarm.acknowledged_at, clock) ?? L.noValue })),
     sections: p.health === null ? [] : sectionsOf(p.health, clock, p.titleOf ?? (() => null)),
-    updateReady: p.updateReady,
   };
 }

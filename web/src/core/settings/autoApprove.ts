@@ -26,8 +26,8 @@
 //
 // Nothing is asked of a gateway that has not said it has the setting, and
 // nothing is drawn of it (`autoApproveDrawn`): no box, and no line. He is
-// shown no control he cannot use (J99, J123), and a gateway from before the
-// setting answers both calls 404.
+// shown no control he cannot use (J99, J123): the setting comes with hera's
+// health snapshot, and before the first of them nothing is known of it.
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import * as L from "../lines";
 import { gatewaySettings, setAutoApprove } from "../net/endpoints";

@@ -1,7 +1,5 @@
 // What the device may do with an item as it holds it: whether it can act on
 // it at all, which session's pane it opens, and which of its options refuses.
-// Item.deviceCanAct, PaneSession and AnswerBar.isRefusing of the native app,
-// carried.
 import { digestDocument } from "../digest";
 import { hasUnknownValues } from "../wire/item";
 import type { Item, ItemOption } from "../wire/item";
@@ -57,7 +55,7 @@ export function optionAtDigit(options: readonly ItemOption[], index: number): It
 // option refusing (gateway/agent_inbox/shape/cards.py, `_REFUSING`: `Allow
 // once / Deny` is a yes/no there), so that such an item has its refusing
 // option here too: N picks it, and a risky or protected yes/no shows it
-// first (S6.4). The native app and the plan read `no` and `cancel` alone.
+// first (S6.4).
 // `\b` is the boundary between a word character (an ASCII letter or digit,
 // or `_`) and any other, so `No, then chat`, `Cancel` and `Deny` refuse, and
 // `Nope`, `Cancelled` and `Denying` do not. An option without a label does

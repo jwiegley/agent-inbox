@@ -27,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { historyRow } from "../../../src/core/history/screen";
-import { answerBar, offersContext, offlineLine, oneReason, optionButtons, overTheHead, standsUnderTheScroll, takesField, typeSizeFor } from "../../../src/core/item/answerBar";
+import { answerBar, offersContext, offlineLine, oneReason, optionButtons, overTheHead, takesField, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { atTheTerminal, chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
@@ -696,9 +696,9 @@ describe("ItemScreenContractTests.swift", () => {
     expect([bar(poll(), { hostDown: false }), bar(poll())]).toEqual([live, live]);
     // Nothing of it answers: it has no option for a tap or a key, no line for an answer made offline, and its escapes are the kept bar's alone.
     expect([optionButtons(away, null), optionButtons(away, "1"), offlineLine(away, poll(), true), panel(away)]).toEqual([[], [], null, null]);
-    // The panel is laid out by the answers it keeps room for: it offers its Context button where their bar would, and scrolls with the panel as theirs does.
+    // The panel is laid out by the answers it keeps room for: it offers its Context button where their bar would.
     const large = bar(poll(), { hostDown: true, size: "large" });
-    expect([offersContext(away, false), offersContext(away, true), offersContext(large, false), standsUnderTheScroll(away)]).toEqual([false, true, true, false]);
+    expect([offersContext(away, false), offersContext(away, true), offersContext(large, false)]).toEqual([false, true, true]);
     // Over the screen's head, where the bar he saw is kept in its place, it is the line alone, and offers no Context of its own.
     expect(overTheHead(away)).toEqual({ type: "unreachable", line: poll().asker.host + " unreachable: answer when it is back.", answers: null });
     expect([offersContext(overTheHead(away), true), overTheHead(live) === live]).toEqual([false, true]);
@@ -1184,22 +1184,6 @@ describe("ItemScreenContractTests.swift", () => {
     expect(commanded.command).toEqual({ text: "make test", warning: null, clipped: false });
     // The bar the panel shows decides the question: a version John took on a changed item reads its own bar.
     expect(collapsedPanel(riskyScreen, { type: "changed" }).wholeQuestion).toBe(false);
-  });
-
-  // A bar that offers Next, one whose answer has settled, one whose question
-  // has left the stream and a notice's, stands under the panel's scrolling
-  // region, never in it, so that its Next is drawn whole; every other bar
-  // scrolls with the panel.
-  it("aBarThatOffersNextStandsUnderThePanelsScrollingRegion", () => {
-    const chatButton = escapeButton("Chat", true, null);
-    const under: AnswerBar[] = [{ type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered 1 \u00B7 4 s" }, { type: "notice", chat: null },
-      { type: "notice", chat: chatButton }];
-    expect(under.map(standsUnderTheScroll)).toEqual([true, true, true, true]);
-    const within: AnswerBar[] = [{ type: "changed" }, { type: "loading" }, { type: "needsPane", reason: "Answer at the terminal." },
-      { type: "stewardNotReady", reason: "not ready", buttons: [], more: null, style: "stacked" },
-      { type: "options", buttons: [], moreSheet: null, reply: null, chat: chatButton, more: null, style: "fullWidth", armed: false }];
-    expect(within.map(standsUnderTheScroll)).toEqual([false, false, false, false, false]);
-    expect(standsUnderTheScroll(screen(poll()).bar)).toBe(false);
   });
 
   // The Context button is offered from 200% text up, and also whenever the

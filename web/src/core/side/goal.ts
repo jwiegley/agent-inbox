@@ -37,7 +37,6 @@ export type GoalTone = "danger" | "attention";
 export type GoalReading = "blocked" | "failed" | "paused" | "budget_limited" | "waiting";
 
 const STOPPED: readonly string[] = ["blocked", "failed"];
-const HELD: readonly string[] = ["paused", "budget_limited"];
 const ACTIVE = "active";
 // The status under which a goal that only waits decides nothing: the session is in error, which is the worse news, and the summary's red already.
 const WORSE = "error";

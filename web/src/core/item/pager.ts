@@ -3,7 +3,7 @@
 // each time John opens an item from the list; the items he answered or marked
 // read on their screens while the flow makes those writes; and the item whose
 // write he undid from the strip, which the pager goes back to.
-// ItemPager.swift, carried, with its KeptOpen. The design's module list names
+// The design's module list names
 // this file beside the answer flow: a multi-question form's step is the item
 // screen's (`ItemScreen.step`), and the options past four are the answer
 // bar's sheet (`moreSheet`).
@@ -19,13 +19,11 @@
 // (`due`): back to the item whose write John undid, once the stream has it
 // again (S6.6), and, after the pass has ended, on to the item the pass comes
 // to now, one that arrived or that hera refused and returned to the stream
-// among them (S4.7, S6.5). So the line the pass ends on shows only while
-// advanceNext has no item to give (`hasEnded`).
+// among them (S4.7, S6.5). So the pass has ended only while advanceNext has
+// no item to give (`hasEnded`).
 //
-// Each move, John's or the stream's, is asked for with `go`, which says
-// whether it shows at once or waits one update for its direction to be drawn,
-// and never lets the stream's move take the place of John's.
-import { Pass, advanceNext, advancePrevious, endLine, onwardFrom, unreachableHosts } from "../stream/pass";
+// Each move, John's or the stream's, is shown at once (`show`).
+import { Pass, advanceNext, advancePrevious, onwardFrom, unreachableHosts } from "../stream/pass";
 import type { Item } from "../wire/item";
 
 // The stream as the pass walks it now (S5.7).
@@ -42,8 +40,8 @@ export interface Walk {
   // (`leave`).
   excluded: ReadonlySet<string>;
   // The gateway's count of the items on each unreachable host
-  // (`counts.unreachable`), which both advanceNext and endLine take, so that
-  // an item the one passes over is counted by the other.
+  // (`counts.unreachable`), by which advanceNext passes over an item on
+  // such a host.
   unreachable: Readonly<Record<string, number>>;
   // The ids of the items that wait in the stream and are no rows of the
   // Inbox (the stream model's `unlisted`: a steward's or a conductor's, one
@@ -57,21 +55,6 @@ export interface Walk {
 // - back: to the item whose write John undid, now that the stream has it again (S6.6), a row of the Inbox or not.
 // - on: to the item the pass comes to, after it had ended (S5.7).
 export type PagerMove = { type: "back"; id: string } | { type: "on"; id: string };
-
-// What a move asked for comes to (`go`).
-//
-// - now: the move goes at once, in the direction last drawn: the caller shows
-//   its item (`show`), null for the end.
-// - waits: the move waits one update for its direction to be drawn
-//   (`waiting`); the caller takes it then (`takeWaiting`).
-// - passedOver: a move the stream called for while one of John's waits:
-//   passed over, so that his is the one shown.
-export type PagerStep = { type: "now"; id: string | null } | { type: "waits" } | { type: "passedOver" };
-
-// A move that waits one update for its direction to be drawn (`go`): where it
-// goes, an item or null for the end of the pass, and whether John made it,
-// which no move the stream calls for replaces.
-type Waiting = { to: string | null; byJohn: boolean };
 
 // The hosts the gateway counts items on as unreachable, as the pass has them (unreachableHosts).
 function downHosts(walk: Walk): Set<string> {
@@ -89,11 +72,6 @@ export class ItemPager {
   readonly #leaving = new Set<string>();
   // The item whose write John undid, which the pager goes back to once the stream has it again.
   #returning: string | null = null;
-  // Whether the last move asked for goes on through the stream, rather than
-  // back: a screen pushes in from the edge it comes from.
-  #forward = true;
-  // The move that waits for its direction to be drawn, null while none waits.
-  #waiting: Waiting | null = null;
   // The item shown, and what stood after it, as the last walk that had its
   // place had them: by these it keeps its place in a walk that has it no
   // more (`walk`).
@@ -110,14 +88,6 @@ export class ItemPager {
 
   get current(): string | null {
     return this.#current;
-  }
-
-  get forward(): boolean {
-    return this.#forward;
-  }
-
-  get waiting(): Waiting | null {
-    return this.#waiting;
   }
 
   // The walk
@@ -207,64 +177,12 @@ export class ItemPager {
   }
 
   // Whether the pass has ended and stays so: no item is shown and no move is
-  // due, so that the line it ends on can account for everything left (S5.7).
+  // due (S5.7).
   hasEnded(walk: Walk): boolean {
     return this.#current === null && this.due(walk) === null;
   }
 
-  // The line the pass ends on while it has ended (endLine of pass.ts over the
-  // walk): the askers that still wait are the questions John marked read in
-  // the pass that are not notices and whose stored item (`stored`) is still
-  // `marked_read`, and a clear stream reads the time of the sync that ended
-  // on what the stream shows (`syncedMs`), which is null while no sync has:
-  // before the first on a cache no sync confirmed, and from a resync that
-  // replaced or emptied the cache until the next sync reaches hera's head
-  // (the session's `synced`). Null while the pass goes on, and while the
-  // order is empty and no such sync has ended: the stream is then not known
-  // to be clear, however lately hera was heard, and `Stream clear` is never
-  // read off a cache that was just emptied (the design, 7.4).
-  endLine(walk: Walk, stored: (id: string) => Item | null, syncedMs: number | null, timeZone: string): string | null {
-    if (!this.hasEnded(walk) || (walk.order.length === 0 && syncedMs === null)) return null;
-    let stillWaiting = 0;
-    for (const id of this.#pass.markedRead) {
-      const item = stored(id);
-      if (item !== null && item.kind !== "notice" && item.state === "marked_read") stillWaiting += 1;
-    }
-    // The time is read only for an empty order, and a sync has ended then.
-    return endLine({ order: walk.order, items: walk.items, pass: this.#pass, unreachable: walk.unreachable, stillWaiting,
-      syncedAtMs: syncedMs ?? 0, timeZone });
-  }
-
   // What John does, and the moves
-
-  // Asks for a move to `to`, null for the end of the pass, on through the
-  // stream when `forward`, else back: one John makes, or with `byJohn` false
-  // one the stream calls for (`due`).
-  //
-  // A move in the direction last drawn, while none waits, goes at once
-  // (`now`). One that turns the direction waits one update (`waits`), since a
-  // screen leaves the way its last drawing says, and a move asked for while
-  // one waits takes its place, so that the last one asked for is the one
-  // shown: a turn reversed within one update keeps the second move. A move
-  // the stream calls for never takes the place of John's (`passedOver`), and
-  // John's ends the wait for an undone item when he asks for it, not when it
-  // is shown, so that the stream's move back to that item cannot follow his.
-  go(to: string | null, forward: boolean, byJohn: boolean): PagerStep {
-    if (byJohn) this.#returning = null;
-    if (!byJohn && this.#waiting?.byJohn === true) return { type: "passedOver" };
-    if (forward === this.#forward && this.#waiting === null) return { type: "now", id: to };
-    this.#waiting = { to, byJohn };
-    this.#forward = forward;
-    return { type: "waits" };
-  }
-
-  // The move that waited, now that its direction has been drawn, which the
-  // caller shows (`show`); it waits no more. Null while none waits.
-  takeWaiting(): Waiting | null {
-    const waited = this.#waiting;
-    this.#waiting = null;
-    return waited;
-  }
 
   // Shows `id`, null for the end of the pass. Any move ends the wait for an
   // undone item, so that one John moves away from before it comes back stays
@@ -294,57 +212,10 @@ export class ItemPager {
     if (this.#current !== null) this.#pass.skip(this.#current);
   }
 
-  // John marked `id` read in the pass: the line the pass ends on counts it
-  // while its asker still waits (S4.7, S5.7).
-  noteMarkedRead(id: string): void {
-    this.#pass.noteMarkedRead(id);
-  }
-
   // Undo on the strip undid John's write to `id`: the pager goes back to it
   // once the walk has it again (`due`), unless he moves first. An item
   // already shown needs no move.
   returnTo(id: string): void {
     if (id !== this.#current) this.#returning = id;
-  }
-}
-
-// The item the pager keeps open while a screen opened from it, the pane or a
-// chat, lies over it, and what closes it. Under such a screen the item stays
-// open with its clock stopped, so that a look at the pane before an answer
-// leaves one record; it is closed as left when the pager stops showing in any
-// other way, and also when the pager goes from the path without showing
-// again, as when a link replaces the path or the back button pops past it,
-// which tells the pager nothing more than its going.
-export class KeptOpen {
-  #id: string | null = null;
-
-  // The item kept open under a screen over the pager, null while none is.
-  get id(): string | null {
-    return this.#id;
-  }
-
-  // The pager stopped showing, `shown` on screen, under a screen opened from
-  // it when `covered`: the item to close as left now, or null while it is
-  // kept open, until the pager shows again (`pagerAppeared`) or goes
-  // (`pagerWent`).
-  pagerDisappeared(shown: string | null, covered: boolean): string | null {
-    if (covered) {
-      this.#id = shown;
-      return null;
-    }
-    this.#id = null;
-    return shown;
-  }
-
-  // The pager shows again: the item kept open is the screen's again, its clock running on.
-  pagerAppeared(): void {
-    this.#id = null;
-  }
-
-  // The pager went without showing again: the item kept open, to close as left, once.
-  pagerWent(): string | null {
-    const kept = this.#id;
-    this.#id = null;
-    return kept;
   }
 }

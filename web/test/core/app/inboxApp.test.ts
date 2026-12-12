@@ -2241,7 +2241,7 @@ describe("FleetAppContractTests.swift", () => {
     });
     const earlier = app.session.get()!, old = earlier.fleet;
     await old.show({ type: "fleet" });
-    old.rowsShown([IDS.ares], "list");
+    old.rowsShown([IDS.ares]);
     earlier.tick(clock.now() + 30_000);
     await settle();
     expect([old.isEmpty, fleetReads()]).toEqual([false, 2]);                      // the tick's read of the snapshot is held on its way

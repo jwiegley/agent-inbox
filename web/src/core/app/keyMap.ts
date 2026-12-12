@@ -288,21 +288,10 @@ function fleetKey(key: string): KeyAction | null {
 //
 // Every other key does nothing: no digit, `y`, `n` or Return answers the
 // item a pane covers, whatever is armed on it, and a pane has no Reply,
-// nothing to mark read and no context to page.
+// nothing to mark read and no context to page. They are the Fleet's keys,
+// key for key.
 function paneKey(key: string): KeyAction | null {
-  switch (key) {
-    case "j":
-    case "ArrowDown": return { type: "next" };
-    case "k":
-    case "ArrowUp": return { type: "previous" };
-    case "Enter":
-    case "o": return { type: "open" };
-    case "c": return { type: "chat" };
-    case "p": return { type: "pane" };
-    case "z": return { type: "undo" };
-    case "i": return { type: "inspector" };
-    default: return null;
-  }
+  return fleetKey(key);
 }
 
 // What the bare key `key` does on the History, with no field focused, no

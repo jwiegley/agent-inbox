@@ -4,8 +4,7 @@
 // stands, the rows the keys move over, and the sessions drawn. And what the
 // screen keeps between two drawings, the place a list made anew owes its
 // selected row, where the sidebar's entries lead, how a column of the table
-// stands, and whether the list is in front. The screen is the web's own:
-// natively these were FleetView's body and its state.
+// stands, and whether the list is in front.
 //
 // A component draws what these give and decides nothing. Every text here is
 // a member of the lines or hera's own, passed through by the rows (rows.ts)
@@ -232,9 +231,6 @@ export function detailBeside(layout: Layout, side: SideScreen | null): FleetShow
   return layout === "one" ? null : shownOf(side);
 }
 
-// The name under which the Fleet's list tells the model its rows on screen (FleetModel.rowsShown): a tab has one such list.
-const LIST_VIEW = "list";
-
 // What a drawing of the Fleet's list does for John's place on it
 // (FleetPlace.step).
 //
@@ -392,7 +388,6 @@ export class FleetKept {
   readonly openGroups = new Cell<ReadonlySet<string>>(new Set<string>());
   readonly selection = new FleetSelection();
   readonly place = new FleetPlace();
-  readonly view: string = LIST_VIEW;
 
   // Opens the stopped group of the host `host`, or closes it.
   toggleGroup(host: string): void {

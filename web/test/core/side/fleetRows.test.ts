@@ -118,7 +118,7 @@ describe("FleetModelContractTests.swift", () => {
     f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
     f.on("GET", "/v1/sessions", (request) => ({ status: 200, json: readsBody(request.query.slice("ids=".length).split(",")) }));
     await model.show({ type: "fleet" });
-    model.rowsShown([IDS.ares, IDS.andoria], "list");
+    model.rowsShown([IDS.ares, IDS.andoria]);
     await model.readDue(clock.now());
     expect(asks()).toEqual(["ids=" + IDS.ares + "," + IDS.andoria]);
     expect(model.state.get().reads.get(IDS.andoria)!.doing).toBe("workflow ledger-check 3/5 \u00B7 6m12s");
@@ -130,25 +130,24 @@ describe("FleetModelContractTests.swift", () => {
     await clock.advance(29_000); await tick(model, clock);
     expect(asks()).toHaveLength(2);
     expect(model.state.get().readsAt.get(IDS.ares)).toBe(AT);                   // the reply's own `at`, hera's clock, whatever the device's reads
-    model.rowsShown([], "list");
+    model.rowsShown([]);
     await clock.advance(60_000); await tick(model, clock);
     expect(asks()).toHaveLength(2);                                             // no row on screen: nothing to ask for
     model.forget();
     expect([model.state.get().reads.size, model.state.get().readsAt.size, model.isEmpty]).toEqual([0, 0, true]);
   });
 
-  // Two Fleet views at once: each tells its own rows, they are asked for in
-  // one call, and one view's leaving drops its rows alone.
+  // The rows on screen are asked for in one call, and a row that has left
+  // the screen is asked for no more and keeps its line.
   it("twoViewsRowsAreAskedForTogetherAndOneViewsLeavingKeepsTheOthers", async () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f); serveRows(f, clock);
-    await model.show({ type: "fleet" }); await model.show({ type: "fleet" });
-    model.rowsShown([IDS.ares, IDS.andoria], "a");
-    model.rowsShown([IDS.andoria, IDS.clio], "b");
+    await model.show({ type: "fleet" });
+    model.rowsShown([IDS.ares, IDS.andoria, IDS.clio]);
     await tick(model, clock);
     expect(asks()).toEqual(["ids=" + IDS.ares + "," + IDS.andoria + "," + IDS.clio]);
     const first = wire(clock), earlier = model.state.get(), ares = earlier.reads.get(IDS.ares);
-    model.rowsShown([], "a"); model.hide({ type: "fleet" });                   // the first view goes; the second still shows
+    model.rowsShown([IDS.andoria, IDS.clio]);                                  // the first row leaves the screen; the others still show
     await clock.advance(30_000); await tick(model, clock);
     expect(asks()).toEqual(["ids=" + IDS.ares + "," + IDS.andoria + "," + IDS.clio, "ids=" + IDS.andoria + "," + IDS.clio]);
     const state = model.state.get();
@@ -169,7 +168,7 @@ describe("FleetModelContractTests.swift", () => {
   it("aPacedAskChangesNothingShown", async () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     f.on("GET", SESSIONS, paced(7));
     const before = model.state.get();
     await model.readDue(clock.now());
@@ -188,7 +187,7 @@ describe("FleetModelContractTests.swift", () => {
     scriptFleet(f);
     let answer!: (a: Answer) => void;
     f.on("GET", SESSIONS, () => new Promise((resolve) => { answer = resolve; }));
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     const asking = tick(model, clock); await settle();                          // hera has the ask; its reply is to come
     expect(asks()).toHaveLength(1);
     model.forget();
@@ -205,7 +204,7 @@ describe("FleetModelContractTests.swift", () => {
     f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
     f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, json: detailBody(IDS.ares) });      // the detail that the session's view reads
     await model.show({ type: "session", id: IDS.ares });                        // a detail is shown, the Fleet's list is not
-    model.rowsShown([IDS.ares], "list");
+    model.rowsShown([IDS.ares]);
     await model.readDue(clock.now());
     expect(asks()).toEqual([]);
     await model.show({ type: "fleet" }); may.value = false;
@@ -234,7 +233,7 @@ describe("FleetModelContractTests.swift", () => {
     for (const { what, answer, againMs } of fails) {
       const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
       scriptFleet(f);
-      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "list");
+      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
       await model.readDue(clock.now());
       const line = model.state.get().reads.get(IDS.ares);
       expect([asks().length, line?.said === null], what).toEqual([1, false]);
@@ -264,11 +263,11 @@ describe("FleetModelContractTests.swift", () => {
     for (const [index, { answer, again }] of cases.entries()) {
       const { f, clock, model } = await fleetFixture(), asks = asksOf(f), gets = fleetReads(f);
       scriptFleet(f); serveRows(f, clock);
-      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a"); await tick(model, clock);
+      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]); await tick(model, clock);
       const lines = model.state.get().reads, times = model.state.get().readsAt;
       expect(lines.get(IDS.ares)?.said, String(index)).not.toBeNull();
       f.on("GET", SESSIONS, answer);
-      model.rowsShown([IDS.ares, IDS.andoria], "a");
+      model.rowsShown([IDS.ares, IDS.andoria]);
       const snapshots = gets();
       await clock.advance(2_000); await tick(model, clock);                     // the ask that fails, which brings no read of the snapshot
       expect([asks().length, gets(), model.state.get().reads, model.state.get().readsAt, model.state.get().line], String(index))
@@ -300,7 +299,7 @@ describe("FleetModelContractTests.swift", () => {
     const own = await fleetFixture(), ownAsks = asksOf(own.f);
     scriptFleet(own.f);
     own.f.on("GET", SESSIONS, { hang: true });
-    await own.model.show({ type: "fleet" }); own.model.rowsShown([IDS.ares], "a");
+    await own.model.show({ type: "fleet" }); own.model.rowsShown([IDS.ares]);
     const hanging = tick(own.model, own.clock); await settle();
     expect(ownAsks()).toHaveLength(1);
     await own.clock.advance(CALL_TIMEOUT_MS); await hanging;                    // given up: it failed 15 s after it began
@@ -318,7 +317,7 @@ describe("FleetModelContractTests.swift", () => {
     const model = new FleetModel({ call: (endpoint) => (holding ? new Promise((resolve) => { lose = () => resolve({ type: "lost" }); }) : flow.call(endpoint)),
       startChat, now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => true });
     scriptFleet(f); serveRows(f, clock);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     holding = true;
     const asking = tick(model, clock); await settle();
     holding = false;
@@ -340,7 +339,7 @@ describe("FleetModelContractTests.swift", () => {
   it("aSnapshotThatChangesARowOnScreenAsksForTheRowsAgain", async () => {
     const plan = await fleetFixture(), planAsks = asksOf(plan.f);
     scriptFleet(plan.f);
-    await plan.model.show({ type: "fleet" }); plan.model.rowsShown([IDS.ares], "list");
+    await plan.model.show({ type: "fleet" }); plan.model.rowsShown([IDS.ares]);
     await plan.model.readDue(plan.clock.now());
     expect(planAsks()).toHaveLength(1);                                         // rows [ares] asked at T0
     const idle = (raw: Raw): void => rowReads(raw, IDS.ares, "idle", "at_prompt", "at its prompt");
@@ -367,7 +366,7 @@ describe("FleetModelContractTests.swift", () => {
 
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.andoria], "a"); await tick(model, clock);
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.andoria]); await tick(model, clock);
     expect([asks().length, model.state.get().reads.get(IDS.andoria)?.doing === null]).toEqual([1, false]);
     // Only ages, and the revision: nothing to ask for.
     f.on("GET", FLEET, { status: 200, json: movedBy(3_000, (raw) => { raw.fleet_rev = 13; }) });
@@ -406,7 +405,7 @@ describe("FleetModelContractTests.swift", () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     f.on("GET", FLEET, () => ({ status: 200, json: movedBy(clock.now() - T0) }));
     serveRows(f, clock);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares, IDS.andoria], "a"); await tick(model, clock);
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares, IDS.andoria]); await tick(model, clock);
     const lines = model.state.get().reads, served = wire(clock);
     expect([rowOf(model, clock, IDS.andoria).last, rowOf(model, clock, IDS.andoria).lastGrey]).toEqual(["doing: workflow ledger-check 3/5 \u00B7 6m12s", false]);
     expect([rowOf(model, clock, IDS.ares).last?.startsWith("said "), rowOf(model, clock, IDS.ares).lastGrey]).toEqual([true, false]);
@@ -426,22 +425,20 @@ describe("FleetModelContractTests.swift", () => {
     expect([model.state.get().readsAt.get(IDS.ares), rowOf(model, clock, IDS.andoria).lastGrey, rowOf(model, clock, IDS.ares).lastGrey]).toEqual([wire(clock), false, false]);
   });
 
-  // The views' rows are asked for in the order the views first told theirs,
-  // each id once, the first 50 of them; a view that tells again keeps its
-  // place, and one that told none and tells again comes last.
+  // The list's rows are asked for in screen order, each id once, the first
+  // 50 of them.
   it("theViewsRowsKeepTheirViewsOrderAndTheFirstFiftyAreAsked", async () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f);
     await model.show({ type: "fleet" });
-    model.rowsShown([IDS.ares], "a"); model.rowsShown([IDS.clio, IDS.ares], "b");
-    model.rowsShown([IDS.andoria, IDS.andoria], "a");
+    model.rowsShown([IDS.andoria, IDS.andoria, IDS.clio, IDS.ares]);
     await tick(model, clock);
     expect(asks()).toEqual(["ids=" + IDS.andoria + "," + IDS.clio + "," + IDS.ares]);
-    model.rowsShown([], "a"); model.rowsShown([IDS.positron], "a");
+    model.rowsShown([IDS.clio, IDS.ares, IDS.positron]);
     await clock.advance(2_000); await tick(model, clock);
     expect(asks().at(-1)).toBe("ids=" + IDS.clio + "," + IDS.ares + "," + IDS.positron);
     const many = Array.from({ length: 60 }, (_, n) => n.toString(16).padStart(8, "0") + "-1794000000");
-    model.rowsShown(many, "b");
+    model.rowsShown(many);
     await clock.advance(2_000); await tick(model, clock);
     expect(SESSIONS_LIMIT).toBe(50);
     expect([asks().length, asks().at(-1), model.state.get().line]).toEqual([3, "ids=" + many.slice(0, 50).join(","), null]);
@@ -455,9 +452,9 @@ describe("FleetModelContractTests.swift", () => {
     scriptFleet(f);
     let answer!: (a: Answer) => void;
     f.on("GET", SESSIONS, () => new Promise((resolve) => { answer = resolve; }));
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     const first = tick(model, clock); await settle();
-    model.rowsShown([IDS.ares, IDS.andoria], "a");
+    model.rowsShown([IDS.ares, IDS.andoria]);
     await clock.advance(2_000); await tick(model, clock);
     expect(asks()).toEqual(["ids=" + IDS.ares]);
     serveRows(f, clock);
@@ -475,7 +472,7 @@ describe("FleetModelContractTests.swift", () => {
     scriptFleet(f);
     let answer!: (a: Answer) => void;
     f.on("GET", SESSIONS, () => new Promise((resolve) => { answer = resolve; }));
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     const asking = tick(model, clock); await settle();
     model.forget();
     serveRows(f, clock);
@@ -507,7 +504,7 @@ describe("the plan's own cases", () => {
     for (const { what, answer, again } of answers) {
       const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
       scriptFleet(f);
-      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
       f.on("GET", SESSIONS, answer);
       await model.readDue(clock.now());
       expect([asks().length, model.state.get().reads.size, model.state.get().line], what).toEqual([1, 0, null]);
@@ -529,11 +526,11 @@ describe("the plan's own cases", () => {
       const model = new FleetModel({ call: (endpoint) => (sends ? flow.call(endpoint) : Promise.resolve({ type: came })), startChat, now: clock.now,
         offlineLine: () => OFFLINE_LINE, mayRead: () => true });
       scriptFleet(f); serveRows(f, clock);
-      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+      await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
       await model.readDue(clock.now());
       const before = model.state.get();
       expect([asks().length, before.reads.has(IDS.ares)], came).toEqual([1, true]);
-      model.rowsShown([IDS.ares, IDS.andoria], "a");
+      model.rowsShown([IDS.ares, IDS.andoria]);
       sends = false;
       await clock.advance(2_000); await model.readDue(clock.now());             // the ask that goes nowhere
       sends = true;
@@ -553,7 +550,7 @@ describe("the plan's own cases", () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     f.on("GET", FLEET, { status: 503, json: refusal("unavailable", "hera is restarting.") });
     serveRows(f, clock);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     await model.readDue(clock.now());
     await clock.advance(29_999); await model.readDue(clock.now());
     expect([asks(), model.state.get().snapshot]).toEqual([[], null]);
@@ -567,7 +564,7 @@ describe("the plan's own cases", () => {
   it("noAskTakesAwayTheLineOfASnapshotReadThatFailed", async () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f); serveRows(f, clock);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     f.on("GET", FLEET, { status: 503, json: refusal("unavailable", "hera is restarting.") });
     await model.refresh();
     await model.readDue(clock.now());
@@ -588,14 +585,14 @@ describe("the plan's own cases", () => {
     const model = new FleetModel({ call: (endpoint) => (breaks ? Promise.reject(broken) : flow.call(endpoint)), startChat, now: clock.now,
       offlineLine: () => OFFLINE_LINE, mayRead: () => true, onFault: (error) => faults.push(error) });
     scriptFleet(f); serveRows(f, clock);
-    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
+    await model.show({ type: "fleet" }); model.rowsShown([IDS.ares]);
     const told: FleetState[] = [];
     const quiet = model.state.subscribe(() => { throw thrown; });
     model.state.subscribe((state) => told.push(state));
     await model.readDue(clock.now());
     expect([asks().length, model.state.get().reads.has(IDS.ares), faults, told.length]).toEqual([1, true, [thrown], 1]);
     quiet();
-    model.rowsShown([IDS.ares, IDS.andoria], "a");
+    model.rowsShown([IDS.ares, IDS.andoria]);
     breaks = true;
     await clock.advance(2_000); await model.readDue(clock.now());               // the call throws: nothing is kept of it
     breaks = false;
@@ -611,7 +608,7 @@ describe("the plan's own cases", () => {
     scriptFleet(f);
     await model.show({ type: "fleet" });
     const told = [IDS.ares];
-    model.rowsShown(told, "a");
+    model.rowsShown(told);
     told.push(IDS.andoria);
     await model.readDue(clock.now());
     expect(asks()).toEqual(["ids=" + IDS.ares]);
@@ -623,7 +620,7 @@ describe("the plan's own cases", () => {
     const { f, clock, model } = await fleetFixture(), asks = asksOf(f);
     scriptFleet(f);
     await model.show({ type: "fleet" });
-    model.rowsShown(["ffffffff-1794000000"], "a");
+    model.rowsShown(["ffffffff-1794000000"]);
     const before = model.state.get();
     await model.readDue(clock.now());
     expect(asks()).toEqual(["ids=ffffffff-1794000000"]);

@@ -26,7 +26,6 @@ import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import type { Connection } from "../../src/core/net/sync";
 import { NoticeBoard } from "../../src/core/notice";
-import { Cell } from "../../src/core/observe";
 import { SETTLE_MS } from "../../src/core/settle";
 import { detailDoing, detailHeading, detailRow, footLine, lastResponseView, shownLine, stewardShown, topicShown } from "../../src/core/side/detailScreens";
 import type { StewardShown } from "../../src/core/side/detailScreens";
@@ -99,7 +98,7 @@ async function fleetOf(name: "fleet-full" | "fleet-every-word" = "fleet-full", o
   f.on("GET", "/v1/sessions", () => ({ status: 200, json: readsBody(onScreen) }));
   await model.show({ type: "fleet" });
   if (onScreen.length > 0) {
-    model.rowsShown(onScreen, "list");
+    model.rowsShown(onScreen);
     await model.readDue(clock.now());
   }
   const screen = (more: object = {}): FleetScreenModel => fleetScreen({ fleet: model, state: "live", connection: c, health: null, sort: "host", query: "",
@@ -1162,8 +1161,8 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain("void fleet.show(THE_FLEET);");
     expect(screenText).toContain("fleet.hide(THE_FLEET);");
     expect(screenText.match(/fleet\.rowsShown\(/g)).toHaveLength(2);
-    expect(screenText).toContain("fleet.rowsShown(rows.told, kept.view);");
-    expect(screenText).toContain("fleet.rowsShown([], kept.view);");
+    expect(screenText).toContain("fleet.rowsShown(rows.told);");
+    expect(screenText).toContain("fleet.rowsShown([]);");
     expect(screenText).toContain("rows.windowShowsText = shows;");
     expect(screenText).toContain("const screen = fleetScreen({");
     expect(screenText).toContain("idle: !shows,");
@@ -1782,9 +1781,9 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
       + "      session.closePane(sessionId);\n    };\n  }, [session, sessionId, taken]);");
     expect(pane).toContain("const model = held !== null && held.session === session && held.sessionId === sessionId ? held.model : null;");
     expect(pane).not.toMatch(/new PaneModel|new PaneScreenModel|new PaneLease|GatewayClient|flow\.call|\.forgetText\(|\.purged\(/);
-    // Shown is on top and the page may show text, said again at each change of either and at each purge.
+    // Shown is that the page may show text, said again at each change of that and at each purge.
     expect(pane).toContain("const shows = signalOf(session.shows).value, purges = signalOf(session.purges).value;");
-    expect(pane).toContain("model?.setShown(onTop && shows);\n  }, [model, onTop, shows, purges]);");
+    expect(pane).toContain("model?.setShown(shows);\n  }, [model, shows, purges]);");
     expect(pane.match(/\.setShown\(/g)).toHaveLength(1);
   });
 
@@ -2061,7 +2060,7 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
 
   it("thePaneIsThePanesScreensOwnBodyAndNoneWhileTheDetailShowsThatSessionsPane", () => {
     // From the rest on, and only where core says the inspector draws a pane: the body takes the session's one model itself (PaneScreen.tsx), and none is taken while it is not drawn.
-    expect(text).toContain("const pane = detailed !== null && item !== null && inspectorShowsPane(detailed, top) ? <PaneBody session={session} sessionId={detailed} itemId={item.id} shown={true} /> : null;");
+    expect(text).toContain("const pane = detailed !== null && item !== null && inspectorShowsPane(detailed, top) ? <PaneBody session={session} sessionId={detailed} itemId={item.id} /> : null;");
     expect(text.match(/<PaneBody /g)).toHaveLength(1);
     expect(text).not.toMatch(/new PaneModel|new PaneScreenModel|new PaneLease|openPane|closePane|GatewayClient|flow\./);
   });

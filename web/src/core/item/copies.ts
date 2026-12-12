@@ -1,7 +1,6 @@
 // What the item screen keeps of the items it draws (S6.8, C1.6; the design's
 // 7.6), in memory only: the whole copy a fetch of the one item gave of each,
-// and the version of each that the screen has shown. ItemCopies.swift,
-// carried.
+// and the version of each that the screen has shown.
 //
 // The screen loads whole each item it draws that `needsWhole`, while the page
 // is in front, hands what came to `took`, then lets go of the copies of the

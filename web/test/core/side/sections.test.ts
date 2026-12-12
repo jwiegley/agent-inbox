@@ -8,9 +8,9 @@
 // no build lists (`napping`, titled w-new) and two stopped, and a steward
 // with no session.
 import { describe, expect, it } from "vitest";
-import { FLEET_SORTS, chatAndPane, keyRowTarget, keyRows, makeSections, matching, others, rowNamed, run, sameTarget, sessionsDrawn, sortOffered,
+import { chatAndPane, keyRowTarget, keyRows, makeSections, matching, others, rowNamed, run, sameTarget, sessionsDrawn, sortOffered,
   sortTitle, sorted, targetOf } from "../../../src/core/side/sections";
-import type { FleetRowTarget, FleetSections } from "../../../src/core/side/sections";
+import type { FleetRowTarget, FleetSections, FleetSort } from "../../../src/core/side/sections";
 import { shownKey } from "../../../src/core/side/shown";
 import type { FleetShown } from "../../../src/core/side/shown";
 import { decodeFleetSnapshot } from "../../../src/core/wire/fleet";
@@ -31,6 +31,8 @@ const NIX: FleetRowTarget = { type: "steward", name: "nix-steward" };
 
 // Sections that hold nothing.
 const NOTHING: FleetSections = { needsYou: [], conductors: [], topics: [], hosts: [] };
+// The table's three orders (S11), as its headers stand.
+const FLEET_SORTS: readonly FleetSort[] = ["host", "status", "lastActivity"];
 
 describe("FleetSectionsTests.swift", () => {
   // The plan's lines, then the Swift's on the fleet of every word, on a
@@ -176,7 +178,6 @@ describe("FleetSectionsTests.swift", () => {
     const tied = fleetFull();
     tied.sessions[0]!.last_activity_at = tied.sessions[3]!.last_activity_at;
     expect(ids(makeSections(tied).needsYou)).toEqual([IDS.ares, IDS.steward]);
-    expect(FLEET_SORTS).toEqual(["host", "status", "lastActivity"]);
   });
 });
 

@@ -1,7 +1,6 @@
 // The Fleet's sections, its sorts and its search (S10.1, S11; C3.7's "The
 // app's sections"): which session stands under which heading, in what order,
-// what a search keeps, and the rows the keys move over. Side/FleetSections.swift,
-// carried, less FleetKeyTarget and keyTarget(of:), which need the model.
+// what a search keeps, and the rows the keys move over.
 //
 // A screen draws what these give and decides nothing. All of it is made from
 // the snapshot, which is held in memory only (C1.6): nothing here is stored,
@@ -152,9 +151,6 @@ export function matching(sections: FleetSections, query: string): FleetSections 
 
 // The orders the Fleet's table can take (S11): by host, by status or by last activity.
 export type FleetSort = "host" | "status" | "lastActivity";
-
-// The three orders, as the table's headers stand.
-export const FLEET_SORTS: readonly FleetSort[] = ["host", "status", "lastActivity"];
 
 // The order's name on the table's header (C11.10).
 export function sortTitle(sort: FleetSort): string {

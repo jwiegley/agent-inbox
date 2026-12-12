@@ -1,10 +1,9 @@
 // What a session's detail, a steward's and a topic's screen are each made of
 // (S10.5, S10.6; the design, section 8; the look-and-feel addendum, 3.2),
-// written once so that the three draw and act alike. FleetDetailParts.swift,
-// carried: a section under its heading, the foot pinned under the screen,
-// and a session's last response. And what only a web screen has: the frame
-// of a screen that is the detail's whole, with its bar; the focus's way to
-// the heading and back; where the page stands, for a chat hera opens after a
+// written once so that the three draw and act alike: a section under its
+// heading, the foot pinned under the screen, and a session's last response;
+// and the frame of a screen that is the detail's whole, with its bar; the
+// focus's way to the heading and back; where the page stands, for a chat hera opens after a
 // wait; and the taker the page's key listener finds.
 //
 // Every part here draws what core decided (core/side/detailScreens.ts,
@@ -151,9 +150,8 @@ export function DetailLine({ line, testid }: { line: string | null; testid: stri
 //
 // Each is drawn only where it can be pressed (John's rule, J123 and J141: a
 // control he cannot use is not drawn): where the screen hands its press.
-// Until the fleet has listed what the detail shows it hands none, and the
-// two stood there disabled under a line that said why (the polish wave's
-// audit 2, row 7). Now `line` stands in their place: that hera's list is
+// Until the fleet has listed what the detail shows it hands none, and
+// `line` stands in their place: that hera's list is
 // waited for, or that hera lists the session or the steward no longer
 // (core's `footLine`). While it stands, the room of each control that the
 // listing would bring is kept, laid out and neither seen nor reachable, so
@@ -258,6 +256,10 @@ export function useShownNow(state: HistoryState): () => string | null {
   }, []);
   return () => (standing.current === null ? null : topKey(sideScreenOf(standing.current.state)));
 }
+
+// The record of a screen that has no sheet and no menu of its own, the
+// Fleet's list, the pane and a topic: nothing ever stands over it.
+export const NOTHING_OVER = { covers: (): boolean => false };
 
 // The page's key listener finds this screen for as long as it stands, and
 // always its latest drawing's hands (section 8; S11). What a key comes to is

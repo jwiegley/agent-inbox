@@ -10,7 +10,7 @@
 // More opens the menu (S6.9): Mark read, Not a question, Copy id, Chat with
 // the session for any item that is no chat and that a session asks (S7.8),
 // and a steward question's Drop where the gateway enables it. Which of
-// them an item has is `itemMenu`'s to say, here, as the native menu had it;
+// them an item has is `itemMenu`'s to say, here;
 // what each does is the screen's. Which entry takes the focus as the menu
 // opens is said here too (menuFocus): Copy id, which starts no write.
 //

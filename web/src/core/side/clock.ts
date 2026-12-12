@@ -1,6 +1,5 @@
 // The two clocks an age of the fleet is counted on, and whether a value is
-// grey (C3.7's ages and grey, S10.4). FleetClock and FleetGrey of
-// Side/FleetPresentation.swift, carried.
+// grey (C3.7's ages and grey, S10.4).
 //
 // The two clocks are never compared with each other. A stamp of hera's is
 // aged against the snapshot's `at`, hera's too, and the device adds only what
