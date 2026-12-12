@@ -25,14 +25,14 @@ from agent_inbox.vocab import NATIVE_NOT_SENT, TYPED_ANSWER
 from tests.claudeboxes import review as claude_review
 from tests.claudeboxes import screen, tabbed
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, until
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, until, typed
 from tests.piboxes import BATCH_EDITOR_KEYS, batch_review, batch_title, box, editor
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import NAME, Reader, said
 from tests.test_claudeasks import CLAUDE
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, lines
-from tests.test_form_answer import BATCH, COLOUR, ID, PI_ID, SIZE, Batch, Tabbed
-from tests.test_native_answer import Catalog
+from tests.test_form_answer import BATCH, COLOUR, ID, PI_ID, SIZE, Batch, Tabbed, shape
+from tests.test_native_answer import Catalog, receipt
 from tests.test_native_answer import Reader as PiReader
 from tests.test_native_forms import ASKED
 from tests.test_native_forms import BATCH as ASKED_BATCH
@@ -220,16 +220,6 @@ def reply(ctx, text, item_id=ID, *, hold_ms=0):
     return run(go())
 
 
-def shape(ctx, item_id=ID):
-    item = get_item(ctx.db, item_id)
-    return item["state"], item["stream"], item["form"], item["ask"]
-
-
-def receipt(ctx):
-    row = ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?", (ctx.answer_id,)).fetchone()
-    return json.loads(row["receipt"])
-
-
 def chosen(ctx, n, m):
     assert receipt(ctx) == {**receipt(ctx), "state": "sent", "code": "chosen", "text": f"\u2713 Chosen {n} of {m}"}
 
@@ -237,10 +227,6 @@ def chosen(ctx, n, m):
 def records(ctx, op="native-answer"):
     return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
                                                               (op,))]
-
-
-def typed(pane):
-    return [key[1] for key in pane.keys if isinstance(key, tuple)]
 
 
 # What the item offers.

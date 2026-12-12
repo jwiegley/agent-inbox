@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.executors.steward import answer_text, send_steward_answer, settle
 from agent_inbox.readers.stewards import StewardReader, parse_status
 from agent_inbox.model import blank_item
-from tests.helpers import run, make_ctx, fake_runner, records
+from tests.helpers import run, make_ctx, fake_runner, records, cut_off
 
 FIX = Path(__file__).parent / "fixtures/conductor"
 SENT_AT = 1794091300.0
@@ -734,12 +734,6 @@ def blocked_at(ctx, where, started, release):
             return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
         return result(SENT)
     return runner
-
-async def cut_off(task):
-    """Cancel `task`, an executor at work, as a shutdown would, and wait for it."""
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
 
 async def ticked(ctx, engine, now):
     """`tick` inside a running loop: the stewards' files as they stand, the runner as the test left it."""

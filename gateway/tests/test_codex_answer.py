@@ -22,7 +22,7 @@ from agent_inbox.store import get_item
 from tests.codexboxes import FOOT, CodexPane, dialog, screen
 from tests.codexrecords import COLOUR, FIX, SIZE, ask, meta, started
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, argvs
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -67,10 +67,6 @@ def stopped(ctx, pane, why, keys=(), n=None):
     assert pane.keys == list(keys)
     # Kept as John's answer and tried again by the gateway: never back in its run to be answered again (C8.21)
     assert state(ctx) == kept_as(receipt(ctx), why, n)
-
-
-def argvs(pane):
-    return [argv for argv, _ in pane.calls]
 
 
 def test_the_drawing_is_the_captured_dialog_line_for_line():

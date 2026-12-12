@@ -19,7 +19,7 @@ from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, RECEIPTS
 from tests.fakes import FakeSources
 from tests.goalboxes import dialog, screen
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, argvs
 from tests.test_goal_reading import CALL, CAPTURED, CLIO, NAME, GoalPane, drafted, propose, said, text_of
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID, WORK
@@ -62,10 +62,6 @@ def stopped(ctx, pane, why, keys=(), n=None):
     assert pane.keys == list(keys)
     # Kept as John's answer and tried again by the gateway: never back in its run to be answered again (C8.21)
     assert state(ctx) == kept_as(receipt(ctx), why, n)
-
-
-def argvs(pane):
-    return [argv for argv, _ in pane.calls]
 
 
 # The whole path.

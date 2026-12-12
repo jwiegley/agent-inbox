@@ -41,7 +41,8 @@ from agent_inbox.health import Notices
 from agent_inbox.notify import webhook
 from agent_inbox.notify.compose import encode
 from agent_inbox.store import get_item, notification
-from tests.helpers import REQUIRED_KEYS, WEB_ORIGIN, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until
+from tests.helpers import (REQUIRED_KEYS, WEB_ORIGIN, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until,
+                           free_port)
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -574,13 +575,6 @@ def test_a_key_renamed_in_the_packages_yaml_changes_what_the_fake_posts(tmp_path
     run(go())
     assert "user_id" not in gateway.answers()[0] and gateway.answers()[0]["user"] == "devuser"
     assert list(gateway.answers()[1]) == ["v", "kind", "details", "tag"]
-
-
-def free_port():
-    """A port of 127.0.0.1 that nothing held a moment ago."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_in_plain_http(tmp_path, capsys):

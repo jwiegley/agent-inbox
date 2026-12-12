@@ -24,7 +24,7 @@ from tests.codexboxes import (ABORTED, DESTINATIONS, LONG, MADE, RAN, SHORT, App
                               patch, width_of)
 from tests.codexrecords import APPROVALS, call, meta, started
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, signed
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, signed, argvs
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
 
@@ -68,10 +68,6 @@ def state(ctx, item_id=ID):
 def stopped(ctx, pane, why, keys=(), n=None):
     assert pane.keys == list(keys)
     assert state(ctx) == kept_as(receipt(ctx), why, n)               # kept, and tried again (C8.21)
-
-
-def argvs(pane):
-    return [argv for argv, _ in pane.calls]
 
 
 def test_the_drawing_is_the_captured_dialog_line_for_line():

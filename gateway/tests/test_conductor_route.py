@@ -5,7 +5,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.executors.conductor import send_argv, match_replies
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records, cut_off
 
 NOW = 1794090010
 STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
@@ -1545,13 +1545,6 @@ def blocked(ctx, started, release, reply=SENT):
         await release.wait()
         return reply if isinstance(reply, RunResult) else result(reply)
     return runner
-
-
-async def cut_off(task):
-    """Cancel `task`, a tick of the holds whose send waits on agent-deck, as a shutdown would, and wait for it."""
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
 
 
 @pytest.mark.parametrize("by", ["tick", "startup"])

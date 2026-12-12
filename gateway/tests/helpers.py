@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -1045,11 +1046,8 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
         meta_set(ctx.db, "ha_on_device", ctx.cfg.ha.iphone)
     posts: list[dict] = []
-
-    async def record(body: bytes) -> None:
-        posts.append(json.loads(body))
-
-    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32), post=record)
+    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32),
+                            post=accept_into(posts))
     if ctx.cfg.tmux_tmpdir is not None:
         ctx.cfg.tmux_tmpdir.mkdir()
     return ctx, posts
@@ -1098,12 +1096,8 @@ def push_ctx(tmp_path: Path, *, ha: bool = False, browsers: int = 1) -> tuple[Co
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
         meta_set(ctx.db, "ha_on_device", on_with)
     posts: list[dict] = []
-
-    async def record(body: bytes) -> None:
-        posts.append(json.loads(body))
-
     sender = push.PushSender(ctx, ctx.vapid, post=fakepush.poster(ctx.cfg, ctx.clock))
-    ctx.notifier = Notifier(ctx, hook, post=record, push=sender)
+    ctx.notifier = Notifier(ctx, hook, post=accept_into(posts), push=sender)
     return ctx, posts, devices
 
 
@@ -1449,3 +1443,35 @@ def events(caplog) -> list[dict]:
 def records(ctx: Context, op: str) -> list[dict]:
     """The bodies of the audit's records of `op`, oldest first."""
     return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+
+def argvs(pane) -> list:
+    """The argv of each command that reached the scripted pane `pane`, in order."""
+    return [argv for argv, _ in pane.calls]
+
+
+def typed(pane) -> list:
+    """What was typed into the scripted pane `pane` as text, each piece, in order."""
+    return [key[1] for key in pane.keys if isinstance(key, tuple)]
+
+
+def accept_into(posts: list) -> Callable[[bytes], Awaitable[None]]:
+    """A `post` that records each body it is given, decoded, in `posts` and accepts it."""
+    async def accept(body):
+        posts.append(json.loads(body))
+
+    return accept
+
+
+async def cut_off(task: asyncio.Task) -> None:
+    """Cancel `task`, as a shutdown would, and wait for it."""
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def free_port() -> int:
+    """A port of 127.0.0.1 that nothing held a moment ago."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]

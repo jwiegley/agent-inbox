@@ -28,21 +28,13 @@ from agent_inbox.store import get_item, meta_get, meta_set, notification, put_it
 from agent_inbox.vocab import REPLACEMENTS, positron_line
 from agent_inbox.vocab import line as vocab_line
 from tests.helpers import (ARES, NIX, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
-                           ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
+                           ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until, accept_into)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 
 
 async def refuse(body):
     raise NotAccepted("connect")
-
-
-def accept_into(posts):
-    """A `post` that records each body it is given, decoded, in `posts` and accepts it."""
-    async def accept(body):
-        posts.append(json.loads(body))
-
-    return accept
 
 
 def test_which_items_notify():

@@ -22,7 +22,7 @@ from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.store import get_item
 from agent_inbox.vocab import NO_TERMINAL, SEVERAL_CHOICES, TYPED_ANSWER
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, typed
 from tests.piboxes import RULE, box, input_form
 from tests.test_native_answer import CLIO, NAME, PANE, Catalog, Pane, answer, answered, receipt
 from tests.test_native_answer import Reader as PiReader
@@ -138,10 +138,6 @@ def made(tmp_path, session=PI, **pane):
     run(ctx.engine.tick())
     ctx.device = enrol(ctx)
     return ctx, scripted
-
-
-def typed(pane):
-    return [key[1] for key in pane.keys if isinstance(key, tuple)]
 
 
 def state(ctx):

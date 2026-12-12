@@ -19,7 +19,7 @@ from agent_inbox.notify.sender import DAY_KEY
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.pairing import revoke_device
 from agent_inbox.store import get_item, meta_set, notification, put_item, txn
-from tests.helpers import CTX_NOW, NIX, client_for, ha_burst, ha_ctx, ha_due, ha_step, make_ctx, poll, run
+from tests.helpers import CTX_NOW, NIX, client_for, ha_burst, ha_ctx, ha_due, ha_step, make_ctx, poll, run, accept_into
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -76,14 +76,6 @@ def count(ctx, n):
 
 async def refuse(body):
     raise NotAccepted("connect")
-
-
-def accept_into(posts):
-    """A `post` that records each body it is given, decoded, in `posts` and accepts it."""
-    async def accept(body):
-        posts.append(json.loads(body))
-
-    return accept
 
 
 def test_a_reports_checks_are_the_intakes_first_ones(tmp_path):

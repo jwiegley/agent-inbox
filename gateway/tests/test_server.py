@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.server import startup
 from agent_inbox.store import put_item, get_item
 from agent_inbox.readers.routerstore import RouterRow
-from tests.helpers import run, make_ctx, router_row, records
+from tests.helpers import run, make_ctx, router_row, records, accept_into
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -1685,7 +1685,7 @@ def test_a_start_with_web_push_turned_off_clears_an_open_push_down_and_a_return_
     def context(at, *, push_on, iphone=None):
         ctx = server.build_context(carriers_toml(tmp_path, push_on=push_on, iphone=iphone), FakeClock(at))
         if ctx.notifier is not None:
-            ctx.notifier.ha.post = accept_ha(posts)
+            ctx.notifier.ha.post = accept_into(posts)
             if ctx.notifier.push is not None:
                 ctx.notifier.push.post = nothing_accepted
         return ctx
@@ -1750,12 +1750,6 @@ def test_a_start_with_web_push_turned_off_clears_an_open_push_down_and_a_return_
             assert back.notifier.health(back.clock.now())["push"] == {"state": "ok", "devices": 1}
     finally:
         back.db.close()
-
-
-def accept_ha(posts):
-    async def accept(body):
-        posts.append(json.loads(body))
-    return accept
 
 
 @pytest.mark.parametrize("failing", ["home_assistant", "push_key", "queues"])

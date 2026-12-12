@@ -20,7 +20,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardendialog import is_dialog
 from agent_inbox.store import get_item, put_item, txn
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, argvs
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID, WORK
 from tests.wardenboxes import WHY, WardenPane, call, calling, composer, declined, dialog, ran, screen
@@ -66,10 +66,6 @@ def stopped(ctx, pane, why, keys=(), n=None):
     assert pane.keys == list(keys)
     # Kept as John's answer and tried again by the gateway: never back in its run to be answered again (C8.21)
     assert state(ctx) == kept_as(receipt(ctx), why, n)
-
-
-def argvs(pane):
-    return [argv for argv, _ in pane.calls]
 
 
 def looks(pane):
