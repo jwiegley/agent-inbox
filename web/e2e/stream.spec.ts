@@ -57,7 +57,7 @@ import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, answeredLongAgo, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join,
-  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS,
+  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED, RECORDED_WAIT_MS,
   ROW_START,
   ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
@@ -315,11 +315,6 @@ async function untilTheStripIsEmpty(page: Page): Promise<void> {
   for (let turn = 0; turn < 10 && (await line.count()) > 0; turn += 1) await letPass(page, OUTCOME_MS);
   await expect(line).toHaveCount(0);
 }
-
-// The outcome of an answer that hera recorded, as the strip reads it. Since John's word of 2026-12-02 the strip's own line stands from the hold's
-// end until the outcome takes its place (core/item/strip.ts, AFTER_HOLD_MS), so that a line in the strip is no sign that the outcome has come: its
-// words are.
-const RECORDED = "\u2713 Recorded";
 
 // The page's stopped clock let run in the same steps until the strip offers its Undo no longer: the hold ended by the page's own tick, with the
 // strip's line still standing.

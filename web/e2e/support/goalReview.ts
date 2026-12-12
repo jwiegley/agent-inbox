@@ -37,8 +37,7 @@ import { standsIn, standsInBy } from "./typedRow";
 export const GOAL = "dev-goal";
 export const ASK = "Task list confirmation";
 export const CONFIRM = "Confirm task list", KEEP = "Keep current tasks", NEXT_PAGE = "Next page";
-// hera's receipts (vocab.py): a page turned, the review confirmed or kept, and the walk's two ends that confirm nothing.
-export const RECORDED = "\u2713 Recorded";
+// hera's receipts (vocab.py) beside RECORDED of page.ts, which says the review confirmed or kept: a page turned, and the walk's two ends that confirm nothing.
 export const turning = (page: number, pages: number): string => "Confirming: page " + String(page) + " of " + String(pages);
 export const stoppedAt = (page: number, pages: number): string =>
   "Stopped at page " + String(page) + " of " + String(pages) + ": nothing was confirmed. Go on a page at a time, or finish at the terminal";

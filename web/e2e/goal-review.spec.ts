@@ -48,11 +48,11 @@ import { readEnv } from "./support/env";
 import { paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ASK, CONFIRM, endGoalTasks, endsAtTheTerminal, finishedAt, GOAL, goalTasks, KEEP, longReview, measureBlock, NEXT_PAGE, pagesSaid, PANE_KEPT, PANE_SET, RECORDED, reviewLines,
+  ASK, CONFIRM, endGoalTasks, endsAtTheTerminal, finishedAt, GOAL, goalTasks, KEEP, longReview, measureBlock, NEXT_PAGE, pagesSaid, PANE_KEPT, PANE_SET, reviewLines,
   rowsChanged, sentence, stoppedAt, stripSaid, turning, watchWalk,
 } from "./support/goalReview";
 import type { BlockRead, WalkFrame } from "./support/goalReview";
-import { LIST_SETTLE_MS, open, openStream, option, RECORDED_WAIT_MS, SETTLE_MS, waitedOut } from "./support/page";
+import { LIST_SETTLE_MS, open, openStream, option, RECORDED, RECORDED_WAIT_MS, SETTLE_MS, waitedOut } from "./support/page";
 
 // What stands in the pane while the review is open: its line of the keys' first words (the gateway's devfleet/panes.py, TASKS_HINT).
 const PANE_DIALOG = "Enter to select";

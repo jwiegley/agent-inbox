@@ -24,7 +24,7 @@ import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, openForm, paneHolds, settleMenu, STRICT_TAKEN } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answerPath, keptHold, live, longStream, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold
+  answerPath, keptHold, live, longStream, openItem, openStream, option, outbox, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedControls } from "./support/parity";
@@ -33,8 +33,6 @@ import { armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedContr
 const FLEET_PATH = "/v1/fleet";
 // hera's line for a host it cannot reach (C11), with its code, as the staged refusal carries them.
 const UNREACHABLE = { code: "host_unreachable", reason: "hera unreachable: answer when it is back." };
-// hera's line for an answer that it recorded (C11).
-const RECORDED = "\u2713 Recorded";
 // For how long an answer is held back before the test looks at what the page shows of it.
 const HELD_MS = 1_500;
 // How long an answer that the outbox kept has to go again once hera can be reached.

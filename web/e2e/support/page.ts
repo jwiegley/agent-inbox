@@ -429,6 +429,11 @@ export const HOLD_S = 5;
 export const WRITE_WAIT_MS = 15_000;
 export const RECORDED_WAIT_MS = 20_000;
 
+// hera's line for an answer that it recorded (C11): the outcome, as the strip reads it. The strip's own line stands
+// from the hold's end until the outcome takes its place (core/item/strip.ts, AFTER_HOLD_MS), so that a line in the
+// strip is no sign that the outcome has come: its words are.
+export const RECORDED = "\u2713 Recorded";
+
 // hera's word that the hold `hold` was cancelled, awaited: what it answered the page's Undo of it.
 export async function cancelled(seen: Watched, hold: string): Promise<void> {
   await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })

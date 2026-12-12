@@ -34,7 +34,7 @@ import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, 
 import { uniqueName } from "./support/gateway";
 import {
   answeredLongAgo, answerPath, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
-  question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+  question, queuedMark, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
 
@@ -42,9 +42,8 @@ import { holdBack } from "./support/parity";
 const OFFLINE_SENDS = "Offline: sends within 10 min of reconnecting";
 const OFFLINE_RISKY = "Offline: answer it when hera is reachable.";
 const QUEUED = "Queued: sends when hera answers";
-// The strip while an answer of the outbox is on its way (C11.2), and hera's receipt once it is applied.
+// The strip while an answer of the outbox is on its way (C11.2).
 const SENDING_FROM_THE_OUTBOX = /^Sending 1, given \d\d:\d\d offline$/;
-const RECORDED = "\u2713 Recorded";
 // An answer's line under the review of those not sent (C11.7).
 const NOT_SENT_ANSWER = /^Answer 1, given \d\d:\d\d offline$/;
 

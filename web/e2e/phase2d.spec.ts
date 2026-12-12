@@ -69,7 +69,7 @@ import {
 import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS,
   rowOf, rowReadsOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -117,7 +117,6 @@ const POSITRON_ITEM = "Positron item";
 const RETRY_TYPED = "> " + RETRY;
 
 // hera's lines (C11.1, C11.2), each as hera composed it.
-const RECORDED = "\u2713 Recorded";
 const ANSWERED_TEXT = "Answered (text)";
 const RESOLVED_IN_SESSION = "Resolved in the session";
 const ANSWERED_IN_PANE = /^Answered at the terminal(?:: \S+)?$/;

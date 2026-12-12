@@ -29,10 +29,10 @@ import { expect, test } from "./fixtures";
 import { declaredPoll, KEEP, keepRecorded, PROSE } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { typedIn } from "./support/fleet";
-import { HOLD_S, open, option, RECORDED_WAIT_MS, rowOf } from "./support/page";
+import { HOLD_S, open, option, RECORDED, RECORDED_WAIT_MS, rowOf } from "./support/page";
 
-// hera's line for an answer that it recorded (C11), and the strip's line of the answer in its hold.
-const RECORDED = "\u2713 Recorded", ANSWERED = "Answered " + KEEP + " \u00B7 " + PROSE;
+// The strip's line of the answer in its hold.
+const ANSWERED = "Answered " + KEEP + " \u00B7 " + PROSE;
 const HOLD_MS = HOLD_S * 1_000;
 // How long after the hold's end the Undo may still stand: the flow looks once a second (TICK_MS of src/main.tsx), and the page draws after it.
 const TICK_SLACK_MS = 1_500;
